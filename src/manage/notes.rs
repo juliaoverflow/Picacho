@@ -38,6 +38,7 @@ fn title(kind: &str) -> String {
         "message-notes" => "Picacho: notes on messages".to_owned(),
         "team-notes" => "Picacho: team notes".to_owned(),
         "pins" => "Picacho: pinned messages".to_owned(),
+        "calendar-reminders" => "Picacho: dismissed reminders".to_owned(),
         "encrypted-notebooks" => "Picacho: notebooks (encrypted)".to_owned(),
         other => format!("Picacho: {other}"),
     }
@@ -80,6 +81,7 @@ pub(crate) fn note_message(kind: &str, email: &str, data: &str) -> Vec<u8> {
             "message-notes" => "notes on your messages",
             "team-notes" => "team's internal notes on conversations",
             "pins" => "pinned messages",
+            "calendar-reminders" => "calendar reminders dismissed and snoozed",
             "encrypted-notebooks" => "notebooks, encrypted with your Settings Sync passphrase",
             other => other,
         }

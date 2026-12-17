@@ -602,6 +602,7 @@ impl Backend {
             ..Default::default()
         };
         apply(&mut event, d);
+        self.with_task_defaults(&list, &mut event);
         let stored = Stored {
             event,
             calendar: list.clone(),
@@ -1185,10 +1186,18 @@ impl Backend {
                 .any(|l| l.href == href && l.writable && !l.primary)
     }
     /// Whether tasks in list `href` can repeat as the editor writes them:
-    /// Exchange's (whose repeating tasks move on when done, `ews_tasks.rs`).
+    /// Exchange's (whose repeating tasks move on when done, `ews_tasks.rs`),
+    /// and those kept as iCalendar: a CalDAV server's, a Pinal account's
+    /// sealed calendars and a Proton or Tuta Drive's, where an RRULE is
+    /// written and each occurrence is done apart (`ical::task_occurrence`).
     pub fn task_list_repeats(&self, href: &str) -> bool {
-        href.strip_prefix(EWS_PREFIX)
-            .is_some_and(|id| !id.is_empty())
+        let ical_list = href.starts_with("za:")
+            || href.starts_with(super::DRIVE_PREFIX)
+            || url::Url::parse(href).is_ok_and(|u| matches!(u.scheme(), "https" | "http"));
+        ical_list
+            || href
+                .strip_prefix(EWS_PREFIX)
+                .is_some_and(|id| !id.is_empty())
     }
     /// Refuses a draft's repeat rule where list `list` can't keep it (a
     /// rule left as it was, `before`, is always fine).
@@ -1210,6 +1219,12 @@ impl Backend {
         ensure!(
             self.task_list_repeats(list),
             t!("manage-tasks-this-list-doesnt-repeat-tasks")
+        );
+        // An iCalendar task repeats from its start (RFC 5545 §3.8.5.3),
+        // written from its due date: one without can't.
+        ensure!(
+            d.due != 0 || list.starts_with(EWS_PREFIX),
+            t!("manage-tasks-repeat-needs-due")
         );
         Ok(())
     }

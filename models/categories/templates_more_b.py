@@ -1,0 +1,453 @@
+"""More wordings for health, jobs, developer, support and security mail:
+Nordic, Catalan, Slavic, Romanian, Hungarian, Finnish and Greek."""
+
+M = {
+    "sv": {
+        "health_portal": [
+            "Ditt läkemedel är klart att hämta || Recept {order} finns hos {brand} apotek. Hämta inom 7 dagar.",
+            "Nya provsvar finns i {brand} || Logga in för att se dina provsvar och meddelandet från vårdgivaren.",
+            "Påminnelse: besök hos dr {name} på {day} || Kom 15 minuter innan och ta med legitimation.",
+            "Dags att förnya ditt recept || Recept {order} har {n} uttag kvar. Förnya i {brand}.",
+        ],
+        "jobs_alert": [
+            "Din ansökan till {brand} || Tack för din ansökan till tjänsten som {topic} (ref. {order}).",
+            "Uppdatering om din ansökan || Vi har valt att gå vidare med andra kandidater.",
+            "Intervju bokad med {brand} || Din intervju är bekräftad {day} kl. 14.00.",
+            "{n} nya jobb i {city} || Utifrån din profil: {topic}-tjänster hos {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} sammanfogad || {name} sammanfogade #{order} i main.",
+            "Driftsättning misslyckades: {topic}-prod || Bygge {order} misslyckades i release-steget.",
+            "Sårbarhet i ett beroende || {n} kritiska varningar i {topic}. Uppgradera till ny version.",
+            "Larm: hög latens i {topic} || p95-latens över 2 s i 10 minuter.",
+        ],
+        "support_ticket": [
+            "Vi har tagit emot ditt ärende (#{order}) || Tack för att du kontaktade {brand} kundtjänst.",
+            "Sv: [{brand}] Ärende #{order} || {name} på {brand} support har svarat på din fråga.",
+            "Ditt ärende #{order} har stängts || Svara för att öppna det igen.",
+            "Hur nöjd är du med supporten? || Betygsätt ärende #{order} hos {brand}.",
+        ],
+        "security": [
+            "Begäran om att återställa lösenord || Någon har bett om att återställa lösenordet till ditt {brand}-konto.",
+            "Ny enhet inloggad || Ny inloggning från Windows nära {city}.",
+            "Din återställnings-e-post har ändrats || Adressen för ditt {brand}-konto ändrades {day}.",
+            "Misstänkt aktivitet || Vi blockerade ett inloggningsförsök till ditt {brand}-konto.",
+        ],
+    },
+    "da": {
+        "health_portal": [
+            "Din medicin er klar til afhentning || Recept {order} ligger klar på {brand} apotek.",
+            "Nye prøvesvar i {brand} || Log ind for at se dine prøvesvar.",
+            "Påmindelse: tid hos læge {name} {day} || Husk dit sundhedskort.",
+            "Tid til at forny din recept || Recept {order} har {n} udleveringer tilbage.",
+        ],
+        "jobs_alert": [
+            "Din ansøgning hos {brand} || Tak for din ansøgning som {topic} (ref. {order}).",
+            "Opdatering om din ansøgning || Vi har valgt at gå videre med andre kandidater.",
+            "Jobsamtale hos {brand} bekræftet || Din samtale er {day} kl. 14.00.",
+            "{n} nye job i {city} || Ud fra din profil: {topic}-stillinger hos {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} merget || {name} har merget #{order} i main.",
+            "Deploy fejlede: {topic}-prod || Build {order} fejlede under udgivelsen.",
+            "Sårbarhed i en afhængighed || {n} kritiske advarsler i {topic}.",
+            "Alarm: høj latenstid på {topic} || p95-latenstid over 2 s i 10 minutter.",
+        ],
+        "support_ticket": [
+            "Vi har modtaget din henvendelse (#{order}) || Tak fordi du kontaktede {brand} kundeservice.",
+            "Sv: [{brand}] Sag #{order} || {name} fra {brand} support har svaret på din henvendelse.",
+            "Din sag #{order} er lukket || Svar for at genåbne den.",
+            "Hvordan klarede vi os? || Bedøm din samtale om sag #{order}.",
+        ],
+        "security": [
+            "Anmodning om nulstilling af adgangskode || Nogen har bedt om at nulstille adgangskoden til din {brand}-konto.",
+            "Ny enhed logget ind || Nyt login fra Windows nær {city}.",
+            "Din gendannelses-e-mail er ændret || Adressen på din {brand}-konto blev ændret {day}.",
+            "Mistænkelig aktivitet || Vi blokerede et loginforsøg på din {brand}-konto.",
+        ],
+    },
+    "no": {
+        "health_portal": [
+            "Medisinen din er klar til henting || Resept {order} ligger klar på {brand} apotek.",
+            "Nye prøvesvar i {brand} || Logg inn for å se prøvesvarene dine.",
+            "Påminnelse: time hos lege {name} {day} || Husk legitimasjon.",
+            "På tide å fornye resepten || Resept {order} har {n} uttak igjen.",
+        ],
+        "jobs_alert": [
+            "Søknaden din hos {brand} || Takk for at du søkte stillingen som {topic} (ref. {order}).",
+            "Oppdatering om søknaden din || Vi har valgt å gå videre med andre kandidater.",
+            "Intervju hos {brand} bekreftet || Intervjuet ditt er {day} kl. 14.00.",
+            "{n} nye stillinger i {city} || Basert på profilen din: {topic}-stillinger hos {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} flettet || {name} flettet #{order} inn i main.",
+            "Utrulling feilet: {topic}-prod || Bygg {order} feilet i release-steget.",
+            "Sårbarhet i en avhengighet || {n} kritiske varsler i {topic}.",
+            "Alarm: høy forsinkelse i {topic} || p95 over 2 s i 10 minutter.",
+        ],
+        "support_ticket": [
+            "Vi har mottatt henvendelsen din (#{order}) || Takk for at du kontaktet {brand} kundeservice.",
+            "Sv: [{brand}] Sak #{order} || {name} fra {brand} support har svart deg.",
+            "Saken din #{order} er lukket || Svar for å åpne den igjen.",
+            "Hvordan var vår hjelp? || Gi en vurdering av sak #{order}.",
+        ],
+        "security": [
+            "Forespørsel om å tilbakestille passord || Noen ba om å tilbakestille passordet til {brand}-kontoen din.",
+            "Ny enhet logget inn || Ny pålogging fra Windows nær {city}.",
+            "E-post for gjenoppretting er endret || Adressen på {brand}-kontoen din ble endret {day}.",
+            "Mistenkelig aktivitet || Vi blokkerte et påloggingsforsøk på {brand}-kontoen din.",
+        ],
+    },
+    "ca": {
+        "health_portal": [
+            "La teva medicació està llesta per recollir || La recepta {order} t'espera a la farmàcia {brand}.",
+            "Nous resultats d'analítiques || El teu metge ha publicat resultats a {brand}.",
+            "Recordatori de visita amb el Dr. {name} el {day} || Porta la targeta sanitària.",
+            "És hora de renovar la medicació || Et queden {n} renovacions de la recepta {order}.",
+        ],
+        "jobs_alert": [
+            "La teva candidatura a {brand} || Gràcies per presentar-te a l'oferta de {topic} (ref. {order}).",
+            "Novetats sobre la teva candidatura || Hem decidit continuar amb altres candidats.",
+            "Entrevista confirmada amb {brand} || L'entrevista és el {day} a les 14:00.",
+            "{n} ofertes de feina noves a {city} || Segons el teu perfil: llocs de {topic} a {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} fusionada || {name} ha fusionat #{order} a main.",
+            "Desplegament fallit: {topic}-prod || La compilació {order} ha fallat en publicar.",
+            "Vulnerabilitat en una dependència || {n} alertes crítiques a {topic}.",
+            "Alerta: latència alta a {topic} || Latència p95 per sobre de 2 s des de fa 10 minuts.",
+        ],
+        "support_ticket": [
+            "Hem rebut la teva sol·licitud (#{order}) || Gràcies per contactar amb el suport de {brand}.",
+            "Re: [{brand}] Tiquet #{order} || {name}, del suport de {brand}, t'ha respost.",
+            "La teva sol·licitud #{order} s'ha tancat || Respon per tornar-la a obrir.",
+            "Com t'hem atès? || Valora la conversa sobre el tiquet #{order}.",
+        ],
+        "security": [
+            "Sol·licitud per restablir la contrasenya || Algú ha demanat restablir la contrasenya del teu compte de {brand}.",
+            "Nou dispositiu connectat || Nou inici de sessió des de Windows a prop de {city}.",
+            "S'ha canviat el correu de recuperació || L'adreça del teu compte de {brand} es va canviar el {day}.",
+            "Activitat sospitosa detectada || Hem bloquejat un intent d'accés al teu compte de {brand}.",
+        ],
+    },
+    "ru": {
+        "health_portal": [
+            "Ваш препарат готов к выдаче || Рецепт № {order} ждёт вас в аптеке {brand}.",
+            "Готовы результаты анализов || Врач опубликовал новые результаты в {brand}.",
+            "Напоминание о приёме у врача {name} в {day} || Возьмите с собой полис.",
+            "Пора продлить рецепт || По рецепту № {order} осталось {n} выдач.",
+        ],
+        "jobs_alert": [
+            "Ваш отклик в {brand} || Спасибо за отклик на вакансию {topic} (№ {order}).",
+            "Новости по вашему отклику || К сожалению, мы выбрали других кандидатов.",
+            "Собеседование в {brand} подтверждено || Собеседование назначено на {day} в 14:00.",
+            "{n} новых вакансий в городе {city} || По вашему резюме: вакансии {topic} в {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} слит || {name} слил #{order} в main.",
+            "Ошибка деплоя: {topic}-prod || Сборка {order} упала на этапе релиза.",
+            "Уязвимость в зависимости || {n} критических предупреждений в {topic}.",
+            "Алерт: высокая задержка в {topic} || p95 выше 2 с в течение 10 минут.",
+        ],
+        "support_ticket": [
+            "Мы получили ваше обращение (#{order}) || Спасибо, что обратились в поддержку {brand}.",
+            "Re: [{brand}] Заявка #{order} || {name} из поддержки {brand} ответил на ваше обращение.",
+            "Ваше обращение #{order} закрыто || Ответьте, чтобы открыть его снова.",
+            "Оцените работу поддержки || Как мы помогли вам по заявке #{order}?",
+        ],
+        "security": [
+            "Запрос на сброс пароля || Кто-то запросил сброс пароля для вашего аккаунта {brand}.",
+            "Вход с нового устройства || Новый вход с Windows рядом с городом {city}.",
+            "Изменён резервный адрес почты || Резервный адрес аккаунта {brand} изменён {day}.",
+            "Обнаружена подозрительная активность || Мы заблокировали попытку входа в ваш аккаунт {brand}.",
+        ],
+    },
+    "uk": {
+        "health_portal": [
+            "Ваші ліки готові до видачі || Рецепт № {order} чекає в аптеці {brand}.",
+            "Готові результати аналізів || Лікар опублікував нові результати в {brand}.",
+            "Нагадування про прийом у лікаря {name} {day} || Візьміть із собою документи.",
+            "Час поновити рецепт || За рецептом № {order} залишилося {n} видач.",
+        ],
+        "jobs_alert": [
+            "Ваш відгук у {brand} || Дякуємо за відгук на вакансію {topic} (№ {order}).",
+            "Новини щодо вашої кандидатури || На жаль, ми обрали інших кандидатів.",
+            "Співбесіду в {brand} підтверджено || Співбесіда {day} о 14:00.",
+            "{n} нових вакансій у місті {city} || За вашим резюме: вакансії {topic} у {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} злито || {name} злив #{order} у main.",
+            "Помилка розгортання: {topic}-prod || Збірка {order} впала на етапі релізу.",
+            "Вразливість у залежності || {n} критичних попереджень у {topic}.",
+            "Алерт: висока затримка в {topic} || p95 понад 2 с протягом 10 хвилин.",
+        ],
+        "support_ticket": [
+            "Ми отримали ваше звернення (#{order}) || Дякуємо, що звернулися до підтримки {brand}.",
+            "Re: [{brand}] Заявка #{order} || {name} із підтримки {brand} відповів на ваше звернення.",
+            "Ваше звернення #{order} закрито || Відповідайте, щоб відкрити його знову.",
+            "Оцініть роботу підтримки || Як ми допомогли вам із заявкою #{order}?",
+        ],
+        "security": [
+            "Запит на скидання пароля || Хтось попросив скинути пароль до вашого облікового запису {brand}.",
+            "Вхід із нового пристрою || Новий вхід із Windows поблизу міста {city}.",
+            "Змінено резервну адресу пошти || Резервну адресу облікового запису {brand} змінено {day}.",
+            "Виявлено підозрілу активність || Ми заблокували спробу входу у ваш обліковий запис {brand}.",
+        ],
+    },
+    "cs": {
+        "health_portal": [
+            "Váš lék je připraven k vyzvednutí || Recept č. {order} čeká v lékárně {brand}.",
+            "Nové výsledky vyšetření || Lékař zveřejnil nové výsledky v {brand}.",
+            "Připomínka návštěvy u MUDr. {name} v {day} || Nezapomeňte kartičku pojišťovny.",
+            "Čas obnovit recept || Na recept č. {order} zbývá {n} výdejů.",
+        ],
+        "jobs_alert": [
+            "Vaše žádost u {brand} || Děkujeme za zájem o pozici {topic} (č. {order}).",
+            "Novinky k vaší žádosti || Rozhodli jsme se pokračovat s jinými kandidáty.",
+            "Pohovor u {brand} potvrzen || Pohovor proběhne v {day} ve 14:00.",
+            "{n} nových pracovních nabídek v {city} || Podle vašeho profilu: pozice {topic} u {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} sloučen || {name} sloučil #{order} do main.",
+            "Nasazení selhalo: {topic}-prod || Sestavení {order} selhalo při vydání.",
+            "Zranitelnost v závislosti || {n} kritických upozornění v {topic}.",
+            "Alarm: vysoká latence v {topic} || p95 nad 2 s po dobu 10 minut.",
+        ],
+        "support_ticket": [
+            "Přijali jsme váš požadavek (#{order}) || Děkujeme, že jste kontaktovali podporu {brand}.",
+            "Re: [{brand}] Tiket #{order} || {name} z podpory {brand} odpověděl na váš dotaz.",
+            "Váš požadavek #{order} byl uzavřen || Odpovězte pro jeho znovuotevření.",
+            "Jak jsme vám pomohli? || Ohodnoťte řešení tiketu #{order}.",
+        ],
+        "security": [
+            "Žádost o obnovení hesla || Někdo požádal o obnovení hesla k vašemu účtu {brand}.",
+            "Přihlášení z nového zařízení || Nové přihlášení z Windows poblíž {city}.",
+            "Záložní e-mail byl změněn || Adresa pro obnovení účtu {brand} byla změněna {day}.",
+            "Zjištěna podezřelá aktivita || Zablokovali jsme pokus o přihlášení k vašemu účtu {brand}.",
+        ],
+    },
+    "sk": {
+        "health_portal": [
+            "Váš liek je pripravený na vyzdvihnutie || Recept č. {order} čaká v lekárni {brand}.",
+            "Nové výsledky vyšetrení || Lekár zverejnil nové výsledky v {brand}.",
+            "Pripomienka návštevy u MUDr. {name} v {day} || Nezabudnite preukaz poistenca.",
+            "Čas obnoviť recept || Na recept č. {order} zostáva {n} výdajov.",
+        ],
+        "jobs_alert": [
+            "Vaša žiadosť v {brand} || Ďakujeme za záujem o pozíciu {topic} (č. {order}).",
+            "Novinky k vašej žiadosti || Rozhodli sme sa pokračovať s inými kandidátmi.",
+            "Pohovor v {brand} potvrdený || Pohovor bude v {day} o 14:00.",
+            "{n} nových pracovných ponúk v {city} || Podľa vášho profilu: pozície {topic} v {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} zlúčený || {name} zlúčil #{order} do main.",
+            "Nasadenie zlyhalo: {topic}-prod || Zostavenie {order} zlyhalo pri vydaní.",
+            "Zraniteľnosť v závislosti || {n} kritických upozornení v {topic}.",
+            "Alarm: vysoká latencia v {topic} || p95 nad 2 s počas 10 minút.",
+        ],
+        "support_ticket": [
+            "Prijali sme vašu požiadavku (#{order}) || Ďakujeme, že ste kontaktovali podporu {brand}.",
+            "Re: [{brand}] Tiket #{order} || {name} z podpory {brand} odpovedal na váš dotaz.",
+            "Vaša požiadavka #{order} bola uzavretá || Odpovedzte a znova ju otvoríme.",
+            "Ako sme vám pomohli? || Ohodnoťte riešenie tiketu #{order}.",
+        ],
+        "security": [
+            "Žiadosť o obnovenie hesla || Niekto požiadal o obnovenie hesla k vášmu účtu {brand}.",
+            "Prihlásenie z nového zariadenia || Nové prihlásenie z Windows neďaleko {city}.",
+            "Záložný e-mail bol zmenený || Adresa na obnovenie účtu {brand} bola zmenená {day}.",
+            "Zistená podozrivá aktivita || Zablokovali sme pokus o prihlásenie do vášho účtu {brand}.",
+        ],
+    },
+    "hr": {
+        "health_portal": [
+            "Vaš lijek je spreman za preuzimanje || Recept br. {order} čeka vas u ljekarni {brand}.",
+            "Novi nalazi su dostupni || Liječnik je objavio nove nalaze u {brand}.",
+            "Podsjetnik na pregled kod dr. {name} u {day} || Ponesite zdravstvenu iskaznicu.",
+            "Vrijeme je za obnovu recepta || Za recept br. {order} ostalo je {n} izdavanja.",
+        ],
+        "jobs_alert": [
+            "Vaša prijava u {brand} || Hvala na prijavi za radno mjesto {topic} (br. {order}).",
+            "Novosti o vašoj prijavi || Odlučili smo nastaviti s drugim kandidatima.",
+            "Razgovor za posao u {brand} potvrđen || Razgovor je u {day} u 14:00.",
+            "{n} novih oglasa za posao u {city} || Prema vašem profilu: pozicije {topic} u {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} spojen || {name} je spojio #{order} u main.",
+            "Implementacija nije uspjela: {topic}-prod || Build {order} nije uspio pri izdavanju.",
+            "Ranjivost u ovisnosti || {n} kritičnih upozorenja u {topic}.",
+            "Alarm: visoka latencija u {topic} || p95 iznad 2 s već 10 minuta.",
+        ],
+        "support_ticket": [
+            "Primili smo vaš zahtjev (#{order}) || Hvala što ste kontaktirali podršku {brand}.",
+            "Re: [{brand}] Zahtjev #{order} || {name} iz podrške {brand} odgovorio je na vaš upit.",
+            "Vaš zahtjev #{order} je zatvoren || Odgovorite da ga ponovno otvorite.",
+            "Kako smo vam pomogli? || Ocijenite rješavanje zahtjeva #{order}.",
+        ],
+        "security": [
+            "Zahtjev za ponovno postavljanje lozinke || Netko je zatražio novu lozinku za vaš račun {brand}.",
+            "Prijava s novog uređaja || Nova prijava s Windowsa u blizini {city}.",
+            "Promijenjena je e-pošta za oporavak || Adresa za oporavak računa {brand} promijenjena je {day}.",
+            "Otkrivena sumnjiva aktivnost || Blokirali smo pokušaj prijave na vaš račun {brand}.",
+        ],
+    },
+    "bg": {
+        "health_portal": [
+            "Лекарството ви е готово за вземане || Рецепта № {order} ви очаква в аптека {brand}.",
+            "Нови резултати от изследвания || Лекарят публикува нови резултати в {brand}.",
+            "Напомняне за преглед при д-р {name} в {day} || Носете здравната си карта.",
+            "Време е да подновите рецептата || По рецепта № {order} остават {n} отпускания.",
+        ],
+        "jobs_alert": [
+            "Вашата кандидатура в {brand} || Благодарим ви за кандидатурата за позиция {topic} (№ {order}).",
+            "Новини за вашата кандидатура || Решихме да продължим с други кандидати.",
+            "Интервю в {brand} е потвърдено || Интервюто е в {day} от 14:00.",
+            "{n} нови обяви за работа в {city} || Според профила ви: позиции {topic} в {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} е слят || {name} сля #{order} в main.",
+            "Неуспешно внедряване: {topic}-prod || Компилация {order} се провали при издаване.",
+            "Уязвимост в зависимост || {n} критични предупреждения в {topic}.",
+            "Аларма: висока латентност в {topic} || p95 над 2 с от 10 минути.",
+        ],
+        "support_ticket": [
+            "Получихме вашата заявка (#{order}) || Благодарим, че се свързахте с поддръжката на {brand}.",
+            "Re: [{brand}] Заявка #{order} || {name} от поддръжката на {brand} отговори на запитването ви.",
+            "Вашата заявка #{order} е затворена || Отговорете, за да я отворите отново.",
+            "Как ви помогнахме? || Оценете обслужването по заявка #{order}.",
+        ],
+        "security": [
+            "Заявка за нулиране на паролата || Някой поиска нулиране на паролата за профила ви в {brand}.",
+            "Вход от ново устройство || Нов вход от Windows близо до {city}.",
+            "Резервният имейл е променен || Адресът за възстановяване на профила в {brand} е променен {day}.",
+            "Открита е подозрителна активност || Блокирахме опит за вход в профила ви в {brand}.",
+        ],
+    },
+    "ro": {
+        "health_portal": [
+            "Medicamentul tău este gata de ridicare || Rețeta nr. {order} te așteaptă la farmacia {brand}.",
+            "Rezultate noi la analize || Medicul a publicat rezultate noi în {brand}.",
+            "Reamintire consultație cu dr. {name} {day} || Adu cardul de sănătate.",
+            "E timpul să reînnoiești rețeta || Rețeta nr. {order} mai are {n} eliberări.",
+        ],
+        "jobs_alert": [
+            "Candidatura ta la {brand} || Mulțumim pentru aplicarea la postul de {topic} (ref. {order}).",
+            "Noutăți despre candidatura ta || Am decis să continuăm cu alți candidați.",
+            "Interviu confirmat la {brand} || Interviul are loc {day} la ora 14:00.",
+            "{n} locuri de muncă noi în {city} || Pe baza profilului tău: posturi {topic} la {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} unit || {name} a unit #{order} în main.",
+            "Implementare eșuată: {topic}-prod || Build-ul {order} a eșuat la publicare.",
+            "Vulnerabilitate într-o dependență || {n} alerte critice în {topic}.",
+            "Alarmă: latență mare în {topic} || p95 peste 2 s de 10 minute.",
+        ],
+        "support_ticket": [
+            "Am primit solicitarea ta (#{order}) || Mulțumim că ai contactat asistența {brand}.",
+            "Re: [{brand}] Tichet #{order} || {name} de la asistența {brand} ți-a răspuns.",
+            "Solicitarea ta #{order} a fost închisă || Răspunde pentru a o redeschide.",
+            "Cum te-am ajutat? || Evaluează conversația despre tichetul #{order}.",
+        ],
+        "security": [
+            "Cerere de resetare a parolei || Cineva a cerut resetarea parolei contului tău {brand}.",
+            "Conectare de pe un dispozitiv nou || Conectare nouă de pe Windows lângă {city}.",
+            "E-mailul de recuperare a fost schimbat || Adresa de recuperare a contului {brand} s-a schimbat {day}.",
+            "Activitate suspectă detectată || Am blocat o încercare de conectare la contul tău {brand}.",
+        ],
+    },
+    "hu": {
+        "health_portal": [
+            "A gyógyszere átvehető || A(z) {order} számú recept a(z) {brand} gyógyszertárban várja.",
+            "Új leletek érhetők el || Orvosa új eredményeket töltött fel a(z) {brand} portálra.",
+            "Emlékeztető: rendelés dr. {name} orvosnál {day} || Hozza magával a TAJ-kártyáját.",
+            "Ideje megújítani a receptet || A(z) {order} számú receptből még {n} kiváltás maradt.",
+        ],
+        "jobs_alert": [
+            "Jelentkezése a(z) {brand} céghez || Köszönjük jelentkezését a(z) {topic} pozícióra ({order}).",
+            "Hírek a jelentkezéséről || Úgy döntöttünk, más jelöltekkel folytatjuk.",
+            "Állásinterjú visszaigazolva: {brand} || Az interjú időpontja: {day} 14:00.",
+            "{n} új állásajánlat itt: {city} || Profilja alapján: {topic} pozíciók a(z) {brand} cégnél.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] A(z) #{order} pull request beolvasztva || {name} beolvasztotta a(z) #{order} kérést a main ágba.",
+            "Sikertelen telepítés: {topic}-prod || A(z) {order} build a kiadásnál elbukott.",
+            "Sebezhetőség egy függőségben || {n} kritikus figyelmeztetés: {topic}.",
+            "Riasztás: magas késleltetés: {topic} || A p95 10 perce 2 mp felett van.",
+        ],
+        "support_ticket": [
+            "Megkaptuk kérését (#{order}) || Köszönjük, hogy a(z) {brand} ügyfélszolgálatához fordult.",
+            "Re: [{brand}] #{order} jegy || {name} a(z) {brand} ügyfélszolgálatától válaszolt.",
+            "A(z) #{order} kérés lezárult || Válaszoljon, ha újra meg szeretné nyitni.",
+            "Hogyan segítettünk? || Értékelje a(z) #{order} jegy kezelését.",
+        ],
+        "security": [
+            "Jelszó-visszaállítási kérés || Valaki kérte a(z) {brand}-fiókja jelszavának visszaállítását.",
+            "Bejelentkezés új eszközről || Új bejelentkezés Windowsról {city} közelében.",
+            "Módosult a helyreállítási e-mail-cím || A(z) {brand}-fiók helyreállítási címe {day} megváltozott.",
+            "Gyanús tevékenység || Letiltottunk egy bejelentkezési kísérletet a(z) {brand}-fiókjába.",
+        ],
+    },
+    "fi": {
+        "health_portal": [
+            "Lääkkeesi on noudettavissa || Resepti {order} odottaa sinua {brand}-apteekissa.",
+            "Uusia tutkimustuloksia saatavilla || Lääkärisi julkaisi uusia tuloksia {brand}-palvelussa.",
+            "Muistutus: vastaanotto lääkäri {name} {day} || Ota mukaan Kela-kortti.",
+            "Reseptin uusimisen aika || Reseptistä {order} on jäljellä {n} toimituskertaa.",
+        ],
+        "jobs_alert": [
+            "Hakemuksesi yritykseen {brand} || Kiitos hakemuksestasi tehtävään {topic} (viite {order}).",
+            "Tietoa hakemuksestasi || Olemme päättäneet jatkaa muiden hakijoiden kanssa.",
+            "Haastattelu yrityksessä {brand} vahvistettu || Haastattelusi on {day} klo 14.00.",
+            "{n} uutta työpaikkaa: {city} || Profiilisi perusteella: {topic}-tehtäviä yrityksessä {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Pull request #{order} yhdistetty || {name} yhdisti #{order} main-haaraan.",
+            "Käyttöönotto epäonnistui: {topic}-prod || Käännös {order} epäonnistui julkaisuvaiheessa.",
+            "Haavoittuvuus riippuvuudessa || {n} kriittistä hälytystä: {topic}.",
+            "Hälytys: korkea viive palvelussa {topic} || p95 yli 2 s jo 10 minuuttia.",
+        ],
+        "support_ticket": [
+            "Olemme vastaanottaneet pyyntösi (#{order}) || Kiitos, että otit yhteyttä {brand}-asiakastukeen.",
+            "Re: [{brand}] Tiketti #{order} || {name} {brand}-tuesta vastasi kysymykseesi.",
+            "Pyyntösi #{order} on suljettu || Vastaa, jos haluat avata sen uudelleen.",
+            "Miten onnistuimme? || Arvioi tiketin #{order} käsittely.",
+        ],
+        "security": [
+            "Salasanan palautuspyyntö || Joku pyysi {brand}-tilisi salasanan palauttamista.",
+            "Kirjautuminen uudelta laitteelta || Uusi kirjautuminen Windowsilta läheltä kaupunkia {city}.",
+            "Palautussähköposti vaihdettu || {brand}-tilisi palautusosoite vaihdettiin {day}.",
+            "Epäilyttävää toimintaa havaittu || Estimme kirjautumisyrityksen {brand}-tilillesi.",
+        ],
+    },
+    "el": {
+        "health_portal": [
+            "Το φάρμακό σας είναι έτοιμο για παραλαβή || Η συνταγή {order} σας περιμένει στο φαρμακείο {brand}.",
+            "Νέα αποτελέσματα εξετάσεων || Ο γιατρός σας ανάρτησε νέα αποτελέσματα στο {brand}.",
+            "Υπενθύμιση ραντεβού με τον Δρ. {name} {day} || Φέρτε μαζί την κάρτα υγείας σας.",
+            "Ώρα για ανανέωση συνταγής || Η συνταγή {order} έχει ακόμη {n} εκτελέσεις.",
+        ],
+        "jobs_alert": [
+            "Η αίτησή σας στην {brand} || Ευχαριστούμε για την αίτηση στη θέση {topic} (κωδ. {order}).",
+            "Ενημέρωση για την αίτησή σας || Αποφασίσαμε να συνεχίσουμε με άλλους υποψηφίους.",
+            "Επιβεβαίωση συνέντευξης με την {brand} || Η συνέντευξη είναι {day} στις 14:00.",
+            "{n} νέες θέσεις εργασίας στην πόλη {city} || Με βάση το προφίλ σας: θέσεις {topic} στην {brand}.",
+        ],
+        "dev_alert": [
+            "[{brand}/{topic}] Το pull request #{order} συγχωνεύτηκε || Ο/Η {name} συγχώνευσε το #{order} στο main.",
+            "Αποτυχία ανάπτυξης: {topic}-prod || Το build {order} απέτυχε στη δημοσίευση.",
+            "Ευπάθεια σε εξάρτηση || {n} κρίσιμες ειδοποιήσεις στο {topic}.",
+            "Ειδοποίηση: υψηλή καθυστέρηση στο {topic} || p95 πάνω από 2 s για 10 λεπτά.",
+        ],
+        "support_ticket": [
+            "Λάβαμε το αίτημά σας (#{order}) || Ευχαριστούμε που επικοινωνήσατε με την υποστήριξη {brand}.",
+            "Re: [{brand}] Αίτημα #{order} || Ο/Η {name} από την υποστήριξη {brand} απάντησε.",
+            "Το αίτημά σας #{order} έκλεισε || Απαντήστε για να το ανοίξετε ξανά.",
+            "Πώς σας εξυπηρετήσαμε; || Αξιολογήστε το αίτημα #{order}.",
+        ],
+        "security": [
+            "Αίτημα επαναφοράς κωδικού || Κάποιος ζήτησε επαναφορά του κωδικού του λογαριασμού σας {brand}.",
+            "Σύνδεση από νέα συσκευή || Νέα σύνδεση από Windows κοντά στην πόλη {city}.",
+            "Άλλαξε το email ανάκτησης || Η διεύθυνση ανάκτησης του λογαριασμού {brand} άλλαξε {day}.",
+            "Εντοπίστηκε ύποπτη δραστηριότητα || Μπλοκάραμε μια απόπειρα σύνδεσης στον λογαριασμό σας {brand}.",
+        ],
+    },
+}

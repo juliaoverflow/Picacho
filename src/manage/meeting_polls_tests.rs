@@ -362,3 +362,82 @@ fn a_vpoll_reply_is_a_ballot() {
     };
     assert_eq!(p.ballot_in(&other, "ana@example.org"), None);
 }
+
+/// A calendar app's REPLY in mail is a ballot noted as from a calendar
+/// app (its outcome goes back as a VPOLL), and its REFRESH is answered
+/// once; a poll decided says its winner.
+#[test]
+fn calendar_apps_votes_and_refreshes_are_read_from_mail() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
+    let b = Backend::new(Arc::new(store));
+    let mut a = Account::new(Provider::Imap);
+    a.id = "acct".into();
+    a.email = "me@example.com".into();
+    b.store.save_account(&a)?;
+    let p = poll(2);
+    b.save_meeting_polls(std::slice::from_ref(&p))?;
+    let sent = ical::parse(&ical::vpoll::request(&p.vpoll("me@example.com", ""), false))
+        .polls
+        .remove(0);
+    let vote = ical::vpoll::reply(
+        &sent,
+        "ana@example.org",
+        "Ana",
+        &[ical::vpoll::Vote {
+            item: 2,
+            response: 100,
+            ..Default::default()
+        }],
+    )?;
+    let refresh = vote
+        .replace("METHOD:REPLY", "METHOD:REFRESH")
+        .replace("ana@example.org", "bo@example.org");
+    let now = chrono::Utc::now().timestamp();
+    for (id, from, calendar) in [
+        ("v1", "ana@example.org", &vote),
+        ("v2", "bo@example.org", &refresh),
+    ] {
+        let m = Mail {
+            id: id.into(),
+            account: "acct".into(),
+            folder: Folder::Inbox,
+            remote_folder: "INBOX".into(),
+            from: from.into(),
+            subject: format!("Re: {}", p.subject()),
+            message_id: format!("<{id}@x>"),
+            date: now,
+            has_attachments: true,
+            body: "".into(),
+            ..Mail::default()
+        };
+        b.store.save_messages(std::slice::from_ref(&m))?;
+        let raw = format!(
+            "From: {from}\r\nTo: me@example.com\r\nSubject: x\r\nMessage-ID: <{id}@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/calendar; charset=utf-8\r\n\r\n{calendar}"
+        );
+        b.store.save_raw(id, raw.as_bytes())?;
+    }
+    let check = b.check_meeting_polls()?;
+    assert_eq!(check.answers, 1);
+    let kept = b.meeting_polls().remove(0);
+    assert_eq!(kept.ballots[0].voter, "ana@example.org");
+    assert!(kept.ballots[0].by_calendar);
+    assert_eq!(kept.ballots[0].answers, [None, Some(Answer::Yes)]);
+    // The REFRESH is claimed once, whether its answer went or not.
+    assert_eq!(kept.refreshed, ["<v2@x>"]);
+    b.check_meeting_polls()?;
+    assert_eq!(b.meeting_polls()[0].refreshed.len(), 1);
+    // Decided: CONFIRMED with its winner, by the time's number.
+    let decided = ical::parse(&ical::vpoll::request(
+        &p.vpoll_decided("me@example.com", "", 1),
+        false,
+    ))
+    .polls
+    .remove(0);
+    assert_eq!(decided.status, "CONFIRMED");
+    assert_eq!(decided.winner, Some(2));
+    assert!(decided.closed());
+    drop(b);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}

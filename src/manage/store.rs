@@ -3843,6 +3843,21 @@ impl Store {
         }
         Ok(())
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_each_diag_text(&self, mut each: impl FnMut(&str, &str)) -> Result<()> {
+        let db = self.read();
+        let mut q = db.prepare(
+            "SELECT coalesce(json_extract(m.data,'$.subject'),''), \
+             coalesce(b.body, json_extract(m.data,'$.snippet'), '') \
+             FROM messages m LEFT JOIN message_bodies b ON b.id = m.id",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows.flatten() {
+            each(&row.0, &row.1);
+        }
+        Ok(())
+    }
     /// Which of `accounts`' messages have a sign-in or verification code,
     /// which tell where a package is, and which are receipts (see
     /// `mail_kinds`). Package updates and receipts are what the Summary
@@ -6246,6 +6261,19 @@ impl Store {
             r.get::<_, String>(0)
         })
         .is_ok_and(|v| v == ROWS)
+    }
+    /// How many items list preference `key` keeps a row an item, without
+    /// reading them; `None` where it isn't kept so.
+    pub fn record_count(&self, key: &str) -> Option<usize> {
+        if !self.kept_as_rows(key) {
+            return None;
+        }
+        let db = self.read();
+        db.query_row("SELECT COUNT(*) FROM records WHERE key=?1", [key], |r| {
+            r.get::<_, i64>(0)
+        })
+        .ok()
+        .and_then(|n| usize::try_from(n).ok())
     }
     /// The items of list preference `key`, kept a row an item, given to
     /// `each` in order as their JSON text, one at a time: what `preference`

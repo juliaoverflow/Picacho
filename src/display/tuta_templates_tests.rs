@@ -21,6 +21,7 @@ fn group(name: &str, owned: bool, writable: bool) -> Group {
         name: name.into(),
         owned,
         writable,
+        shares: owned,
         templates: vec![Template {
             id: "TL/t1".into(),
             title: "Thanks".into(),
@@ -40,7 +41,11 @@ fn group(name: &str, owned: bool, writable: bool) -> Group {
 }
 
 fn read(groups: Vec<Group>) -> Arc<Kept> {
-    Arc::new(Kept { read: 1, groups })
+    Arc::new(Kept {
+        read: 1,
+        groups,
+        ..Default::default()
+    })
 }
 
 /// Before they're read there's only the button to read them; then each
@@ -194,4 +199,70 @@ fn templates_are_checked_before_they_go(cx: &mut gpui::TestAppContext) {
         assert_eq!(this.tuta_templates.editing, Some(new));
         assert!(this.tuta_templates.busy.is_empty(), "nothing asked of Tuta");
     });
+}
+
+/// Invitations to others' groups are answered here; a group the account
+/// may share opens who it's shared with, each with their access, and an
+/// address to invite.
+#[gpui::test]
+fn groups_are_shared_and_invitations_answered(cx: &mut gpui::TestAppContext) {
+    use crate::manage::backend::calendar::tuta_calendars::CalendarInvitation;
+    let store = store();
+    let a = tuta_account(&store);
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Account(a.id.clone())), cx);
+    view.update(cx, |this, _| {
+        this.tuta_templates.read.insert(
+            a.id.clone(),
+            Ok(Arc::new(Kept {
+                read: 1,
+                groups: vec![group("Support", true, true), group("Sales", false, false)],
+                invitations: vec![CalendarInvitation {
+                    id: "IL/i1".into(),
+                    name: "Legal".into(),
+                    from: "Bo".into(),
+                    address: "bo@tuta.com".into(),
+                    access: Access::Read,
+                }],
+            })),
+        );
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("tuta-tg-accept-0").is_some());
+    assert!(cx.debug_bounds("tuta-tg-decline-0").is_some());
+    assert!(cx.debug_bounds("tuta-tg-share-0").is_some());
+    assert!(
+        cx.debug_bounds("tuta-tg-share-1").is_none(),
+        "not the account's to share"
+    );
+    view.update(cx, |this, _| {
+        this.tuta_templates.sharing = Some((a.id.clone(), "G-Support".into()));
+        this.tuta_templates.shares.insert(
+            (a.id.clone(), "G-Support".into()),
+            Ok(vec![Share {
+                principal: "tuta-user:u1".into(),
+                name: "cy@tuta.com".into(),
+                addresses: vec!["cy@tuta.com".into()],
+                access: Access::ReadWrite,
+            }]),
+        );
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("tuta-tg-shared-0-0").is_some());
+    assert!(cx.debug_bounds("tuta-tg-shared-0-remove").is_some());
+    assert!(cx.debug_bounds("tuta-tg-invite-2").is_some());
+    // Nothing typed: nothing asked of Tuta.
+    act(
+        &view,
+        Action::TutaTemplates(TutaTemplatesAction::Invite(Access::Read)),
+        cx,
+    );
+    view.update(cx, |this, _| assert!(this.tuta_templates.busy.is_empty()));
+    act(
+        &view,
+        Action::TutaTemplates(TutaTemplatesAction::Share(a.id.clone(), None)),
+        cx,
+    );
+    view.update(cx, |this, _| assert_eq!(this.tuta_templates.sharing, None));
 }

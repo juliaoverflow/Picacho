@@ -106,3 +106,49 @@ fn names_lose_control_characters_and_bad_dates_are_skipped() {
         "Evil"
     );
 }
+
+#[test]
+fn birthdays_come_from_the_contacts_kept_too() {
+    let card = |href: &str, name: &str, birthday: &str| crate::sync::carddav::Card {
+        href: href.into(),
+        name: name.into(),
+        birthday: birthday.into(),
+        ..Default::default()
+    };
+    let cards = [
+        card("tuta:CONTACTS/c1", "Ann Lee", "1990-03-15"),
+        card("tuta:CONTACTS/c2", "No Day", ""),
+        card("google:people/1", "Elsewhere", "1990-01-01"),
+        card("tuta-list:grp", "A list", "1990-01-01"),
+        crate::sync::carddav::Card {
+            org: "Acme".into(),
+            ..card("tuta:CONTACTS/c3", "", "--07-04")
+        },
+    ];
+    let contacts = contacts_of_cards(&cards);
+    assert_eq!(contacts.len(), 2, "Tuta's contacts with a birthday alone");
+    let events = birthday_events(&contacts, 0);
+    assert_eq!(events[0].id, IdTuple::new("CONTACTS", "c1"));
+    assert_eq!(
+        crate::sync::ical::parse(&events[0].ics).events[0].summary,
+        "Ann Lee"
+    );
+    assert_eq!(
+        crate::sync::ical::parse(&events[1].ics).events[0].summary,
+        "Acme"
+    );
+    // The same events as from the contacts Tuta has.
+    let from_tuta = birthday_events(
+        &[stored(
+            "c1",
+            Contact {
+                first_name: "Ann".into(),
+                last_name: "Lee".into(),
+                birthday: Some("1990-03-15".into()),
+                ..Default::default()
+            },
+        )],
+        0,
+    );
+    assert_eq!(events[0].etag, from_tuta[0].etag);
+}

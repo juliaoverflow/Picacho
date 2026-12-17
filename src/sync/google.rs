@@ -28,7 +28,7 @@ pub mod share;
 pub mod tasks;
 
 use super::rest::{Rest, escape};
-use crate::sync::carddav::Card;
+use crate::sync::carddav::{self, Card};
 use crate::sync::ical::{self, Event, FreeBusy, PartStat};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -40,10 +40,10 @@ const CALENDAR: &str = "/calendar/v3";
 /// `Event::kept`.
 pub const GOOGLE_ID: &str = "X-PICACHO-GOOGLE-ID:";
 /// What a contact read shows, and what saving one writes.
-const PERSON_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,biographies,addresses,birthdays,photos,nicknames,urls,metadata";
+const PERSON_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,biographies,addresses,birthdays,photos,nicknames,urls,genders,calendarUrls,occupations,skills,interests,locales,clientData,metadata";
 /// Photos aren't among them: Google takes them only through their own
 /// calls (`updateContactPhoto`, `deleteContactPhoto`).
-const UPDATE_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,biographies,addresses,birthdays,nicknames,urls";
+const UPDATE_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,biographies,addresses,birthdays,nicknames,urls,genders,calendarUrls,occupations,skills,interests,locales,clientData";
 /// What a directory search reads of each person.
 const DIRECTORY_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,photos";
 /// Where a card found in a Workspace directory says it came from: kept
@@ -382,6 +382,86 @@ fn send_updates(tell: bool) -> &'static str {
     if tell { "all" } else { "none" }
 }
 
+/// Picacho's own `clientData` entry: the card's further properties that
+/// People has no field for (`fields::Extras`).
+const EXTRAS_KEY: &str = "picacho.card";
+
+/// Google's `type` of an address, number or postal address as `Card`'s
+/// labels (`fields::line_types`' form).
+fn types_of_google(kind: &str) -> &'static str {
+    match kind {
+        "home" => "home",
+        "work" => "work",
+        "mobile" => "cell",
+        "workMobile" => "cell,work",
+        "homeFax" => "fax,home",
+        "workFax" => "fax,work",
+        "otherFax" => "fax",
+        "pager" => "pager",
+        "workPager" => "pager,work",
+        _ => "",
+    }
+}
+
+/// `types` (`Card`'s labels) as Google's `type` of a `field`
+/// (`emailAddresses`, `phoneNumbers`, `addresses`); `None` where none
+/// fits.
+fn google_type(field: &str, types: &str) -> Option<&'static str> {
+    let has = |t: &str| carddav::fields::has_type(types, t);
+    let (work, home) = (has("work"), has("home"));
+    if field == "phoneNumbers" {
+        let kind = match () {
+            _ if has("cell") && work => "workMobile",
+            _ if has("cell") => "mobile",
+            _ if has("fax") && work => "workFax",
+            _ if has("fax") && home => "homeFax",
+            _ if has("fax") => "otherFax",
+            _ if has("pager") && work => "workPager",
+            _ if has("pager") => "pager",
+            _ if work => "work",
+            _ if home => "home",
+            _ => return None,
+        };
+        return Some(kind);
+    }
+    if work {
+        Some("work")
+    } else if home {
+        Some("home")
+    } else {
+        None
+    }
+}
+
+/// Labels for each value of a person's `field`, read by `value`.
+fn google_types(v: &Value, field: &str, value: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for x in v[field].as_array().into_iter().flatten() {
+        let value = text(&x[value]).trim().to_owned();
+        let value = if field == "addresses" {
+            value.replace('\n', ", ")
+        } else {
+            value
+        };
+        let types = types_of_google(x["type"].as_str().unwrap_or_default());
+        if !value.is_empty() && !types.is_empty() && !out.iter().any(|(v, _)| *v == value) {
+            out.push((value, types.to_owned()));
+        }
+    }
+    out
+}
+
+/// GENDER's (sex, identity) from Google's gender value.
+fn gender_of_google(value: &str) -> (String, String) {
+    match value.trim() {
+        "" => (String::new(), String::new()),
+        "female" => ("F".into(), String::new()),
+        "male" => ("M".into(), String::new()),
+        "unspecified" => ("U".into(), String::new()),
+        other => ("O".into(), other.to_owned()),
+    }
+}
+
 /// A person as Google describes them, as a card here.
 pub fn card_of(v: &Value) -> Card {
     let resource = text(&v["resourceName"]);
@@ -420,9 +500,50 @@ pub fn card_of(v: &Value) -> Card {
         .find(|p| !p["default"].as_bool().unwrap_or(false))
         .map(|p| text(&p["url"]))
         .unwrap_or_default();
-    Card {
+    let (gender, gender_identity) = gender_of_google(&first("genders", "value"));
+    let calendars = |fb: bool| -> Vec<String> {
+        v["calendarUrls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| (c["type"].as_str() == Some("freeBusy")) == fb)
+            .map(|c| text(&c["url"]).trim().to_owned())
+            .filter(|u| !u.is_empty())
+            .collect()
+    };
+    let unleveled = |key: &str| -> Vec<(String, String)> {
+        all(key, "value")
+            .into_iter()
+            .map(|x| (String::new(), x))
+            .collect()
+    };
+    // Other apps' entries stay as they were; Picacho's is read.
+    let (ours, others): (Vec<Value>, Vec<Value>) = v["clientData"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|d| d["key"].as_str() == Some(EXTRAS_KEY));
+    let mut card = Card {
         uid: resource.clone(),
         name,
+        email_types: google_types(v, "emailAddresses", "value"),
+        phone_types: google_types(v, "phoneNumbers", "value"),
+        address_types: google_types(v, "addresses", "formattedValue"),
+        gender,
+        gender_identity,
+        role: first("occupations", "value"),
+        langs: all("locales", "value"),
+        fb_urls: calendars(true),
+        cal_uris: calendars(false),
+        expertise: unleveled("skills"),
+        interests: unleveled("interests"),
+        service_data: if others.is_empty() {
+            String::new()
+        } else {
+            Value::Array(others).to_string()
+        },
+        model: carddav::fields::MODEL,
         emails: all("emailAddresses", "value"),
         phones: all("phoneNumbers", "value"),
         org: first("organizations", "name"),
@@ -441,7 +562,15 @@ pub fn card_of(v: &Value) -> Card {
         href: format!("google:{resource}"),
         etag: text(&v["etag"]),
         ..Default::default()
+    };
+    if let Some(extras) = ours
+        .first()
+        .and_then(|d| d["value"].as_str())
+        .and_then(carddav::fields::Extras::from_json)
+    {
+        extras.apply(&mut card);
     }
+    card
 }
 
 /// A card here as Google takes a person.
@@ -452,16 +581,89 @@ pub fn person_json(c: &Card) -> Value {
             .map(|x| json!({"value": x}))
             .collect::<Vec<_>>()
     };
+    // Each with its label, where Google has one for it.
+    let typed = |field: &str, key: &str, items: &[String], types: &dyn Fn(&str) -> String| {
+        items
+            .iter()
+            .map(|x| {
+                let mut o = json!({ key: x });
+                if field == "addresses" {
+                    o["streetAddress"] = json!(x);
+                }
+                if let Some(t) = google_type(field, &types(x)) {
+                    o["type"] = json!(t);
+                }
+                o
+            })
+            .collect::<Vec<_>>()
+    };
+    let gender = match (c.gender.as_str(), c.gender_identity.trim()) {
+        (_, identity) if !identity.is_empty() => json!([{ "value": identity }]),
+        ("F", _) => json!([{ "value": "female" }]),
+        ("M", _) => json!([{ "value": "male" }]),
+        ("U", _) => json!([{ "value": "unspecified" }]),
+        _ => json!([]),
+    };
+    let calendars: Vec<Value> = c
+        .fb_urls
+        .iter()
+        .map(|u| json!({ "url": u, "type": "freeBusy" }))
+        .chain(
+            c.cal_uris
+                .iter()
+                .map(|u| json!({ "url": u, "type": "home" })),
+        )
+        .collect();
     let mut v = json!({
         "names": if c.name.is_empty() { json!([]) } else { json!([{"unstructuredName": c.name}]) },
-        "emailAddresses": values(&c.emails),
-        "phoneNumbers": values(&c.phones),
+        "emailAddresses": typed("emailAddresses", "value", &c.emails, &|e| c.email_types_of(e).to_owned()),
+        "phoneNumbers": typed("phoneNumbers", "value", &c.phones, &|p| c.phone_types_of(p).to_owned()),
         "organizations": if c.org.is_empty() && c.title.is_empty() { json!([]) } else { json!([{"name": c.org, "title": c.title}]) },
         "biographies": if c.note.is_empty() { json!([]) } else { json!([{"value": c.note, "contentType": "TEXT_PLAIN"}]) },
-        "addresses": c.addresses.iter().map(|a| json!({"formattedValue": a, "streetAddress": a})).collect::<Vec<_>>(),
+        "addresses": typed("addresses", "formattedValue", &c.addresses, &|a| c.address_types_of(a).to_owned()),
         "nicknames": values(&c.nicknames),
         "urls": values(&c.urls),
+        "genders": gender,
+        "calendarUrls": calendars,
+        "occupations": if c.role.is_empty() { json!([]) } else { json!([{ "value": c.role }]) },
+        "locales": values(&c.langs),
+        "skills": c.expertise.iter().map(|(_, x)| json!({ "value": x })).collect::<Vec<_>>(),
+        "interests": c.interests.iter().map(|(_, x)| json!({ "value": x })).collect::<Vec<_>>(),
     });
+    // What People has no field for, and what it can't say as Google
+    // does: in Picacho's own `clientData`, beside other apps' as read.
+    let mut extras = carddav::fields::Extras::of(c);
+    let google_says =
+        |types: &str, field: &str| google_type(field, types).map(types_of_google) == Some(types);
+    extras
+        .email_types
+        .retain(|(_, t)| !google_says(t, "emailAddresses"));
+    extras
+        .phone_types
+        .retain(|(_, t)| !google_says(t, "phoneNumbers"));
+    extras
+        .address_types
+        .retain(|(_, t)| !google_says(t, "addresses"));
+    if !c.gender_identity.trim().is_empty() || matches!(c.gender.as_str(), "F" | "M" | "U" | "") {
+        extras.gender.clear();
+        extras.gender_identity.clear();
+    }
+    extras.role.clear();
+    extras.langs.clear();
+    extras.fb_urls.clear();
+    extras.cal_uris.clear();
+    if c.expertise.iter().all(|(l, _)| l.is_empty()) {
+        extras.expertise.clear();
+    }
+    if c.interests.iter().all(|(l, _)| l.is_empty()) {
+        extras.interests.clear();
+    }
+    let mut data: Vec<Value> = serde_json::from_str(&c.service_data).unwrap_or_default();
+    data.retain(|d| d["key"].as_str() != Some(EXTRAS_KEY));
+    if let Some(text) = extras.to_json() {
+        data.push(json!({ "key": EXTRAS_KEY, "value": text }));
+    }
+    v["clientData"] = Value::Array(data);
     let birthday = c.birthday.trim();
     let parts: Vec<&str> = birthday.trim_start_matches("--").split('-').collect();
     let date = match parts.as_slice() {

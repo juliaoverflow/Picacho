@@ -58,6 +58,114 @@ const QUOTE_MARKERS: [&str; 6] = [
     "-----original message",
     "\n>",
 ];
+const QUOTE_START: [char; 3] = ['"', '“', '«'];
+const AND_MORE_SUFFIXES: [&str; 5] = ["and more", "& more", "y más", "und mehr", "et plus"];
+const SUBJECT_SEPS: [&str; 5] = [" | ", " · ", " • ", " — ", " – "];
+const NAME_NEWS: [&str; 17] = [
+    "news",
+    "digest",
+    "daily",
+    "weekly",
+    "brief",
+    "briefing",
+    "dispatch",
+    "gazette",
+    "times",
+    "journal",
+    "newsletter",
+    "insider",
+    "letters",
+    "bulletin",
+    "boletin",
+    "tribune",
+    "chronicle",
+];
+const NAME_BANK: [&str; 17] = [
+    "bank",
+    "banking",
+    "credit",
+    "card",
+    "cards",
+    "capital",
+    "financial",
+    "finance",
+    "investments",
+    "brokerage",
+    "insurance",
+    "payroll",
+    "tax",
+    "mutual",
+    "savings",
+    "wealth",
+    "mortgage",
+];
+const NAME_TRAVEL: [&str; 14] = [
+    "air", "airlines", "airways", "hotel", "hotels", "rail", "railway", "resort", "inn", "suites",
+    "travel", "flights", "rentals", "cruises",
+];
+const NAME_CARRIER: [&str; 8] = [
+    "delivery", "shipping", "parcel", "postal", "courier", "tracking", "freight", "cargo",
+];
+const NAME_SHOP: [&str; 10] = [
+    "store", "shop", "deals", "offers", "rewards", "shopping", "market", "outlet", "boutique",
+    "mall",
+];
+const NAME_SUPPORT: [&str; 10] = [
+    "support",
+    "help",
+    "helpdesk",
+    "security",
+    "alerts",
+    "notifications",
+    "calendar",
+    "billing",
+    "account",
+    "accounts",
+];
+const NAME_DEV: [&str; 14] = [
+    "github",
+    "gitlab",
+    "bitbucket",
+    "sentry",
+    "datadog",
+    "circleci",
+    "linear",
+    "jira",
+    "vercel",
+    "cloudflare",
+    "supabase",
+    "builds",
+    "ci",
+    "devops",
+];
+const NAME_JOBS: [&str; 9] = [
+    "jobs",
+    "careers",
+    "recruiting",
+    "talent",
+    "hiring",
+    "indeed",
+    "glassdoor",
+    "greenhouse",
+    "lever",
+];
+const NAME_HEALTH: [&str; 10] = [
+    "health", "clinic", "medical", "pharmacy", "hospital", "dental", "mychart", "care", "lab",
+    "doctor",
+];
+const NAME_EVENTS: [&str; 8] = [
+    "calendar",
+    "events",
+    "tickets",
+    "zoom",
+    "calendly",
+    "eventbrite",
+    "ticketmaster",
+    "rsvp",
+];
+const SOCIAL_SEC_CONCEPTS: [&str; 5] = ["security", "password", "login", "policy", "acct_sec"];
+const SOCIAL_PROMO_CONCEPTS: [&str; 5] = ["sale", "discount", "code", "free", "cart_promo"];
+const SOCIAL_RECEIPT_CONCEPTS: [&str; 4] = ["receipt", "refund", "payment", "order"];
 /// How many classes the model scores: one per category.
 pub const CLASSES: usize = Category::ALL.len();
 
@@ -72,6 +180,15 @@ struct Senders {
     freemail: Vec<String>,
     newsletters: Vec<String>,
     forums: Vec<String>,
+    social: Vec<String>,
+    dev_hosts: Vec<String>,
+    job_hosts: Vec<String>,
+    health_hosts: Vec<String>,
+    support_hosts: Vec<String>,
+    event_hosts: Vec<String>,
+    promo_subs: Vec<String>,
+    alert_subs: Vec<String>,
+    news_subs: Vec<String>,
 }
 static SENDERS: LazyLock<Senders> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../models/categories/senders.json")).expect("senders")
@@ -282,24 +399,29 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
         f.push(format!("D:{reg_label}"));
         f.push(format!("DT:{tld}"));
         f.push(format!("R:{reg_label}.{tld}"));
+        let mut sub_toks = Vec::new();
         for sub in subs {
             if let Some(t) = tokens(sub).into_iter().next() {
                 f.push(format!("DS:{t}"));
+                sub_toks.push(t);
             }
         }
         f.push(format!("sub:{}", subs.len().min(2)));
+        if sub_toks.iter().any(|t| SENDERS.promo_subs.contains(t)) {
+            f.push("sub:promo".into());
+        }
+        if sub_toks.iter().any(|t| SENDERS.alert_subs.contains(t)) {
+            f.push("sub:alert".into());
+        }
+        if sub_toks.iter().any(|t| SENDERS.news_subs.contains(t)) {
+            f.push("sub:news".into());
+        }
     }
     let text = format!("{}\n{preview}", i.subject);
-    f.extend(
-        concepts_in(&LEXICON, &words(&text, false))
-            .into_iter()
-            .map(|c| format!("C:{c}")),
-    );
-    f.extend(
-        concepts_in(&LEXICON, &words(i.subject, false))
-            .into_iter()
-            .map(|c| format!("CS:{c}")),
-    );
+    let all_c = concepts_in(&LEXICON, &words(&text, false));
+    let subj_c = concepts_in(&LEXICON, &words(i.subject, false));
+    f.extend(all_c.iter().map(|c| format!("C:{c}")));
+    f.extend(subj_c.iter().map(|c| format!("CS:{c}")));
     let unsub = i.unsubscribe.to_lowercase();
     let has_unsub = !i.unsubscribe.trim().is_empty();
     if has_unsub {
@@ -311,22 +433,50 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
             f.push("unsub:http".into());
         }
     }
-    if SENDERS
+    let is_esp = SENDERS
         .services
         .iter()
-        .any(|s| unsub.contains(s.as_str()) || domain.contains(s.as_str()))
-    {
+        .any(|s| unsub.contains(s.as_str()) || domain.contains(s.as_str()));
+    if is_esp {
         f.push("esp".into());
     }
-    if domain_matches(&domain, &SENDERS.freemail) {
+    let is_freemail = domain_matches(&domain, &SENDERS.freemail);
+    if is_freemail {
         f.push("freemail".into());
     }
-    if domain_matches(&domain, &SENDERS.newsletters) {
+    let is_nlhost = domain_matches(&domain, &SENDERS.newsletters);
+    if is_nlhost {
         f.push("nlhost".into());
     }
     let lower_list = i.list_id.to_lowercase();
-    if domain_matches(&domain, &SENDERS.forums) || domain_matches(&lower_list, &SENDERS.forums) {
+    let is_forumhost =
+        domain_matches(&domain, &SENDERS.forums) || domain_matches(&lower_list, &SENDERS.forums);
+    if is_forumhost {
         f.push("forumhost".into());
+    }
+    let is_socialhost = domain_matches(&domain, &SENDERS.social);
+    if is_socialhost {
+        f.push("socialhost".into());
+    }
+    let is_devhost = domain_matches(&domain, &SENDERS.dev_hosts);
+    if is_devhost {
+        f.push("devhost".into());
+    }
+    let is_jobhost = domain_matches(&domain, &SENDERS.job_hosts);
+    if is_jobhost {
+        f.push("jobhost".into());
+    }
+    let is_healthhost = domain_matches(&domain, &SENDERS.health_hosts);
+    if is_healthhost {
+        f.push("healthhost".into());
+    }
+    let is_supporthost = domain_matches(&domain, &SENDERS.support_hosts);
+    if is_supporthost {
+        f.push("supporthost".into());
+    }
+    let is_eventhost = domain_matches(&domain, &SENDERS.event_hosts);
+    if is_eventhost {
+        f.push("eventhost".into());
     }
     if !i.list_id.is_empty() {
         f.push("listid".into());
@@ -340,15 +490,16 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     if i.list_post {
         f.push("listpost".into());
     }
-    if !has_unsub && i.list_id.is_empty() && !i.list_post {
+    let noheaders = !has_unsub && i.list_id.is_empty() && !i.list_post;
+    if noheaders {
         f.push("noheaders".into());
     }
     let squeezed: String = local.chars().filter(char::is_ascii_alphanumeric).collect();
-    if SENDERS
+    let is_auto = SENDERS
         .automated
         .iter()
-        .any(|a| squeezed.contains(a.as_str()))
-    {
+        .any(|a| squeezed.contains(a.as_str()));
+    if is_auto {
         f.push("auto".into());
     }
     let chars: Vec<char> = text.chars().collect();
@@ -367,11 +518,23 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     if TRAVEL_EMOJI.chars().any(|e| i.subject.contains(e)) {
         f.push("temoji".into());
     }
+    let subj_chars: Vec<char> = i.subject.chars().collect();
+    if percent(&subj_chars) {
+        f.push("spct".into());
+    }
+    if priced(&subj_chars) {
+        f.push("smoney".into());
+    }
+    if has_hash_num(&subj_chars) {
+        f.push("shashnum".into());
+    }
     let s = i.subject.trim().to_lowercase();
-    if REPLY_PREFIXES.iter().any(|p| s.starts_with(p)) {
+    let is_re = REPLY_PREFIXES.iter().any(|p| s.starts_with(p));
+    if is_re {
         f.push("re".into());
     }
-    if FWD_PREFIXES.iter().any(|p| s.starts_with(p)) {
+    let is_fwd = FWD_PREFIXES.iter().any(|p| s.starts_with(p));
+    if is_fwd {
         f.push("fwd".into());
     }
     let stripped = strip_subject_prefixes(&s);
@@ -398,6 +561,18 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     }
     let digits = i.subject.chars().filter(char::is_ascii_digit).count();
     f.push(format!("digits:{}", digits.min(9) / 3));
+    if i.subject.trim().starts_with(QUOTE_START) {
+        f.push("qsubj".into());
+    }
+    if AND_MORE_SUFFIXES.iter().any(|suf| s.ends_with(suf)) {
+        f.push("andmore".into());
+    }
+    if SUBJECT_SEPS.iter().any(|sep| i.subject.contains(sep)) {
+        f.push("sep".into());
+    }
+    if let Some(first_sc) = words(stripped, true).into_iter().next() {
+        f.push(format!("SC:{first_sc}"));
+    }
     let brand = reg_label.replace('-', "");
     let squashed: String = name.to_lowercase().split_whitespace().collect();
     if brand.chars().count() >= 3
@@ -410,14 +585,16 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     if lower_name.contains(" via ") {
         f.push("via".into());
     }
-    if person(name) {
+    let is_person = person(name);
+    if is_person {
         f.push("person".into());
     }
     if name.is_empty() || lower_name == address || lower_name == local {
         f.push("noname".into());
     }
     let lower_prev = preview.to_lowercase();
-    if preview.trim().is_empty() {
+    let is_noprev = preview.trim().is_empty();
+    if is_noprev {
         f.push("noprev".into());
     } else if lower_prev.trim_start().starts_with('>')
         || QUOTE_MARKERS.iter().any(|m| lower_prev.contains(m))
@@ -426,6 +603,104 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     }
     f.push(format!("slen:{}", (sw.len() / 4).min(4)));
     f.push(format!("plen:{}", (pw.len() / 10).min(4)));
+    if nw.iter().any(|w| NAME_NEWS.contains(&w.as_str())) {
+        f.push("NR:news".into());
+    }
+    if nw.iter().any(|w| NAME_BANK.contains(&w.as_str())) {
+        f.push("NR:bank".into());
+    }
+    if nw.iter().any(|w| NAME_TRAVEL.contains(&w.as_str())) {
+        f.push("NR:travel".into());
+    }
+    if nw.iter().any(|w| NAME_CARRIER.contains(&w.as_str())) {
+        f.push("NR:carrier".into());
+    }
+    if nw.iter().any(|w| NAME_SHOP.contains(&w.as_str())) {
+        f.push("NR:shop".into());
+    }
+    if nw.iter().any(|w| NAME_SUPPORT.contains(&w.as_str())) {
+        f.push("NR:support".into());
+    }
+    if nw.iter().any(|w| NAME_DEV.contains(&w.as_str())) {
+        f.push("NR:dev".into());
+    }
+    if nw.iter().any(|w| NAME_JOBS.contains(&w.as_str())) {
+        f.push("NR:jobs".into());
+    }
+    if nw.iter().any(|w| NAME_HEALTH.contains(&w.as_str())) {
+        f.push("NR:health".into());
+    }
+    if nw.iter().any(|w| NAME_EVENTS.contains(&w.as_str())) {
+        f.push("NR:events".into());
+    }
+    let is_bulk = has_unsub || !i.list_id.is_empty() || is_esp || is_nlhost;
+    let is_auto_bulk = is_auto
+        || is_bulk
+        || i.list_post
+        || is_socialhost
+        || is_devhost
+        || is_jobhost
+        || is_healthhost
+        || is_supporthost
+        || is_eventhost;
+    let is_human = noheaders
+        && (is_person || is_freemail)
+        && !is_auto
+        && !is_esp
+        && !is_nlhost
+        && !is_forumhost
+        && !is_socialhost
+        && !is_devhost
+        && !is_jobhost
+        && !is_healthhost
+        && !is_supporthost
+        && !is_eventhost;
+    if is_human {
+        f.push("X:human".into());
+    }
+    if noheaders && (is_re || is_fwd) && !is_auto && !is_esp {
+        f.push("X:human_re".into());
+    }
+    if is_bulk {
+        f.push("X:bulk".into());
+    }
+    if is_auto_bulk {
+        f.push("X:auto_bulk".into());
+    }
+    if all_c.is_empty() {
+        f.push("X:no_concept".into());
+    }
+    if is_noprev && is_bulk {
+        f.push("X:noprev_bulk".into());
+    }
+    if is_noprev && is_human {
+        f.push("X:noprev_human".into());
+    }
+    if is_noprev && is_socialhost {
+        f.push("X:noprev_social".into());
+    }
+    if is_socialhost {
+        let s_sec = all_c.iter().any(|c| SOCIAL_SEC_CONCEPTS.contains(c));
+        let s_promo = all_c.iter().any(|c| SOCIAL_PROMO_CONCEPTS.contains(c));
+        let s_rcpt = all_c.iter().any(|c| SOCIAL_RECEIPT_CONCEPTS.contains(c));
+        if s_sec {
+            f.push("X:social_sec".into());
+        }
+        if s_promo {
+            f.push("X:social_promo".into());
+        }
+        if !s_sec && !s_promo && !s_rcpt {
+            f.push("X:social_plain".into());
+        }
+    }
+    let prefix_all = if is_auto_bulk { "X:B:" } else { "X:H:" };
+    for c in &all_c {
+        f.push(format!("{prefix_all}{c}"));
+    }
+    let prefix_subj = if is_auto_bulk { "X:BS:" } else { "X:HS:" };
+    for c in &subj_c {
+        f.push(format!("{prefix_subj}{c}"));
+    }
     f
 }
 
@@ -470,6 +745,40 @@ pub struct Learned {
     pub lessons: u32,
 }
 
+/// The categories of the first model, before Security, Events, Developer,
+/// Jobs, Health and Support, in its order: what it learned is read into
+/// today's columns.
+const FIRST_CLASSES: [Category; 9] = [
+    Category::Primary,
+    Category::Transactions,
+    Category::Travel,
+    Category::Finance,
+    Category::Updates,
+    Category::Newsletters,
+    Category::Promotions,
+    Category::Social,
+    Category::Forums,
+];
+
+/// Where each of `classes` categories' columns goes today, for the
+/// numbers of categories a model has had.
+fn columns(classes: usize) -> Option<Vec<usize>> {
+    let index = |c: &Category| Category::ALL.iter().position(|a| a == c);
+    match classes {
+        CLASSES => Some((0..CLASSES).collect()),
+        9 => FIRST_CLASSES.iter().map(index).collect(),
+        _ => None,
+    }
+}
+
+fn spread(values: &[f32], to: &[usize]) -> [f32; CLASSES] {
+    let mut out = [0.; CLASSES];
+    for (&v, &i) in values.iter().zip(to) {
+        out[i] = v;
+    }
+    out
+}
+
 /// The most features `Learned` keeps.
 const MAX_FEATURES: usize = 6000;
 /// How far each lesson moves the weights, how many passes it takes, and
@@ -487,6 +796,35 @@ const COMPACT_SCALE: f32 = 8192.;
 impl Learned {
     pub fn is_empty(&self) -> bool {
         self.lessons == 0
+    }
+
+    /// What was saved as a preference, also by a model with fewer
+    /// categories (theirs keep what they learned, the new ones start at 0).
+    pub fn from_json(text: &str) -> Option<Self> {
+        if let Ok(learned) = serde_json::from_str(text) {
+            return Some(learned);
+        }
+        #[derive(Deserialize)]
+        struct Any {
+            weights: BTreeMap<u32, Vec<f32>>,
+            bias: Vec<f32>,
+            #[serde(default)]
+            lessons: u32,
+        }
+        let any: Any = serde_json::from_str(text).ok()?;
+        let to = columns(any.bias.len())?;
+        let mut weights = BTreeMap::new();
+        for (i, w) in any.weights {
+            if w.len() != to.len() || i as usize >= DIM {
+                return None;
+            }
+            weights.insert(i, spread(&w, &to));
+        }
+        Some(Self {
+            weights,
+            bias: spread(&any.bias, &to),
+            lessons: any.lessons,
+        })
     }
 
     /// As text for Settings Sync, small: the bias as it is, each weight in
@@ -516,9 +854,11 @@ impl Learned {
         base64::engine::general_purpose::STANDARD.encode(out)
     }
 
-    /// What `to_compact` wrote, or `None` for anything else: another
-    /// number of categories, features outside the model's, out of order
+    /// What `to_compact` wrote, or `None` for anything else: a number of
+    /// categories no model had, features outside the model's, out of order
     /// or past `MAX_FEATURES`, values that aren't numbers, a wrong length.
+    /// A model with fewer categories' (another computer's older Picacho)
+    /// is read into today's columns.
     pub fn from_compact(text: &str) -> Option<Self> {
         use base64::Engine as _;
         let most = COMPACT_MAGIC.len() + 7 + 4 * CLASSES + MAX_FEATURES * (2 + 2 * CLASSES);
@@ -530,16 +870,16 @@ impl Learned {
             .ok()?;
         let rest = bytes.strip_prefix(COMPACT_MAGIC.as_slice())?;
         let (&classes, rest) = rest.split_first()?;
-        if usize::from(classes) != CLASSES {
-            return None;
-        }
+        let classes = usize::from(classes);
+        let to = columns(classes)?;
         let (lessons, rest) = rest.split_first_chunk::<4>()?;
         let mut learned = Learned {
             lessons: u32::from_le_bytes(*lessons),
             ..Learned::default()
         };
         let mut rest = rest;
-        for b in &mut learned.bias {
+        let mut bias = vec![0.; classes];
+        for b in &mut bias {
             let (v, r) = rest.split_first_chunk::<4>()?;
             let v = f32::from_le_bytes(*v);
             if !v.is_finite() {
@@ -548,9 +888,10 @@ impl Learned {
             *b = v.clamp(-LIMIT, LIMIT);
             rest = r;
         }
+        learned.bias = spread(&bias, &to);
         let (n, mut rest) = rest.split_first_chunk::<2>()?;
         let n = usize::from(u16::from_le_bytes(*n));
-        if n > MAX_FEATURES || rest.len() != n * (2 + 2 * CLASSES) {
+        if n > MAX_FEATURES || rest.len() != n * (2 + 2 * classes) {
             return None;
         }
         let mut last: Option<u16> = None;
@@ -562,13 +903,13 @@ impl Learned {
             }
             last = Some(i);
             rest = r;
-            let mut w = [0.; CLASSES];
+            let mut w = vec![0.; classes];
             for w in &mut w {
                 let (q, r) = rest.split_first_chunk::<2>()?;
                 *w = (f32::from(i16::from_le_bytes(*q)) / COMPACT_SCALE).clamp(-LIMIT, LIMIT);
                 rest = r;
             }
-            learned.weights.insert(u32::from(i), w);
+            learned.weights.insert(u32::from(i), spread(&w, &to));
         }
         Some(learned)
     }
@@ -1056,5 +1397,55 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(r)
         };
         assert!(Learned::from_compact(&nan).is_none());
+    }
+
+    #[test]
+    fn what_the_nine_category_model_learned_is_kept() {
+        let updates = Category::ALL
+            .iter()
+            .position(|c| *c == Category::Updates)
+            .unwrap();
+        let forums = CLASSES - 1;
+        // As the first model saved it: Updates fifth of nine, Forums last.
+        let mut w = [0.; 9];
+        w[4] = 1.5;
+        w[8] = -0.5;
+        let json = serde_json::json!({
+            "weights": { "42": w },
+            "bias": [0.25, 0., 0., 0., 0.75, 0., 0., 0., 0.],
+            "lessons": 3,
+        })
+        .to_string();
+        let learned = Learned::from_json(&json).unwrap();
+        assert_eq!(learned.lessons, 3);
+        assert_eq!(learned.bias[0], 0.25);
+        assert_eq!(learned.bias[updates], 0.75);
+        assert_eq!(learned.weights[&42][updates], 1.5);
+        assert_eq!(learned.weights[&42][forums], -0.5);
+        let security = Category::ALL
+            .iter()
+            .position(|c| *c == Category::Security)
+            .unwrap();
+        assert_eq!(learned.weights[&42][security], 0.);
+        // Today's own reads back as it is; nonsense doesn't.
+        let today = serde_json::to_string(&learned).unwrap();
+        assert_eq!(Learned::from_json(&today).unwrap(), learned);
+        assert!(Learned::from_json(r#"{"weights":{},"bias":[1,2,3]}"#).is_none());
+
+        // The same through Settings Sync, from another computer's older Picacho.
+        use base64::Engine as _;
+        let mut raw = COMPACT_MAGIC.to_vec();
+        raw.push(9);
+        raw.extend_from_slice(&3u32.to_le_bytes());
+        for b in [0.25f32, 0., 0., 0., 0.75, 0., 0., 0., 0.] {
+            raw.extend_from_slice(&b.to_le_bytes());
+        }
+        raw.extend_from_slice(&1u16.to_le_bytes());
+        raw.extend_from_slice(&42u16.to_le_bytes());
+        for v in w {
+            raw.extend_from_slice(&((v * COMPACT_SCALE) as i16).to_le_bytes());
+        }
+        let text = base64::engine::general_purpose::STANDARD.encode(raw);
+        assert_eq!(Learned::from_compact(&text).unwrap(), learned);
     }
 }

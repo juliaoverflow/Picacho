@@ -83,8 +83,15 @@ pub enum Answer {
     No,
 }
 
-/// A reply's ballot: who, when, and their answers.
-type Reply = (String, i64, Vec<Option<Answer>>);
+/// A reply's ballot: who, when, their answers, and whether it came from
+/// a calendar app (a VPOLL REPLY).
+type Reply = (String, i64, Vec<Option<Answer>>, bool);
+
+/// A request for a poll again (a VPOLL REFRESH): its Message-ID, and who.
+type Refresh = (String, String);
+
+/// Most REFRESH requests remembered as answered, per poll.
+const MOST_REFRESHED: usize = 200;
 
 /// One person's answers, a time each (`None`: not answered).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +101,10 @@ pub struct Ballot {
     /// When the reply it came in was sent.
     pub at: i64,
     pub answers: Vec<Option<Answer>>,
+    /// It came from a calendar app (a VPOLL REPLY): the poll's outcome
+    /// goes back to it as a VPOLL too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_calendar: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +163,10 @@ pub struct Poll {
     /// Why scheduling it last failed, if it did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub error: String,
+    /// The messages asking for the poll again (a VPOLL REFRESH) already
+    /// answered: their Message-IDs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refreshed: Vec<String>,
 }
 
 /// How one time stands.
@@ -482,7 +497,19 @@ impl Poll {
 
     /// Records `voter`'s answers sent at `at`, replacing an older ballot of
     /// theirs. Whether anything changed.
+    #[cfg(test)]
     pub fn record(&mut self, voter: &str, at: i64, answers: Vec<Option<Answer>>) -> bool {
+        self.record_from(voter, at, answers, false)
+    }
+
+    /// `record`, noting whether the ballot came from a calendar app.
+    pub fn record_from(
+        &mut self,
+        voter: &str,
+        at: i64,
+        answers: Vec<Option<Answer>>,
+        by_calendar: bool,
+    ) -> bool {
         let voter = voter.trim().to_lowercase();
         if !self.attendees.contains(&voter) || answers.len() != self.slots.len() {
             return false;
@@ -492,10 +519,16 @@ impl Poll {
             Some(b) => {
                 b.at = at;
                 b.answers = answers;
+                b.by_calendar = by_calendar;
                 true
             }
             None => {
-                self.ballots.push(Ballot { voter, at, answers });
+                self.ballots.push(Ballot {
+                    voter,
+                    at,
+                    answers,
+                    by_calendar,
+                });
                 true
             }
         }
@@ -652,6 +685,17 @@ impl Poll {
                 })
                 .collect(),
             ..Default::default()
+        }
+    }
+
+    /// The poll as a VPOLL decided at time `slot` (STATUS CONFIRMED,
+    /// POLL-WINNER its number, §4.5), for `organizer`.
+    pub fn vpoll_decided(&self, organizer: &str, name: &str, slot: usize) -> vpoll::Poll {
+        vpoll::Poll {
+            status: "CONFIRMED".into(),
+            winner: Some(slot as u32 + 1),
+            sequence: 1,
+            ..self.vpoll(organizer, name)
         }
     }
 
@@ -841,6 +885,7 @@ impl Backend {
             auto_send: new.auto_send,
             state: State::Open,
             error: String::new(),
+            refreshed: Vec::new(),
         };
         let (subject, (body, html)) =
             crate::i18n::in_outgoing(|| (poll.subject(), poll.message(&a.email, &a.name)));
@@ -910,6 +955,12 @@ impl Backend {
     /// how that went. The event's UID.
     fn finish_scheduling(&self, poll: &Poll, slot: usize) -> Result<String> {
         let sent = self.schedule_poll(poll, slot);
+        // Those who voted from a calendar app hear the outcome there too.
+        if sent.is_ok()
+            && let Err(e) = self.confirm_poll(poll, slot)
+        {
+            eprintln!("Picacho: a poll's outcome wasn't sent to calendar apps: {e:#}");
+        }
         self.change_poll(&poll.id, |p| {
             match &sent {
                 Ok(uid) => {
@@ -927,6 +978,58 @@ impl Backend {
             Ok(())
         })?;
         sent
+    }
+
+    /// Sends poll `poll`'s VPOLL to `to`, from its account: as it is, or
+    /// decided at `decided` (STATUS CONFIRMED and POLL-WINNER).
+    fn send_vpoll(&self, poll: &Poll, to: &[String], decided: Option<usize>) -> Result<()> {
+        if to.is_empty() {
+            return Ok(());
+        }
+        let a = self
+            .store
+            .accounts()?
+            .into_iter()
+            .find(|a| a.id == poll.account)
+            .with_context(|| t!("meetings-poll-no-account"))?;
+        let v = match decided {
+            Some(slot) => poll.vpoll_decided(&a.email, &a.name, slot),
+            None => poll.vpoll(&a.email, &a.name),
+        };
+        let request = vpoll::request(&v, false);
+        let (subject, text) = crate::i18n::in_outgoing(|| {
+            let text = match decided {
+                Some(slot) => format!(
+                    "{}\r\n",
+                    t!(
+                        "outgoing-poll-decided",
+                        poll = poll.title.as_str(),
+                        when = poll.slot_text(slot)
+                    )
+                ),
+                None => poll.message(&a.email, &a.name).0,
+            };
+            (poll.subject(), text)
+        });
+        let raw = calendar::imip(
+            &a.email, &a.name, to, &subject, &text, "REQUEST", &request, "",
+        );
+        for person in to {
+            self.send_raw(&a, &a.email, person, &raw)?;
+        }
+        Ok(())
+    }
+
+    /// Tells those who voted in `poll` from a calendar app that it was
+    /// decided at `slot`.
+    fn confirm_poll(&self, poll: &Poll, slot: usize) -> Result<()> {
+        let to: Vec<String> = poll
+            .ballots
+            .iter()
+            .filter(|b| b.by_calendar)
+            .map(|b| b.voter.clone())
+            .collect();
+        self.send_vpoll(poll, &to, Some(slot))
     }
 
     fn schedule_poll(&self, poll: &Poll, slot: usize) -> Result<String> {
@@ -969,17 +1072,18 @@ impl Backend {
             let Some(a) = accounts.iter().find(|a| a.id == p.account) else {
                 continue;
             };
-            let replies = self.poll_replies(a, p)?;
+            let (replies, refreshes) = self.poll_replies(a, p)?;
             let busy = self.busy_between(
                 p.slots.first().copied().unwrap_or(now),
                 p.slots.last().copied().unwrap_or(now) + p.length,
             );
-            found.push((p.id.clone(), replies, busy));
+            found.push((p.id.clone(), replies, refreshes, busy));
         }
-        let (mut check, to_schedule) = self.update_polls(|polls| {
+        let (mut check, to_schedule, to_refresh) = self.update_polls(|polls| {
             let mut check = PollCheck::default();
             let mut to_schedule: Vec<(Poll, usize)> = Vec::new();
-            for (id, replies, busy) in found {
+            let mut to_refresh: Vec<(Poll, Vec<String>)> = Vec::new();
+            for (id, replies, refreshes, busy) in found {
                 // Still open as it is now: another process may have moved on.
                 let Some(p) = polls
                     .iter_mut()
@@ -987,8 +1091,26 @@ impl Backend {
                 else {
                     continue;
                 };
-                for (voter, at, answers) in replies {
-                    if p.record(&voter, at, answers) {
+                // Asked for again (REFRESH): claimed here, so one process
+                // sends it once.
+                let mut again = Vec::new();
+                for (message_id, voter) in refreshes {
+                    if !p.refreshed.contains(&message_id) {
+                        p.refreshed.push(message_id);
+                        if !again.contains(&voter) {
+                            again.push(voter);
+                        }
+                    }
+                }
+                if p.refreshed.len() > MOST_REFRESHED {
+                    let extra = p.refreshed.len() - MOST_REFRESHED;
+                    p.refreshed.drain(..extra);
+                }
+                if !again.is_empty() {
+                    to_refresh.push((p.clone(), again));
+                }
+                for (voter, at, answers, by_calendar) in replies {
+                    if p.record_from(&voter, at, answers, by_calendar) {
                         check.answers += 1;
                     }
                 }
@@ -1016,8 +1138,13 @@ impl Backend {
                     p.state = State::Ready { slot };
                 }
             }
-            (check, to_schedule)
+            (check, to_schedule, to_refresh)
         })?;
+        for (poll, to) in to_refresh {
+            if let Err(e) = self.send_vpoll(&poll, &to, None) {
+                eprintln!("Picacho: a poll asked for again wasn't sent: {e:#}");
+            }
+        }
         for (poll, slot) in to_schedule {
             match self.finish_scheduling(&poll, slot) {
                 Ok(_) => check.scheduled.push(poll.title.clone()),
@@ -1041,13 +1168,16 @@ impl Backend {
     /// `a`: a REPLY to its owner, from whichever of the account's addresses
     /// it asks (else the account's own), with `votes` (POLL-ITEM-ID, yes,
     /// maybe or no) on its choices. A RESPONSE sent before for a choice
-    /// whose answer is the same is kept as it was (§5.4.7). Remembered,
-    /// and returned as remembered.
+    /// whose answer is the same is kept as it was (§5.4.7). With
+    /// `share_busy`, where the poll takes it (ACCEPT-RESPONSE VFREEBUSY,
+    /// §4.6), your busy times over its choices go too. Remembered, and
+    /// returned as remembered.
     pub fn vote_in_poll(
         &self,
         a: &Account,
         m: &Mail,
         votes: &[(u32, vpoll::Choice)],
+        share_busy: bool,
     ) -> Result<VotesSent> {
         let cal = self
             .invitation(a, m)?
@@ -1062,7 +1192,16 @@ impl Backend {
             t!("meetings-poll-was-cancelled")
         );
         ensure!(!poll.closed(), t!("meetings-poll-is-closed"));
-        ensure!(!votes.is_empty(), t!("meetings-vote-first"));
+        // §6: only BASIC mode's votes (one choice wins) are known here.
+        ensure!(poll.mode == "BASIC", t!("meetings-poll-other-mode"));
+        let busy = (share_busy && poll.accepts_busy())
+            .then(|| poll.span())
+            .flatten()
+            .map(|(from, to)| self.busy_between(from, to));
+        ensure!(
+            !votes.is_empty() || busy.is_some(),
+            t!("meetings-vote-first")
+        );
         let owner = poll
             .owner
             .clone()
@@ -1093,8 +1232,11 @@ impl Backend {
                 (id, earlier.unwrap_or_else(|| choice.response()))
             })
             .collect();
-        ensure!(!kept.is_empty(), t!("meetings-vote-first"));
-        let reply = vpoll::reply(
+        ensure!(
+            !kept.is_empty() || busy.is_some(),
+            t!("meetings-vote-first")
+        );
+        let reply = vpoll::reply_with_busy(
             &poll,
             &me,
             &my_name,
@@ -1106,6 +1248,7 @@ impl Backend {
                     ..Default::default()
                 })
                 .collect::<Vec<_>>(),
+            busy.as_deref(),
         )?;
         let (subject, text) = crate::i18n::in_outgoing(|| {
             (
@@ -1159,8 +1302,10 @@ impl Backend {
     }
 
     /// Ballots in the replies to `p` downloaded to account `a`: (voter,
-    /// when, answers), oldest first.
-    fn poll_replies(&self, a: &Account, p: &Poll) -> Result<Vec<Reply>> {
+    /// when, answers, from a calendar app), oldest first; and the requests
+    /// for the poll again (a VPOLL REFRESH, §7.3.6) from its people:
+    /// (Message-ID, who).
+    fn poll_replies(&self, a: &Account, p: &Poll) -> Result<(Vec<Reply>, Vec<Refresh>)> {
         let since = p.created - SKEW;
         let token = format!("(#{})", p.id);
         let own = own_addresses(a);
@@ -1170,6 +1315,7 @@ impl Backend {
         ids.sort();
         ids.dedup();
         let mut out = Vec::new();
+        let mut refreshes = Vec::new();
         for m in self.store.messages_by_ids(&ids)?.into_values() {
             let from = m.from.trim().to_lowercase();
             if m.pending
@@ -1189,7 +1335,7 @@ impl Backend {
                     .unwrap_or_default(),
             };
             if let Some(answers) = read_ballot(&text, p.slots.len()) {
-                out.push((from, m.date, answers));
+                out.push((from, m.date, answers, false));
                 continue;
             }
             // A calendar app's vote (a VPOLL REPLY), where the text says
@@ -1205,18 +1351,27 @@ impl Backend {
             if !likely {
                 continue;
             }
-            let voted = self
-                .invitation(a, &m)
-                .ok()
-                .flatten()
-                .filter(|cal| cal.method == "REPLY")
-                .and_then(|cal| cal.polls.iter().find_map(|v| p.ballot_in(v, &from)));
-            if let Some(answers) = voted {
-                out.push((from, m.date, answers));
+            let Some(cal) = self.invitation(a, &m).ok().flatten() else {
+                continue;
+            };
+            match cal.method.as_str() {
+                "REPLY" => {
+                    if let Some(answers) = cal.polls.iter().find_map(|v| p.ballot_in(v, &from)) {
+                        out.push((from, m.date, answers, true));
+                    }
+                }
+                "REFRESH"
+                    if p.attendees.contains(&from)
+                        && cal.polls.iter().any(|v| v.uid == p.vpoll_uid())
+                        && !m.message_id.is_empty() =>
+                {
+                    refreshes.push((m.message_id.clone(), from));
+                }
+                _ => {}
             }
         }
-        out.sort_by_key(|(_, at, _)| *at);
-        Ok(out)
+        out.sort_by_key(|(_, at, ..)| *at);
+        Ok((out, refreshes))
     }
 }
 

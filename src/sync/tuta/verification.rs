@@ -19,6 +19,7 @@
 use super::{Explained, Session, block_on};
 use anyhow::{Result, anyhow, ensure};
 use futures::StreamExt as _;
+use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::keys::identity::{
     Fingerprint, QrResult, TrustDatabase, TrustState, public_identity_key,
 };
@@ -29,6 +30,8 @@ pub const MAX_LISTED: usize = 200;
 const MAX_CHANGES: usize = 1_000;
 /// Key lookups asked for at once while checking.
 const LOOKUPS_AT_ONCE: usize = 8;
+/// The most mails whose senders a mailbox's check looks into.
+pub const MOST_SENDERS_CHECKED: usize = 20;
 /// The longest QR code text taken (Tuta's is about 120 bytes).
 pub const MAX_QR: usize = 1024;
 /// The longest address taken (RFC 5321 §4.5.3.1.3).
@@ -87,6 +90,16 @@ impl ContactKey {
     pub fn changed(&self) -> bool {
         matches!((&self.current, &self.trusted), (Some(c), Some((t, _))) if c != t)
     }
+}
+
+/// TutaCrypt's check of who sent a mail (`encryptionAuthStatus`), with
+/// whether it came from another Tuta user (`confidential`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SenderStatus {
+    pub status: Option<u64>,
+    pub confidential: bool,
+    /// The sender's identity key is one the user verified.
+    pub verified_by_you: bool,
 }
 
 /// What checking a QR code's text found.
@@ -176,6 +189,73 @@ pub fn trusted_contacts(
 }
 
 impl Session {
+    /// `mail`'s sender check: Tuta's where its sorting stored one, else,
+    /// where `check` asks, worked out here as Tuta's apps do while sorting
+    /// (not stored at Tuta). A check that can't be made now is none.
+    pub(super) async fn sender_status(
+        &self,
+        client: &safe_email_bridge::mail::MailClient<'_>,
+        mail: &safe_email_bridge::mail::Mail,
+        keys: &safe_email_bridge::keys::resolve::ResolvedKeys,
+        check: bool,
+    ) -> SenderStatus {
+        let mut status = mail.encryption_auth_status;
+        if status.is_none()
+            && check
+            && !mail.decryption_errors
+            && let Some(bucket) = &keys.bucket
+        {
+            let system_sender = self.ctx.settings.system_sender_address.as_deref();
+            status = client
+                .encryption_auth_status(mail, bucket, system_sender)
+                .await
+                .ok()
+                .flatten()
+                .map(|s| s as u64);
+        }
+        SenderStatus {
+            status,
+            confidential: mail.confidential,
+            verified_by_you: self.verified_by_you(&mail.sender.address),
+        }
+    }
+
+    /// The sender checks of mails `ids` (at most `MOST_SENDERS_CHECKED`):
+    /// Tuta's, else worked out here. Mails that can't be read now, or whose
+    /// check can't be made now (offline, Tuta busy), have none: they're
+    /// asked about again with the next check for mail.
+    pub fn check_senders(&self, ids: &[IdTuple]) -> Vec<(IdTuple, SenderStatus)> {
+        let ids = &ids[..ids.len().min(MOST_SENDERS_CHECKED)];
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        block_on(async {
+            let client = self.ctx.mail();
+            let Ok(loaded) = client.mails(ids).await else {
+                return Vec::new();
+            };
+            let client = &client;
+            futures::stream::iter(loaded)
+                .map(|(mail, keys)| async move {
+                    let status = self.sender_status(client, &mail, &keys, true).await;
+                    (mail.id, status)
+                })
+                .buffer_unordered(LOOKUPS_AT_ONCE)
+                .filter(|(_, s)| std::future::ready(s.status.is_some()))
+                .collect()
+                .await
+        })
+    }
+
+    /// Whether the user verified `address`'s identity key by hand.
+    pub fn verified_by_you(&self, address: &str) -> bool {
+        // Read in place: the database isn't copied for one address.
+        self.ctx
+            .entities
+            .keys()
+            .update_trust_database(|db| db.state(address) == Some(TrustState::Manual))
+    }
+
     fn trust_db(&self) -> TrustDatabase {
         self.ctx.entities.keys().trust_database()
     }
@@ -213,7 +293,14 @@ impl Session {
     pub fn own_identity_key(&self, address: &str) -> Result<Option<OwnKey>> {
         let address = self.own_address(address)?;
         let keys = self.ctx.entities.keys();
-        let Some(f) = block_on(keys.own_fingerprint(keys.user_group_id())).explained()? else {
+        self.group_identity_key(keys.user_group_id(), address)
+    }
+
+    /// `group`'s identity key, its QR code naming `address`; `None` where
+    /// it has none.
+    fn group_identity_key(&self, group: &str, address: String) -> Result<Option<OwnKey>> {
+        let keys = self.ctx.entities.keys();
+        let Some(f) = block_on(keys.own_fingerprint(group)).explained()? else {
             return Ok(None);
         };
         Ok(Some(OwnKey {
@@ -222,6 +309,20 @@ impl Session {
             fingerprint: f.hex,
             version: f.version,
         }))
+    }
+
+    /// Each shared mailbox's identity key, by the name it's listed by: what
+    /// others compare when they write to its addresses. Only its
+    /// administrators can make one, in Tuta's apps.
+    pub fn shared_identity_keys(&self) -> Vec<(String, Result<Option<OwnKey>>)> {
+        self.shared
+            .iter()
+            .filter_map(|m| {
+                let address = m.addresses.first().and_then(|a| normalized(a))?;
+                let key = self.group_identity_key(&m.mail_group, address);
+                Some((self.shared_listed_name(m), key))
+            })
+            .collect()
     }
 
     /// Makes the account's identity key, as Tuta's apps do for accounts

@@ -27,7 +27,12 @@ const GRAPH_ID: &str = "X-PICACHO-GRAPH-ID:";
 /// that one (a daylight saving hour, with room).
 const SLACK: i64 = 2 * 3600;
 /// What a contact read shows.
-const CONTACT_SELECT: &str = "id,displayName,emailAddresses,businessPhones,homePhones,mobilePhone,companyName,jobTitle,personalNotes,birthday,nickName,businessHomePage,changeKey";
+const CONTACT_SELECT: &str = "id,displayName,emailAddresses,businessPhones,homePhones,mobilePhone,companyName,jobTitle,personalNotes,birthday,nickName,businessHomePage,changeKey,categories,profession,homeAddress,businessAddress,otherAddress";
+/// The named property (in PS_PUBLIC_STRINGS) a card's further properties
+/// Exchange has no field for are kept in (`fields::Extras`).
+pub const EXTRAS_PROPERTY: &str = "String {00020329-0000-0000-C000-000000000046} Name PicachoCard";
+/// `$expand` reading `EXTRAS_PROPERTY` with a contact, escaped for a URL.
+const EXPAND_EXTRAS: &str = "singleValueExtendedProperties($filter=id%20eq%20%27String%20%7B00020329-0000-0000-C000-000000000046%7D%20Name%20PicachoCard%27)";
 
 /// A calendar: (id, name, whether it can be written, colour, the default).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -432,26 +437,84 @@ pub fn occurrence_id(e: &Event) -> Option<&str> {
         .map(str::trim)
 }
 
+/// Exchange's postal addresses (`homeAddress`…) and the labels each says.
+const ADDRESS_SLOTS: [(&str, &str); 3] = [
+    ("businessAddress", "work"),
+    ("homeAddress", "home"),
+    ("otherAddress", ""),
+];
+
 /// A contact as Exchange describes it, as a card here.
 pub fn card_of(v: &Value) -> Card {
     let id = text(&v["id"]);
-    let mut phones: Vec<String> = v["mobilePhone"]
+    let mut phones: Vec<String> = Vec::new();
+    let mut phone_types: Vec<(String, String)> = Vec::new();
+    let mobile = v["mobilePhone"]
         .as_str()
         .filter(|p| !p.is_empty())
-        .map(str::to_owned)
+        .map(|p| (p.to_owned(), "cell"));
+    let listed = |key: &'static str, types: &'static str| {
+        v[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(move |p| (p.to_owned(), types))
+    };
+    for (phone, types) in mobile
         .into_iter()
-        .collect();
-    for key in ["businessPhones", "homePhones"] {
-        phones.extend(
-            v[key]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned),
-        );
+        .chain(listed("businessPhones", "work"))
+        .chain(listed("homePhones", "home"))
+    {
+        if !phone_types.iter().any(|(p, _)| *p == phone) {
+            phone_types.push((phone.clone(), types.to_owned()));
+        }
+        phones.push(phone);
     }
-    Card {
+    let mut addresses = Vec::new();
+    let mut address_types = Vec::new();
+    for (key, types) in ADDRESS_SLOTS {
+        let a = &v[key];
+        let line = crate::sync::carddav::address_of_parts(&[
+            a["street"].as_str().unwrap_or_default(),
+            a["city"].as_str().unwrap_or_default(),
+            a["state"].as_str().unwrap_or_default(),
+            a["postalCode"].as_str().unwrap_or_default(),
+            a["countryOrRegion"].as_str().unwrap_or_default(),
+        ]);
+        if !line.is_empty() {
+            if !types.is_empty() {
+                address_types.push((line.clone(), types.to_owned()));
+            }
+            addresses.push(line);
+        }
+    }
+    let extras = v["singleValueExtendedProperties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| {
+            p["id"]
+                .as_str()
+                .is_some_and(|i| i.eq_ignore_ascii_case(EXTRAS_PROPERTY))
+        })
+        .and_then(|p| p["value"].as_str())
+        .and_then(crate::sync::carddav::fields::Extras::from_json);
+    let mut card = Card {
+        phone_types,
+        addresses,
+        address_types,
+        categories: v["categories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        role: text(&v["profession"]),
+        model: crate::sync::carddav::fields::MODEL,
         uid: format!("graph-{id}"),
         name: text(&v["displayName"]),
         emails: v["emailAddresses"]
@@ -482,7 +545,11 @@ pub fn card_of(v: &Value) -> Card {
         href: format!("graph:{id}"),
         etag: text(&v["changeKey"]),
         ..Default::default()
+    };
+    if let Some(extras) = extras {
+        extras.apply(&mut card);
     }
+    card
 }
 /// A card here as Exchange takes a contact.
 pub fn contact_json(c: &Card) -> Value {
@@ -494,14 +561,98 @@ pub fn contact_json(c: &Card) -> Value {
         "personalNotes": c.note,
         "nickName": c.nicknames.first().cloned().unwrap_or_default(),
     });
-    let mut phones = c.phones.iter();
-    if let Some(p) = phones.next() {
-        v["mobilePhone"] = p.clone().into();
+    // Numbers by their labels: one mobile, then work and home ones; one
+    // without labels goes where there's room, the mobile's first.
+    use crate::sync::carddav::fields::{Extras, has_type};
+    let (mut mobile, mut business, mut home) = (None, Vec::new(), Vec::new());
+    let mut rest = Vec::new();
+    // Each number's labels as Exchange will give them back.
+    let mut read_back: Vec<(&String, &str)> = Vec::new();
+    for p in &c.phones {
+        let types = c.phone_types_of(p);
+        if has_type(types, "cell") && mobile.is_none() {
+            mobile = Some(p.clone());
+            read_back.push((p, "cell"));
+        } else if has_type(types, "home") {
+            home.push(p.clone());
+            read_back.push((p, "home"));
+        } else if has_type(types, "work") {
+            business.push(p.clone());
+            read_back.push((p, "work"));
+        } else {
+            rest.push(p);
+        }
     }
-    v["businessPhones"] = json!(phones.cloned().collect::<Vec<_>>());
+    for p in rest {
+        if mobile.is_none() {
+            mobile = Some(p.clone());
+            read_back.push((p, "cell"));
+        } else {
+            business.push(p.clone());
+            read_back.push((p, "work"));
+        }
+    }
+    v["mobilePhone"] = json!(mobile);
+    v["businessPhones"] = json!(business);
+    v["homePhones"] = json!(home);
+    // Postal addresses: one each of work, home and other; the rest kept
+    // with the further properties.
+    let mut slots: [Option<&String>; 3] = [None; 3];
+    let mut more = Vec::new();
+    for a in &c.addresses {
+        let types = c.address_types_of(a);
+        let wanted = if has_type(types, "work") {
+            0
+        } else if has_type(types, "home") {
+            1
+        } else {
+            2
+        };
+        let slot = if slots[wanted].is_none() {
+            Some(wanted)
+        } else {
+            (0..3).rev().find(|&i| slots[i].is_none())
+        };
+        match slot {
+            Some(i) => slots[i] = Some(a),
+            None => more.push(a.clone()),
+        }
+    }
+    for ((key, _), a) in ADDRESS_SLOTS.iter().zip(slots) {
+        v[*key] = match a {
+            Some(a) => {
+                let [street, city, state, code, country] = crate::sync::carddav::address_parts(a);
+                json!({ "street": street, "city": city, "state": state, "postalCode": code, "countryOrRegion": country })
+            }
+            None => json!({}),
+        };
+    }
+    v["categories"] = json!(c.categories);
+    v["profession"] = json!(c.role);
     if !c.birthday.is_empty() {
         v["birthday"] = format!("{}T00:00:00Z", c.birthday).into();
     }
+    // What Exchange has no field for, in a named property of Picacho's.
+    // Labels as kept where Exchange would give back others.
+    let mut extras = Extras::of(c);
+    extras.phone_types = read_back
+        .iter()
+        .filter(|(p, says)| c.phone_types_of(p) != *says)
+        .map(|(p, _)| ((*p).clone(), c.phone_types_of(p).to_owned()))
+        .collect();
+    extras.address_types = slots
+        .iter()
+        .zip(ADDRESS_SLOTS)
+        .filter_map(|(a, (_, says))| a.filter(|a| c.address_types_of(a) != says))
+        .map(|a| (a.clone(), c.address_types_of(a).to_owned()))
+        .collect();
+    extras.addresses = more;
+    extras.categories.clear();
+    extras.role.clear();
+    v["singleValueExtendedProperties"] = json!([{
+        "id": EXTRAS_PROPERTY,
+        "value": extras.to_json().unwrap_or_else(|| "{}".into()),
+    }]);
     v
 }
 
@@ -805,7 +956,7 @@ impl Session {
     pub fn contacts(&self) -> Result<Vec<Card>> {
         Ok(self
             .all_pages(
-                &format!("/me/contacts?$top=500&$select={CONTACT_SELECT}"),
+                &format!("/me/contacts?$top=500&$select={CONTACT_SELECT}&$expand={EXPAND_EXTRAS}"),
                 50_000,
             )?
             .iter()
@@ -828,6 +979,9 @@ impl Session {
                 ..c.clone()
             };
         }
+        // The answer doesn't carry the named property back: what was
+        // written in it is the card's.
+        crate::sync::carddav::fields::Extras::of(c).apply(&mut saved);
         Ok(saved)
     }
     pub fn delete_contact(&self, c: &Card) -> Result<()> {
@@ -956,6 +1110,30 @@ pub(crate) mod tests {
     use super::*;
     use crate::sync::graph::tests::Fake;
     use crate::sync::rest::test_server::{Answer, Request, json as answer};
+
+    #[test]
+    fn a_cards_further_properties_go_to_exchange_and_back() {
+        use crate::sync::carddav::fields::{full_card, further_differ};
+        let card = full_card();
+        let mut v = contact_json(&card);
+        v["id"] = json!("c1");
+        assert_eq!(v["mobilePhone"], "+46 70 1");
+        assert_eq!(v["homePhones"], json!(["+46 8 2"]));
+        assert_eq!(v["businessPhones"], json!(["+46 8 3"]));
+        assert_eq!(v["homeAddress"]["city"], "Lund");
+        assert_eq!(v["otherAddress"]["city"], "Stockholm");
+        assert_eq!(v["categories"], json!(["friends", "board"]));
+        assert_eq!(v["profession"], "Treasurer");
+        let extras = v["singleValueExtendedProperties"][0]["value"]
+            .as_str()
+            .unwrap();
+        assert!(
+            extras.contains("fax,work") && !extras.contains("Treasurer"),
+            "{extras}"
+        );
+        let back = card_of(&v);
+        assert_eq!(further_differ(&card, &back), None, "{back:#?}");
+    }
 
     /// The fake's calendars, events, contacts and people.
     pub(crate) fn respond(

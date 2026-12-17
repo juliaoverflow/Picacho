@@ -115,6 +115,15 @@ public func picachoIosNotify(_ ptr: UnsafePointer<UInt8>?, _ len: Int) {
     }
 }
 
+/// Takes back the notification shown with this identifier (src/ios.rs
+/// `withdraw`): a reminder dismissed on another device.
+@_cdecl("picacho_ios_withdraw_notification")
+public func picachoIosWithdrawNotification(_ ptr: UnsafePointer<UInt8>?, _ len: Int) {
+    guard let ptr, len > 0, len <= 4096 else { return }
+    let key = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [key])
+}
+
 /// Schedules the notifications Rust described for the next delivery of
 /// held mail (src/ios.rs `schedule_delivery`): `prefix`, which the ids of
 /// those scheduled before begin with (they're taken away first), and

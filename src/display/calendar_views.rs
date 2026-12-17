@@ -1155,6 +1155,18 @@ struct PlacedEvent<'a> {
     cols: usize,
 }
 
+/// Where the band of `e`'s travel time goes in `day`'s column, its event
+/// placed at `top`: (top, height, minutes); `None` where it has none.
+fn travel_band(e: &crate::sync::ical::Event, day: NaiveDate, top: f32) -> Option<(f32, f32, i64)> {
+    let travel = e.travel_time()?;
+    let from = day_start(day);
+    let span = (day_start(day + Days::days(1)) - from).max(1) as f32;
+    let height = (travel as f32 / span) * (24. * HOUR_HEIGHT);
+    let band_top = (top - height).max(0.);
+    let height = top - band_top;
+    (height >= 2.).then_some((band_top, height, (travel + 59) / 60))
+}
+
 /// Computes non-overlapping vertical & horizontal geometry for all timed
 /// events occurring on `day`.
 fn layout_day_events<'a>(
@@ -2429,6 +2441,42 @@ impl MailApp {
                     // Positioned timed events, placed side-by-side when overlapping.
                     for (k, p) in placed.iter().enumerate() {
                         let e = p.event;
+                        // The way there (Apple's travel time), above it.
+                        if let Some((top, height, minutes)) =
+                            travel_band(e, day, p.top).filter(|_| e.start >= day_start(day))
+                        {
+                            let band_key = format!("grid-travel-{key}-{k}");
+                            col = col.child(
+                                div()
+                                    .id(SharedString::from(band_key.clone()))
+                                    .debug_selector(move || band_key)
+                                    .absolute()
+                                    .top(px(top))
+                                    .h(px(height))
+                                    .left(relative(p.col as f32 / p.cols as f32))
+                                    .w(relative(1. / p.cols as f32))
+                                    .px(px(2.))
+                                    .child(
+                                        div()
+                                            .size_full()
+                                            .px(px(6.))
+                                            .rounded_t(px(radius_xs()))
+                                            .border_l_2()
+                                            .border_color(rgb(color_of(e)))
+                                            .bg(rgb(c.raised))
+                                            .opacity(0.8)
+                                            .overflow_hidden()
+                                            .text_size(c.ts(10.))
+                                            .text_color(rgb(c.muted))
+                                            .when(height >= 14., |d| {
+                                                d.child(t!(
+                                                    "calendar-views-travel",
+                                                    minutes = minutes
+                                                ))
+                                            }),
+                                    ),
+                            );
+                        }
                         let uid = e.uid.clone();
                         let occurrence = e.recurrence_id;
                         let when = format!("{} – {}", time_of(e.start), time_of(e.end));
@@ -3683,6 +3731,27 @@ mod tests {
         assert_eq!(parse_scale_months("15"), None);
         assert_eq!(SkipMode::of("forward"), SkipMode::Forward);
         assert!(is_gregorian("") && is_gregorian("GREGORIAN") && !is_gregorian("hebrew"));
+    }
+
+    #[test]
+    fn travel_time_is_a_band_above_the_event() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        let mut e = crate::sync::ical::Event {
+            uid: "t".into(),
+            start: day_start(day) + 9 * 3600,
+            end: day_start(day) + 10 * 3600,
+            ..Default::default()
+        };
+        assert_eq!(travel_band(&e, day, 9. * HOUR_HEIGHT), None);
+        e.set_travel_time(Some(1800));
+        let (top, height, minutes) = travel_band(&e, day, 9. * HOUR_HEIGHT).unwrap();
+        assert_eq!(minutes, 30);
+        assert!((height - HOUR_HEIGHT / 2.).abs() < 0.01);
+        assert!((top + height - 9. * HOUR_HEIGHT).abs() < 0.01);
+        // Early in the day: cut at midnight.
+        let (top, height, _) = travel_band(&e, day, HOUR_HEIGHT / 4.).unwrap();
+        assert_eq!(top, 0.);
+        assert!((height - HOUR_HEIGHT / 4.).abs() < 0.01);
     }
 
     #[test]

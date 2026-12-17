@@ -220,20 +220,26 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "84c72f95df1c8b0023c373fbbe8222852e410433", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4fa8c76902a275255077182eb0d7571cfbcbe07d", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "84c72f95df1c8b0023c373fbbe8222852e410433", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4fa8c76902a275255077182eb0d7571cfbcbe07d", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
 # the same patch (see [patch] below).
 fcm_receiver_rs = { git = "https://github.com/agusibrahim/fcm_receiver.rs", rev = "fc4309843e7cc8220d382b5fe09b3e7697e08d83" }
 webauthn-rs-proto = "=0.6.3"
+# A security key's registration (its attestation object and COSE key, Tuta).
+serde_cbor_2 = "0.13"
 # The QR code a phone scans to sign in with its passkey.
 qrcode = { version = "0.15", default-features = false }
+# Reads a QR code from a picture (a Tuta contact's key code, from a file or
+# the clipboard): fed grey pixels decoded by `image` above, so without its
+# own `image`.
+rqrr = { version = "0.11", default-features = false }
 rand = "0.10"
 # The rand pgp takes, for signing and encrypting outgoing mail (manage/openpgp.rs).
 rand08 = { package = "rand", version = "0.8" }
@@ -640,9 +646,6 @@ dispatch2 = { version = "0.3", default-features = false, features = ["std", "obj
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationAttachment", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [target.'cfg(windows)'.dependencies]
-# Notifications (display/notify/toast.rs): toasts whose clicks and buttons
-# call back, with no thread waiting on each.
-tauri-winrt-notification = "0.8"
 # Windows Hello: the system's own passkeys and security keys.
 webauthn-authenticator-rs = { version = "0.6.3", features = ["win10"] }
 # Windows has no system OpenSSL (S/MIME and Proton's push encryption use
@@ -735,6 +738,11 @@ windows = { version = "0.101", features = [
     "Storage",
     "Storage_Streams",
     "UI",
+    # Notifications (display/notify/toast.rs): toasts whose clicks and
+    # buttons call back, with no thread waiting on each, tagged so they can
+    # be taken back.
+    "Data_Xml_Dom",
+    "UI_Notifications",
 ] }
 # The window's handle, to own the print dialog; the version GPUI uses.
 raw-window-handle = "0.6"

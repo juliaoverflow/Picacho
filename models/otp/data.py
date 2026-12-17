@@ -14,6 +14,7 @@ held-out evaluation measures generalization to wording the model never saw.
 import random
 import string
 
+import data_extra
 import data_neg
 
 SERVICES = [
@@ -44,39 +45,51 @@ REPOS = ["app", "web", "auth-service", "api", "core", "mobile", "backend", "cli"
 AIR = ["BA", "LH", "AF", "UA", "DL", "IB", "KL", "AA", "WN", "EK"]
 
 
-def code(rng, kind=None):
-    kind = kind or rng.choice([
+def code(rng, kind=None, allow_newlines=True):
+    pool = [
         "d6", "d6", "d6", "d6", "d6",
         "d4", "d5", "d7", "d8",
-        "g6", "split", "split222", "alnum6", "alnum8", "alnum_split", "dashed",
+        "g6", "split", "split44", "split222", "alnum4", "alnum5", "alnum6", "alnum8",
+        "alnum_split", "dashed", "d3_a3",
         # Single-character split codes (spaces, double spaces, hyphens, newlines)
         "chars_d6", "chars_d6", "chars_d4", "chars_d8",
         "chars_alnum6", "chars_dash6", "chars_mid_dash6",
-        "lines_d6", "lines_d6", "lines_alnum6", "lines_blank_d6",
-    ])
+    ]
+    if allow_newlines:
+        pool.extend(["lines_d6", "lines_d6", "lines_alnum6", "lines_blank_d6"])
+    kind = kind or rng.choice(pool)
     d = lambda n: "".join(rng.choice(string.digits) for _ in range(n))
     if kind == "d4":
-        # Occasionally generate a year-like or round 4-digit OTP so context beats soft priors
+        # Occasionally generate a year-like, round, or leading-zero 4-digit OTP so context beats soft priors
         r = rng.random()
         if r < 0.04:
             return str(rng.randint(1900, 2099))
         if r < 0.08:
             return d(2) + "00"
+        if r < 0.14:
+            return "0" + d(3)
         return d(4)
     if kind == "d5":
+        if rng.random() < 0.15:
+            return data_neg.random_us_place(rng)[2]
         return d(5)
     if kind == "d6":
-        if rng.random() < 0.03:
+        r = rng.random()
+        if r < 0.03:
             return d(4) + "00"
+        if r < 0.10:
+            return "00" + d(4)
         return d(6)
     if kind == "d7":
         return d(7)
     if kind == "d8":
         return d(8)
     if kind == "g6":
-        return "G-" + d(6)
+        return rng.choice(["G-", "G-", "G-", "FB-", "MS-", "A-"]) + d(6)
     if kind == "split":
         return d(3) + rng.choice([" ", "-", "\u00a0"]) + d(3)
+    if kind == "split44":
+        return d(4) + rng.choice([" ", "-", "\u00a0"]) + d(4)
     if kind == "split222":
         return f"{d(2)} {d(2)} {d(2)}"
     if kind == "chars_d4":
@@ -116,7 +129,9 @@ def code(rng, kind=None):
         return f"{grp()} {grp()}"
     if kind == "dashed":
         return dashed(rng, rng.choice([(5, 5), (5, 5), (4, 4), (3, 3, 3), (4, 4, 4)]))
-    n = 6 if kind == "alnum6" else 8
+    if kind == "d3_a3":
+        return f"{d(3)}-{''.join(rng.choice(string.ascii_uppercase) for _ in range(3))}"
+    n = 4 if kind == "alnum4" else (5 if kind == "alnum5" else (6 if kind == "alnum6" else 8))
     while True:
         c = "".join(rng.choice(chars) for _ in range(n))
         if sum(ch.isdigit() for ch in c) >= 2 and any(ch.isalpha() for ch in c):
@@ -464,7 +479,7 @@ POSITIVE_MORE = [
     ("{svc} 一次性代碼", "您好：\n\n這是為您或您孩子的帳戶所要求的 {svc} 一次性代碼：{code}。請在登入畫面輸入此代碼。此代碼將於 {min} 分鐘後失效。", ""),
     ("{svc} kodunuz", "Merhaba,\n\n{code}, size veya çocuğunuza ait bir hesap için istenen tek kullanımlık {svc} kodudur. Giriş yapmak için bu kodu giriş ekranına girin. Kod {min} dakika içinde sona erer.", ""),
     ("Din {svc}-kod", "Hej,\n\nhär är en engångskod från {svc} som har begärts för ett konto som tillhör dig eller ditt barn: {code}. Ange den på inloggningsskärmen för att logga in. Koden upphör att gälla om {min} minuter.", ""),
-]
+] + data_extra.POSITIVE_EXTRA_LANGS
 
 # Mail with numbers that aren't codes, in more languages.
 NEGATIVE_MORE = [
@@ -645,64 +660,85 @@ def in_script(code_str, script):
     return "".join(chr(zero + int(c)) if c.isascii() and c.isdigit() else c for c in code_str)
 
 
-def messages(rng, positive, negative, count, include_digests=True):
-    """(subject, body, code or None) triples, ~38% positive and ~62% negative."""
-    out = []
-    for _ in range(count):
-        r = rng.random()
-        if r < 0.38:
-            template = rng.choice(positive)
-            # Only put newline-split codes on templates where {code} is on its own line!
-            in_subj = "{code}" in template[0]
-            own_line = "\n{code}\n" in template[1] or template[1].startswith("{code}\n") or template[1].endswith("\n{code}")
-            if own_line and not in_subj:
-                c = code(rng)
-            else:
-                c = code(rng, rng.choice([
-                    "d6", "d6", "d6", "d6", "d4", "d5", "d7", "d8", "g6",
-                    "split", "split222", "alnum6", "alnum8", "alnum_split", "dashed",
-                    "chars_d6", "chars_d6", "chars_d4", "chars_d8",
-                    "chars_alnum6", "chars_dash6", "chars_mid_dash6",
-                ]))
-            script = template[2] if len(template) > 2 else ""
-            if script and rng.random() < 0.35:
-                c = in_script(
-                    code(rng, rng.choice(["d4", "d6", "d6", "d8", "chars_d6"])),
-                    script,
-                )
-            subject, body = fill(rng, template[:2], c)
-            # Another number beside the code, before or after it.
-            if rng.random() < 0.45:
-                sep = "\n\n" if "\n" in c else rng.choice([" ", "\n", "\n\n"])
-                body = (body + sep + distractor(rng)
-                        if rng.random() < 0.65 else distractor(rng) + "\n\n" + body)
-            subject, body = vary(rng, subject, body, is_positive=True, preserve_newlines=("\n" in c))
-            # Sometimes train on subject-only (when code is in subject) or short preview snippet
-            mode = rng.random()
-            if in_subj and mode < 0.15:
-                body = ""
-            elif mode < 0.08:
+def one_message(rng, positive, negative, include_digests=True, half=None):
+    """Generates one (subject, body, code or None) message.
+    ~32% positive (template + compositional), ~68% diverse real-world negatives."""
+    r = rng.random()
+    if r < 0.32:
+        if include_digests and rng.random() < 0.45:
+            subject, body, c = data_extra.gen_positive_compositional(rng, code, half=half)
+            if body and rng.random() < 0.08:
                 idx = body.find(c)
                 if idx >= 0:
                     body = body[:max(160, idx + len(c) + 40)]
-            out.append((subject, body, c))
-        elif include_digests and r < 0.50:
-            # Compositional Quora Digest (12% of all messages!)
+            return subject, body, c
+        template = rng.choice(positive)
+        in_subj = "{code}" in template[0]
+        own_line = "\n{code}\n" in template[1] or template[1].startswith("{code}\n") or template[1].endswith("\n{code}")
+        c = code(rng, allow_newlines=(own_line and not in_subj))
+        script = template[2] if len(template) > 2 else ""
+        if script and rng.random() < 0.35:
+            c = in_script(
+                code(rng, rng.choice(["d4", "d6", "d6", "d8", "chars_d6"])),
+                script,
+            )
+        subject, body = fill(rng, template[:2], c)
+        if rng.random() < 0.45:
+            sep = "\n\n" if "\n" in c else rng.choice([" ", "\n", "\n\n"])
+            body = (body + sep + distractor(rng)
+                    if rng.random() < 0.65 else distractor(rng) + "\n\n" + body)
+        subject, body = vary(rng, subject, body, is_positive=True, preserve_newlines=("\n" in c))
+        mode = rng.random()
+        if in_subj and mode < 0.15:
+            body = ""
+        elif mode < 0.08:
+            idx = body.find(c)
+            if idx >= 0:
+                body = body[:max(160, idx + len(c) + 40)]
+        return subject, body, c
+    if include_digests:
+        if r < 0.39:
             subject, body = data_neg.quora_digest(rng)
             if rng.random() < 0.1:
                 body = body[:180]
-            out.append((subject, body, None))
-        elif include_digests and r < 0.60:
-            # Compositional Newsletter / Substack / Medium / Reddit Digest (10%)
+            return subject, body, None
+        if r < 0.44:
             subject, body = data_neg.newsletter_digest(rng)
             if rng.random() < 0.1:
                 body = body[:180]
-            out.append((subject, body, None))
-        else:
-            subject, body = fill(rng, rng.choice(negative), "")
-            if body:
-                subject, body = vary(rng, subject, body, is_positive=False)
-                if rng.random() < 0.08:
-                    body = body[:180]
-            out.append((subject, body, None))
-    return out
+            return subject, body, None
+        if r < 0.54:
+            subject, body = data_extra.gen_neg_auth_no_code(rng, half=half)
+            return subject, body, None
+        if r < 0.62:
+            subject, body = data_extra.gen_neg_travel_event(rng, half=half)
+            return subject, body, None
+        if r < 0.70:
+            subject, body = data_extra.gen_neg_promo_invite(rng, half=half)
+            return subject, body, None
+        if r < 0.76:
+            subject, body = data_extra.gen_neg_physical_non_auth(rng, half=half)
+            return subject, body, None
+        if r < 0.81:
+            subject, body = data_extra.gen_neg_finance_commerce(rng, half=half)
+            return subject, body, None
+        if r < 0.87:
+            subject, body = data_extra.gen_neg_dev_tech(rng, half=half)
+            return subject, body, None
+        if r < 0.89:
+            subject, body = data_extra.gen_neg_split_hard(rng, half=half)
+            return subject, body, None
+        if r < 0.91:
+            subject, body = data_extra.gen_neg_subject_only(rng, half=half)
+            return subject, body, None
+    subject, body = fill(rng, rng.choice(negative), "")
+    if body:
+        subject, body = vary(rng, subject, body, is_positive=False)
+        if rng.random() < 0.08:
+            body = body[:180]
+    return subject, body, None
+
+
+def messages(rng, positive, negative, count, include_digests=True, half=None):
+    """(subject, body, code or None) triples."""
+    return [one_message(rng, positive, negative, include_digests=include_digests, half=half) for _ in range(count)]

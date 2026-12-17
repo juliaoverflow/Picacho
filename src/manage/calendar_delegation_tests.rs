@@ -85,3 +85,76 @@ fn delegated_calendars_stay_their_owners() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// A new event in a calendar the account is a delegate of is organized
+/// by its owner, sent by the account; read back, the sender is found.
+#[test]
+fn delegates_organize_for_the_owner() -> Result<()> {
+    let (b, path) = backend()?;
+    b.store.set_preference(
+        "calendar_server",
+        &serde_json::to_string(&caldav::Server {
+            url: "https://dav.example".into(),
+            user: "ana".into(),
+            ..Default::default()
+        })?,
+    )?;
+    let theirs = "https://dav.example/cal/dee/work/";
+    b.store.set_preference(
+        "calendars",
+        &serde_json::to_string(&[
+            caldav::Calendar {
+                href: theirs.into(),
+                delegated_by: "/p/dee/".into(),
+                delegated_address: "dee@example.se".into(),
+                delegated_name: "Dee".into(),
+                writable: true,
+                ..Default::default()
+            },
+            caldav::Calendar {
+                href: "https://dav.example/cal/ana/home/".into(),
+                writable: true,
+                ..Default::default()
+            },
+        ])?,
+    )?;
+    let own = b.organizer_for("https://dav.example/cal/ana/home/", "ana@example.se", "Ana");
+    assert_eq!(
+        (own.email.as_str(), own.extra.as_str()),
+        ("ana@example.se", "")
+    );
+    let o = b.organizer_for(theirs, "ana@example.se", "Ana");
+    assert_eq!(
+        (o.email.as_str(), o.name.as_str()),
+        ("dee@example.se", "Dee")
+    );
+    assert_eq!(sent_by(&o).as_deref(), Some("ana@example.se"));
+    let event = Event {
+        uid: "e@x".into(),
+        summary: "Board".into(),
+        start: 1_800_000_000,
+        end: 1_800_003_600,
+        organizer: Some(o),
+        ..Default::default()
+    };
+    let text = ical::to_store(&event);
+    let unfolded = text.replace("\r\n ", "");
+    assert!(
+        unfolded.contains("ORGANIZER;SENT-BY=\"mailto:ana@example.se\""),
+        "{text}"
+    );
+    let back = ical::parse(&text).events.remove(0);
+    assert_eq!(
+        back.organizer.as_ref().and_then(sent_by).as_deref(),
+        Some("ana@example.se")
+    );
+    // A SENT-BY that isn't an address names no one.
+    let odd = ical::Attendee {
+        extra: "SENT-BY=\"mailto:<x>\"".into(),
+        ..Default::default()
+    };
+    assert_eq!(sent_by(&odd), None);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

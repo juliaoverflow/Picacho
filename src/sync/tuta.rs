@@ -92,6 +92,41 @@ const MAIL_SET_TYPE: u64 = 429;
 /// The most attachments a draft updated in place may have had; one with
 /// more (another app's) is saved again as a new draft instead.
 const MAX_DRAFT_ATTACHMENTS: usize = 1_000;
+/// The largest attachment of a draft read back to compare with the one
+/// saved here, where its digest isn't known; larger ones are uploaded again.
+const MAX_COMPARED: usize = 25 * 1024 * 1024;
+/// The most attachment digests a session keeps (cleared when full).
+const MAX_DIGESTS: usize = 4_096;
+
+fn digest_of(data: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(data).into()
+}
+
+/// Which of a draft's attachments at Tuta may be the same as one of those
+/// it has now: same name, size and content id, each paired once, in
+/// order. Their contents are compared before one is kept.
+fn pair_attachments(
+    existing: &[safe_email_bridge::mail::Attachment],
+    added: &[safe_email_bridge::mail::send::NewAttachment],
+) -> Vec<(usize, usize)> {
+    let mut taken = vec![false; added.len()];
+    let mut out = Vec::new();
+    for (e, x) in existing.iter().enumerate() {
+        let found = added.iter().enumerate().position(|(i, a)| {
+            !taken[i]
+                && a.name == x.name
+                && a.data.len() as u64 == x.size
+                && a.content_id.as_deref().filter(|c| !c.is_empty())
+                    == x.content_id.as_deref().filter(|c| !c.is_empty())
+        });
+        if let Some(i) = found {
+            taken[i] = true;
+            out.push((e, i));
+        }
+    }
+    out
+}
 
 /// A platform by the name `PICACHO_TUTA_PLATFORM_OVERRIDE` takes.
 pub(crate) fn platform_named(name: &str) -> Option<ClientPlatform> {
@@ -257,6 +292,8 @@ pub mod inbox;
 pub mod labels;
 /// Contact lists: named lists of addresses, kept as group cards.
 pub mod lists;
+/// List elements read and made in bounded steps.
+mod paged;
 /// Spam and phishing reports, and one-click unsubscribing through Tuta.
 pub mod reports;
 /// Sessions, second factors, the recovery code and key rotation.
@@ -381,7 +418,7 @@ impl Login {
         self.pending.is_none()
     }
     /// What Tuta needs next. A security key is offered where one is
-    /// registered for Tuta's own sites (`webauthn::key_request`).
+    /// registered for Tuta's own sites (`webauthn::key_requests`).
     pub fn next(&self) -> Result<Next> {
         let p = self.pending()?;
         if !p.needs_second_factor() {
@@ -408,19 +445,42 @@ impl Login {
             .pending
             .as_mut()
             .with_context(|| t!("sync-tuta-this-sign-in-has-ended"))?;
-        let request = webauthn::key_request(&pending.challenges, &api_origin())?;
+        let requests = webauthn::key_requests(&pending.challenges, &api_origin())?;
         block_on(async {
-            let signed = crate::sync::fido::assert_for_site(
-                method,
-                request.options,
-                &request.origin,
-                &request.client_data_json,
-                &request.client_data_hash,
-                pin,
-                prompt,
-                cancel,
-            )
-            .await?;
+            // Each site's keys in turn, until the key is one of them.
+            let mut signed = None;
+            let mut last = None;
+            for request in requests {
+                match crate::sync::fido::assert_for_site(
+                    method,
+                    request.options,
+                    &request.origin,
+                    &request.client_data_json,
+                    &request.client_data_hash,
+                    pin.clone(),
+                    prompt.clone(),
+                    cancel,
+                )
+                .await
+                {
+                    Ok(s) => {
+                        signed = Some(s);
+                        break;
+                    }
+                    Err(e)
+                        if e.downcast_ref::<crate::sync::fido::NotRegistered>()
+                            .is_some() =>
+                    {
+                        last = Some(e);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            let signed = match (signed, last) {
+                (Some(s), _) => s,
+                (None, Some(e)) => return Err(e),
+                (None, None) => bail!(t!("sync-tuta-no-security-key-picacho-can-use")),
+            };
             let response = auth::WebAuthnResponse {
                 key_handle: signed.credential_id,
                 client_data: signed.client_data_json,
@@ -763,6 +823,9 @@ pub struct Session {
     key_changes: Mutex<std::collections::BTreeSet<String>>,
     /// The report-moved-mails setting, once read (`tuta/reports.rs`).
     report_moved: Mutex<Option<reports::ReportMoved>>,
+    /// SHA-256 of drafts' attachments at Tuta, by file element id, so a
+    /// draft saved again keeps those unchanged (`update_draft`).
+    attachment_digests: Mutex<std::collections::HashMap<String, [u8; 32]>>,
 }
 
 /// An attachment of a mail: its file id (`list/element`), name, size and type.
@@ -824,6 +887,7 @@ impl Session {
             rotations_checked: Default::default(),
             key_changes: Default::default(),
             report_moved: Mutex::new(None),
+            attachment_digests: Default::default(),
         })
     }
     /// The shared mailboxes: the name each is listed by, and its addresses.
@@ -835,7 +899,7 @@ impl Session {
     }
     /// The name a shared mailbox's folders are listed inside, kept apart
     /// from a top-level folder of the account's own of that name.
-    fn shared_listed_name(&self, m: &MailboxContext) -> String {
+    pub(super) fn shared_listed_name(&self, m: &MailboxContext) -> String {
         let name = shared_name(&m.display_name, &m.addresses);
         let taken = self.mailbox.sets().values().any(|s| {
             s.parent.is_none()
@@ -950,22 +1014,36 @@ impl Session {
     /// A mail as standard MIME (RFC 5322), decrypted, attachments included.
     /// A mail that won't decrypt is a note saying so.
     pub fn literal(&self, id: &IdTuple) -> Result<Vec<u8>> {
-        block_on(self.literal_async(id))
+        block_on(self.literal_async(id, false)).map(|(raw, _)| raw)
+    }
+    /// `literal`, with TutaCrypt's check of who sent it: Tuta's where its
+    /// sorting stored one, else (`check`) worked out here.
+    pub fn literal_checked(
+        &self,
+        id: &IdTuple,
+        check: bool,
+    ) -> Result<(Vec<u8>, verification::SenderStatus)> {
+        block_on(self.literal_async(id, check))
     }
     /// Several mails as `literal` gives each, asked for at once: each its
     /// own result, in order.
     pub fn literals(&self, ids: &[IdTuple]) -> Vec<Result<Vec<u8>>> {
-        block_on(futures::future::join_all(
-            ids.iter().map(|id| self.literal_async(id)),
-        ))
+        block_on(futures::future::join_all(ids.iter().map(|id| async {
+            self.literal_async(id, false).await.map(|(raw, _)| raw)
+        })))
     }
-    async fn literal_async(&self, id: &IdTuple) -> Result<Vec<u8>> {
+    async fn literal_async(
+        &self,
+        id: &IdTuple,
+        check: bool,
+    ) -> Result<(Vec<u8>, verification::SenderStatus)> {
         let client = self.ctx.mail();
         let (mail, keys) = client.mail(id).await.map_err(gone)?;
         let (literal, _) = safe_email_bridge::literal::fetch_literal(&client, &mail, &keys, None)
             .await
             .explained()?;
-        Ok(literal)
+        let sender = self.sender_status(&client, &mail, &keys, check).await;
+        Ok((literal, sender))
     }
     /// A mail's text alone, as MIME, and its attachments, each downloaded
     /// by itself when saved (`attachment`).
@@ -1093,6 +1171,24 @@ impl Session {
         )
         .explained()
     }
+    /// Makes a label in the mailbox of mail group `group` (the account's
+    /// own where `None`, or a shared one); returns its id.
+    pub fn create_label_in(&self, group: Option<&str>, name: &str) -> Result<IdTuple> {
+        let mailbox = match group {
+            None => &self.mailbox,
+            Some(g) => self
+                .shared
+                .iter()
+                .find(|m| m.mail_group == g)
+                .with_context(|| t!("sync-tuta-that-folder-no-longer-exists"))?,
+        };
+        block_on(
+            self.ctx
+                .mail()
+                .create_label(&mailbox.mail_group, name, None, None),
+        )
+        .explained()
+    }
     /// Makes a label; returns its id.
     pub fn create_label(&self, name: &str) -> Result<IdTuple> {
         block_on(
@@ -1194,8 +1290,9 @@ impl Session {
         .explained()
     }
     /// Writes a draft written here over Tuta's draft `id`, which keeps its
-    /// id, conversation and session key (`draftservice` PUT); its old
-    /// attachments are replaced by the message's. A draft that moved to
+    /// id, conversation and session key (`draftservice` PUT); attachments
+    /// it has already (same name, size and content) stay, the rest are
+    /// removed and the message's new ones uploaded. A draft that moved to
     /// another mailbox's address, or that Tuta no longer has, is saved as
     /// a new one, and the old one deleted. Returns the draft's id now.
     pub fn update_draft(&self, id: &IdTuple, raw: &[u8]) -> Result<IdTuple> {
@@ -1217,14 +1314,86 @@ impl Session {
                 Err(e) if matches!(e.status(), Some(404 | 410)) => return Ok(false),
                 Err(e) => return Err(e),
             };
-            let (mail, _) = client.decrypt_mail(&wire).await?;
+            let (mail, keys) = client.decrypt_mail(&wire).await?;
             if mail.owner_group.as_deref() != Some(mailbox.mail_group.as_str())
                 || mail.attachments.len() > MAX_DRAFT_ATTACHMENTS
             {
                 return Ok(false);
             }
-            content.removed_attachments = mail.attachments.clone();
+            // Attachments the draft has already stay at Tuta, not uploaded
+            // again; only those added or changed go.
+            let existing = if mail.attachments.is_empty() {
+                Vec::new()
+            } else {
+                client.attachments(&mail, &keys).await?
+            };
+            let mut kept = Vec::new();
+            for (e, a) in pair_attachments(&existing, &content.added_attachments) {
+                let have = existing[e].id.element_id.clone();
+                let known = self.attachment_digests.lock().unwrap().get(&have).copied();
+                let digest = match known {
+                    Some(d) => Some(d),
+                    None if existing[e].size <= MAX_COMPARED as u64 => {
+                        match client.download_attachment(&existing[e]).await {
+                            Ok(data) => Some(digest_of(&data)),
+                            Err(_) => None,
+                        }
+                    }
+                    None => None,
+                };
+                if digest == Some(digest_of(&content.added_attachments[a].data)) {
+                    kept.push((e, a));
+                }
+            }
+            content.removed_attachments = existing
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !kept.iter().any(|(e, _)| e == i))
+                .map(|(_, x)| x.id.clone())
+                .chain(
+                    // Listed on the mail, but unreadable as files.
+                    mail.attachments
+                        .iter()
+                        .filter(|id| !existing.iter().any(|x| x.id == **id))
+                        .cloned(),
+                )
+                .collect();
+            let mut added_at: Vec<usize> = kept.iter().map(|(_, a)| *a).collect();
+            added_at.sort_unstable_by(|a, b| b.cmp(a));
+            for a in added_at {
+                content.added_attachments.remove(a);
+            }
+            let uploaded: Vec<(String, usize, [u8; 32])> = content
+                .added_attachments
+                .iter()
+                .map(|a| (a.name.clone(), a.data.len(), digest_of(&a.data)))
+                .collect();
+            let kept_ids: Vec<String> = kept
+                .iter()
+                .map(|(e, _)| existing[*e].id.element_id.clone())
+                .collect();
             client.update_draft(&wire, &content).await?;
+            drop(content);
+            // The new files' digests, so the next save keeps them unread.
+            if !uploaded.is_empty()
+                && let Ok((mail, keys)) = client.mail(id).await
+                && let Ok(now) = client.attachments(&mail, &keys).await
+            {
+                let mut digests = self.attachment_digests.lock().unwrap();
+                if digests.len() + now.len() > MAX_DIGESTS {
+                    digests.clear();
+                }
+                let mut left = uploaded;
+                for f in now.iter().filter(|f| !kept_ids.contains(&f.id.element_id)) {
+                    if let Some(i) = left
+                        .iter()
+                        .position(|(n, len, _)| *n == f.name && *len as u64 == f.size)
+                    {
+                        let (_, _, d) = left.remove(i);
+                        digests.insert(f.id.element_id.clone(), d);
+                    }
+                }
+            }
             Ok(true)
         })
         .explained()?;
@@ -1522,9 +1691,14 @@ impl Session {
                                 .any(|t| batch.of_type(&namespace, *t).next().is_some());
                             let calendars = calendars
                                 || batch.of_type(&namespace, CONTACT_TYPE).next().is_some();
+                            // Invitations to template groups are read with them.
                             let templates = TEMPLATE_TYPES
                                 .iter()
-                                .any(|t| batch.of_type(&namespace, *t).next().is_some());
+                                .any(|t| batch.of_type(&namespace, *t).next().is_some())
+                                || batch
+                                    .of_type("sys", RECEIVED_INVITATION_TYPE)
+                                    .next()
+                                    .is_some();
                             // The user changed: their groups may have (a calendar
                             // shared with them taken away by its owner, or one
                             // accepted in another app). Read again, a change
@@ -2239,6 +2413,66 @@ fn gone(e: TutaError) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at_tuta(
+        id: &str,
+        name: &str,
+        size: u64,
+        cid: Option<&str>,
+    ) -> safe_email_bridge::mail::Attachment {
+        safe_email_bridge::mail::Attachment {
+            id: IdTuple::new("files", id),
+            name: name.into(),
+            size,
+            mime_type: None,
+            content_id: cid.map(str::to_owned),
+            blobs: Vec::new(),
+            session_key: None,
+        }
+    }
+    fn here(
+        name: &str,
+        data: &[u8],
+        cid: Option<&str>,
+    ) -> safe_email_bridge::mail::send::NewAttachment {
+        safe_email_bridge::mail::send::NewAttachment {
+            name: name.into(),
+            mime_type: "application/octet-stream".into(),
+            content_id: cid.map(str::to_owned),
+            data: data.to_vec(),
+        }
+    }
+
+    /// A draft's attachments at Tuta pair with the draft's own by name,
+    /// size and content id, each once; others go and come again.
+    #[test]
+    fn draft_attachments_pair_by_name_size_and_id() {
+        let existing = [
+            at_tuta("a", "report.pdf", 4, None),
+            at_tuta("b", "logo.png", 3, Some("logo")),
+            at_tuta("c", "report.pdf", 4, None),
+            at_tuta("d", "old.txt", 2, None),
+            at_tuta("e", "notes.txt", 9, None),
+        ];
+        let added = [
+            here("logo.png", b"png", Some("logo")),
+            here("report.pdf", b"pdf1", None),
+            here("notes.txt", b"changed!!!", None),
+            here("report.pdf", b"pdf2", None),
+        ];
+        assert_eq!(
+            pair_attachments(&existing, &added),
+            [(0, 1), (1, 0), (2, 3)]
+        );
+        // An inline image's id counts; an empty one is none.
+        let inline = [at_tuta("x", "logo.png", 3, Some(""))];
+        assert_eq!(
+            pair_attachments(&inline, &[here("logo.png", b"png", None)]),
+            [(0, 0)]
+        );
+        assert!(pair_attachments(&inline, &[here("logo.png", b"png", Some("other"))]).is_empty());
+        assert_ne!(digest_of(b"pdf1"), digest_of(b"pdf2"));
+    }
 
     fn set(id: &str, name: &str, kind: MailSetKind, parent: Option<&str>) -> MailSet {
         MailSet {

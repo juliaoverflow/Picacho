@@ -449,11 +449,20 @@ pub fn receive(
         }
         Some(body) => match backend.web_push_message(&pushed.instance, body)? {
             Some(account) => account,
-            None => return Ok(Received::Quiet),
+            None => {
+                // A calendar or contacts source's: read here where it's
+                // small, else when Picacho next runs.
+                if backend.dav_push_known(&pushed.instance) {
+                    backend.read_small_pushed(&cancel);
+                }
+                return Ok(Received::Quiet);
+            }
         },
-        // A calendar or contacts source's, too large to carry: read again
-        // when Picacho next runs.
-        None if backend.dav_push_unread(&pushed.instance) => return Ok(Received::Quiet),
+        // A calendar or contacts source's, too large to carry: the same.
+        None if backend.dav_push_unread(&pushed.instance) => {
+            backend.read_small_pushed(&cancel);
+            return Ok(Received::Quiet);
+        }
         // Too large to carry (JMAP), or Graph's and Gmail's, which carry
         // none.
         None => backend

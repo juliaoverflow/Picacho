@@ -218,7 +218,7 @@ final class Notifier {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    /** Takes a notification away (its button was pressed). */
+    /** Takes a notification away: its button was pressed, or Rust took it back (android.rs withdraw). */
     static void cancel(Context context, int id) {
         context.getSystemService(NotificationManager.class).cancel(id);
     }

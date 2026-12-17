@@ -2766,11 +2766,18 @@ impl DsnOptions {
 pub enum EncryptionAuth {
     /// The sender's key pair at the time is the one that encrypted it.
     Verified,
+    /// As `Verified`, and the sender's identity key is one you verified
+    /// (compared its fingerprint, or scanned its code) when it was read.
+    VerifiedByYou,
     /// It names a sender whose key didn't encrypt it: perhaps not theirs.
     Failed,
     /// Sent with older encryption though the recipient has TutaCrypt keys,
     /// which proves nothing about the sender.
     Downgraded,
+    /// Checked, and its encryption proves nothing either way (encrypted
+    /// for you only, or by Tuta for mail from outside): nothing is shown,
+    /// and it isn't checked again.
+    NotProven,
 }
 /// A message's urgency.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -76,10 +76,6 @@ categories-sort-the-inbox = Trier la boîte de réception en catégories
 
 categories-sort-the-inbox-caption = Des onglets au-dessus de la boîte de réception : Principal, Promotions, Réseaux sociaux et d'autres, puis Tout le courrier. Une catégorie sans onglet s'affiche dans celui auquel elle appartient.
 
-categories-all-mail-first = Ouvrir la boîte de réception sur Tout le courrier
-
-categories-all-mail-first-caption = Tout le courrier devient le premier onglet, avant Principal
-
 categories-senders = Expéditeurs triés
 
 categories-senders-none = Faites un clic droit sur un message et choisissez Déplacer vers une catégorie… pour toujours y trier son expéditeur.
@@ -87,3 +83,37 @@ categories-senders-none = Faites un clic droit sur un message et choisissez Dép
 categories-sender-goes-to = { $from } → { $category }
 
 categories-forget-sender = Oublier
+
+categories-move-up = @Monter
+
+categories-move-down = @Descendre
+
+categories-move-earlier = Déplacer avant
+
+categories-move-later = Déplacer après
+
+categories-hide-tab = Masquer l'onglet
+
+categories-security = Sécurité
+
+categories-events = Événements
+
+categories-developer = Développement
+
+categories-jobs = Emploi
+
+categories-health = Santé
+
+categories-support = Assistance
+
+categories-security-about = Connexions, mots de passe, 2FA et alertes de sécurité
+
+categories-events-about = Invitations, rendez-vous, rappels de réunion et billets
+
+categories-developer-about = Pull requests, builds CI, alertes cloud et outils de développement
+
+categories-jobs-about = Offres d'emploi, candidatures, recrutement et entretiens
+
+categories-health-about = Portails patients, résultats médicaux, pharmacie et rendez-vous santé
+
+categories-support-about = Tickets d'assistance, dossiers de support et retours

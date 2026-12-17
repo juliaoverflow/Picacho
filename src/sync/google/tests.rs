@@ -458,3 +458,37 @@ fn transparency_and_exrules_go_to_google() {
     free.set_busy(false);
     assert_eq!(event_json(&free, false)["transparency"], "transparent");
 }
+
+#[test]
+fn a_cards_further_properties_go_to_google_and_back() {
+    use crate::sync::carddav::fields::{full_card, further_differ};
+    let card = Card {
+        service_data: json!([{ "key": "other.app", "value": "theirs" }]).to_string(),
+        ..full_card()
+    };
+    let mut person = person_json(&card);
+    person["resourceName"] = json!("people/c1");
+    // Google's own fields, where it has them.
+    assert_eq!(person["emailAddresses"][0]["type"], "work");
+    assert_eq!(person["phoneNumbers"][0]["type"], "mobile");
+    assert_eq!(person["phoneNumbers"][2]["type"], "workFax");
+    assert_eq!(person["genders"][0]["value"], "non-binary");
+    assert_eq!(person["occupations"][0]["value"], "Treasurer");
+    assert_eq!(person["locales"][1]["value"], "en");
+    assert_eq!(person["calendarUrls"][0]["type"], "freeBusy");
+    // Other apps' data stays; Picacho's holds the rest.
+    let data = person["clientData"].as_array().unwrap();
+    assert_eq!(data[0]["key"], "other.app");
+    assert_eq!(data[1]["key"], EXTRAS_KEY);
+    let extras = data[1]["value"].as_str().unwrap();
+    assert!(
+        !extras.contains("Treasurer") && extras.contains("sailing"),
+        "{extras}"
+    );
+    let back = card_of(&person);
+    assert_eq!(further_differ(&card, &back), None, "{back:#?}");
+    assert_eq!(back.service_data, card.service_data);
+    // Written again, nothing piles up.
+    let again = person_json(&back);
+    assert_eq!(again["clientData"], person["clientData"]);
+}

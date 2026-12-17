@@ -299,6 +299,7 @@ pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
     if !listed.email_id().is_empty() {
         next.set_email_id(listed.email_id());
     }
+    next.set_encryption_auth(listed.encryption_auth());
     if next.gmail_id == 0 {
         next.gmail_id = listed.gmail_id;
     }
@@ -4343,7 +4344,15 @@ impl Backend {
                 return Ok(m.clone());
             }
             match self.download_tuta(a, m) {
-                Ok(raw) => raw,
+                Ok((raw, None)) => raw,
+                // Its sender checked now: kept with what's read of it.
+                Ok((raw, auth)) => {
+                    let mut checked = m.clone();
+                    checked.set_encryption_auth(auth);
+                    let (next, kept) = self.parse_read(a, &checked, raw)?;
+                    self.store.save_messages(&[kept])?;
+                    return Ok(next);
+                }
                 Err(e)
                     if e.to_string() == t!("manage-proton-message-exceeds-the-download-limit") =>
                 {
@@ -4528,6 +4537,10 @@ impl Backend {
         // What only the server's listing says, not the message's source.
         next.set_shared_labels(m.labels());
         next.set_pinned(m.pinned());
+        if next.thread_id().is_empty() {
+            next.set_thread_id(m.thread_id());
+        }
+        next.set_encryption_auth(m.encryption_auth());
         if next.gmail_id == 0 {
             next.gmail_id = m.gmail_id;
         }

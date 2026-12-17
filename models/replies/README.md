@@ -128,6 +128,11 @@ python3 train.py --sweep     # compare dim, hidden size, dropout, L2, weights
 python3 train.py             # full run: replies-v2.bin, classes.json, parity.json, eval.json
 ```
 
+Pass `--device auto|cuda|cpu` (default `auto`: uses an NVIDIA CUDA GPU when
+PyTorch with CUDA is installed, else pure-numpy CPU). You can reuse
+`../otp/.venv/bin/python train.py --device cuda` or create a local venv with
+`numpy` and `torch`.
+
 `train.py` first trains a 600,000-message model on half the wordings and
 evaluates it on 24,000 messages from the unseen half across all 38 languages
 plus the independent 252-case real-world suite (`eval_real.py`, spanning all

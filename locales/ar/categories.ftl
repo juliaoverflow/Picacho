@@ -44,9 +44,36 @@ categories-show-categories = إظهار الفئات
 categories-section = فئات الوارد
 categories-sort-the-inbox = فرز الوارد إلى فئات
 categories-sort-the-inbox-caption = علامات تبويب فوق الوارد: الرئيسي والعروض الترويجية والتواصل الاجتماعي وغيرها، ثم كل البريد. الفئة التي بلا علامة تبويب تظهر في التي تنتمي إليها.
-categories-all-mail-first = فتح الوارد على «كل البريد»
-categories-all-mail-first-caption = تصبح «كل البريد» علامة التبويب الأولى، قبل «الرئيسي»
 categories-senders = المرسلون المفروزون
 categories-senders-none = انقر بزر الفأرة الأيمن على رسالة واختر «نقل إلى فئة…» لفرز مرسلها هناك دائمًا.
 categories-sender-goes-to = { $from } ← { $category }
 categories-forget-sender = نسيان
+categories-move-up = @نقل لأعلى
+categories-move-down = @نقل لأسفل
+categories-move-earlier = نقل إلى الأمام
+categories-move-later = نقل إلى الخلف
+categories-hide-tab = إخفاء علامة التبويب
+
+categories-security = الأمان
+
+categories-events = الفعاليات
+
+categories-developer = المطورون
+
+categories-jobs = الوظائف
+
+categories-health = الصحة
+
+categories-support = الدعم
+
+categories-security-about = تسجيلات الدخول وإعادة تعيين كلمة المرور والتحقق الثنائي وتنبيهات الأمان
+
+categories-events-about = الدعوات والمواعيد وتذكيرات الاجتماعات وتذاكر الفعاليات
+
+categories-developer-about = طلبات الدمج ونتائج البناء وتنبيهات السحابة وأدوات التطوير
+
+categories-jobs-about = تنبيهات الوظائف وطلبات التوظيف والمقابلات
+
+categories-health-about = بوابات المرضى ونتائج الفحوصات والصيدلية والإشعارات الطبية
+
+categories-support-about = تذاكر الدعم وحالات المساعدة وطلبات الإرجاع

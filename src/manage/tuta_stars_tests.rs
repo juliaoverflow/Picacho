@@ -14,26 +14,31 @@ fn folder(id: &str, path: &str, kind: MailSetKind, shared: bool) -> tuta::Folder
     }
 }
 
-/// The account's own label named Starred (in any case) is the star; a
-/// folder of that name, or a shared mailbox's label, isn't.
+/// Each mailbox's own label named Starred (in any case) is its star; a
+/// folder of that name, or another mailbox's label, isn't.
 #[test]
-fn the_starred_label_is_the_accounts_own() {
+fn each_mailbox_has_its_starred_label() {
     let folders = vec![
         folder("f", "Starred", MailSetKind::Custom, false),
         folder("s", "Team/Starred", MailSetKind::Label, true),
+        folder("x", "Team/Old/Starred", MailSetKind::Label, true),
         folder("l", "starred", MailSetKind::Label, false),
     ];
-    let label = starred_label(&folders).unwrap();
-    assert_eq!(label.id.element_id, "l");
-    assert!(is_star(Some(label), &IdTuple::new("other", "l")));
-    assert!(!is_star(Some(label), &IdTuple::new("sets", "f")));
+    let own = starred_label(&folders, None).unwrap();
+    assert_eq!(own.id.element_id, "l");
+    let team = starred_label(&folders, Some("group")).unwrap();
+    assert_eq!(team.id.element_id, "s");
+    assert!(starred_label(&folders, Some("other")).is_none());
+    assert!(is_star(Some(own), &IdTuple::new("other", "l")));
+    assert!(!is_star(Some(own), &IdTuple::new("sets", "f")));
     assert!(!is_star(None, &IdTuple::new("sets", "l")));
-    assert!(starred_label(&folders[..2]).is_none());
+    assert!(starred_label(&folders[..1], None).is_none());
+    assert_eq!(groups(&folders), [None, Some("group".to_owned())]);
 }
 
-/// Mail in a mailbox shared with the account keeps its star here.
+/// Mail is in the mailbox its folder is in.
 #[test]
-fn shared_mailboxes_keep_stars_here() {
+fn mail_is_in_its_folders_mailbox() {
     let folders = vec![
         folder("w", "Work", MailSetKind::Custom, false),
         folder("t", "Team/Inbox", MailSetKind::Custom, true),
@@ -43,30 +48,40 @@ fn shared_mailboxes_keep_stars_here() {
         remote_folder: remote.into(),
         ..Mail::default()
     };
-    assert!(in_own_mailbox(&folders, &mail(Folder::Inbox, "")));
-    assert!(in_own_mailbox(&folders, &mail(Folder::Other, "Work")));
-    assert!(!in_own_mailbox(
-        &folders,
-        &mail(Folder::Other, "Team/Inbox")
-    ));
-    // A folder not listed (gone meanwhile) is taken as the account's.
-    assert!(in_own_mailbox(&folders, &mail(Folder::Other, "Gone")));
+    assert_eq!(mailbox_of(&folders, &mail(Folder::Inbox, "")), None);
+    assert_eq!(mailbox_of(&folders, &mail(Folder::Other, "Work")), None);
+    assert_eq!(
+        mailbox_of(&folders, &mail(Folder::Other, "Team/Inbox")),
+        Some("group".to_owned())
+    );
+    assert_eq!(mailbox_of(&folders, &mail(Folder::Other, "Gone")), None);
 }
 
-/// Stars come from the label only once this device handed it its own.
+/// Stars come from a mailbox's label only once this device handed it its
+/// own, mailbox by mailbox.
 #[test]
 fn stars_are_tutas_once_handed_over() {
     let path = std::env::temp_dir().join(format!("picacho-tuta-stars-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&path).unwrap()));
     let mut a = Account::new(Provider::Tuta);
     a.id = format!("stars-{}", uuid::Uuid::new_v4());
-    let with = vec![folder("l", "Starred", MailSetKind::Label, false)];
-    assert!(!b.stars_at_tuta(&a, &[]));
-    assert!(!b.stars_at_tuta(&a, &with));
-    b.store.set_preference(&migrated_key(&a.id), "1").unwrap();
-    assert!(b.stars_at_tuta(&a, &with));
+    let with = vec![
+        folder("l", "Starred", MailSetKind::Label, false),
+        folder("s", "Team/Starred", MailSetKind::Label, true),
+    ];
+    assert!(!b.stars_at_tuta(&a, &[], None));
+    assert!(!b.stars_at_tuta(&a, &with, None));
+    b.store
+        .set_preference(&migrated_key(&a.id, None), "1")
+        .unwrap();
+    assert!(b.stars_at_tuta(&a, &with, None));
+    assert!(!b.stars_at_tuta(&a, &with, Some("group")), "apart");
+    b.store
+        .set_preference(&migrated_key(&a.id, Some("group")), "1")
+        .unwrap();
+    assert!(b.stars_at_tuta(&a, &with, Some("group")));
     // Without the label (renamed or removed at Tuta), stars are as kept.
-    assert!(!b.stars_at_tuta(&a, &[]));
+    assert!(!b.stars_at_tuta(&a, &[], None));
     // Pins are Picacho's, shared through the account's Picacho folder.
     assert!(!crate::manage::pins::server_keeps(&a));
     assert!(Backend::shares_pins(&a));

@@ -13,6 +13,20 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Arrange the inbox's tabs.** Drag a tab onto another to move it
+  there, All Mail's too, or right-click it for Move Earlier, Move Later
+  and Hide Tab; Settings → Rules & Layout has arrows beside each one. Any
+  category's tab can be turned off, Primary's too: its mail is then in All
+  Mail. The inbox opens on the first tab, which replaces the Open the
+  inbox on All Mail setting (where it was on, All Mail stays first).
+- **More inbox categories.** Security, Events, Developer, Jobs, Health and
+  Support can each get a tab of their own (Settings → Rules & Layout),
+  each in a color of its own. Until then their mail shows in Updates.
+  What Sort the inbox learned from mail you moved is kept.
+- **Fewer wrong guesses from Sort the inbox.** The inbox category model
+  learned from far more mail and in all 15 categories. It moves less mail
+  into Travel or Finance because of a stray word, and still leaves
+  people's mail in Primary.
 - **Post-quantum encryption for Proton accounts.** Settings → the account
   → Proton security → Post-quantum encryption → Turn on adds ML-KEM and
   ML-DSA keys to the account and each address, beside the current ones.
@@ -81,12 +95,16 @@ same version in `Cargo.toml`.
   repeat in another calendar system.
 - **Extra dates with their own length.** An extra date of a repeating
   event given with its own end or duration lasts that long in the
-  calendar, and keeps it when the event is saved.
+  calendar, and keeps it when the event is saved, also in Google Calendar,
+  your phone's calendar and for all-day events.
 - **Dismiss and snooze reminders.** A calendar reminder's notification has
   Dismiss and Snooze 10 Minutes. Dismissing it, or tapping it, tells
-  CalDAV, Pinal, JMAP and Microsoft 365 calendars it was seen, so your
-  other devices stop reminding; a snooze reminds again there too. A
-  reminder dismissed on another device no longer goes off here.
+  CalDAV, Pinal, JMAP, Microsoft 365 and Exchange calendars it was seen,
+  so your other devices stop reminding; a snooze reminds again there too.
+  On Google, Proton, Tuta, Microsoft 365 and Exchange calendars, Picacho
+  on your other devices hears of it through your account. A reminder
+  dismissed on another device no longer goes off here, and one already
+  showing goes away.
 - **More event details, editable.** The event editor's More Details shows
   and changes who takes part, places, equipment and rooms, formatted notes,
   links, topics, groups, related events and data for apps, on CalDAV and
@@ -95,7 +113,7 @@ same version in `Cargo.toml`.
   show in the event's details and can be added in More Details for your
   phone's calendar app.
 - **Default reminders on CalDAV.** Settings → Calendar sets the reminders
-  a CalDAV server gives new events, and new all-day events. Events made
+  a CalDAV server gives new events, all-day events and tasks. Events made
   with the old defaults remind with the new ones.
 - **Share CalDAV calendars and address books by invitation.** On
   Nextcloud, SabreDAV, Baïkal and Apple's Calendar Server, **Share** sends
@@ -106,10 +124,12 @@ same version in `Cargo.toml`.
   Calendar and Settings → Contacts, with **Accept** and **Decline**.
 - **Calendar delegates.** Settings → Calendar → **Delegates** lets people
   on your CalDAV server read or change your calendars, and shows the
-  calendars of people who made you their delegate.
+  calendars of people who made you their delegate. Meetings you set up
+  in theirs go out on their behalf.
 - **Instant calendar and contact updates.** CalDAV and CardDAV servers
   with WebDAV Push tell Picacho when something changes, through the same
-  push service as instant mail notifications.
+  push service as instant mail notifications. On iPhone and iPad the
+  calendar is brought up to date as the push arrives.
 
 - **Tasks, notes and free/busy that come by mail.** A task someone assigns
   you shows its card with **Accept** and **Decline**; accepted, it goes to
@@ -118,20 +138,26 @@ same version in `Cargo.toml`.
   person is busy, and a request for yours has **Send When I'm Busy**, which
   tells only when you're busy, and only to the person who asked.
 - **Travel time.** Events with Apple Calendar's travel time show it, the
-  event editor sets it, and the time to get there counts as busy.
+  event editor sets it, the Day and Week grids show it above the event,
+  and the time to get there counts as busy.
 - **More of a contact, shown and editable.** Labels on addresses and
   numbers (`work: …`, `cell, pref: …`), names in other languages, role,
   gender, tags, languages, time zone, position, keys and certificates,
   calendars and free/busy addresses, expertise, hobbies, interests,
   directories, logo and sound. Unchanged lines stay exactly as written,
-  and a line changed in place keeps its PID. The contact panel shows their
-  role, phone labels and their time now.
+  a line changed in place keeps its PID, and a line added gets one where
+  the card uses them. They're kept with JMAP, Google, Microsoft 365 and
+  Exchange contacts too. The contact panel shows their role, phone labels
+  and their time now.
 - **Vote in meeting polls from your inbox.** A meeting poll sent from a
   calendar app that uses iCalendar polls (VPOLL) shows its times above the
   message, with how the votes stand. Pick **Yes**, **Maybe** or **No** for
   each time and **Send Votes**; send again to change them. Polls you start
   in Settings → Calendar → **New poll** carry the poll too, so people can
   vote from such apps, and their votes count with the ones made by reply.
+  Once the poll is decided, those people's calendar apps hear which time
+  won, and an app asking for the poll again gets it. Where a poll asks for
+  busy times too, **Send my busy times** sends yours with your votes.
 - **Show me as Busy or Free.** The event editor has **Show me as**: a free
   event doesn't make you busy in Find a Time, meeting polls or your
   free/busy. It's saved on CalDAV, Google, Microsoft 365 and JMAP calendars,
@@ -139,23 +165,30 @@ same version in `Cargo.toml`.
 - **Repeating CalDAV tasks.** A task that repeats on a CalDAV server shows
   the occurrence to do. Marking it done finishes that occurrence alone and
   shows the next; undo opens it again. A new name or notes apply to every
-  occurrence, a new due date to that one.
+  occurrence, a new due date to that one. Tasks in CalDAV lists, and in
+  Pinal and Proton or Tuta Drive lists, can now be made to repeat in the
+  task editor (they need a due date).
 - **Repeating notes.** A note another journal app made to repeat lists its
   entries (the last few and the next) under its title. Open an entry to
   give it its own title and text.
 - **Event series.** Series of events, tasks and notes made ahead of time
   (iCalendar series) get their next members on CalDAV calendars you can
-  write to, as far ahead as the series asks. Moving the first event of a
-  series ends it there.
+  write to (including Pinal's and calendars that take only jCal or xCal),
+  as far ahead as the series asks. Moving the first event of a series ends
+  it there.
 
 - **vCard 2.1 contacts.** Contact files from older phones, Outlook and car
   kits import with their accented names, home and work numbers, preferred
   address and photos read correctly, whatever character set each line is
-  in, and are saved to your server as vCard 3.0. Settings → Contacts →
+  in, and are saved to your server as vCard 3.0. An assistant's card
+  inside a contact (AGENT) is kept with it rather than dropped, and
+  written back when exported. Settings → Contacts →
   **Export vCard 2.1…** writes your contacts for devices that read nothing
   newer.
 - **Contact photos by address.** A contact whose photo is a web address
-  (Google contacts, many CardDAV servers) now shows it in Contacts. It is
+  (Google contacts, many CardDAV servers) now shows it in Contacts, beside
+  the sender's messages, and in the composer's recipient suggestions,
+  which also show the pictures of contacts with an embedded photo. It is
   fetched over HTTPS from servers on the internet only, at most 5 MB, and
   kept in memory, never added to the card.
 - **vCalendar 1.0 invitations and files.** Events and tasks in `.vcs` files and
@@ -202,16 +235,18 @@ same version in `Cargo.toml`.
 - **Security keys for Tuta sign-in.** A Tuta account with a security key
   (FIDO2 or U2F) signs in with it: Picacho asks the key itself, as Tuta's
   web app would at app.tuta.com, over USB, NFC, a phone's passkey by QR
-  code, or Windows Hello. Any Tuta account can instead **Approve on
-  another device**, in Tuta's app where you're signed in.
-- **Tuta stars on every device.** A star on Tuta mail is Tuta's
-  **Starred** label (made with the first star, or the one you have), so
-  stars show in Tuta's apps and on your other devices. Stars kept on this
-  device before are added to it.
+  code, or Windows Hello; keys added at tutanota.com, and older U2F keys,
+  are tried too. Any Tuta account can instead **Approve on another
+  device**, in Tuta's app where you're signed in.
+- **Tuta stars on every device.** A star on Tuta mail is a **Starred**
+  label in its mailbox (made with the first star, or the one you have),
+  your own or one shared with you, so stars show in Tuta's apps, on your
+  other devices and to the shared mailbox's other members. Stars kept on
+  this device before are added to it.
 - **Search what Tuta mail says.** Searching a Tuta mailbox on the server
   looks in the text of mail already downloaded and decrypts the 300 newest
   others to look in theirs; they're kept, so the next search finds them
-  here.
+  here and searching again reaches further back.
 - **Find a Time with Tuta calendars.** Your busy time comes from your Tuta
   calendars and working hours, and someone who shared a Tuta calendar
   with you is shown busy as it says. Tuta has no free/busy of its own.
@@ -272,20 +307,23 @@ same version in `Cargo.toml`.
 - **Report Tuta mail as spam or phishing.** A Tuta message's menu has
   **Report spam** and **Report phishing**, which tell Tuta and move it to
   Spam. With Tuta's **Mail moved to Spam** set to **Always report**
-  (Settings → the account → Tuta), moving mail to Spam reports it too.
+  (Settings → the account → Tuta), moving mail to Spam reports it too;
+  with **Ask each time**, Picacho asks after each move.
 - **Unsubscribe through Tuta.** One-click unsubscribing from a Tuta
   account's mail is done by Tuta's servers, so the sender doesn't see your
   device.
 - **Tuta account security.** Settings → the account → Tuta security lists
   the apps signed in (sign one out, or all but Picacho), adds and removes
-  authenticator apps for two-step sign-in, shows or replaces the recovery
+  authenticator apps and security keys (or a phone's passkey, or Windows
+  Hello) for two-step sign-in, a new key kept only once it has signed in, shows or replaces the recovery
   code after checking your password, and replaces the keys Tuta asked to
   be replaced, which Picacho also does once each time it opens the account.
 - **Verify Tuta contacts' keys.** Settings → the account → Tuta security
   shows your identity key's fingerprint and its QR code for Tuta's apps
-  to scan, lists the contacts' keys trusted on this device, looks one up
-  to compare fingerprints, and verifies one from the text a QR reader
-  read from their code. A contact whose key changed is marked, and
+  to scan (a shared mailbox's too), lists the contacts' keys trusted on
+  this device, looks one up to compare fingerprints, and verifies one from
+  a picture of their code, chosen or pasted, or the text a QR reader read
+  from it. A contact whose key changed is marked, and
   **Accept new key** takes it. An account without an identity key can
   make one.
 - **Changed keys before sending through Tuta.** The composer warns when a
@@ -294,7 +332,9 @@ same version in `Cargo.toml`.
 - **Tuta sender checks.** A Tuta message whose sender TutaCrypt couldn't
   verify, or that came with older encryption than your keys ask for,
   shows a warning with **Check key**; the message details say when Tuta
-  verified the sender.
+  verified the sender, and when it's a key you verified. Mail Tuta's apps
+  haven't sorted yet is checked when it's downloaded, and again with
+  each check for mail where it couldn't be checked then (offline).
 - **Whole Tuta conversations.** Opening a Tuta message brings in the
   rest of its conversation, and Show Whole Conversation finds it, from
   Tuta's own conversation.
@@ -313,7 +353,8 @@ same version in `Cargo.toml`.
 - **Tuta birthday calendar.** Calendars kept on a Tuta account show a
   read-only Birthdays calendar made from your Tuta contacts' birthdays,
   each an all-day event every year, left out of free/busy. Change a
-  birthday on the contact.
+  birthday on the contact; with Contacts on the same account, the
+  calendar follows as soon as Contacts reads it.
 - **Tuta contact lists.** A Tuta account's contact lists, yours and those
   shared with you, show in Contacts as groups of their addresses. A group
   made, changed or deleted in a Tuta address book is a Tuta contact list,
@@ -324,7 +365,9 @@ same version in `Cargo.toml`.
   knowledge base entries, and adds, changes and removes them (a template
   one language at a time). New mail from the account offers them in the
   Templates menu and the "/" menu, in the language Picacho shows where the
-  template has it.
+  template has it. **Share** invites other Tuta users to a template group
+  and changes or removes their access, and invitations to other people's
+  template groups are accepted or declined there.
 - **Subscribe to calendars in Tuta.** Settings → Calendar → Subscribe in
   Tuta makes a calendar in your Tuta account whose events are copied from
   an iCalendar address, as Tuta's apps do, also while only Picacho's
@@ -2672,7 +2715,8 @@ same version in `Cargo.toml`.
   drops what 3.0 can't hold.
 - **Tuta drafts change in place.** Saving a Tuta draft again changes
   Tuta's copy instead of replacing it with a new one, so a draft open in
-  Tuta's apps stays open and keeps its conversation.
+  Tuta's apps stays open and keeps its conversation, and its attachments
+  aren't uploaded again unless they changed.
 - **Proton's check no longer signs you out.** When Proton wants to check
   it's you in the middle of using an account, its check opens at once and
   what you were doing goes on once it's passed, instead of asking you to
@@ -2863,9 +2907,9 @@ same version in `Cargo.toml`.
   on an event you have open no longer fails because of your own lock.
 - **Times in time zones an invitation defines itself.** Zones that change
   clocks every few years, for a set number of years, on "the second
-  Sunday" written as a Sunday from the 8th to the 14th, or on the last of
-  several days, now give the right time, as do zones that moved their
-  offset once, years ago.
+  Sunday" written as a Sunday from the 8th to the 14th, on the last of
+  several days, or monthly or weekly, now give the right time, as do zones
+  that moved their offset once, years ago.
 - **Reminders of repeating events after one was dismissed elsewhere.**
   A reminder another app had dismissed once no longer stays silent for
   every later repeat, and reminders at a time or sounded (not only those
@@ -2878,7 +2922,8 @@ same version in `Cargo.toml`.
   card's own or shows twice.
 - **Events left out by an exception rule.** Repeating events with an
   exception rule (EXRULE), from older apps and servers, no longer show
-  the times the rule leaves out, and keep the rule when edited.
+  the times the rule leaves out, and keep the rule when edited. On iPhone
+  and iPad, Apple's Calendar leaves those times out too.
 - **Free/busy and all-day events.** Find a Time now counts an all-day event
   only when it's marked busy, as the rest of Picacho does.
 - **Tuta events keep their reminders.** Events from a Tuta calendar now

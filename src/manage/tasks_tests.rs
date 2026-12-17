@@ -1261,3 +1261,38 @@ fn action_items_planned_once_against_open_and_done_tasks() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// Lists kept as iCalendar (CalDAV, Pinal's sealed calendars, Proton's or
+/// Tuta's Drive) take a repeat rule as Exchange's do; one needs a due
+/// date there, as an iCalendar task repeats from its start.
+#[test]
+fn icalendar_task_lists_take_a_repeat_rule() -> Result<()> {
+    let (b, path) = backend()?;
+    for href in [
+        "https://dav.example.org/cal/tasks/",
+        "za:c1",
+        "pdrive:abc",
+        "ewstasks:folder",
+    ] {
+        assert!(b.task_list_repeats(href), "{href}");
+    }
+    for href in ["gtasks:L1", "todo:l1", "jmap:T1", "ewstasks:"] {
+        assert!(!b.task_list_repeats(href), "{href}");
+    }
+    let weekly = |due| TaskDraft {
+        summary: "Bins".into(),
+        due,
+        repeat: Some("FREQ=WEEKLY".into()),
+        ..Default::default()
+    };
+    let list = "https://dav.example.org/cal/tasks/";
+    assert!(b.check_repeat(list, &weekly(1_800_000_000), "").is_ok());
+    assert!(b.check_repeat(list, &weekly(0), "").is_err());
+    assert!(
+        b.check_repeat("gtasks:L1", &weekly(1_800_000_000), "")
+            .is_err()
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

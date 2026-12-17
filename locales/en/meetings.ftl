@@ -208,3 +208,4 @@ meetings-no-poll-in-message = This message has no poll.
 meetings-poll-was-cancelled = This poll was cancelled.
 meetings-poll-is-closed = Voting in this poll has ended.
 meetings-vote-first = Choose yes, maybe or no for a time first.
+meetings-poll-other-mode = This poll asks for a kind of vote Picacho can't send.

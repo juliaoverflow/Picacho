@@ -119,6 +119,8 @@ impl Render for NoPreview {
 
 /// Aliases past which the From menu offers a search field.
 const FROM_FILTER_AT: usize = 6;
+/// Suggested people whose pictures a composer keeps looked up.
+const MAX_SUGGESTION_PICTURES: usize = 500;
 
 /// A small label naming the forwarding service a message is sent through.
 fn service_badge(service: fwd::ForwardingService, c: Colors) -> Div {
@@ -251,6 +253,9 @@ pub(super) struct Composer {
     /// Known people (name, address) offered while typing a recipient.
     contacts: Rc<Vec<(String, String)>>,
     suggestions: Vec<(String, String)>,
+    /// Suggested people's pictures by address (lowercase), once looked up
+    /// (`Backend::recipient_pictures`): None while asked, or for none.
+    suggestion_pictures: HashMap<String, Option<std::path::PathBuf>>,
     /// The contacts sources whose directories are asked for people as a
     /// recipient is typed (the workspace's, that are set to be); none:
     /// nothing is asked.
@@ -462,6 +467,7 @@ impl Composer {
                 match e {
                     InputEvent::Change => {
                         this.suggest(i, cx);
+                        this.want_suggestion_pictures(cx);
                         this.look_up(i, cx);
                         if i != REPLY_TO {
                             this.schedule_rules(w, cx);
@@ -583,6 +589,7 @@ impl Composer {
             alias_only: HashSet::new(),
             contacts,
             suggestions: vec![],
+            suggestion_pictures: HashMap::new(),
             directories: Vec::new(),
             lookup: 0,
             suggest_field: TO,
@@ -903,6 +910,50 @@ impl Composer {
                     {
                         this.suggestions.push((name, email));
                     }
+                }
+                this.want_suggestion_pictures(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Looks up the pictures of the people suggested not asked for yet,
+    /// off the window's thread.
+    fn want_suggestion_pictures(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = self
+            .suggestions
+            .iter()
+            .map(|(_, email)| email.trim().to_lowercase())
+            .filter(|e| !self.suggestion_pictures.contains_key(e))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        // Bounded however many people are typed to.
+        if self.suggestion_pictures.len() > MAX_SUGGESTION_PICTURES {
+            self.suggestion_pictures.clear();
+        }
+        for email in &wanted {
+            self.suggestion_pictures.insert(email.clone(), None);
+        }
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.recipient_pictures(&wanted)
+                    }))
+                    .unwrap_or_default()
+                })
+                .await;
+            if found.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                for (address, path) in found {
+                    this.suggestion_pictures.insert(address, Some(path));
                 }
                 cx.notify();
             });
@@ -3866,7 +3917,23 @@ impl Composer {
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.soft)))
                         .when(i == 0, |d| d.bg(rgb(c.surface)))
-                        .child(avatar(&crate::manage::model::initials(name), 24., i, c))
+                        .child(
+                            match self
+                                .suggestion_pictures
+                                .get(&email.trim().to_lowercase())
+                                .and_then(Option::as_ref)
+                            {
+                                Some(path) => super::sender_picture(
+                                    &crate::manage::model::initials(name),
+                                    Some(super::sender_pictures::Mark::Photo(path)),
+                                    24.,
+                                    i,
+                                    c,
+                                ),
+                                None => avatar(&crate::manage::model::initials(name), 24., i, c)
+                                    .into_any_element(),
+                            },
+                        )
                         .child(
                             div()
                                 .flex_1()

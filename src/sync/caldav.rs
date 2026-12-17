@@ -189,6 +189,14 @@ pub struct Calendar {
     /// their day starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_all_day_alarms: Vec<i64>,
+    /// New tasks' (`default-alarm-vtodo-datetime`): seconds before they're
+    /// due.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_task_alarms: Vec<i64>,
+    /// New tasks due on a day's (`default-alarm-vtodo-date`): seconds
+    /// before that day starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_task_all_day_alarms: Vec<i64>,
     /// The CalDAV server keeps its default reminders (draft-daboo-valarm-
     /// extensions §11): they can be changed there, and stand in for those
     /// its events were given as defaults (`DEFAULT-ALARM`).
@@ -203,6 +211,12 @@ pub struct Calendar {
     /// shared from here.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub delegated_by: String,
+    /// That owner's address and name: events made in it are organized as
+    /// them, sent by the account (`SENT-BY`, RFC 5545 §3.2.18).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub delegated_address: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub delegated_name: String,
     /// Where the account's apps list it (Apple's `calendar-order`), lowest
     /// first; `None` where the server doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,10 +395,30 @@ fn from_collection(c: dav::Collection) -> Calendar {
             .as_deref()
             .map(ical::alarms::default_alarms_in)
             .unwrap_or_default(),
-        keeps_default_alarms: c.default_alarms.timed.is_some()
-            || c.default_alarms.all_day.is_some(),
+        default_task_alarms: c
+            .default_alarms
+            .task
+            .as_deref()
+            .map(ical::alarms::default_task_alarms_in)
+            .unwrap_or_default(),
+        default_task_all_day_alarms: c
+            .default_alarms
+            .task_all_day
+            .as_deref()
+            .map(ical::alarms::default_task_alarms_in)
+            .unwrap_or_default(),
+        keeps_default_alarms: [
+            &c.default_alarms.timed,
+            &c.default_alarms.all_day,
+            &c.default_alarms.task,
+            &c.default_alarms.task_all_day,
+        ]
+        .iter()
+        .any(|d| d.is_some()),
         subscribed_from: String::new(),
         delegated_by: String::new(),
+        delegated_address: String::new(),
+        delegated_name: String::new(),
         order: c.order,
         no_expand: false,
         no_limit_set: false,
@@ -1338,6 +1372,34 @@ pub fn set_default_all_day_alarms(
     )
 }
 
+/// Sets the reminders the server gives new tasks in calendar `href`
+/// (`default-alarm-vtodo-datetime`, or for tasks due on a day
+/// `default-alarm-vtodo-date`, §11.1): `alarms` in seconds before they're
+/// due; none for none.
+pub fn set_default_task_alarms(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    all_day: bool,
+    alarms: &[i64],
+) -> Result<()> {
+    ensure!(
+        alarms.len() <= MAX_DEFAULT_ALARMS,
+        t!("sync-tuta-too-many-reminders")
+    );
+    client(server, password, tls)?.set_property_text(
+        &url::Url::parse(href)?,
+        if all_day {
+            "default-alarm-vtodo-date"
+        } else {
+            "default-alarm-vtodo-datetime"
+        },
+        dav::CALDAV,
+        Some(&ical::alarms::default_task_alarms_text(alarms)),
+    )
+}
+
 /// Deletes a calendar and its events from the server.
 pub fn delete_calendar(
     server: &Server,
@@ -1664,6 +1726,9 @@ pub fn delete(
 #[cfg(test)]
 #[path = "caldav/default_alarms_tests.rs"]
 mod default_alarms_tests;
+#[cfg(test)]
+#[path = "caldav/live_sharing_tests.rs"]
+mod live_sharing_tests;
 #[cfg(test)]
 #[path = "caldav/order_tests.rs"]
 mod order_tests;

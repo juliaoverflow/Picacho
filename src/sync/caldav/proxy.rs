@@ -237,6 +237,8 @@ pub fn delegated_calendars(
                 cal.joined = false;
                 cal.keeps_default_alarms = false;
                 cal.delegated_by = owner.principal.clone();
+                cal.delegated_address = owner.addresses.first().cloned().unwrap_or_default();
+                cal.delegated_name = owner.name.clone();
                 out.push(cal);
             }
         }

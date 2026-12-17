@@ -87,7 +87,7 @@ impl BusyTimes {
 /// Fills in `cal`'s tasks, journal entries and free/busy from `lines`,
 /// the unfolded object it was read from; its events' tasks move to
 /// `tasks`.
-pub(super) fn read_other_components(cal: &mut Calendar, lines: &[String]) {
+pub(crate) fn read_other_components(cal: &mut Calendar, lines: &[String]) {
     let (tasks, events): (Vec<Event>, Vec<Event>) = std::mem::take(&mut cal.events)
         .into_iter()
         .partition(|e| e.task);

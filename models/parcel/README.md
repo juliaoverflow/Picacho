@@ -78,9 +78,14 @@ as a candidate at the same place, with the same features, vector, and score.
 ## Training
 
 ```sh
-python3 train.py            # numpy: parcel-v2.bin, parity.json
-python3 train.py --sweep    # compare hyperparameters on held-out + real eval
+python3 train.py                  # auto-uses CUDA GPU if torch+CUDA is installed, else numpy CPU
+python3 train.py --device cuda    # require NVIDIA CUDA GPU
+python3 train.py --device cpu     # force pure-numpy CPU backend
+python3 train.py --sweep          # compare hyperparameters on held-out + real eval
 ```
+
+To run on an NVIDIA GPU (CUDA), install `numpy` and `torch` in a venv (or reuse
+`../otp/.venv/bin/python`).
 
 After training, update the size and digest in `src/manage/local_ai/mod.rs`
 with what `train.py` prints (`parity.json` is rewritten to match).

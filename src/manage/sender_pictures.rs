@@ -522,6 +522,92 @@ impl Backend {
         });
     }
 
+    /// Pictures of people offered as recipients (the composer's
+    /// suggestions), by address (lowercase): your own, those already found
+    /// for them as senders (not website icons), else their contact's photo,
+    /// embedded or fetched from its address. Nothing else is asked over
+    /// the network: typing a name mustn't look people up at Gravatar.
+    pub fn recipient_pictures(&self, addresses: &[String]) -> HashMap<String, PathBuf> {
+        self.adopt_format();
+        let hidden = self.hidden_senders();
+        let own = self.own_pictures();
+        let contacts_on = self.sender_picture_on(Source::Contact);
+        let photos = if contacts_on {
+            self.contact_photos()
+        } else {
+            HashMap::new()
+        };
+        let folder = self.senders_folder();
+        let wanted: Vec<String> = addresses
+            .iter()
+            .filter_map(|a| sender_address(a))
+            .filter(|a| !hidden.contains(a))
+            .take(MAX_PARALLEL * 4)
+            .collect();
+        let found = Mutex::new(HashMap::new());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..MAX_PARALLEL.min(wanted.len()) {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(address) = wanted.get(i) else {
+                            break;
+                        };
+                        if let Some(path) = self.recipient_picture(address, &own, &photos) {
+                            found
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(address.clone(), folder.join(path));
+                        }
+                    }
+                });
+            }
+        });
+        found.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `recipient_pictures` for one address: the picture's path, relative
+    /// to the senders' folder where kept there.
+    fn recipient_picture(
+        &self,
+        address: &str,
+        own: &HashMap<String, PathBuf>,
+        photos: &HashMap<String, ContactPhoto>,
+    ) -> Option<PathBuf> {
+        if let Some(path) = own.get(address) {
+            return Some(path.clone());
+        }
+        let folder = self.senders_folder();
+        let kept = self.entry(ADDRESS, address);
+        let contact = photos.get(address).filter(|c| !c.photo.is_empty());
+        if let Some(e) = &kept
+            && let (Some(source), Some(file)) = (e.source, &e.file)
+            && source != Source::Icon
+            && self.sender_picture_on(source)
+            && folder.join(file).is_file()
+            // A contact's photo changed since: kept anew below.
+            && !(source == Source::Contact
+                && contact.is_some_and(|c| photo_key(&c.photo) != e.key))
+        {
+            return Some(PathBuf::from(file));
+        }
+        let contact = contact?;
+        let bytes = self.contact_photo_bytes(&contact.photo)?;
+        let file = self.keep_picture(&bytes, false).ok()?;
+        self.note_found(
+            address,
+            Entry {
+                file: Some(file.clone()),
+                source: Some(Source::Contact),
+                asked: Vec::new(),
+                checked: now(),
+                key: photo_key(&contact.photo),
+            },
+        );
+        Some(PathBuf::from(file))
+    }
+
     /// One sender's picture (its file and source), `Some(None)` for none,
     /// `None` where a source failed and nothing was found.
     fn find_sender_picture(&self, l: &Lookup<'_>) -> Option<Option<(String, Source)>> {

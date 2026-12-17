@@ -46,6 +46,14 @@ theme-token-hue-orange = Naranja
 
 theme-token-hue-amber = Ámbar
 
+theme-token-hue-lime = Lima
+
+theme-token-hue-brown = Marrón
+
+theme-token-hue-slate = Pizarra
+
+theme-token-hue-fuchsia = Fucsia
+
 theme-radius-xs = Marcas y chips
 
 theme-radius-sm = Filas de menú y botones pequeños

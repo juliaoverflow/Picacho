@@ -14,8 +14,9 @@ use crate::sync::dav::FoundPrincipal;
 /// What's open of delegation.
 pub(super) struct DavCalendarsUi {
     pub search: LazyInput,
-    /// The delegates panel is open.
-    pub open: bool,
+    /// The calendar source whose delegates panel is open (`""` the
+    /// first), if one is.
+    pub open: Option<String>,
     /// The account's delegates, and those it's a delegate of; `None` while
     /// read (or not read yet).
     pub delegates: Option<Vec<Delegate>>,
@@ -32,7 +33,7 @@ impl Default for DavCalendarsUi {
     fn default() -> Self {
         Self {
             search: LazyInput::new(|| t!("dav-calendars-find-placeholder").to_string(), false),
-            open: false,
+            open: None,
             delegates: None,
             delegators: None,
             found: Vec::new(),
@@ -55,8 +56,9 @@ pub(super) enum DavCalendarAction {
     Answer(Pim, String, String, bool),
     /// Reads the invitations from the servers now.
     CheckInvitations,
-    /// Opens (or closes) the delegates panel, reading who's in it.
-    Delegates,
+    /// Opens (or closes) a calendar source's delegates panel (its id),
+    /// reading who's in it.
+    Delegates(String),
     FindDelegates,
     /// Whether new delegates may change the calendars.
     NewWrites(bool),
@@ -99,10 +101,14 @@ impl MailApp {
                 let new = b.read_dav_invitations(true);
                 Ok(t!("dav-calendars-invitations-read", n = new))
             }),
-            DavCalendarAction::Delegates => {
+            DavCalendarAction::Delegates(source) => {
                 let ui = &mut self.dav_calendars;
-                ui.open = !ui.open;
-                if ui.open {
+                ui.open = if ui.open.as_ref() == Some(&source) {
+                    None
+                } else {
+                    Some(source)
+                };
+                if ui.open.is_some() {
                     ui.delegates = None;
                     ui.delegators = None;
                     ui.found.clear();
@@ -114,12 +120,15 @@ impl MailApp {
                 if ui.busy {
                     return;
                 }
+                let Some(source) = ui.open.clone() else {
+                    return;
+                };
                 let text = ui.search.text(cx).trim().to_owned();
                 ui.busy = true;
                 ui.error = None;
                 self.task(
                     cx,
-                    move |b| b.find_delegate_people(&text),
+                    move |b| b.in_calendar_source(&source, || b.find_delegate_people(&text)),
                     |this, result, cx| {
                         let ui = &mut this.dav_calendars;
                         ui.busy = false;
@@ -154,22 +163,14 @@ impl MailApp {
         if ui.busy {
             return;
         }
+        let Some(source) = ui.open.clone() else {
+            return;
+        };
         ui.busy = true;
         ui.error = None;
         self.task(
             cx,
-            move |b| {
-                let changed = match change {
-                    Some(Change::Delegate(principal, writes)) => {
-                        b.set_calendar_delegate(&principal, writes)
-                    }
-                    Some(Change::Show(principal, on)) => {
-                        b.show_delegator(&principal, on).map(|_| ())
-                    }
-                    None => Ok(()),
-                };
-                Ok((changed, b.calendar_delegates(), b.calendar_delegators()))
-            },
+            move |b| b.in_calendar_source(&source, || Self::delegation_work(&b, change)),
             |this, result, cx| {
                 let ui = &mut this.dav_calendars;
                 ui.busy = false;
@@ -194,6 +195,27 @@ impl MailApp {
                 cx.notify();
             },
         );
+    }
+
+    /// A delegation job's work within its source: `change` made, then who
+    /// the delegates are and whose the account is, read again.
+    #[allow(clippy::type_complexity)]
+    fn delegation_work(
+        b: &Backend,
+        change: Option<Change>,
+    ) -> anyhow::Result<(
+        anyhow::Result<()>,
+        anyhow::Result<Vec<Delegate>>,
+        anyhow::Result<Vec<Delegate>>,
+    )> {
+        let changed = match change {
+            Some(Change::Delegate(principal, writes)) => {
+                b.set_calendar_delegate(&principal, writes)
+            }
+            Some(Change::Show(principal, on)) => b.show_delegator(&principal, on).map(|_| ()),
+            None => Ok(()),
+        };
+        Ok((changed, b.calendar_delegates(), b.calendar_delegators()))
     }
 
     /// Reads invitations from CalDAV and CardDAV servers where it's time.
@@ -355,9 +377,20 @@ impl MailApp {
             t!("dav-calendars-invitations-caption"),
             list,
         ));
-        // Whether changes come by push.
+        self.dav_source_rows(rows, "", cx)
+    }
+
+    /// A CalDAV source's own rows (`id`, `""` the first): whether its
+    /// changes are pushed, and its delegates.
+    pub(super) fn dav_source_rows(&self, mut rows: Rows, id: &str, cx: &Context<Self>) -> Rows {
+        let act = Action::DavCalendar;
+        let suffix = if id.is_empty() {
+            String::new()
+        } else {
+            format!("-{id}")
+        };
         if crate::manage::backend::jmap_push::distributor().is_some() {
-            let live = self.backend.dav_push_live(Pim::Calendar, "");
+            let live = self.backend.dav_push_live(Pim::Calendar, id);
             rows = rows.row(self.setting(
                 t!("dav-calendars-push"),
                 if live {
@@ -368,26 +401,26 @@ impl MailApp {
                 div(),
             ));
         }
-        // Delegates.
         let ui = &self.dav_calendars;
+        let open = ui.open.as_deref() == Some(id);
         let mut block = div()
             .flex()
             .flex_col()
             .gap_3()
             .child(div().flex().child(self.button(
-                "dav-delegates",
-                if ui.open {
+                format!("dav-delegates{suffix}"),
+                if open {
                     t!("sharing-done")
                 } else {
                     t!("dav-calendars-manage-delegates")
                 },
                 "",
-                act(DavCalendarAction::Delegates),
+                act(DavCalendarAction::Delegates(id.to_owned())),
                 false,
                 cx,
             )));
-        if ui.open {
-            block = block.child(self.delegates_panel(cx));
+        if open {
+            block = block.child(self.delegates_panel(id, cx));
         }
         rows.row(self.setting(
             t!("dav-calendars-delegates"),
@@ -398,7 +431,7 @@ impl MailApp {
 
     /// Who the account's delegates are and whose it is, with their access,
     /// and finding new ones.
-    fn delegates_panel(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn delegates_panel(&self, source: &str, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let ui = &self.dav_calendars;
         let act = Action::DavCalendar;
@@ -591,7 +624,9 @@ impl MailApp {
                 .font_weight(FontWeight::MEDIUM)
                 .child(t!("dav-calendars-delegate-for")),
         );
-        let shown = self.backend.shown_delegators();
+        let shown = self
+            .backend
+            .in_calendar_source(source, || self.backend.shown_delegators());
         match &ui.delegators {
             None if ui.busy => panel = panel.child(muted(t!("sharing-reading").to_owned())),
             None => {}

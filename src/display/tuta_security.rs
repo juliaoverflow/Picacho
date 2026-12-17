@@ -1,7 +1,8 @@
 //! A Tuta account's security in its Settings (Settings → the account →
 //! Tuta security, `manage/tuta_security.rs`): the sessions signed in (each
 //! ended, or all others), second factors (an authenticator app added with
-//! a QR code and a code from it, any removed), the recovery code (shown, or
+//! a QR code and a code from it, a security key, a phone's passkey or
+//! Windows Hello added, any removed), the recovery code (shown, or
 //! made new), the key rotations Tuta scheduled, and key verification: the
 //! account's identity key (its fingerprint and QR code), contacts' keys
 //! (looked up and compared, verified from a QR code's text, changed ones
@@ -11,18 +12,28 @@
 //! The password typed in the panel is used for the one request that needs
 //! it and cleared. A recovery code shown stays only until it is hidden or
 //! the panel is read again; a new authenticator's secret until it is added
-//! or cancelled.
+//! or cancelled. A key's PIN is used for the one try and cleared.
 use super::*;
 use crate::manage::backend::tuta_security::{
-    ContactKey, Enrolment, FactorKind, OwnKey, Scanned, Security, Trust, TrustedContact,
+    ContactKey, Enrolment, FactorKind, OwnKey, Scanned, Security, SharedKey, Trust, TrustedContact,
     shown_fingerprint, shown_recovery_code,
 };
 use crate::manage::model::EncryptionAuth;
 use safe_email_bridge::ids::IdTuple;
+use std::sync::Mutex;
 use zeroize::Zeroizing;
 
 /// The most sessions and second factors shown.
 const SHOWN: usize = 50;
+
+/// A security key being added: its account, what it waits for (followed
+/// from `prompt`), and how to stop waiting.
+pub(super) struct AddingKey {
+    pub account: String,
+    pub prompt: Arc<Mutex<KeyPrompt>>,
+    pub shown: KeyPrompt,
+    pub cancel: Arc<AtomicBool>,
+}
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -31,8 +42,11 @@ pub(super) struct Panel {
     pub busy: bool,
     /// The account's identity key: `Ok(None)` where it has none yet.
     pub own_key: Option<Result<Option<OwnKey>, String>>,
-    /// Its QR code, made when first shown; shown while `Some`.
-    pub own_qr: Option<Option<super::proton_login::QrModules>>,
+    /// The shared mailboxes' identity keys.
+    pub shared_keys: Vec<SharedKey>,
+    /// The QR code shown, by its text (the account's own key's, or a
+    /// shared mailbox's): made when first shown.
+    pub own_qr: Option<(String, Option<super::proton_login::QrModules>)>,
     pub contacts: Option<Result<Vec<TrustedContact>, String>>,
     /// A contact's key looked up, to be compared.
     pub looked_up: Option<ContactKey>,
@@ -52,6 +66,11 @@ pub(super) struct TutaSecurityUi {
     pub enrolling: Option<(String, Enrolment)>,
     /// The recovery code shown: (account, the code as shown).
     pub recovery: Option<(String, Zeroizing<String>)>,
+    /// A security key's PIN, asked for once a key wants it.
+    pub pin: LazyInput,
+    /// The account whose key asked for its PIN.
+    pub needs_pin: Option<String>,
+    pub adding_key: Option<AddingKey>,
 }
 
 impl Default for TutaSecurityUi {
@@ -65,18 +84,22 @@ impl Default for TutaSecurityUi {
             scanned: LazyInput::new(|| t!("tuta-keys-scanned").to_string(), false),
             enrolling: None,
             recovery: None,
+            pin: LazyInput::new(|| t!("tuta-security-key-pin").to_string(), true),
+            needs_pin: None,
+            adding_key: None,
         }
     }
 }
 
 impl TutaSecurityUi {
-    pub(super) fn inputs(&self) -> [&LazyInput; 5] {
+    pub(super) fn inputs(&self) -> [&LazyInput; 6] {
         [
             &self.password,
             &self.code,
             &self.factor_name,
             &self.contact,
             &self.scanned,
+            &self.pin,
         ]
     }
 }
@@ -93,6 +116,10 @@ pub(super) enum TutaSecurityAction {
     /// Adds it with the code typed.
     AddAuthenticator(String),
     RemoveFactor(String, IdTuple),
+    /// Adds a security key (or a phone's passkey, or Windows Hello) with
+    /// the password typed.
+    AddSecurityKey(String, KeyMethod),
+    CancelSecurityKey,
     /// Shows the recovery code (made if there's none), or a new one.
     ShowRecovery(String),
     RenewRecovery(String),
@@ -101,7 +128,9 @@ pub(super) enum TutaSecurityAction {
     Rotate(String),
     /// Makes the account's identity key.
     CreateOwnKey(String),
-    ToggleOwnQr(String),
+    /// Shows or hides a key's QR code (account, the code's text).
+    ToggleOwnQr(String, String),
+    /// Copies a fingerprint (its hex digits).
     CopyFingerprint(String),
     /// Checks every trusted contact's key with Tuta.
     CheckContacts(String),
@@ -121,6 +150,10 @@ pub(super) enum TutaSecurityAction {
     Forget(String, String),
     /// Checks the QR code text pasted.
     Scan(String),
+    /// Checks the key code in a picture chosen (a screenshot or photo).
+    ScanPicture(String),
+    /// Checks the key code in a picture on the clipboard.
+    PastePicture(String),
 }
 
 impl MailApp {
@@ -167,18 +200,21 @@ impl MailApp {
                 let text = |e: anyhow::Error| format!("{e:#}");
                 Ok((
                     b.tuta_own_key(&a).map_err(text),
+                    // A mailbox's key that can't be read says so in its row.
+                    b.tuta_shared_keys(&a).unwrap_or_default(),
                     b.tuta_trusted_contacts(&a).map_err(text),
                 ))
             },
             move |this, result, cx| {
                 let panel = this.tuta_security.panels.entry(key).or_default();
                 match result {
-                    Ok((own, contacts)) => {
+                    Ok((own, shared, contacts)) => {
                         // A key made or changed meanwhile: its code too.
-                        if panel.own_key.as_ref() != Some(&own) {
+                        if panel.own_key.as_ref() != Some(&own) || panel.shared_keys != shared {
                             panel.own_qr = None;
                         }
                         panel.own_key = Some(own);
+                        panel.shared_keys = shared;
                         panel.contacts = Some(contacts);
                     }
                     Err(e) => panel.contacts = Some(Err(format!("{e:#}"))),
@@ -366,6 +402,13 @@ impl MailApp {
                     |this, (), cx| this.notice(t!("tuta-security-factor-removed"), false, cx),
                 );
             }
+            S::AddSecurityKey(id, method) => self.add_tuta_security_key(id, method, w, cx),
+            S::CancelSecurityKey => {
+                if let Some(adding) = &self.tuta_security.adding_key {
+                    adding.cancel.store(true, Ordering::Relaxed);
+                }
+                cx.notify();
+            }
             S::ShowRecovery(id) => self.tuta_recovery(id, false, w, cx),
             S::RenewRecovery(id) => self.tuta_recovery(id, true, w, cx),
             S::HideRecovery => {
@@ -404,22 +447,24 @@ impl MailApp {
                 |b, a| b.tuta_create_own_key(&a),
                 |this, _, cx| this.notice(t!("tuta-keys-made"), false, cx),
             ),
-            S::ToggleOwnQr(id) => {
+            S::ToggleOwnQr(id, text) => {
                 let panel = self.tuta_security.panels.entry(id).or_default();
-                panel.own_qr = match (&panel.own_qr, &panel.own_key) {
-                    (None, Some(Ok(Some(k)))) => Some(super::proton_login::qr_modules(&k.qr)),
-                    _ => None,
-                };
+                let shown = panel.own_qr.as_ref().is_some_and(|(t, _)| *t == text);
+                // Only a code of the account's own keys is drawn.
+                let known = panel
+                    .own_key
+                    .iter()
+                    .chain(panel.shared_keys.iter().map(|k| &k.key))
+                    .any(|k| matches!(k, Ok(Some(k)) if k.qr == text));
+                panel.own_qr = (!shown && known).then(|| {
+                    let modules = super::proton_login::qr_modules(&text);
+                    (text, modules)
+                });
                 cx.notify();
             }
-            S::CopyFingerprint(id) => {
-                let own = self
-                    .tuta_security
-                    .panels
-                    .get(&id)
-                    .and_then(|p| p.own_key.as_ref());
-                if let Some(Ok(Some(k))) = own {
-                    cx.write_to_clipboard(ClipboardItem::new_string(k.fingerprint.clone()));
+            S::CopyFingerprint(hex) => {
+                if let Some(hex) = crate::sync::tuta::verification::typed_fingerprint(&hex) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(hex));
                     self.notice(t!("tuta-keys-copied"), false, cx);
                 }
             }
@@ -510,7 +555,156 @@ impl MailApp {
                     },
                 );
             }
+            S::ScanPicture(id) => {
+                let picker = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(t!("tuta-keys-choose-picture").into()),
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = picker.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.tuta_scan_picture(&id, cx, move || {
+                            crate::manage::backend::tuta_security::read_picture(&path)
+                        });
+                    });
+                })
+                .detach();
+            }
+            S::PastePicture(id) => {
+                let picture = cx.read_from_clipboard().and_then(|item| {
+                    item.entries().iter().find_map(|e| match e {
+                        ClipboardEntry::Image(image) if !image.bytes.is_empty() => {
+                            Some(image.bytes.clone())
+                        }
+                        _ => None,
+                    })
+                });
+                match picture {
+                    Some(bytes) => self.tuta_scan_picture(&id, cx, move || Ok(bytes)),
+                    None => self.notice(t!("tuta-keys-no-picture-copied"), true, cx),
+                }
+            }
         }
+    }
+
+    /// Checks the key code in the picture `read` gives (off the window's
+    /// thread).
+    fn tuta_scan_picture(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        read: impl FnOnce() -> anyhow::Result<Vec<u8>> + Send + 'static,
+    ) {
+        self.tuta_keys_job(
+            id,
+            cx,
+            move |b, a| b.tuta_scan_key_picture(&a, &read()?),
+            |this, scanned, cx| {
+                let (text, error) = scanned_notice(&scanned);
+                this.notice(text, error, cx);
+            },
+        );
+    }
+
+    /// Adds a security key with the password (and the PIN, where asked)
+    /// typed, following what the key waits for until it's done.
+    fn add_tuta_security_key(
+        &mut self,
+        id: String,
+        method: KeyMethod,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tuta_security.adding_key.is_some() {
+            return;
+        }
+        let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        let password = self.take_tuta_password(w, cx);
+        if password.is_empty() {
+            self.notice(t!("tuta-security-type-password"), true, cx);
+            return;
+        }
+        let pin = Zeroizing::new(Self::value(&self.tuta_security.pin, cx));
+        Self::set(&self.tuta_security.pin, "", w, cx);
+        let name = Self::value(&self.tuta_security.factor_name, cx);
+        Self::set(&self.tuta_security.factor_name, "", w, cx);
+        let prompt = Arc::new(Mutex::new(KeyPrompt::Idle));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.tuta_security.needs_pin = None;
+        self.tuta_security.adding_key = Some(AddingKey {
+            account: id.clone(),
+            prompt: prompt.clone(),
+            shown: KeyPrompt::Idle,
+            cancel: cancel.clone(),
+        });
+        // What the key waits for, until it's done.
+        let following = cancel.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let going = this.update(cx, |this, cx| {
+                    let Some(adding) = this
+                        .tuta_security
+                        .adding_key
+                        .as_mut()
+                        .filter(|k| Arc::ptr_eq(&k.cancel, &following))
+                    else {
+                        return false;
+                    };
+                    let now = adding
+                        .prompt
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    if now != adding.shown {
+                        adding.shown = now;
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let pin = (!pin.is_empty()).then(|| pin.to_string());
+        self.task(
+            cx,
+            move |b| b.tuta_add_security_key(&a, &name, &password, method, pin, prompt, cancel),
+            move |this, result, cx| {
+                this.tuta_security.adding_key = None;
+                // A phone's QR code carries a connection's secret.
+                super::proton_login::forget_qr_code();
+                match result {
+                    Ok(()) => {
+                        this.notice(t!("tuta-security-key-added"), false, cx);
+                        this.load_tuta_security(&id, cx);
+                    }
+                    Err(e) => {
+                        if e.downcast_ref::<crate::manage::backend::NeedsPin>()
+                            .is_some()
+                        {
+                            this.tuta_security.needs_pin = Some(id.clone());
+                        }
+                        this.notice(format!("{e:#}"), true, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
     }
 
     /// Shows the recovery code, or (`renew`) a new one, once the password
@@ -714,18 +908,96 @@ impl MailApp {
             .as_ref()
             .filter(|(acc, _)| *acc == id)
             .map(|(_, e)| e);
-        match enrolling {
-            None => {
-                factors = factors.child(div().flex().child(self.button(
-                    format!("tuta-add-authenticator-{id}"),
-                    t!("tuta-security-add-authenticator"),
-                    "plus",
-                    act(TutaSecurityAction::BeginAuthenticator(id.clone())),
-                    false,
-                    cx,
-                )));
+        let adding = self
+            .tuta_security
+            .adding_key
+            .as_ref()
+            .filter(|k| k.account == id);
+        match (enrolling, adding) {
+            (_, Some(adding)) => {
+                factors = factors.child(
+                    div()
+                        .id(SharedString::from(format!("tuta-adding-key-{id}")))
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("tuta-adding-key-{id}")
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .pl_4()
+                        .border_l_2()
+                        .border_color(rgb(c.border))
+                        .child(muted(t!("tuta-security-key-twice").to_owned()))
+                        .child(super::proton_login::key_prompt_element(&adding.shown, c))
+                        .child(div().flex().child(self.button(
+                            format!("tuta-cancel-key-{id}"),
+                            t!("proton-extras-cancel"),
+                            "",
+                            act(TutaSecurityAction::CancelSecurityKey),
+                            false,
+                            cx,
+                        ))),
+                );
             }
-            Some(e) => {
+            (None, None) => {
+                let mut add = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(self.button(
+                        format!("tuta-add-authenticator-{id}"),
+                        t!("tuta-security-add-authenticator"),
+                        "plus",
+                        act(TutaSecurityAction::BeginAuthenticator(id.clone())),
+                        false,
+                        cx,
+                    ));
+                for (i, method) in KeyMethod::offered_for_site().iter().enumerate() {
+                    add = add.child(self.button(
+                        format!("tuta-add-key-{i}-{id}"),
+                        key_method_label(*method),
+                        "key",
+                        act(TutaSecurityAction::AddSecurityKey(id.clone(), *method)),
+                        false,
+                        cx,
+                    ));
+                }
+                let pin_asked = self.tuta_security.needs_pin.as_deref() == Some(id.as_str());
+                factors = factors
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(180.)).child(field(
+                                Input::new(self.tuta_security.factor_name.shown(cx)),
+                                c,
+                                busy,
+                            )))
+                            .when(pin_asked, |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("tuta-key-pin-{id}")))
+                                        .debug_selector({
+                                            let id = id.clone();
+                                            move || format!("tuta-key-pin-{id}")
+                                        })
+                                        .w(px(140.))
+                                        .child(field(
+                                            Input::new(self.tuta_security.pin.shown(cx)),
+                                            c,
+                                            busy,
+                                        )),
+                                )
+                            }),
+                    )
+                    .child(add)
+                    .child(muted(t!("tuta-security-key-caption").to_owned()));
+            }
+            (Some(e), None) => {
                 factors = factors.child(
                     div()
                         .id(SharedString::from(format!("tuta-enrolling-{id}")))
@@ -919,15 +1191,6 @@ impl MailApp {
                 .text_color(rgb(c.muted))
                 .child(text)
         };
-        let mono = |key: String, text: String| {
-            div()
-                .id(SharedString::from(key))
-                .font_family(theme::mono_font().unwrap_or_else(|| "monospace".into()))
-                .text_size(c.ts(13.))
-                .whitespace_normal()
-                .child(text)
-        };
-
         // The account's own key.
         let mut own = div().flex().flex_col().gap_2();
         match panel.and_then(|p| p.own_key.as_ref()) {
@@ -945,62 +1208,35 @@ impl MailApp {
                         cx,
                     )));
             }
-            Some(Ok(Some(k))) => {
-                let qr = panel.and_then(|p| p.own_qr.clone());
-                own = own
-                    .child(mono(
-                        format!("tuta-own-fingerprint-{id}"),
-                        shown_fingerprint(&k.fingerprint),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(self.button(
-                                format!("tuta-copy-fingerprint-{id}"),
-                                t!("tuta-security-copy"),
-                                "copy",
-                                act(TutaSecurityAction::CopyFingerprint(id.clone())),
-                                false,
-                                cx,
-                            ))
-                            .child(self.button(
-                                format!("tuta-own-qr-{id}"),
-                                if qr.is_some() {
-                                    t!("tuta-keys-hide-qr")
-                                } else {
-                                    t!("tuta-keys-show-qr")
-                                },
-                                "",
-                                act(TutaSecurityAction::ToggleOwnQr(id.clone())),
-                                false,
-                                cx,
-                            )),
-                    );
-                if let Some(modules) = qr {
-                    own = own
-                        .child(muted(t!(
-                            "tuta-keys-qr-caption",
-                            address = k.address.clone()
-                        )))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("tuta-own-qr-code-{id}")))
-                                .debug_selector({
-                                    let id = id.clone();
-                                    move || format!("tuta-own-qr-code-{id}")
-                                })
-                                .bg(rgb(0xffffff))
-                                .p_2()
-                                .rounded_md()
-                                .w(px(176.))
-                                .child(super::proton_login::qr_canvas(modules, 160.)),
-                        );
-                }
-            }
+            Some(Ok(Some(k))) => own = own.child(self.tuta_own_key_view(&id, "", k, panel, cx)),
         }
         rows = rows.row(self.setting(t!("tuta-keys-own"), t!("tuta-keys-own-caption"), own));
+        // The shared mailboxes' keys.
+        let shared = panel.map_or(&[][..], |p| p.shared_keys.as_slice());
+        if !shared.is_empty() {
+            let mut list = div().flex().flex_col().gap_3();
+            for (i, k) in shared.iter().take(SHOWN).enumerate() {
+                let mut item = div().flex().flex_col().gap_1().child(
+                    div()
+                        .text_size(c.ts(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(k.name.clone()),
+                );
+                item = match &k.key {
+                    Ok(Some(key)) => {
+                        item.child(self.tuta_own_key_view(&id, &format!("-{i}"), key, panel, cx))
+                    }
+                    Ok(None) => item.child(muted(t!("tuta-keys-no-shared-key").to_owned())),
+                    Err(e) => item.child(muted(e.clone())),
+                };
+                list = list.child(item);
+            }
+            rows = rows.row(self.setting(
+                t!("tuta-keys-shared"),
+                t!("tuta-keys-shared-caption"),
+                list,
+            ));
+        }
 
         // A contact's key, looked up to be compared.
         let mut contacts = div().flex().flex_col().gap_2().child(
@@ -1080,9 +1316,104 @@ impl MailApp {
                         act(TutaSecurityAction::Scan(id.clone())),
                         false,
                         cx,
+                    ))
+                    .child(self.button(
+                        format!("tuta-scan-picture-{id}"),
+                        t!("tuta-keys-from-picture"),
+                        "image",
+                        act(TutaSecurityAction::ScanPicture(id.clone())),
+                        false,
+                        cx,
+                    ))
+                    .child(self.button(
+                        format!("tuta-paste-picture-{id}"),
+                        t!("tuta-keys-paste-picture"),
+                        "clipboard-paste",
+                        act(TutaSecurityAction::PastePicture(id.clone())),
+                        false,
+                        cx,
                     )),
             ),
         )
+    }
+
+    /// One of the account's own identity keys: its fingerprint, Copy, and
+    /// its QR code on request. `suffix` keeps its elements' ids apart.
+    fn tuta_own_key_view(
+        &self,
+        id: &str,
+        suffix: &str,
+        k: &OwnKey,
+        panel: Option<&Panel>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let c = self.colors();
+        let act = |s: TutaSecurityAction| Action::TutaSecurity(s);
+        let qr = panel
+            .and_then(|p| p.own_qr.as_ref())
+            .filter(|(text, _)| *text == k.qr)
+            .map(|(_, modules)| modules.clone());
+        let mut view = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "tuta-own-fingerprint-{id}{suffix}"
+                    )))
+                    .font_family(theme::mono_font().unwrap_or_else(|| "monospace".into()))
+                    .text_size(c.ts(13.))
+                    .whitespace_normal()
+                    .child(shown_fingerprint(&k.fingerprint)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.button(
+                        format!("tuta-copy-fingerprint-{id}{suffix}"),
+                        t!("tuta-security-copy"),
+                        "copy",
+                        act(TutaSecurityAction::CopyFingerprint(k.fingerprint.clone())),
+                        false,
+                        cx,
+                    ))
+                    .child(self.button(
+                        format!("tuta-own-qr-{id}{suffix}"),
+                        if qr.is_some() {
+                            t!("tuta-keys-hide-qr")
+                        } else {
+                            t!("tuta-keys-show-qr")
+                        },
+                        "",
+                        act(TutaSecurityAction::ToggleOwnQr(id.to_owned(), k.qr.clone())),
+                        false,
+                        cx,
+                    )),
+            );
+        if let Some(modules) = qr {
+            let selector = format!("tuta-own-qr-code-{id}{suffix}");
+            view = view
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("tuta-keys-qr-caption", address = k.address.clone())),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone())
+                        .bg(rgb(0xffffff))
+                        .p_2()
+                        .rounded_md()
+                        .w(px(176.))
+                        .child(super::proton_login::qr_canvas(modules, 160.)),
+                );
+        }
+        view
     }
 
     /// A contact's key looked up: Tuta's and the one trusted here, to be
@@ -1259,7 +1590,9 @@ impl MailApp {
     /// with older encryption than the account's keys ask for.
     pub(super) fn tuta_auth_banner(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
         let (text, hue) = match m.encryption_auth()? {
-            EncryptionAuth::Verified => return None,
+            EncryptionAuth::Verified
+            | EncryptionAuth::VerifiedByYou
+            | EncryptionAuth::NotProven => return None,
             EncryptionAuth::Failed => (t!("tuta-keys-sender-failed"), Hue::Red),
             EncryptionAuth::Downgraded => (t!("tuta-keys-sender-downgraded"), Hue::Amber),
         };
@@ -1295,6 +1628,57 @@ impl MailApp {
     }
 }
 
+impl MailApp {
+    /// Key verification for the first account (one made where there's
+    /// none), as a Tuta account: its key and a shared mailbox's, contacts'
+    /// keys with a changed one, and a key looked up; its open message warned
+    /// of. In memory only (the dev driver's `tutakeys`).
+    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn stage_tuta_keys(&mut self) {
+        if self.accounts.is_empty() {
+            let mut a = Account::new(Provider::Tuta);
+            a.id = "sample-tuta".into();
+            a.email = "alex@tuta.com".into();
+            a.name = "Alex Kim".into();
+            self.accounts.push(a);
+        }
+        let a = &mut self.accounts[0];
+        a.provider = Provider::Tuta;
+        let (id, email) = (a.id.clone(), a.email.clone());
+        let key = |address: &str, hex: &str| OwnKey {
+            address: address.into(),
+            fingerprint: hex.repeat(64 / hex.len()),
+            version: 0,
+            qr: format!(r#"{{"mailAddress":"{address}","fingerprint":"{hex}"}}"#),
+        };
+        let own = key(&email, "3f9a");
+        let panel = self.tuta_security.panels.entry(id).or_default();
+        panel.security = Some(Ok(Security::default()));
+        panel.own_qr = Some((own.qr.clone(), super::proton_login::qr_modules(&own.qr)));
+        panel.own_key = Some(Ok(Some(own)));
+        panel.shared_keys = vec![SharedKey {
+            name: "Support".into(),
+            key: Ok(Some(key("support@tuta.com", "b20c"))),
+        }];
+        let contact = |address: &str, trust, changed| TrustedContact {
+            address: address.into(),
+            fingerprint: "77e1".repeat(16),
+            trust,
+            changed,
+        };
+        panel.contacts = Some(Ok(vec![
+            contact("sam@tuta.com", Trust::FirstUse, true),
+            contact("noor@tuta.com", Trust::Verified, false),
+            contact("lee@tuta.com", Trust::FirstUse, false),
+        ]));
+        panel.looked_up = Some(ContactKey {
+            address: "sam@tuta.com".into(),
+            current: Some("c4d1".repeat(16)),
+            trusted: Some(("77e1".repeat(16), Trust::FirstUse)),
+        });
+    }
+}
+
 /// What checking a key's QR code says, and whether it's a problem.
 pub(super) fn scanned_notice(scanned: &Scanned) -> (String, bool) {
     match scanned {
@@ -1308,6 +1692,17 @@ pub(super) fn scanned_notice(scanned: &Scanned) -> (String, bool) {
             t!("tuta-keys-code-mismatch", address = address.clone()),
             true,
         ),
+    }
+}
+
+/// What adding a key with `method` is called.
+fn key_method_label(method: KeyMethod) -> &'static str {
+    match method {
+        KeyMethod::SecurityKey => t!("tuta-security-add-security-key"),
+        KeyMethod::Phone if cfg!(target_os = "ios") => t!("tuta-security-add-other-device"),
+        KeyMethod::Phone => t!("tuta-security-add-phone"),
+        #[cfg(windows)]
+        KeyMethod::Windows => t!("tuta-security-add-windows-hello"),
     }
 }
 

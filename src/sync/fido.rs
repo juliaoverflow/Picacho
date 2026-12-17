@@ -35,8 +35,8 @@ use webauthn_authenticator_rs::{
 };
 use webauthn_authenticator_rs::{ctap2::CtapAuthenticator, transport::Token};
 use webauthn_rs_proto::{
-    AllowCredentials, PublicKeyCredential, PublicKeyCredentialRequestOptions,
-    UserVerificationPolicy,
+    AllowCredentials, PublicKeyCredential, PublicKeyCredentialCreationOptions,
+    PublicKeyCredentialRequestOptions, RegisterPublicKeyCredential, UserVerificationPolicy,
 };
 use zeroize::Zeroizing;
 
@@ -122,6 +122,17 @@ impl std::fmt::Display for NeedsPin {
 }
 impl std::error::Error for NeedsPin {}
 
+/// The key or passkey used has no credential the request named: another
+/// request (another site's keys) may still find one.
+#[derive(Debug)]
+pub struct NotRegistered(pub &'static str);
+impl std::fmt::Display for NotRegistered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for NotRegistered {}
+
 /// What the authenticator signed.
 pub struct Assertion {
     pub client_data_json: Vec<u8>,
@@ -135,6 +146,13 @@ pub struct Assertion {
     #[allow(dead_code)]
     pub user_handle: Option<Vec<u8>>,
 }
+/// What an authenticator made when registering: its credential's id and
+/// the attestation object holding its public key (WebAuthn §6.5).
+pub struct Registered {
+    pub credential_id: Vec<u8>,
+    pub attestation_object: Vec<u8>,
+}
+
 /// The user handle of a WebAuthn response, as WebAuthn §5.2.2 allows: none
 /// where it is missing or empty (an authenticator that stored none).
 fn user_handle(handle: Option<&[u8]>) -> Option<Vec<u8>> {
@@ -320,9 +338,9 @@ pub(super) fn explain(e: WebauthnCError, answers: &Answers) -> anyhow::Error {
             anyhow!(t!("sync-fido-a-passkey-on-another-device-needs"))
         }
         WebauthnCError::NoBluetoothAdapter => anyhow!(t!("sync-fido-a-passkey-on-a-phone-needs")),
-        WebauthnCError::Ctap(Ctap2NoCredentials) => {
-            anyhow!(t!("sync-fido-that-key-or-passkey-isnt-registered"))
-        }
+        WebauthnCError::Ctap(Ctap2NoCredentials) => anyhow::Error::new(NotRegistered(t!(
+            "sync-fido-that-key-or-passkey-isnt-registered"
+        ))),
         WebauthnCError::ApduTransmission => {
             anyhow!(t!("sync-fido-the-connection-to-the-security-key"))
         }
@@ -501,21 +519,46 @@ pub(super) enum Work {
     },
     /// Make or use an `hmac-secret` credential (`fido_secret`).
     Secret(super::fido_secret::Job),
+    /// Make a credential for a site (its client data's hash).
+    Register {
+        options: PublicKeyCredentialCreationOptions,
+        hash: Vec<u8>,
+    },
 }
 
 /// What the key did.
 pub(super) enum Done {
     Signed(PublicKeyCredential),
     Secret(super::fido_secret::Outcome),
+    Registered(RegisterPublicKeyCredential),
 }
 
 /// The signature, of work that was signing.
 fn signed(done: Done) -> std::result::Result<PublicKeyCredential, Failure> {
     match done {
         Done::Signed(c) => Ok(c),
-        Done::Secret(_) => Err(WebauthnCError::Internal.into()),
+        _ => Err(WebauthnCError::Internal.into()),
     }
 }
+
+/// The credential made, of work that was registering.
+fn registered(credential: RegisterPublicKeyCredential) -> Result<Registered> {
+    // Bounded here: what follows parses it.
+    anyhow::ensure!(
+        !credential.raw_id.is_empty()
+            && credential.raw_id.len() <= MAX_CREDENTIAL_ID
+            && credential.response.attestation_object.len() <= MAX_ATTESTATION,
+        t!("sync-fido-the-key-made-an-odd-credential")
+    );
+    Ok(Registered {
+        credential_id: credential.raw_id,
+        attestation_object: credential.response.attestation_object,
+    })
+}
+/// WebAuthn §5.8.3: a credential id is at most 1023 bytes.
+const MAX_CREDENTIAL_ID: usize = 1023;
+/// The largest attestation object taken (a certificate chain included).
+const MAX_ATTESTATION: usize = 64 * 1024;
 
 /// Does `work` with a key found and set up (`CtapAuthenticator::new`), on
 /// whichever platform reached it.
@@ -536,6 +579,123 @@ async fn perform<T: Token>(
         Work::Secret(job) => Ok(Done::Secret(
             super::fido_secret::perform(auth, answers, job).await?,
         )),
+        Work::Register { options, hash } => Ok(Done::Registered(
+            AuthenticatorBackendHashedClientData::perform_register(
+                auth,
+                hash,
+                options,
+                WAIT.as_millis() as u32,
+            )?,
+        )),
+    }
+}
+
+/// Asks an authenticator to make a credential for a site whose page,
+/// `origin`, isn't its relying party's own (Tuta's: registered for
+/// tuta.com at app.tuta.com), with the client data's hash it is given:
+/// a security key (USB, NFC), a passkey on a phone by QR code, or Windows
+/// Hello, which writes its own client data for `origin`. Waits up to a
+/// minute, or until `cancel`; `prompt` follows what it waits for. Fails
+/// with `NeedsPin` where the key wants its PIN.
+pub async fn register_for_site(
+    method: Method,
+    options: PublicKeyCredentialCreationOptions,
+    origin: &str,
+    client_data_hash: &[u8],
+    pin: Option<String>,
+    prompt: Arc<Mutex<Prompt>>,
+    cancel: &AtomicBool,
+) -> Result<Registered> {
+    anyhow::ensure!(
+        Method::offered_for_site().contains(&method),
+        t!("sync-fido-use-a-security-key-here")
+    );
+    let _ = origin;
+    let made = match method {
+        Method::SecurityKey => {
+            let work = Work::Register {
+                options,
+                hash: client_data_hash.to_vec(),
+            };
+            match with_security_key(work, pin, prompt, cancel).await? {
+                Done::Registered(c) => c,
+                _ => return Err(anyhow!(t!("sync-fido-the-key-made-an-odd-credential"))),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        Method::Phone => {
+            let answers = Answers::new(pin, prompt);
+            let made = phone_register(&answers, options, client_data_hash, cancel).await;
+            answers.show(Prompt::Idle);
+            made.map_err(|e| match e {
+                Failure::Webauthn(e) => explain(e, &answers),
+                Failure::Other(e) => e,
+            })?
+        }
+        #[cfg(target_os = "android")]
+        Method::Phone => return Err(anyhow!(t!("sync-fido-use-a-security-key-here"))),
+        #[cfg(windows)]
+        Method::Windows => {
+            let answers = Answers::new(pin, prompt);
+            windows_register(options, origin, cancel)
+                .await
+                .map_err(|e| match e {
+                    Failure::Webauthn(e) => explain(e, &answers),
+                    Failure::Other(e) => e,
+                })?
+        }
+    };
+    registered(made)
+}
+
+/// A credential made by a passkey on a phone, reached by QR code (caBLE).
+#[cfg(not(target_os = "android"))]
+async fn phone_register(
+    answers: &Answers,
+    options: PublicKeyCredentialCreationOptions,
+    hash: &[u8],
+    cancel: &AtomicBool,
+) -> std::result::Result<RegisterPublicKeyCredential, Failure> {
+    use webauthn_authenticator_rs::cable::connect_cable_authenticator;
+    let connect = connect_cable_authenticator(CableRequestType::MakeCredential, answers);
+    let mut auth = tokio::select! {
+        connected = tokio::time::timeout(WAIT * 2, connect) => match connected {
+            Ok(auth) => auth?,
+            Err(_) => return Err(anyhow!(t!("sync-fido-your-phone-didnt-connect-in-time")).into()),
+        },
+        () = cancelled(cancel) => return Err(anyhow!(t!("sync-fido-sign-in-cancelled")).into()),
+    };
+    Ok(AuthenticatorBackendHashedClientData::perform_register(
+        &mut auth,
+        hash.to_vec(),
+        options,
+        WAIT.as_millis() as u32,
+    )?)
+}
+
+/// A credential made through Windows Hello, which writes its own client
+/// data for `origin` (unused here: Tuta keeps only the key), on a thread
+/// of its own as `windows` signs.
+#[cfg(windows)]
+async fn windows_register(
+    options: PublicKeyCredentialCreationOptions,
+    origin: &str,
+    cancel: &AtomicBool,
+) -> std::result::Result<RegisterPublicKeyCredential, Failure> {
+    use webauthn_authenticator_rs::{AuthenticatorBackend, win10::Win10};
+    let origin = url::Url::parse(origin)
+        .map_err(|_| anyhow!(t!("sync-fido-proton-named-itself-oddly-for-the")))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopper = stop.clone();
+    let hello = tokio::task::spawn_blocking(move || {
+        Win10::cancellable(stopper).perform_register(origin, options, WAIT.as_millis() as u32)
+    });
+    tokio::select! {
+        done = hello => Ok(done.map_err(|e| anyhow!(t!("sync-fido-windows-hello-stopped-unexpectedly", error = e.to_string())))??),
+        () = cancelled(cancel) => {
+            stop.store(true, Ordering::Relaxed);
+            Err(WebauthnCError::Cancelled.into())
+        }
     }
 }
 

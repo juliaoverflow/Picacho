@@ -395,6 +395,22 @@ fn show_at(bus: &str, note: Note<'_>, respond: Respond) -> zbus::Result<u32> {
     notifier.show(note)
 }
 
+/// Closes notification `id`, as its server showed it
+/// (`CloseNotification`): one taken back (a reminder dismissed on another
+/// device). Nothing where none was shown on this connection.
+pub(super) fn close(id: u32) {
+    let notifier = NOTIFIER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(n) = notifier {
+        let _ = n.connection.call_method(
+            Some(n.bus.as_str()),
+            PATH,
+            Some(INTERFACE),
+            "CloseNotification",
+            &(id,),
+        );
+    }
+}
+
 /// `text`, cut to at most `most` bytes at a character's boundary.
 fn clip(text: &str, most: usize) -> &str {
     if text.len() <= most {
@@ -554,7 +570,13 @@ mod tests {
             state.1 = body;
             state.0
         }
+        fn close_notification(&self, id: u32) {
+            CLOSED.lock().unwrap().push(id);
+        }
     }
+
+    /// The notifications a test server was asked to close.
+    static CLOSED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
     fn wait_until(what: &str, done: &dyn Fn() -> bool) {
         let until = Instant::now() + Duration::from_secs(5);
@@ -638,5 +660,10 @@ mod tests {
             notifier.registry.lock().unwrap().waiting.len(),
             MANY as usize - 3
         );
+        // One taken back (a reminder dismissed elsewhere): closed by its id.
+        close(MANY - 1);
+        wait_until("the close", &|| {
+            CLOSED.lock().unwrap().contains(&(MANY - 1))
+        });
     }
 }

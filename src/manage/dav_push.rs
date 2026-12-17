@@ -29,6 +29,13 @@ const RENEW: i64 = 2 * 86_400;
 /// How long a source whose server offers no push is left before it is
 /// asked again.
 const RECHECK: i64 = 86_400;
+/// The most events (or cards) a source may keep to be read in iOS's
+/// notification extension, and the time it has there for its requests
+/// (of the 24 seconds the extension gives itself).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+const MOST_IN_EXTENSION: usize = 2000;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+const EXTENSION_TIME: std::time::Duration = std::time::Duration::from_secs(15);
 /// The most collections registered per source, and sources kept.
 const MOST_COLLECTIONS: usize = 100;
 const MOST_SOURCES: usize = 32;
@@ -478,6 +485,36 @@ impl Backend {
                 Some((kind_of(kind), id.to_owned()))
             })
             .collect()
+    }
+
+    /// Reads now the sources pushes named that keep at most
+    /// `MOST_IN_EXTENSION` items, every request done within
+    /// `EXTENSION_TIME`: for iOS's notification extension, which has
+    /// seconds and little memory, so the calendar is current before the
+    /// app next runs. Larger sources, those that couldn't be read in time,
+    /// and all of them once `cancel` is set, wait for the app. Returns how
+    /// many were read.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(crate) fn read_small_pushed(&self, cancel: &std::sync::atomic::AtomicBool) -> usize {
+        let until = std::time::Instant::now() + EXTENSION_TIME;
+        let mut read = crate::sync::jmap::Heard::default();
+        let mut done = 0;
+        for (kind, id) in self.take_dav_pushed() {
+            let size = match kind {
+                Pim::Calendar => self.kept_event_count(&id),
+                Pim::Contacts => self.kept_card_count(&id),
+            };
+            let now = !cancel.load(std::sync::atomic::Ordering::Relaxed)
+                && size <= MOST_IN_EXTENSION
+                && dav::by_deadline(until, || self.read_pushed_source(kind, &id, &mut read))
+                    .is_ok();
+            if now {
+                done += 1;
+            } else {
+                self.dav_pushed_again(kind, &id);
+            }
+        }
+        done
     }
 
     /// Notes again sources whose reading failed, for the next tick.

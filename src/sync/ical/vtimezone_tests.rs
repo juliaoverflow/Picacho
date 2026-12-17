@@ -1,5 +1,6 @@
 //! A calendar's own time zones (VTIMEZONE): observance rules with
-//! INTERVAL, COUNT, BYSETPOS and several BYDAY or BYMONTHDAY values.
+//! INTERVAL, COUNT, BYSETPOS, several BYDAY or BYMONTHDAY values, and
+//! FREQs other than YEARLY.
 use super::*;
 
 /// When `local` (`YYYYMMDDTHHMMSS`) in the zone `zone` defines is, in UTC.
@@ -84,4 +85,22 @@ fn single_onsets_stay_in_force() {
     );
     assert_eq!(utc_of(&z, "20100601T120000"), "20100601T090000");
     assert_eq!(utc_of(&z, "20260601T120000"), "20260601T080000");
+}
+
+/// MONTHLY and WEEKLY observance rules: an offset that flips each month,
+/// or every other week.
+#[test]
+fn rules_other_than_yearly() {
+    let monthly = zone(
+        "BEGIN:DAYLIGHT\r\nDTSTART:20260101T000000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=1\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20260115T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=15\r\nEND:STANDARD\r\n",
+    );
+    assert_eq!(utc_of(&monthly, "20261105T120000"), "20261105T110000");
+    assert_eq!(utc_of(&monthly, "20261120T120000"), "20261120T120000");
+    assert_eq!(utc_of(&monthly, "20261203T120000"), "20261203T110000");
+    let weekly = zone(
+        "BEGIN:DAYLIGHT\r\nDTSTART:20260105T000000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20260112T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO\r\nEND:STANDARD\r\n",
+    );
+    // 2 March 2026 is eight weeks after 5 January: summer that week.
+    assert_eq!(utc_of(&weekly, "20260304T120000"), "20260304T110000");
+    assert_eq!(utc_of(&weekly, "20260311T120000"), "20260311T120000");
 }

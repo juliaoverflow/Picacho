@@ -39,6 +39,16 @@ impl Event {
     /// The time it takes to get there, in seconds before the start, where
     /// the event says (`X-APPLE-TRAVEL-DURATION`).
     pub fn travel_time(&self) -> Option<i64> {
+        // Asked for each event as calendars draw: most never say it.
+        const NAME: &[u8] = b"TRAVEL-DURATION";
+        if !self
+            .kept
+            .as_bytes()
+            .windows(NAME.len())
+            .any(|w| w.eq_ignore_ascii_case(NAME))
+        {
+            return None;
+        }
         own_lines(&self.kept)
             .filter(|(_, own)| *own)
             .filter_map(|(line, _)| split_line(line))

@@ -1815,15 +1815,22 @@ impl MailApp {
             .into_any_element(),
         );
         // TutaCrypt's own check of who encrypted it (Tuta's mail).
-        if let Some(auth) = m.encryption_auth() {
+        // One that proves nothing either way isn't mentioned.
+        let said = m.encryption_auth().and_then(|auth| {
             use crate::manage::model::EncryptionAuth;
-            let (icon, color, said) = match auth {
+            Some(match auth {
                 EncryptionAuth::Verified => ("lock", 0x1e8e3e, t!("reader-tuta-sender-verified")),
+                EncryptionAuth::VerifiedByYou => {
+                    ("lock", 0x1e8e3e, t!("reader-tuta-sender-verified-by-you"))
+                }
                 EncryptionAuth::Failed => ("warning", c.danger, t!("reader-tuta-sender-failed")),
                 EncryptionAuth::Downgraded => {
                     ("warning", c.warning, t!("reader-tuta-sender-downgraded"))
                 }
-            };
+                EncryptionAuth::NotProven => return None,
+            })
+        });
+        if let Some((icon, color, said)) = said {
             panel_rows.push(
                 row(
                     "sender:",

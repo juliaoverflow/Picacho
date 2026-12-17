@@ -15,6 +15,9 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Map, Value, json};
 
+/// A card's further properties as JSContact.
+mod card_fields;
+
 // Calendars.
 
 /// A calendar on a JMAP server.
@@ -2461,8 +2464,30 @@ fn card_name(v: &Value) -> String {
     parts.join(" ")
 }
 
+/// A JSContact address as one line: its `full`, else its components.
+fn address_line_of(a: &Value) -> Option<String> {
+    if let Some(full) = a["full"].as_str().filter(|f| !f.is_empty()) {
+        return Some(full.replace('\n', ", "));
+    }
+    let parts: Vec<&str> = a["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["kind"].as_str() != Some("separator"))
+        .filter_map(|c| c["value"].as_str())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// A JSContact Card (RFC 9553) as a card.
 pub fn from_jscontact(v: &Value) -> Card {
+    let mut card = card_core(v);
+    card_fields::read(v, &mut card, address_line_of);
+    card
+}
+
+/// `from_jscontact`'s properties but its further ones.
+fn card_core(v: &Value) -> Card {
     let values = |key: &str, field: &str| -> Vec<String> {
         let mut entries: Vec<(i64, String)> = v[key]
             .as_object()
@@ -2509,19 +2534,7 @@ pub fn from_jscontact(v: &Value) -> Card {
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(_, a)| {
-            if let Some(full) = a["full"].as_str().filter(|f| !f.is_empty()) {
-                return Some(full.replace('\n', ", "));
-            }
-            let parts: Vec<&str> = a["components"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|c| c["kind"].as_str() != Some("separator"))
-                .filter_map(|c| c["value"].as_str())
-                .collect();
-            (!parts.is_empty()).then(|| parts.join(", "))
-        })
+        .filter_map(|(_, a)| address_line_of(a))
         .collect();
     let birthday = v["anniversaries"]
         .as_object()
@@ -2673,7 +2686,13 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             json!({ "@type": "Name", "full": card.name, "components": components }),
         );
     }
-    let keep = |key: &str, field: &str, list: &[String], make: &dyn Fn(&str) -> Value| {
+    // An entry kept is relabelled where its labels changed; a new one
+    // gets its labels.
+    let keep = |key: &str,
+                field: &str,
+                list: &[String],
+                make: &dyn Fn(&str) -> Value,
+                types: &dyn Fn(&str) -> String| {
         let mut out = Map::new();
         let old = before.and_then(|b| b[key].as_object());
         for (i, value) in list.iter().enumerate() {
@@ -2686,12 +2705,19 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
                     })
                 })
             });
+            let wanted = types(value);
             match same {
-                Some((k, e)) => {
+                Some((k, e)) if card_fields::labels_of(e) == wanted => {
                     out.insert(k.clone(), e.clone());
                 }
+                Some((k, e)) => {
+                    out.insert(k.clone(), card_fields::with_labels(e.clone(), &wanted));
+                }
                 None => {
-                    out.insert(format!("{key}{}", i + 1), make(value));
+                    out.insert(
+                        format!("{key}{}", i + 1),
+                        card_fields::with_labels(make(value), &wanted),
+                    );
                 }
             }
         }
@@ -2704,7 +2730,16 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
     // Unchanged lists aren't sent, so the server's copy (its order, and
     // entries Picacho reads as the same) stays as it is.
     let old = before.map(from_jscontact).unwrap_or_default();
-    if before.is_none() || old.emails != card.emails {
+    let labels_changed =
+        |values: &[String], was: &dyn Fn(&str) -> String, is: &dyn Fn(&str) -> String| {
+            values.iter().any(|v| was(v) != is(v))
+        };
+    if before.is_none()
+        || old.emails != card.emails
+        || labels_changed(&card.emails, &|e| old.email_types_of(e).to_owned(), &|e| {
+            card.email_types_of(e).to_owned()
+        })
+    {
         p.insert(
             "emails".into(),
             keep(
@@ -2712,10 +2747,16 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
                 "address",
                 &card.emails,
                 &|e| json!({ "@type": "EmailAddress", "address": e }),
+                &|e| card.email_types_of(e).to_owned(),
             ),
         );
     }
-    if before.is_none() || old.phones != card.phones {
+    if before.is_none()
+        || old.phones != card.phones
+        || labels_changed(&card.phones, &|n| old.phone_types_of(n).to_owned(), &|n| {
+            card.phone_types_of(n).to_owned()
+        })
+    {
         p.insert(
             "phones".into(),
             keep(
@@ -2723,6 +2764,7 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
                 "number",
                 &card.phones,
                 &|n| json!({ "@type": "Phone", "number": n }),
+                &|n| card.phone_types_of(n).to_owned(),
             ),
         );
     }
@@ -2743,7 +2785,12 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             },
         );
     }
-    if old.addresses != card.addresses {
+    let address_labels_changed = labels_changed(
+        &card.addresses,
+        &|a| old.address_types_of(a).to_owned(),
+        &|a| card.address_types_of(a).to_owned(),
+    );
+    if old.addresses != card.addresses || address_labels_changed {
         // Each address that is as it was keeps its entry (its parts,
         // labels and coordinates); new ones are written in full.
         let old_entries: Vec<(String, Value, String)> = before
@@ -2763,16 +2810,27 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             .addresses
             .iter()
             .enumerate()
-            .map(
-                |(i, a)| match old_entries.iter().find(|(_, _, line)| line == a) {
-                    Some((k, e, _)) => (k.clone(), e.clone()),
+            .map(|(i, a)| {
+                let wanted = card.address_types_of(a);
+                match old_entries.iter().find(|(_, _, line)| line == a) {
+                    Some((k, e, _)) if card_fields::labels_of(e) == wanted => {
+                        (k.clone(), e.clone())
+                    }
+                    Some((k, e, _)) => (k.clone(), card_fields::with_labels(e.clone(), wanted)),
                     None => (
                         format!("a{}", i + 1),
-                        json!({ "@type": "Address", "full": a }),
+                        card_fields::with_labels(json!({ "@type": "Address", "full": a }), wanted),
                     ),
-                },
-            )
+                }
+            })
             .collect();
+        // Entries holding only a position or zone (`card_fields`) stay.
+        let mut list = list;
+        for (k, e, line) in &old_entries {
+            if line.is_empty() && !list.contains_key(k) {
+                list.insert(k.clone(), e.clone());
+            }
+        }
         p.insert(
             "addresses".into(),
             if list.is_empty() {
@@ -3089,6 +3147,7 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             );
         }
     }
+    card_fields::write(card, &old, before, &mut p);
     p
 }
 

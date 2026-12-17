@@ -126,3 +126,47 @@ fn a_series_gets_its_next_members() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// A member made twice (where the server names items itself) is taken
+/// out again, the copy first by address staying.
+#[test]
+fn a_member_made_twice_is_taken_out() -> Result<()> {
+    let (port, server) = crate::sync::dav::test_server(1, |method, _, _| {
+        assert_eq!(method, "DELETE");
+        ("204 No Content", String::new())
+    });
+    let base = format!("http://127.0.0.1:{port}");
+    let path = std::env::temp_dir().join(format!("picacho-twins-{}", uuid::Uuid::new_v4()));
+    let mut b = Backend::new(Arc::new(Store::open(&path)?));
+    b.test_secret = Some(Secret {
+        password: "secret".into(),
+        ..Default::default()
+    });
+    let srv = caldav::Server {
+        url: base.clone(),
+        user: "ana".into(),
+        ..Default::default()
+    };
+    let uid = series::member_uid("m", 1_800_000_000);
+    let member = |href: &str| {
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20270115T120000Z\r\nSERIES-ID:20270115T120000Z\r\nRELATED-TO;RELTYPE=SERIES-MASTER:m\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        Stored {
+            event: ical::parse(&text).events.remove(0),
+            calendar: format!("{base}/home/"),
+            href: format!("{base}/home/{href}"),
+            etag: "\"1\"".into(),
+            ..Default::default()
+        }
+    };
+    let mut items = vec![member("b.ics"), member("a.ics")];
+    b.drop_twin_members(&srv, &mut items);
+    let seen = server.join().unwrap();
+    assert_eq!(seen[0].1, "/home/b.ics");
+    assert_eq!(items.len(), 1);
+    assert!(items[0].href.ends_with("/home/a.ics"));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

@@ -252,14 +252,14 @@ fn keys_show_what_was_read(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds(qr).is_none(), "shown on request");
     act(
         &view,
-        Action::TutaSecurity(TutaSecurityAction::ToggleOwnQr(a.id.clone())),
+        Action::TutaSecurity(TutaSecurityAction::ToggleOwnQr(a.id.clone(), own_key().qr)),
         cx,
     );
     frame(cx);
     assert!(cx.debug_bounds(qr).is_some());
     act(
         &view,
-        Action::TutaSecurity(TutaSecurityAction::ToggleOwnQr(a.id.clone())),
+        Action::TutaSecurity(TutaSecurityAction::ToggleOwnQr(a.id.clone(), own_key().qr)),
         cx,
     );
     frame(cx);
@@ -292,6 +292,54 @@ fn keys_show_what_was_read(cx: &mut gpui::TestAppContext) {
     );
     frame(cx);
     assert!(cx.debug_bounds("tuta-looked-up").is_none());
+
+    // A shared mailbox's key shows with its own code; one without says so.
+    view.update(cx, |this, _| {
+        let p = this.tuta_security.panels.get_mut(&a.id).unwrap();
+        p.shared_keys = vec![
+            SharedKey {
+                name: "Team".into(),
+                key: Ok(Some(OwnKey {
+                    address: "team@tuta.com".into(),
+                    qr: r#"{"mailAddress":"team@tuta.com","fingerprint":"ab"}"#.into(),
+                    ..own_key()
+                })),
+            },
+            SharedKey {
+                name: "Old".into(),
+                key: Ok(None),
+            },
+        ];
+    });
+    frame(cx);
+    let team_qr = sel(format!("tuta-own-qr-code-{}-0", a.id));
+    assert!(
+        cx.debug_bounds(sel(format!("tuta-copy-fingerprint-{}-0", a.id)))
+            .is_some()
+    );
+    act(
+        &view,
+        Action::TutaSecurity(TutaSecurityAction::ToggleOwnQr(
+            a.id.clone(),
+            r#"{"mailAddress":"team@tuta.com","fingerprint":"ab"}"#.into(),
+        )),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds(team_qr).is_some());
+    assert!(cx.debug_bounds(qr).is_none(), "one code at a time");
+    // A code that isn't one of the account's keys isn't drawn.
+    act(
+        &view,
+        Action::TutaSecurity(TutaSecurityAction::ToggleOwnQr(
+            a.id.clone(),
+            "something else".into(),
+        )),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert!(this.tuta_security.panels[&a.id].own_qr.is_none())
+    });
 
     // An account from before identity keys: one to make.
     view.update(cx, |this, _| {
@@ -331,6 +379,8 @@ fn unproven_senders_are_warned_of(cx: &mut gpui::TestAppContext) {
     assert!(shown(mail(&a, Some(EncryptionAuth::Failed)), cx));
     assert!(shown(mail(&a, Some(EncryptionAuth::Downgraded)), cx));
     assert!(!shown(mail(&a, Some(EncryptionAuth::Verified)), cx));
+    assert!(!shown(mail(&a, Some(EncryptionAuth::VerifiedByYou)), cx));
+    assert!(!shown(mail(&a, Some(EncryptionAuth::NotProven)), cx));
     assert!(!shown(mail(&a, None), cx));
     assert!(!shown(mail(&imap, Some(EncryptionAuth::Failed)), cx));
 }
@@ -343,4 +393,76 @@ fn key_codes_checked_say_what_they_found() {
     assert!(scanned_notice(&Scanned::NoKey("bo@tuta.com".into())).1);
     let (text, error) = scanned_notice(&Scanned::Mismatch("bo@tuta.com".into()));
     assert!(text.contains("bo@tuta.com") && error);
+}
+
+/// Two-step sign-in offers a security key (and what else this system can
+/// use for Tuta's site); a key that asked for its PIN gets a PIN field;
+/// while a key is waited for, it says so with Cancel, which stops the wait.
+#[gpui::test]
+fn security_keys_are_offered_and_waited_for(cx: &mut gpui::TestAppContext) {
+    let store = store();
+    let a = tuta_account(&store);
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Account(a.id.clone())), cx);
+    with_security(&view, &a, security(true), cx);
+    let offered = KeyMethod::offered_for_site().len();
+    assert!(offered > 0);
+    for i in 0..offered {
+        assert!(
+            cx.debug_bounds(sel(format!("tuta-add-key-{i}-{}", a.id)))
+                .is_some()
+        );
+    }
+    assert!(
+        cx.debug_bounds(sel(format!("tuta-key-pin-{}", a.id)))
+            .is_none()
+    );
+
+    // Without the password, nothing is asked of a key.
+    act(
+        &view,
+        Action::TutaSecurity(TutaSecurityAction::AddSecurityKey(
+            a.id.clone(),
+            KeyMethod::SecurityKey,
+        )),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert!(this.tuta_security.adding_key.is_none())
+    });
+
+    view.update(cx, |this, _| {
+        this.tuta_security.needs_pin = Some(a.id.clone())
+    });
+    frame(cx);
+    assert!(
+        cx.debug_bounds(sel(format!("tuta-key-pin-{}", a.id)))
+            .is_some()
+    );
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    view.update(cx, |this, _| {
+        this.tuta_security.adding_key = Some(AddingKey {
+            account: a.id.clone(),
+            prompt: Default::default(),
+            shown: KeyPrompt::Touch,
+            cancel: cancel.clone(),
+        });
+    });
+    frame(cx);
+    assert!(
+        cx.debug_bounds(sel(format!("tuta-adding-key-{}", a.id)))
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds(sel(format!("tuta-add-key-0-{}", a.id)))
+            .is_none()
+    );
+    act(
+        &view,
+        Action::TutaSecurity(TutaSecurityAction::CancelSecurityKey),
+        cx,
+    );
+    assert!(cancel.load(Ordering::Relaxed));
 }

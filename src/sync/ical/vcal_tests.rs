@@ -308,8 +308,24 @@ fn rules_in_vcalendar_grammar() {
         r("D1 0800 1200 #4").as_deref(),
         Some("FREQ=DAILY;BYHOUR=8,12;BYMINUTE=0;COUNT=4")
     );
-    // Times no hours-by-minutes grid gives: the start's time.
-    assert_eq!(r("D1 0815 1200 #4").as_deref(), Some("FREQ=DAILY;COUNT=4"));
+    // Times no hours-by-minutes grid gives: picked out of it.
+    assert_eq!(
+        r("D1 0815 1200 #4").as_deref(),
+        Some("FREQ=DAILY;BYHOUR=8,12;BYMINUTE=0,15;BYSETPOS=2,3;COUNT=4")
+    );
+    // A count and an end date: the one reached first.
+    assert_eq!(
+        r("W1 MO #3 20240301T000000Z").as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO;COUNT=3")
+    );
+    assert_eq!(
+        r("W1 MO #10 20240201T000000Z").as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20240201T000000Z")
+    );
+    assert_eq!(
+        r("W1 MO #0 20240201T000000Z").as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20240201T000000Z")
+    );
     assert_eq!(
         r("M30 #4").as_deref(),
         Some("FREQ=MINUTELY;INTERVAL=30;COUNT=4")
@@ -340,6 +356,7 @@ fn rules_in_vcalendar_grammar() {
         "MD1 1 LD #0",
         "YD3 1 100 #5",
         "M30 #4",
+        "D1 0815 1200 #4",
     ] {
         assert!(ical::Rule::expandable(&r(text).unwrap()), "{text}");
     }
@@ -403,4 +420,89 @@ fn offsets_as_tz_writes_them() {
     assert_eq!(offset("+99"), None);
     assert_eq!(offset("x"), None);
     assert_eq!(offset(""), None);
+}
+
+#[test]
+fn a_days_times_off_the_grid_repeat_at_those_times() {
+    let e = &ical::parse(&vcal(
+        "BEGIN:VEVENT\r\nUID:g\r\nDTSTART:20240115T081500Z\r\nRRULE:D1 0815 1200 #4\r\nEND:VEVENT\r\n",
+    ))
+    .events[0];
+    let starts: Vec<i64> = ical::occurrences(e, &[], at("20240101T000000"), at("20240201T000000"))
+        .iter()
+        .map(|o| o.start)
+        .collect();
+    assert_eq!(
+        starts,
+        vec![
+            at("20240115T081500"),
+            at("20240115T120000"),
+            at("20240116T081500"),
+            at("20240116T120000"),
+        ]
+    );
+}
+
+#[test]
+fn a_count_and_an_end_in_a_zone_end_at_the_first() {
+    // Ten weekly times would pass the end of January: it ends there.
+    let e = &ical::parse(&vcal(
+        "TZ:-05\r\nDAYLIGHT:TRUE;-04;20240310T020000;20241103T020000\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART:20240115T100000\r\nRRULE:W1 MO #10 20240131T000000\r\nEND:VEVENT\r\n",
+    ))
+    .events[0];
+    assert!(
+        e.recurrence.contains("UNTIL=20240131T050000Z"),
+        "{}",
+        e.recurrence
+    );
+    let n = ical::occurrences(e, &[], at("20240101T000000"), at("20250101T000000")).len();
+    assert_eq!(n, 3);
+}
+
+#[test]
+fn an_inline_sound_is_kept() {
+    let e = &ical::parse(&vcal(
+        "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20240115T100000Z\r\nAALARM;TYPE=WAVE;ENCODING=BASE64:20240115T090000Z;;;UklGRiQA\r\n AABXQVZF\r\nAALARM;AIFF;BASE64:20240115T091000Z;;;not base64!\r\nAALARM;VALUE=CONTENT-ID:20240115T092000Z;;;<bell@x>\r\nEND:VEVENT\r\n",
+    ))
+    .events[0];
+    assert!(
+        e.kept
+            .contains("ATTACH;FMTTYPE=audio/wav;ENCODING=BASE64;VALUE=BINARY:UklGRiQAAABXQVZF\r\n"),
+        "{}",
+        e.kept
+    );
+    assert!(e.kept.contains("ATTACH:cid:bell@x\r\n"));
+    // Not a sound: the reminder alone.
+    assert_eq!(e.kept.matches("BEGIN:VALARM").count(), 3);
+    assert_eq!(e.kept.matches("ATTACH").count(), 2);
+}
+
+#[test]
+fn a_file_of_both_versions_is_read_by_each() {
+    let two = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:new\r\nDTSTART;VALUE=DATE:20240116\r\nSUMMARY:Two\\, point oh\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let one = vcal(
+        "BEGIN:VEVENT\r\nUID:old\r\nDTSTART:20240115T100000Z\r\nSUMMARY;ENCODING=QUOTED-PRINTABLE:One=3D1\r\nEND:VEVENT\r\n",
+    );
+    for text in [format!("{two}{one}"), format!("{one}{two}")] {
+        assert!(is_vcal(&text));
+        let cal = ical::parse(&text);
+        let mut got: Vec<(&str, &str)> = cal
+            .events
+            .iter()
+            .map(|e| (e.uid.as_str(), e.summary.as_str()))
+            .collect();
+        got.sort();
+        assert_eq!(got, vec![("new", "Two, point oh"), ("old", "One=1")]);
+        assert_eq!(ical::parse_file(text.as_bytes()).events.len(), 2);
+    }
+    assert!(!is_vcal(two));
+}
+
+#[test]
+fn a_version_that_unfolds_otherwise_is_read_once() {
+    // Line by line it says 1.0; unfolded, 1.01: read as iCalendar, once.
+    let text = "BEGIN:VCALENDAR\r\nVERSION:1.0\r\n 1\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240115T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    assert!(is_vcal(text));
+    assert_eq!(ical::parse(text).events.len(), 1);
+    assert_eq!(ical::parse_tasks(text).len(), 0);
 }

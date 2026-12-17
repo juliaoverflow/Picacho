@@ -13,7 +13,13 @@ EXTRA_KINDS = {
     "transactions": ["parcel_pickup", "food_ride", "digital_receipt", "order_change"],
     "travel": ["train_car", "hotel_stay", "flight_ops"],
     "finance": ["brokerage", "payroll_tax", "utility_ins", "fraud_card"],
-    "updates": ["devtools", "cal_medical", "security_cross"],
+    "security": ["security_cross"],
+    "events": ["cal_events"],
+    "developer": ["devtools"],
+    "jobs": ["jobs_extra"],
+    "health": ["health_extra"],
+    "support": ["support_extra"],
+    "updates": ["app_updates"],
     "newsletters": ["editorial", "digest_read"],
     "promotions": ["subtle_promo", "cart_upsell", "brand_promo"],
     "social": ["social_rich"],
@@ -163,36 +169,97 @@ FINANCE_SENDERS = [
     ("E.SUN Bank", "esunbank.com.tw", "service"),
 ]
 
-DEV_AND_WORK_SENDERS = [
+DEV_SENDERS = [
     ("GitHub", "github.com", "notifications"),
     ("GitLab", "gitlab.com", "gitlab"),
     ("Linear", "linear.app", "notifications"),
     ("Jira", "atlassian.net", "jira"),
-    ("Confluence", "atlassian.net", "confluence"),
-    ("Figma", "figma.com", "comments-noreply"),
-    ("Google Docs", "docs.google.com", "comments-noreply"),
-    ("Google Drive", "google.com", "drive-shares-dm-noreply"),
-    ("Google Calendar", "google.com", "calendar-notification"),
-    ("Notion", "mail.notion.so", "notify"),
-    ("Slack", "slack.com", "feedback"),
-    ("Asana", "asana.com", "no-reply"),
-    ("Trello", "trello.com", "do-not-reply"),
     ("Sentry", "md.getsentry.com", "noreply"),
     ("Datadog", "datadoghq.com", "noreply"),
     ("PagerDuty", "pagerduty.com", "no-reply"),
     ("Vercel", "vercel.com", "notifications"),
     ("Cloudflare", "notify.cloudflare.com", "noreply"),
     ("AWS", "amazon.com", "no-reply-aws"),
+    ("Netlify", "netlify.com", "notifications"),
+    ("Render", "render.com", "no-reply"),
+    ("Heroku", "heroku.com", "notifications"),
+    ("Docker Hub", "docker.com", "no-reply"),
+    ("Fly.io", "fly.io", "alerts"),
+    ("Grafana Cloud", "grafana.com", "alerts"),
+    ("LaunchDarkly", "launchdarkly.com", "noreply"),
+    ("PostHog", "posthog.com", "notifications"),
+]
+
+EVENT_SENDERS = [
+    ("Google Calendar", "google.com", "calendar-notification"),
     ("Zoom", "zoom.us", "no-reply"),
     ("Calendly", "calendly.com", "notifications"),
-    ("Zendesk Support", "acme.zendesk.com", "support"),
+    ("Eventbrite", "eventbrite.com", "noreply"),
+    ("Luma", "lu.ma", "calendar-invite"),
+    ("Ticketmaster", "ticketmaster.com", "customer_support"),
+    ("StubHub", "stubhub.com", "orders"),
+    ("Partiful", "partiful.com", "invites"),
+    ("Resy", "resy.com", "reservations"),
+    ("OpenTable", "opentable.com", "reservations"),
+    ("Cal.com", "cal.com", "notifications"),
+    ("Webex", "webex.com", "messenger"),
+    ("Fandango", "fandango.com", "tickets"),
+]
+
+JOB_SENDERS = [
+    ("Indeed", "indeed.com", "alert"),
+    ("Greenhouse", "greenhouse.io", "no-reply"),
+    ("Lever", "hire.lever.co", "no-reply"),
+    ("Ashby", "ashbyhq.com", "no-reply"),
+    ("Workday Recruiting", "myworkday.com", "recruiting"),
+    ("Glassdoor", "glassdoor.com", "noreply"),
+    ("ZipRecruiter", "ziprecruiter.com", "alerts"),
+    ("Wellfound", "wellfound.com", "notifications"),
+    ("Handshake", "joinhandshake.com", "notifications"),
+    ("LinkedIn Jobs", "linkedin.com", "jobalerts-noreply"),
+    ("SmartRecruiters", "smartrecruiters.com", "notifications"),
+    ("iCIMS", "icims.com", "autoreply"),
+]
+
+HEALTH_SENDERS = [
     ("MyChart", "mychart.pacifichealth.org", "donotreply"),
-    ("Google", "accounts.google.com", "no-reply"),
-    ("Apple", "email.apple.com", "noreply"),
+    ("Quest Diagnostics", "questdiagnostics.com", "noreply"),
+    ("LabCorp", "labcorp.com", "notifications"),
+    ("CVS Pharmacy", "cvs.com", "pharmacy"),
+    ("Walgreens Pharmacy", "walgreens.com", "rx"),
+    ("One Medical", "onemedical.com", "care"),
+    ("Teladoc", "teladoc.com", "noreply"),
+    ("Kaiser Permanente", "kp.org", "donotreply"),
+    ("Mayo Clinic Portal", "mayoclinic.org", "patientportal"),
+    ("Sutter Health", "sutterhealth.org", "myhealthonline"),
+    ("Aetna Member Portal", "aetna.com", "notifications"),
+]
+
+SUPPORT_SENDERS = [
+    ("Zendesk Support", "acme.zendesk.com", "support"),
+    ("Intercom Support", "intercom-mail.com", "support"),
+    ("Help Scout", "helpscout.net", "support"),
+    ("ServiceNow", "service-now.com", "servicedesk"),
+    ("Front Support", "frontapp.com", "help"),
+    ("Gorgias Support", "gorgias.com", "support"),
+    ("Atlassian Support", "support.atlassian.com", "support"),
+    ("Customer Support", "helpdesk.northwind.io", "tickets"),
+]
+
+WORK_APP_SENDERS = [
+    ("Figma", "figma.com", "comments-noreply"),
+    ("Google Docs", "docs.google.com", "comments-noreply"),
+    ("Google Drive", "google.com", "drive-shares-dm-noreply"),
+    ("Confluence", "atlassian.net", "confluence"),
+    ("Notion", "mail.notion.so", "notify"),
+    ("Slack", "slack.com", "feedback"),
+    ("Asana", "asana.com", "no-reply"),
+    ("Trello", "trello.com", "do-not-reply"),
     ("Dropbox", "dropbox.com", "no-reply"),
     ("Spotify", "spotify.com", "no-reply"),
     ("Netflix", "account.netflix.com", "info"),
-    ("N26", "n26.com", "no-reply"),
+    ("Adobe", "adobe.com", "notifications"),
+    ("Apple", "email.apple.com", "noreply"),
     ("Poste Italiane", "poste.it", "noreply"),
 ]
 
@@ -274,6 +341,12 @@ CROSS_PLATFORM_SECURITY = [
     ("GitHub", "github.com", "noreply"),
     ("Notion", "mail.notion.so", "notify"),
     ("Dropbox", "dropbox.com", "no-reply"),
+    ("Twitter", "twitter.com", "info"),
+    ("USPS", "usps.com", "auto-reply"),
+    ("FedEx", "fedex.com", "noreply"),
+    ("UPS", "ups.com", "noreply"),
+    ("DHL", "dhl.com", "noreply"),
+    ("Wells Fargo", "notify.wellsfargo.com", "alerts"),
 ]
 
 CROSS_PLATFORM_RECEIPTS = [
@@ -298,6 +371,7 @@ SOCIAL_RICH_SENDERS = [
     ("YouTube", "youtube.com", "noreply"),
     ("Discord", "discord.com", "noreply"),
     ("X", "x.com", "notify"),
+    ("Twitter", "twitter.com", "notify"),
     ("Strava", "strava.com", "no-reply"),
     ("Facebook", "facebookmail.com", "notification"),
     ("Bluesky", "bsky.app", "noreply"),
@@ -517,7 +591,7 @@ EXTRA_TEMPLATES = {
             "Reservation confirmed — {n} nights in {city} || Confirmation code {order}. Check-in {day} · Check-out Sunday · Total paid: {price}.",
             "Your room at {brand} {city} is ready || Check in online now to skip the front desk and get your mobile room key. Confirmation {order}.",
             "Checkout reminder for your stay in {city} || Checkout is at 11:00 AM tomorrow. View your stay summary and folio in your {brand} account.",
-            "Welcome to {brand} {city}! || Reservation #{order} for {n} guests. Wi-Fi details, breakfast hours, and local directions inside.",
+            "Welcome to {brand} Hotel {city}! || Reservation #{order} for {n} guests. Wi-Fi details, breakfast hours, and local directions inside.",
         ],
         "es": [
             "Instrucciones de llegada para tu estancia en {city} || El check-in empieza el {day} a las 15:00. Código de acceso en la app.",
@@ -557,6 +631,30 @@ EXTRA_TEMPLATES = {
         "el": [
             "Το online check-in για την πτήση σας προς {city} άνοιξε || Κατεβάστε την κάρτα επιβίβασης. Αναχώρηση {day} στις 09:30.",
             "Επιβεβαίωση κράτησης πτήσης προς {city} || Κωδικός κράτησης {order}. Συνολικό ποσό: {price}.",
+        ],
+        "ko": [
+            "{city}행 항공편 온라인 체크인이 시작되었습니다 || 탑승권을 발급받으세요. 예약번호 {order}.",
+            "{city}행 항공권 예약 확인서 || 출발 {day} 오전 9시 20분. 예약번호 {order}. 총액 {price}.",
+        ],
+        "th": [
+            "เปิดเช็กอินออนไลน์แล้วสำหรับเที่ยวบินไป {city} || ดาวน์โหลดบัตรขึ้นเครื่องของคุณ รหัสการจอง {order}",
+            "ยืนยันการจองเที่ยวบินไป {city} || ออกเดินทางวัน{day} เวลา 09:30 น. รหัสการจอง {order}",
+        ],
+        "sw": [
+            "Uthibitisho wa safari ya ndege kwenda {city} || Nambari ya uhifadhi {order}. Kuondoka {day} saa 09:00.",
+            "Kuingia mtandaoni kwa safari ya ndege kwenda {city} kumefunguliwa || Pakua pasi ya kupanda ndege. Nambari {order}.",
+        ],
+        "es": [
+            "Tu tarjeta de embarque para el vuelo a {city} || Puerta B{n} · Salida el {day} a las 09:15. Localizador {order}.",
+            "Cambio de puerta para tu vuelo a {city} || Nueva puerta de embarque C{n}. Reserva {order}.",
+        ],
+        "it": [
+            "Carta d'imbarco pronta per il volo verso {city} || Gate B{n} · Partenza {day} alle 09:15. Codice prenotazione {order}.",
+            "Avviso ritardo volo per {city} || Nuova partenza prevista alle 15:40. Prenotazione {order}.",
+        ],
+        "nl": [
+            "Instapkaart klaar voor je vlucht naar {city} || Gate B{n} · Vertrek {day} om 09:15. Boekingsnummer {order}.",
+            "Gate gewijzigd voor je vlucht naar {city} || Nieuwe gate C{n}. Referentie {order}.",
         ],
     },
 
@@ -677,18 +775,32 @@ EXTRA_TEMPLATES = {
             "Ditt kontoutdrag för månaden är klart || Logga in i internetbanken för att se kontoutdraget för kontot som slutar på {last4}.",
             "Kortköp på {price} || Ditt kort som slutar på {last4} användes hos {brand}.",
         ],
+        "th": [
+            "ใบแจ้งหนี้บัตรเครดิตของคุณพร้อมแล้ว || ยอดชำระ {price} ครบกำหนดวัน{day} บัตรลงท้าย {last4}",
+            "แจ้งเตือนรายการเดินบัญชี {price} || มีการโอนเงินเข้าบัญชีลงท้าย {last4} จำนวน {price}",
+        ],
+        "sw": [
+            "Taarifa ya akaunti yako ya mwezi iko tayari || Angalia salio na miamala ya akaunti yako inayoishia na {last4}.",
+            "Uhamisho wa {price} umekamilika || Umepokea malipo ya {price} kwenye akaunti yako ya {brand}.",
+        ],
+        "it": [
+            "Il tuo estratto conto mensile è disponibile || Consulta il saldo del conto che termina con {last4} nell'area clienti.",
+            "Addebito carta di {price} || È stato autorizzato un pagamento con la carta {last4} presso {brand}.",
+        ],
+        "nl": [
+            "Je maandelijkse rekeningafschrift staat klaar || Bekijk je saldo voor rekening eindigend op {last4} in internetbankieren.",
+            "Kaartbetaling van {price} || Je kaart eindigend op {last4} is gebruikt bij {brand}.",
+        ],
     },
 
     # =========================================================================
-    # UPDATES — dev/work tools, calendar/medical/support, cross-platform security
+    # DEVELOPER — PRs, CI/CD, alerts, deploys, cloud quotas, issues
     # =========================================================================
     "devtools": {
         "en": [
             "[{brand}/{topic}] Fix bug in parser (#{order}) || {name} requested your review on #{order}. +42 -11 across {n} files. View pull request on GitHub.",
             "[{brand}/{topic}] Run failed: CI - main || Workflow CI failed on branch main. Job clippy exited with code 1. View logs.",
             "{name} assigned ENG-{order} to you: {topic} || Priority: High · Cycle {n}. Open issue in {brand} to view details.",
-            "{name} commented on \"{topic}\" || \"Can we adjust the spacing on the header in dark mode?\" Reply in {brand}.",
-            "{topic} — {name} shared a document with you || {name} invited you to edit \"{topic}\". Open in {brand}.",
             "[ALERT] Production: High error rate in worker || Triggered rule: > 50 events in 5 minutes affecting {n} users. View issue in {brand}.",
             "Domain renewal reminder: {brand}.dev expires in {n} days || Auto-renew is disabled. Renew before {day} to prevent service interruption.",
             "Deployment succeeded for {topic} || Production build #{order} is live. View deployment logs in {brand}.",
@@ -698,59 +810,158 @@ EXTRA_TEMPLATES = {
             "Failed: {brand}/{topic} #{order} on main || Job test-linux failed in 3m. {n} tests failed. View build output and logs.",
             "[{brand}/{topic}] Pull request #{order} merged by {name} || {name} merged pull request #{order} into main.",
             "API rate limit warning on production || Your workspace exceeded {pct}% of its hourly API quota. Review usage in the dashboard.",
+            "Repository transfer completed: {brand}/{topic} || Your GitHub repository transfer is complete. Update your git remote URL.",
+            "SSL certificate renewed for {brand}.dev || Automated TLS certificate issuance succeeded via ACME. Expires in 90 days.",
         ],
         "de": [
-            "{name} hat ein Dokument mit Ihnen geteilt || \"{topic}\" wurde zur Bearbeitung freigegeben. In {brand} öffnen.",
+            "Pull-Request #{order} auf main gemergt || {name} hat Änderungen für {topic} in {brand} zusammengeführt.",
             "Build fehlgeschlagen auf Branch main || Workflow CI wurde mit Fehler beendet. Protokoll in {brand} ansehen.",
         ],
         "fr": [
-            "{name} a partagé un document avec vous || Vous êtes invité à modifier \"{topic}\" dans {brand}.",
+            "Pull request #{order} fusionnée dans main || {name} a fusionné les modifications pour {topic} dans {brand}.",
             "Échec du pipeline CI sur main || Le job de test a échoué pour le commit #{order}. Voir les logs.",
         ],
         "es": [
-            "{name} compartió un documento contigo || Te invitaron a editar \"{topic}\". Abrir en {brand}.",
+            "Pull request #{order} fusionado en main || {name} fusionó los cambios de {topic} en {brand}.",
             "Error en el flujo de CI en main || El trabajo de pruebas falló en la rama principal. Ver detalles.",
         ],
     },
 
-    "cal_medical": {
+    # =========================================================================
+    # JOBS — alerts, applications, recruiting, interview portals
+    # =========================================================================
+    "jobs_extra": {
         "en": [
-            "You have a new test result in {brand} || Sign in to your patient portal to view your new lab result and message from your care team.",
-            "Reminder: {topic} starts in 15 minutes || Your scheduled meeting begins at 2:00 PM. Join link and dial-in details inside.",
-            "Invitation: {topic} @ {day} 10am - 11am || You have been invited to the following event. Going? Yes - Maybe - No.",
-            "[Request #{order}] Your support ticket has been updated || A support agent has replied to your ticket #{order}. Reply to this email or view online.",
-            "Re: [Ticket #{order}] {topic} || Our support team updated your ticket #{order}. Log into the support portal to respond.",
-            "Your {brand} storage is almost full (96% used) || You've used 1.92 TB of your 2 TB storage quota. Free up space to keep syncing files.",
-            "Appointment confirmed for {day} || Your dental appointment with {brand} is scheduled for {day} at 9:30 AM. Reply to reschedule.",
-            "Case #{order} resolved || Your support request with {brand} has been marked resolved. Reopen anytime if you still need help.",
-            "Updated invitation: {topic} || The organizer moved this calendar event to {day} at 3:00 PM.",
-            "Grade posted: {topic} — Assignment {n} || A new grade has been posted for Assignment {n}. Log in to view feedback.",
-            "Helpdesk ticket #{order} received || We received your support request about {topic} and will respond within 24 hours.",
+            "{n} new Senior Engineer jobs matching your alert || Software Engineer at {brand} (Remote), Backend Engineer in {city}. View job matches.",
+            "Thank you for applying to {brand} || We received your application for Staff Product Engineer (Req #{order}). Our recruiting team will review your resume.",
+            "Interview scheduled with {brand} || Your technical interview is confirmed for {day} at 11:00 AM via video call. View interview loop details.",
+            "Update on your application at {brand} || Thank you for your interest in the {topic} role. Log in to the candidate portal for an update.",
+            "Complete your take-home assessment for {brand} || Your coding assessment link is ready. Submit before {day} to continue in the hiring process.",
+            "Your job alert: {n} new roles in {city} || Companies hiring now for {topic} positions. Apply with your saved resume.",
+            "Recruiter invitation from {brand} || {name} viewed your profile and invited you to apply for a Senior role. View job description.",
+            "Offer letter ready to review from {brand} || Sign in to the hiring portal to review and sign your employment offer documents.",
         ],
         "de": [
-            "Einladung: {topic} am {day} || Sie wurden zu diesem Termin eingeladen. Teilnehmen? Ja – Vielleicht – Nein.",
-            "[Anfrage #{order}] Ihr Support-Ticket wurde aktualisiert || Unser Support-Team hat auf Ihre Anfrage geantwortet.",
-        ],
-        "es": [
-            "Invitación: {topic} el {day} || Has sido invitado a este evento del calendario. ¿Asistirás? Sí · Quizá · No.",
-            "[Solicitud #{order}] Actualización de tu ticket de soporte || Un agente respondió a tu consulta #{order}.",
+            "{n} neue Stellenangebote für Ihr Profil || Neue Jobs bei {brand} in {city}. Jetzt bewerben.",
+            "Eingangsbestätigung Ihrer Bewerbung bei {brand} || Vielen Dank für Ihre Bewerbung. Unser Recruiting-Team meldet sich in Kürze.",
         ],
         "fr": [
-            "Invitation : {topic} le {day} || Vous avez été invité à cet événement. Participez-vous ? Oui - Peut-être - Non.",
-            "[Demande #{order}] Mise à jour de votre ticket || Un agent du support a répondu à votre demande.",
+            "{n} nouvelles offres d'emploi pour vous || Postes ouverts chez {brand} à {city}. Postulez maintenant.",
+            "Candidature reçue chez {brand} || Merci d'avoir postulé. Notre équipe de recrutement étudie votre CV.",
+        ],
+        "es": [
+            "{n} nuevas ofertas de empleo en {city} || Vacantes recientes en {brand}. Postúlate con tu currículum.",
+            "Hemos recibido tu solicitud en {brand} || Gracias por postularte. El equipo de selección revisará tu candidatura.",
         ],
     },
 
+    # =========================================================================
+    # HEALTH — patient portals, lab results, prescriptions, clinic notices
+    # =========================================================================
+    "health_extra": {
+        "en": [
+            "You have a new test result in {brand} || Sign in to your patient portal to view your new lab result and message from your care team.",
+            "Your prescription is ready for pickup || Rx #{order} is ready at your local {brand} pharmacy. Pick up before {day}.",
+            "Appointment confirmed with Dr. {name} || Your medical visit at {brand} Clinic is scheduled for {day} at 9:30 AM. Complete pre-visit check-in.",
+            "New message from your care team in {brand} || Dr. {name} sent a secure message regarding your recent visit. Log in to the patient portal to read it.",
+            "Dental appointment reminder for {day} || Your cleaning and checkup at {brand} Dental is scheduled for {day} at 10:00 AM.",
+            "After-visit summary available in {brand} || Review your clinical notes, medication list, and follow-up instructions in your health portal.",
+            "Prescription refill request approved || Your refill for Rx #{order} has been authorized by your provider and sent to the pharmacy.",
+            "Annual immunization and wellness reminder || You are due for a routine checkup. Schedule a visit through your {brand} patient portal.",
+        ],
+        "de": [
+            "Neues Laborergebnis in Ihrem {brand}-Patientenportal || Melden Sie sich im Patientenportal an, um Ihren Befund einzusehen.",
+            "Ihr Rezept ist abholbereit || Ihre Verordnung #{order} liegt in Ihrer Apotheke bereit.",
+        ],
+        "fr": [
+            "Nouveau résultat d'analyse disponible || Connectez-vous à votre portail patient {brand} pour consulter votre compte rendu.",
+            "Votre ordonnance est prête en pharmacie || Votre renouvellement #{order} est prêt à être retiré.",
+        ],
+        "es": [
+            "Nuevo resultado de laboratorio en {brand} || Inicia sesión en el portal del paciente para ver tus resultados médicos.",
+            "Tu receta médica está lista para recoger || Recoge tu prescripción #{order} en la farmacia antes del {day}.",
+        ],
+    },
+
+    # =========================================================================
+    # SUPPORT — helpdesk tickets, customer support cases, RMAs
+    # =========================================================================
+    "support_extra": {
+        "en": [
+            "[Request #{order}] Your support ticket has been updated || A support agent has replied to your ticket #{order}. Reply to this email or view online.",
+            "Re: [Ticket #{order}] {topic} || Our support team updated your ticket #{order}. Log into the support portal to respond.",
+            "Case #{order} resolved || Your support request with {brand} has been marked resolved. Reopen anytime if you still need help.",
+            "Helpdesk ticket #{order} received || We received your support request about {topic} and will respond within 24 hours.",
+            "RMA #{order} approved — return instructions || Your warranty replacement request has been approved. Ship the unit back using the attached RMA number.",
+            "How did we do on ticket #{order}? || Your support case with {brand} was recently closed. Let us know if your issue was resolved.",
+            "Escalation update for Support Case #{order} || A specialist has been assigned to investigate your issue with {brand}.",
+            "Waiting on your reply — Request #{order} || We haven't heard back on your helpdesk ticket. Reply above this line to keep the case open.",
+        ],
+        "de": [
+            "[Anfrage #{order}] Ihr Support-Ticket wurde aktualisiert || Unser Support-Team hat auf Ihre Anfrage geantwortet.",
+            "Support-Fall #{order} gelöst || Ihr Ticket bei {brand} wurde geschlossen. Antworten Sie, falls Sie weitere Hilfe benötigen.",
+        ],
+        "es": [
+            "[Solicitud #{order}] Actualización de tu ticket de soporte || Un agente respondió a tu consulta #{order}.",
+            "Caso #{order} resuelto — Soporte de {brand} || Tu ticket ha sido cerrado. Puedes reabrirlo en cualquier momento.",
+        ],
+        "fr": [
+            "[Demande #{order}] Mise à jour de votre ticket || Un agent du support a répondu à votre demande #{order}.",
+            "Ticket #{order} résolu — Support {brand} || Votre demande d'assistance a été marquée comme résolue.",
+        ],
+    },
+
+    # =========================================================================
+    # UPDATES — workspace collaboration, storage quotas, grades, ToS, renewals
+    # =========================================================================
+    "app_updates": {
+        "en": [
+            "{name} commented on \"{topic}\" || \"Can we adjust the spacing on the header in dark mode?\" Reply in {brand}.",
+            "{topic} — {name} shared a document with you || {name} invited you to edit \"{topic}\". Open in {brand}.",
+            "Your {brand} storage is almost full (96% used) || You've used 1.92 TB of your 2 TB storage quota. Free up space to keep syncing files.",
+            "Grade posted: {topic} — Assignment {n} || A new grade has been posted for Assignment {n}. Log in to view feedback.",
+            "Course update: {topic} — Homework {n} graded || Your instructor posted feedback and scores in {brand}.",
+            "Your {brand} data package is ready! || Your requested account archive and data export is ready to download before {day}.",
+            "Your {brand} data export is ready to download || Download your archive of account data within 7 days.",
+            "Your {brand} eSIM transfer is completed for your line ending in {last4} || Your mobile line has been activated on your new device.",
+            "SIM activation complete on {brand} || Your wireless line ending in {last4} has finished transferring.",
+            "Updates to our Terms of Service and Privacy Policy || We're updating our terms effective {day}. No action is required to continue using {brand}.",
+            "Your {brand} plan will renew on {day} || Your Standard plan ({price}/month) will automatically renew on {day}. Manage membership anytime.",
+            "{name} invited you to collaborate on \"{topic}\" || Open the shared board in {brand} to view comments and updates.",
+            "Scheduled maintenance notice for {day} || {brand} will perform routine maintenance from 2:00 AM to 4:00 AM UTC.",
+            "Your {brand} account archive is available || Click to download your personal data export before it expires.",
+        ],
+        "de": [
+            "{name} hat ein Dokument mit Ihnen geteilt || \"{topic}\" wurde zur Bearbeitung freigegeben. In {brand} öffnen.",
+            "Ihr {brand}-Speicherplatz ist fast voll || Sie nutzen {pct}% Ihres Kontingents. Speicher verwalten.",
+        ],
+        "fr": [
+            "{name} a partagé un document avec vous || Vous êtes invité à modifier \"{topic}\" dans {brand}.",
+            "Votre espace de stockage {brand} est presque plein || Vous utilisez {pct}% de votre quota.",
+        ],
+        "es": [
+            "{name} compartió un documento contigo || Te invitaron a editar \"{topic}\". Abrir en {brand}.",
+            "Tu almacenamiento en {brand} está casi lleno || Has usado el {pct}% de tu cuota disponible.",
+        ],
+    },
+
+    # =========================================================================
+    # SECURITY — cross-platform sign-in, password reset, 2FA/OTP, recovery
+    # =========================================================================
     "security_cross": {
         "en": [
             "New login to {brand} from Chrome on Windows || We noticed a new login to your account. If this was you, you don't need to do anything. If not, secure your account.",
             "Your {brand} password was successfully reset || Your password was changed on {day}. If you did not make this change, contact support right away.",
             "Security alert: New sign-in on Linux || Your {brand} Account was just signed in to from a new Linux device. Check activity.",
             "Your {brand} ID was used to sign in on a MacBook Pro || Date and Time: {day}, 8:14 AM. If you didn't sign in, change your password immediately.",
-            "Confirm your email address for {brand} || Click the button below to verify your email address and finish setting up your account.",
-            "Updates to our Terms of Service and Privacy Policy || We're updating our terms effective {day}. No action is required to continue using {brand}.",
+            "Your {brand} verification code is {order} || Enter this one-time passcode to finish signing in. Never share this code with anyone.",
+            "{brand} confirmation code: {order} || Enter this confirmation code to verify your sign-in. Expires in 10 minutes.",
             "Two-factor authentication enabled on {brand} || 2FA was turned on for your account. Save your recovery codes in a safe place.",
-            "Your {brand} plan will renew on {day} || Your Standard plan ({price}/month) will automatically renew on {day}. Manage membership anytime.",
+            "{brand} login code: {order} || Use this security code to confirm your account sign-in.",
+            "Suspicious login attempt blocked on {brand} || We blocked an unrecognized sign-in from Safari in {city}. Review your active sessions.",
+            "Your account recovery request for {brand} || Use the recovery link below to regain access and update your MFA settings.",
+            "Account deletion scheduled for {brand} || Your account was flagged for deletion. Sign in before {day} if you want to cancel this request.",
+            "New passkey added to your {brand} account || A new security key was registered on {day}. Remove it in security settings if this wasn't you.",
         ],
         "de": [
             "Sicherheitswarnung: Neue Anmeldung erkannt || Wir haben eine Anmeldung auf einem neuen Gerät bei {brand} festgestellt. Wenn Sie das nicht waren, ändern Sie Ihr Passwort.",

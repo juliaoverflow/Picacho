@@ -8,7 +8,7 @@
 //! one shared with them leaves it (their membership goes), as Tuta's apps
 //! do. Their own is deleted with `contactlistgroupservice`.
 use super::calendars::{MAX_NAME, shown_text};
-use super::{Explained, Session, ShareCapability, block_on, capability_of, digest};
+use super::{Explained, Session, ShareCapability, TutaError, block_on, capability_of, digest};
 use crate::sync::carddav::Card;
 use anyhow::{Context, Result, ensure};
 use safe_email_bridge::contacts::lists::{ContactListClient, ContactListEntry};
@@ -21,6 +21,9 @@ pub const LIST_HREF: &str = "tuta-list:";
 pub const MAX_ENTRIES: usize = 5000;
 /// The most lists read.
 pub const MAX_LISTS: usize = 200;
+/// A contact list entry ({M}#1325) and its address.
+const ENTRY_TYPE: u64 = 1325;
+const ENTRY_ADDRESS: u64 = 1332;
 /// The longest address (RFC 5321 §4.5.3.1.3's path, less its brackets).
 const MAX_ADDRESS: usize = 254;
 
@@ -126,6 +129,65 @@ impl Session {
     fn list_client(&self) -> ContactListClient<'_> {
         ContactListClient::new(&self.ctx.entities)
     }
+    /// The first `MAX_ENTRIES` entries of list `group`; one that doesn't
+    /// decrypt whole fails the read, so saving never takes it for gone.
+    fn list_entries(&self, group: &str) -> Result<Vec<ContactListEntry>> {
+        let client = self.list_client();
+        block_on(async {
+            let list = client.entries_list(group).await?;
+            let model = self
+                .ctx
+                .entities
+                .models()
+                .require(&super::mail_namespace(), ENTRY_TYPE)?
+                .clone();
+            let mut out = Vec::new();
+            for (wire, d) in
+                super::paged::read_up_to(&self.ctx.entities, &model, &list, MAX_ENTRIES).await?
+            {
+                if d.has_errors() {
+                    return Err(TutaError::Crypto(format!(
+                        "contact list entry: {}",
+                        d.errors.join("; ")
+                    )));
+                }
+                let id = wire
+                    .id_tuple(&model)
+                    .ok_or_else(|| TutaError::Malformed("entry without ID".into()))?;
+                out.push(ContactListEntry {
+                    id,
+                    address: d.entity.string(ENTRY_ADDRESS),
+                    wire,
+                });
+            }
+            Ok(out)
+        })
+        .explained()
+    }
+    /// Adds `addresses` to list `group`, a hundred a request.
+    fn add_entries(&self, group: &str, addresses: &[String]) -> Result<()> {
+        if addresses.is_empty() {
+            return Ok(());
+        }
+        let client = self.list_client();
+        block_on(async {
+            let list = client.entries_list(group).await?;
+            let model = self
+                .ctx
+                .entities
+                .models()
+                .require(&super::mail_namespace(), ENTRY_TYPE)?
+                .clone();
+            let plain = addresses
+                .iter()
+                .map(|a| safe_email_bridge::entity::Entity::new().with(ENTRY_ADDRESS, a.as_str()))
+                .collect();
+            super::paged::create_all(&self.ctx.entities, &model, &list, group, plain)
+                .await
+                .map(drop)
+        })
+        .explained()
+    }
     /// The user's groups of `kind`, each with its name (its group info's;
     /// empty where it can't be read), at most `most`.
     pub(super) fn named_groups(
@@ -222,10 +284,9 @@ impl Session {
     }
     /// The user's contact lists, as group cards.
     pub fn contact_lists(&self) -> Result<Vec<Card>> {
-        let client = self.list_client();
         let mut out = Vec::new();
         for (m, name) in self.named_groups(GroupType::ContactList, MAX_LISTS)? {
-            let entries = block_on(client.entries(&m.group)).explained()?;
+            let entries = self.list_entries(&m.group)?;
             let addresses: Vec<String> = entries
                 .iter()
                 .filter_map(|e| clean_address(&e.address))
@@ -245,9 +306,7 @@ impl Session {
         let group = match list_group(&card.href) {
             None => {
                 let group = block_on(client.create(&name)).explained()?;
-                for a in &wanted {
-                    block_on(client.add(&group, a)).explained()?;
-                }
+                self.add_entries(&group, &wanted)?;
                 group
             }
             Some(group) => {
@@ -265,16 +324,14 @@ impl Session {
                 if self.group_name(&model, &m) != name {
                     self.rename_group(&m, &name)?;
                 }
-                let entries: Vec<ContactListEntry> = block_on(client.entries(group)).explained()?;
+                let entries = self.list_entries(group)?;
                 let existing: Vec<(IdTuple, String)> =
                     entries.into_iter().map(|e| (e.id, e.address)).collect();
                 let (remove, add) = entry_changes(&existing, &wanted);
                 if !remove.is_empty() {
                     block_on(client.remove(&remove)).explained()?;
                 }
-                for a in &add {
-                    block_on(client.add(group, a)).explained()?;
-                }
+                self.add_entries(group, &add)?;
                 group.to_owned()
             }
         };

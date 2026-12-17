@@ -12,6 +12,7 @@
 //! Drafts sync with Tuta's Drafts as Proton's do; a mail's thread is its
 //! Tuta conversation (`tuta:{conversation list}`).
 use super::*;
+use crate::manage::model::EncryptionAuth;
 use crate::sync::tuta::{self, Session};
 use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::mail::{Mail as TutaMail, MailSetKind};
@@ -66,6 +67,39 @@ fn kind_of(folder: Folder) -> Option<MailSetKind> {
         Folder::Trash => MailSetKind::Trash,
         Folder::Starred | Folder::All | Folder::Other => return None,
     })
+}
+
+/// Received mails whose sender check is still undecided (Tuta's apps
+/// haven't sorted them, and a check made here earlier couldn't be made,
+/// offline say), checked now, the newest first; those still undecided wait
+/// for the next check for mail. `rows` are `listed`'s, in order.
+fn check_senders(s: &Session, listed: &[TutaMail], rows: &mut [Mail]) {
+    let undecided: Vec<IdTuple> = listed
+        .iter()
+        .zip(rows.iter())
+        .filter(|(m, row)| sender_undecided(m, row))
+        .map(|(m, _)| m.id.clone())
+        .take(tuta::verification::MOST_SENDERS_CHECKED)
+        .collect();
+    for (id, status) in s.check_senders(&undecided) {
+        let auth = super::tuta_security::encryption_auth(
+            status.status,
+            status.confidential,
+            status.verified_by_you,
+        );
+        if let Some((_, row)) = listed.iter().zip(rows.iter_mut()).find(|(m, _)| m.id == id) {
+            row.set_encryption_auth(auth);
+        }
+    }
+}
+
+/// Whether `m`'s sender check is still to be made here: received, read
+/// whole, and decided neither by Tuta nor here.
+fn sender_undecided(m: &TutaMail, row: &Mail) -> bool {
+    m.encryption_auth_status.is_none()
+        && m.state == safe_email_bridge::mail::MailState::Received as u64
+        && !m.decryption_errors
+        && row.encryption_auth().is_none()
 }
 
 /// The Tuta folder behind a mailbox.
@@ -469,6 +503,7 @@ impl Backend {
     fn tuta_mail(
         &self,
         a: &Account,
+        s: &Session,
         folders: &[tuta::Folder],
         m: &TutaMail,
         pre: Option<&Prefetched>,
@@ -506,9 +541,10 @@ impl Backend {
         mail.unread = m.unread;
         mail.answered = m.reply_type & 1 != 0;
         mail.forwarded = m.reply_type & 2 != 0;
-        // The `Starred` label is the star, not a label of its own.
-        let star = super::tuta_stars::starred_label(folders);
-        if self.stars_at_tuta(a, folders) && super::tuta_stars::in_own_mailbox(folders, &mail) {
+        // Its mailbox's `Starred` label is the star, not a label of its own.
+        let group = super::tuta_stars::mailbox_of(folders, &mail);
+        let star = super::tuta_stars::starred_label(folders, group.as_deref());
+        if self.stars_at_tuta(a, folders, group.as_deref()) {
             mail.starred = m.sets.iter().any(|s| super::tuta_stars::is_star(star, s));
         }
         let mut labels: Vec<String> = m
@@ -532,6 +568,7 @@ impl Backend {
             mail.set_encryption_auth(super::tuta_security::encryption_auth(
                 m.encryption_auth_status,
                 m.confidential,
+                s.verified_by_you(&m.sender.address),
             ));
         }
         Ok(mail)
@@ -543,7 +580,7 @@ impl Backend {
             let folders = s.folders();
             s.mails(ids)?
                 .iter()
-                .map(|m| self.tuta_mail(a, &folders, m, None))
+                .map(|m| self.tuta_mail(a, s, &folders, m, None))
                 .collect::<Result<Vec<_>>>()
         })?;
         self.store.save_messages(&rows)?;
@@ -561,7 +598,7 @@ impl Backend {
             let folders = s.folders();
             s.conversation(list, most)?
                 .iter()
-                .map(|m| self.tuta_mail(a, &folders, m, None))
+                .map(|m| self.tuta_mail(a, s, &folders, m, None))
                 .collect()
         })
     }
@@ -621,8 +658,9 @@ impl Backend {
             )?;
             let mut rows = Vec::with_capacity(listed.len());
             for m in &listed {
-                rows.push(self.tuta_mail(a, &folders, m, Some(&pre))?);
+                rows.push(self.tuta_mail(a, s, &folders, m, Some(&pre))?);
             }
+            check_senders(s, &listed, &mut rows);
             let oldest = listed
                 .iter()
                 .map(|m| m.received_ms / 1000)
@@ -648,7 +686,7 @@ impl Backend {
                     current.iter().map(|m| row_id(a, &m.id)).collect();
                 let pre = Prefetched::new(&self.store, still.iter().cloned().collect())?;
                 for m in &current {
-                    rows.push(self.tuta_mail(a, &folders, m, Some(&pre))?);
+                    rows.push(self.tuta_mail(a, s, &folders, m, Some(&pre))?);
                 }
                 let gone: Vec<String> = unlisted
                     .iter()
@@ -696,7 +734,7 @@ impl Backend {
                     break;
                 }
                 if !self.store.has_message(&row_id(a, &m.id))? {
-                    added.push(self.tuta_mail(a, &folders, m, None)?);
+                    added.push(self.tuta_mail(a, s, &folders, m, None)?);
                 }
             }
             self.store.save_messages(&added)?;
@@ -717,20 +755,35 @@ impl Backend {
     }
 
     /// Downloads and decrypts one mail as MIME, and caches it.
-    pub(super) fn download_tuta(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let raw = self.fetch_tuta(a, m)?;
+    /// Downloads `m` and keeps its source; with its sender check where one
+    /// was found that `m` doesn't have.
+    pub(super) fn download_tuta(
+        &self,
+        a: &Account,
+        m: &Mail,
+    ) -> Result<(Vec<u8>, Option<EncryptionAuth>)> {
+        let (raw, auth) = self.fetch_tuta(a, m)?;
         self.store.save_raw(&m.id, &raw)?;
-        Ok(raw)
+        Ok((raw, auth))
     }
-    fn fetch_tuta(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+    /// `m`'s source, and its sender check where `m` has none and one was
+    /// found (Tuta's, else worked out here).
+    fn fetch_tuta(&self, a: &Account, m: &Mail) -> Result<(Vec<u8>, Option<EncryptionAuth>)> {
         let id = tuta_id(a, m).with_context(|| t!("manage-tuta-this-message-isnt-from-tuta"))?;
-        let raw = self.with_tuta(a, |s| s.literal(&id))?;
+        let unknown = m.encryption_auth().is_none();
+        let (raw, sender) = self.with_tuta(a, |s| s.literal_checked(&id, unknown))?;
         ensure!(
             raw.len() <= large::MAX_DOWNLOAD,
             t!("manage-proton-message-exceeds-the-download-limit")
         );
         self.note_traffic(a, raw.len());
-        Ok(raw)
+        let auth = super::tuta_security::encryption_auth(
+            sender.status,
+            sender.confidential,
+            sender.verified_by_you,
+        )
+        .filter(|_| unknown);
+        Ok((raw, auth))
     }
     /// Downloads several mails' sources at once, for `download_for_parcels`.
     pub(super) fn fetch_sources_tuta(
@@ -809,6 +862,8 @@ impl Backend {
         next.starred = m.starred;
         next.size = m.size;
         next.set_shared_labels(m.labels());
+        next.set_thread_id(m.thread_id());
+        next.set_encryption_auth(m.encryption_auth());
         Ok(next)
     }
     pub(super) fn tuta_attachment(&self, a: &Account, m: &Mail, section: &str) -> Result<Vec<u8>> {
@@ -839,8 +894,12 @@ impl Backend {
                     continue;
                 }
             }
-            let raw = self.fetch_tuta(a, &m)?;
-            let row = proton::with_source_headers(a, &m, &raw);
+            let (raw, auth) = self.fetch_tuta(a, &m)?;
+            let mut row = proton::with_source_headers(a, &m, &raw);
+            if auth.is_some() {
+                let row = row.get_or_insert_with(|| m.clone());
+                row.set_encryption_auth(auth);
+            }
             saving.push(&m.id, raw, row)?;
             stored += 1;
         }
@@ -984,7 +1043,7 @@ impl Backend {
                 let pre =
                     Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
                 for m in page {
-                    let row = self.tuta_mail(a, &folders, m, Some(&pre))?;
+                    let row = self.tuta_mail(a, s, &folders, m, Some(&pre))?;
                     if search.matches_in_text(&row) {
                         found(row, &mut out);
                     } else if reads
@@ -1477,6 +1536,31 @@ mod tests {
     }
     fn sets(ids: &[&str]) -> Vec<IdTuple> {
         ids.iter().map(|i| IdTuple::new("sets", *i)).collect()
+    }
+
+    /// A received mail as Tuta lists it, with `status` as its sender
+    /// check where it has one.
+    fn listed(status: Option<u64>, state: u64) -> TutaMail {
+        let mut wire = serde_json::json!({"99": ["L", "E"], "108": state.to_string()});
+        if let Some(status) = status {
+            wire["1346"] = status.to_string().into();
+        }
+        let entity = safe_email_bridge::entity::Entity::from_wire(wire).unwrap();
+        TutaMail::from_entity(&entity, false).unwrap()
+    }
+
+    /// Mail whose sender check Tuta hasn't made, and none was made here
+    /// (offline, say), is checked with the next check for mail; mail
+    /// decided either way, or not received, isn't.
+    #[test]
+    fn senders_are_checked_until_decided() {
+        let row = Mail::default();
+        assert!(sender_undecided(&listed(None, 2), &row));
+        assert!(!sender_undecided(&listed(Some(1), 2), &row), "Tuta's");
+        assert!(!sender_undecided(&listed(None, 1), &row), "sent");
+        let mut decided = Mail::default();
+        decided.set_encryption_auth(Some(EncryptionAuth::NotProven));
+        assert!(!sender_undecided(&listed(None, 2), &decided), "here");
     }
 
     #[test]

@@ -8,6 +8,18 @@ categories-travel = Travel
 
 categories-finance = Finance
 
+categories-security = Security
+
+categories-events = Events
+
+categories-developer = Developer
+
+categories-jobs = Jobs
+
+categories-health = Health
+
+categories-support = Support
+
 categories-updates = Updates
 
 categories-newsletters = Newsletters
@@ -27,6 +39,18 @@ categories-updates-about = Notifications, alerts and reminders
 categories-travel-about = Flights, trains, hotels and other bookings
 
 categories-finance-about = Banks, cards, bills, statements and payments
+
+categories-security-about = Sign-ins, password resets, 2FA and account security alerts
+
+categories-events-about = Invitations, appointments, meeting reminders and event tickets
+
+categories-developer-about = Pull requests, CI builds, cloud alerts and dev tools
+
+categories-jobs-about = Job alerts, applications, recruiting and interviews
+
+categories-health-about = Patient portals, lab results, pharmacy and medical notices
+
+categories-support-about = Helpdesk tickets, support cases and returns
 
 categories-newsletters-about = Newsletters and digests to read
 
@@ -72,10 +96,6 @@ categories-sort-the-inbox = Sort the inbox into categories
 
 categories-sort-the-inbox-caption = Tabs above the inbox: Primary, Promotions, Social and others, then All Mail. A category without a tab shows in the one it belongs to.
 
-categories-all-mail-first = Open the inbox on All Mail
-
-categories-all-mail-first-caption = All Mail becomes the first tab, before Primary
-
 categories-senders = Sorted senders
 
 categories-senders-none = Right-click a message and choose Move to Category… to always sort its sender there.
@@ -83,3 +103,16 @@ categories-senders-none = Right-click a message and choose Move to Category… t
 categories-sender-goes-to = { $from } → { $category }
 
 categories-forget-sender = Forget
+
+# A category tab's menu: moving the tab one place toward the start or
+# the end of the row of tabs.
+categories-move-earlier = Move Earlier
+
+categories-move-later = Move Later
+
+categories-hide-tab = Hide Tab
+
+# Buttons beside each category in Settings that move it in the tabs' order.
+categories-move-up = @Move up
+
+categories-move-down = @Move down

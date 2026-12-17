@@ -70,7 +70,7 @@ fn caldav_invitations_and_delegates_show_in_settings(cx: &mut gpui::TestAppConte
     assert!(cx.debug_bounds("dav-delegates-panel").is_none());
     view.update(cx, |this, cx| {
         // As read: the panel shows them without asking the server.
-        this.dav_calendars.open = true;
+        this.dav_calendars.open = Some(String::new());
         this.dav_calendars.delegates = Some(vec![crate::sync::caldav::proxy::Delegate {
             principal: "/p/bo/".into(),
             name: "Bo".into(),
@@ -94,4 +94,54 @@ fn caldav_invitations_and_delegates_show_in_settings(cx: &mut gpui::TestAppConte
         cx,
     );
     view.read_with(cx, |this, _| assert!(this.dav_calendars.writes));
+}
+
+/// A second CalDAV source has its own delegates and its panel opens for
+/// it alone.
+#[gpui::test]
+fn each_caldav_source_has_its_delegates(cx: &mut gpui::TestAppContext) {
+    let store = store();
+    let mut a = Account::new(crate::manage::model::Provider::Imap);
+    a.email = "ana@example.se".into();
+    store.save_account(&a).unwrap();
+    for (key, server) in [
+        ("calendar_server", "https://one.example"),
+        ("calendar_server@s2", "https://two.example"),
+    ] {
+        store
+            .set_preference(
+                key,
+                &serde_json::to_string(&Server {
+                    url: server.into(),
+                    user: "ana".into(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+    }
+    store
+        .set_preference("calendar_sources", "[\"s2\"]")
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Calendar), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("dav-delegates").is_some());
+    assert!(cx.debug_bounds("dav-delegates-s2").is_some());
+    view.update(cx, |this, cx| {
+        this.dav_calendars.open = Some("s2".into());
+        this.dav_calendars.delegates = Some(Vec::new());
+        this.dav_calendars.delegators = Some(Vec::new());
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("dav-delegate-find").is_some());
+    // Closing it is the same button again.
+    act(
+        &view,
+        Action::DavCalendar(dav_calendars::DavCalendarAction::Delegates("s2".into())),
+        cx,
+    );
+    view.read_with(cx, |this, _| assert!(this.dav_calendars.open.is_none()));
 }

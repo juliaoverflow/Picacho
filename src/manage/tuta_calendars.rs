@@ -284,6 +284,40 @@ impl Backend {
         )?;
         self.sync_calendar().map(|_| ())
     }
+    /// Calendar `href`'s default reminders for new tasks (seconds before
+    /// they're due), those due on a day (`all_day`) or at a time, where
+    /// its CalDAV server keeps them (`default-alarm-vtodo-*`).
+    pub fn set_calendar_default_task_alarms(
+        &self,
+        href: &str,
+        all_day: bool,
+        alarms: &[i64],
+    ) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || {
+                self.set_calendar_default_task_alarms(href, all_day, alarms)
+            });
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        ensure!(
+            self.calendars()
+                .iter()
+                .any(|c| c.href == href && c.keeps_default_alarms),
+            t!("manage-calendar-this-calendar-keeps-no-default-reminders")
+        );
+        caldav::set_default_task_alarms(
+            &server,
+            &self.calendar_password()?,
+            self.calendar_tls(&server)?,
+            href,
+            all_day,
+            alarms,
+        )?;
+        self.sync_calendar().map(|_| ())
+    }
     /// Reads the invitations to calendars account `a` hasn't answered and
     /// keeps them for Settings. A failure keeps those read before: they
     /// are a nicety beside the calendars.

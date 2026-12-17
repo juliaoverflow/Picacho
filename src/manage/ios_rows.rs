@@ -10,8 +10,9 @@
 //!
 //! - an event: `title`, `notes`, `location`, `url`, `start`, `end`,
 //!   `allDay`, `tz` (empty: floating), `alarms` (minutes before), `rule`,
-//!   `exdates` (occurrences removed: written, never read back, as EventKit
-//!   doesn't tell them), `exceptions` (changed occurrences, each its
+//!   `exdates` (occurrences removed, and those the series' EXRULEs leave
+//!   out, which EventKit can't hold as a rule: written, never read back, as
+//!   EventKit doesn't tell them), `exceptions` (changed occurrences, each its
 //!   `occurrence`, the time it replaces, and `title`, `notes`, `location`,
 //!   `start`, `end`, `allDay`). Read back, a repeating event also gives
 //!   `occurrences`, the times it happens on in `occurrenceWindow` (`start`,
@@ -144,6 +145,12 @@ fn take(f: &mut Value, to: &str, ios: &Value, from: &str) {
 
 fn event_to_ios(f: &Value) -> Value {
     let mut exdates: Vec<Value> = f["exdate"].as_array().cloned().unwrap_or_default();
+    // EventKit has no EXRULE: the times the rules leave out, one by one.
+    for t in f["exruleDates"].as_array().into_iter().flatten() {
+        if !exdates.contains(t) {
+            exdates.push(t.clone());
+        }
+    }
     let mut exceptions = Vec::new();
     for x in f["exceptions"].as_array().into_iter().flatten() {
         if x["cancelled"].as_bool().unwrap_or(false) || x["status"] == "CANCELLED" {

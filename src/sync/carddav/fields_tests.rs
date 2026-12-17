@@ -540,3 +540,40 @@ fn a_card_kept_from_before_loses_nothing() {
     super::super::upgrade(&mut again);
     assert!(again.keys.is_empty());
 }
+
+#[test]
+fn lines_added_to_a_card_with_pids_get_picachos() {
+    let mut card = one(V4);
+    card.emails.push("ana@new.example".into());
+    card.phones.push("+46 8 999".into());
+    let written = write_vcard(&card);
+    let has = |l: &str| lines(&written).iter().any(|w| w == l);
+    // Picacho named as the next source, its PIDs numbered under it.
+    let map = format!("CLIENTPIDMAP:2;{PICACHO_CLIENT}");
+    assert!(has(&map), "{written}");
+    assert!(has("EMAIL;PID=1.2:ana@new.example"), "{written}");
+    assert!(has("TEL;PID=2.2:+46 8 999"), "{written}");
+    // The others' lines and map stay.
+    assert!(has(
+        "CLIENTPIDMAP:1;urn:uuid:3df403f4-5924-4bb7-b077-3c711d9eb34b"
+    ));
+    // Edited again from the card as it was first read (before Picacho's
+    // map was there): the map stays, and numbering goes on.
+    let mut again = card.clone();
+    again.vcard = written.clone();
+    again.emails.push("ana@third.example".into());
+    let written = write_vcard(&again);
+    let has = |l: &str| lines(&written).iter().any(|w| w == l);
+    assert!(has(&map), "{written}");
+    assert_eq!(written.matches("CLIENTPIDMAP").count(), 2, "{written}");
+    assert!(has("EMAIL;PID=3.2:ana@third.example"), "{written}");
+    // A card without PIDs gets none.
+    let mut plain =
+        one("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Bo\r\nEMAIL:bo@a.example\r\nUID:bo\r\nEND:VCARD\r\n");
+    plain.emails.push("bo@b.example".into());
+    let written = write_vcard(&plain);
+    assert!(
+        !written.contains("PID") && written.contains("EMAIL:bo@b.example"),
+        "{written}"
+    );
+}

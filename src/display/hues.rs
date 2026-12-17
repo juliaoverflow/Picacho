@@ -23,6 +23,10 @@ pub(super) enum Hue {
     Red,
     Orange,
     Amber,
+    Lime,
+    Brown,
+    Slate,
+    Fuchsia,
 }
 
 /// The hues initials are drawn in, by a person's index: neighbours far
@@ -40,7 +44,7 @@ const PEOPLE: [Hue; 9] = [
 ];
 
 impl Hue {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 14] = [
         Self::Green,
         Self::Teal,
         Self::Sky,
@@ -51,6 +55,10 @@ impl Hue {
         Self::Red,
         Self::Orange,
         Self::Amber,
+        Self::Lime,
+        Self::Brown,
+        Self::Slate,
+        Self::Fuchsia,
     ];
 
     /// Picacho's own (ink, solid) on light and on dark backgrounds.
@@ -76,6 +84,14 @@ impl Hue {
             (Self::Orange, true) => (0xf6bb8e, 0xec8f45),
             (Self::Amber, false) => (0x80560a, 0xa87308),
             (Self::Amber, true) => (0xf0cd80, 0xd8a62a),
+            (Self::Lime, false) => (0x4a6610, 0x5f8a12),
+            (Self::Lime, true) => (0xc2e08a, 0x95c43a),
+            (Self::Brown, false) => (0x7a4a2a, 0x9a6640),
+            (Self::Brown, true) => (0xe0bc9c, 0xc08d62),
+            (Self::Slate, false) => (0x45556b, 0x64748b),
+            (Self::Slate, true) => (0xbcc8d8, 0x8a9bb3),
+            (Self::Fuchsia, false) => (0x8e2a8b, 0xb53fb2),
+            (Self::Fuchsia, true) => (0xf0a8ee, 0xd86ad6),
         }
     }
 

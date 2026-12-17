@@ -5,6 +5,8 @@
 //! for mail from the account.
 use super::*;
 use crate::manage::backend::tuta_templates::Kept;
+use crate::sync::caldav::Share;
+use crate::sync::dav::Access;
 
 /// The most groups, and templates or entries a group, listed.
 const SHOWN: usize = 200;
@@ -48,6 +50,12 @@ pub(super) struct TutaTemplatesUi {
     pub keywords: LazyInput,
     /// A template's text in the language chosen, or an entry's description.
     pub text: Entity<TextareaState>,
+    /// The group whose sharing is open: (account, group).
+    pub sharing: Option<(String, String)>,
+    /// Who each group is shared with, as last read, by (account, group).
+    pub shares: HashMap<(String, String), Result<Vec<Share>, String>>,
+    /// The address to share the open group with.
+    pub invitee: LazyInput,
 }
 
 impl TutaTemplatesUi {
@@ -63,10 +71,14 @@ impl TutaTemplatesUi {
             language: LazyInput::new(|| t!("tuta-templates-language").to_string(), false),
             keywords: LazyInput::new(|| t!("tuta-templates-keywords").to_string(), false),
             text: textarea(t!("tuta-templates-text"), window, cx),
+            sharing: None,
+            shares: HashMap::new(),
+            invitee: LazyInput::new(|| t!("tuta-templates-invitee").to_string(), false),
         }
     }
-    pub(super) fn inputs(&self) -> [&LazyInput; 5] {
+    pub(super) fn inputs(&self) -> [&LazyInput; 6] {
         [
+            &self.invitee,
             &self.group_name,
             &self.title,
             &self.tag,
@@ -95,6 +107,16 @@ pub(super) enum TutaTemplatesAction {
     Save,
     DeleteTemplate(String, String, String),
     DeleteEntry(String, String, String),
+    /// Accepts (true) or declines an invitation to someone's group (its id).
+    Answer(String, String, bool),
+    /// Opens a group's sharing, reading who it's shared with, or (`None`)
+    /// closes it.
+    Share(String, Option<String>),
+    /// Invites the address typed to the open group, with this access.
+    Invite(Access),
+    /// Changes someone's access to the open group (`None`: stops sharing
+    /// with them), by their principal.
+    SetAccess(String, Option<Access>),
 }
 
 impl MailApp {
@@ -136,6 +158,52 @@ impl MailApp {
                         this.tuta_templates.read.insert(key, Err(format!("{e:#}")));
                     }
                     Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Reads who group `group` is shared with, after changing `change`'s
+    /// principal's access to it (`None` access: stops sharing with them).
+    fn tuta_shares_job(
+        &mut self,
+        id: String,
+        group: String,
+        change: Option<(String, Option<Access>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        if !self.tuta_templates.busy.insert(a.id.clone()) {
+            return;
+        }
+        let key = (id, group.clone());
+        let changing = change.is_some();
+        self.task(
+            cx,
+            move |b| match change {
+                Some((principal, access)) => {
+                    b.tuta_share_template_group(&a, &group, &principal, access)
+                }
+                None => b.tuta_template_shares(&a, &group),
+            },
+            move |this, result, cx| {
+                this.tuta_templates.busy.remove(&key.0);
+                match result {
+                    Ok(shares) => {
+                        this.tuta_templates.shares.insert(key, Ok(shares));
+                        if changing {
+                            this.notice(t!("sharing-sharing-changed"), false, cx);
+                        }
+                    }
+                    Err(e) if changing => this.notice(format!("{e:#}"), true, cx),
+                    Err(e) => {
+                        this.tuta_templates
+                            .shares
+                            .insert(key, Err(format!("{e:#}")));
+                    }
                 }
                 cx.notify();
             },
@@ -405,6 +473,42 @@ impl MailApp {
                 move |b, a| b.tuta_delete_template(&a, &group, &template),
                 t!("tuta-templates-removed"),
             ),
+            TutaTemplatesAction::Answer(id, invitation, accept) => self.tuta_templates_job(
+                &id,
+                cx,
+                move |b, a| b.tuta_answer_template_invitation(&a, &invitation, accept),
+                if accept {
+                    t!("tuta-templates-accepted")
+                } else {
+                    t!("tuta-calendars-declined")
+                },
+            ),
+            TutaTemplatesAction::Share(id, group) => {
+                Self::set(&self.tuta_templates.invitee, "", w, cx);
+                self.tuta_templates.sharing = group.clone().map(|g| (id.clone(), g));
+                if let Some(group) = group {
+                    self.tuta_shares_job(id, group, None, cx);
+                }
+                cx.notify();
+            }
+            TutaTemplatesAction::Invite(access) => {
+                let Some((id, group)) = self.tuta_templates.sharing.clone() else {
+                    return;
+                };
+                let typed = Self::value(&self.tuta_templates.invitee, cx);
+                let Some(address) = crate::sync::dav::plain_address(&typed) else {
+                    self.notice(t!("tuta-templates-type-an-address"), true, cx);
+                    return;
+                };
+                Self::set(&self.tuta_templates.invitee, "", w, cx);
+                self.tuta_shares_job(id, group, Some((address, Some(access))), cx);
+            }
+            TutaTemplatesAction::SetAccess(principal, access) => {
+                let Some((id, group)) = self.tuta_templates.sharing.clone() else {
+                    return;
+                };
+                self.tuta_shares_job(id, group, Some((principal, access)), cx);
+            }
             TutaTemplatesAction::DeleteEntry(id, group, entry) => self.tuta_templates_job(
                 &id,
                 cx,
@@ -412,6 +516,108 @@ impl MailApp {
                 t!("tuta-templates-removed"),
             ),
         }
+    }
+
+    /// Who a group is shared with, each with their access to change, and
+    /// an address to invite.
+    fn tuta_template_sharing(
+        &self,
+        id: &str,
+        group: &str,
+        busy: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let act = Action::TutaTemplates;
+        let muted = |text: String| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let mut out = div()
+            .id(SharedString::from(format!("tuta-tg-sharing-{group}")))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pl_4();
+        match self
+            .tuta_templates
+            .shares
+            .get(&(id.to_owned(), group.to_owned()))
+        {
+            None => out = out.child(muted(t!("sharing-reading").to_owned())),
+            Some(Err(e)) => out = out.child(muted(e.clone())),
+            Some(Ok(shares)) if shares.is_empty() => {
+                out = out.child(muted(t!("sharing-not-shared-with-anyone").to_owned()))
+            }
+            Some(Ok(shares)) => {
+                for (i, share) in shares.iter().take(SHOWN).enumerate() {
+                    let mut l = div()
+                        .id(SharedString::from(format!("tuta-tg-shared-{i}")))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .text_size(c.ts(12.))
+                        .child(div().child(share.name.clone()));
+                    for (j, access) in [Access::Read, Access::ReadWrite, Access::Share]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let on = share.access == access;
+                        l = l.child(self.button(
+                            format!("tuta-tg-shared-{i}-{j}"),
+                            super::sharing::access_label(access),
+                            if on { "check" } else { "" },
+                            act(TutaTemplatesAction::SetAccess(
+                                share.principal.clone(),
+                                Some(access),
+                            )),
+                            false,
+                            cx,
+                        ));
+                    }
+                    out = out.child(l.child(self.button(
+                        format!("tuta-tg-shared-{i}-remove"),
+                        t!("sharing-remove"),
+                        "trash",
+                        act(TutaTemplatesAction::SetAccess(
+                            share.principal.clone(),
+                            None,
+                        )),
+                        false,
+                        cx,
+                    )));
+                }
+            }
+        }
+        let mut invite =
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(220.)).child(field(
+                    Input::new(self.tuta_templates.invitee.shown(cx)),
+                    c,
+                    busy,
+                )));
+        for (j, access) in [Access::Read, Access::ReadWrite, Access::Share]
+            .into_iter()
+            .enumerate()
+        {
+            invite = invite.child(self.button(
+                format!("tuta-tg-invite-{j}"),
+                super::sharing::access_label(access),
+                "plus",
+                act(TutaTemplatesAction::Invite(access)),
+                false,
+                cx,
+            ));
+        }
+        out.child(muted(t!("tuta-templates-invite-caption").to_owned()))
+            .child(invite)
     }
 
     pub(super) fn tuta_templates_rows(&self, a: &Account, cx: &Context<Self>) -> Rows {
@@ -473,6 +679,52 @@ impl MailApp {
             t!("tuta-templates-caption"),
             reload,
         ));
+        if !kept.invitations.is_empty() {
+            let mut waiting = div().flex().flex_col().gap_2();
+            for (i, inv) in kept.invitations.iter().take(SHOWN).enumerate() {
+                waiting = waiting.child(
+                    line(format!("tuta-tg-invitation-{i}"))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(t!(
+                            "tuta-calendars-invitation",
+                            name = inv.name.clone(),
+                            from = inv.from.clone()
+                        )))
+                        .child(muted(t!(
+                            "tuta-calendars-invitation-access",
+                            access = super::sharing::access_label(inv.access)
+                        )))
+                        .child(self.button(
+                            format!("tuta-tg-accept-{i}"),
+                            t!("tuta-calendars-accept"),
+                            "check",
+                            act(TutaTemplatesAction::Answer(
+                                id.clone(),
+                                inv.id.clone(),
+                                true,
+                            )),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            format!("tuta-tg-decline-{i}"),
+                            t!("tuta-calendars-decline"),
+                            "",
+                            act(TutaTemplatesAction::Answer(
+                                id.clone(),
+                                inv.id.clone(),
+                                false,
+                            )),
+                            false,
+                            cx,
+                        )),
+                );
+            }
+            rows = rows.row(self.setting(
+                t!("tuta-templates-invitations"),
+                t!("tuta-templates-invitations-caption"),
+                waiting,
+            ));
+        }
         if kept.groups.is_empty() {
             rows = rows.row(muted(t!("tuta-templates-none").to_owned()));
         }
@@ -498,6 +750,24 @@ impl MailApp {
                     act(TutaTemplatesAction::RenameGroup(
                         id.clone(),
                         Some(g.group.clone()),
+                    )),
+                    false,
+                    cx,
+                ));
+            }
+            let sharing = self
+                .tuta_templates
+                .sharing
+                .as_ref()
+                .is_some_and(|(acc, grp)| *acc == id && *grp == g.group);
+            if g.shares {
+                heading = heading.child(self.button(
+                    format!("tuta-tg-share-{gi}"),
+                    t!("sharing-share"),
+                    if sharing { "check" } else { "" },
+                    act(TutaTemplatesAction::Share(
+                        id.clone(),
+                        (!sharing).then(|| g.group.clone()),
                     )),
                     false,
                     cx,
@@ -548,6 +818,9 @@ impl MailApp {
                             cx,
                         )),
                 );
+            }
+            if sharing && g.shares {
+                body = body.child(self.tuta_template_sharing(&id, &g.group, busy, cx));
             }
             for (i, t) in g.templates.iter().take(SHOWN).enumerate() {
                 let languages = t

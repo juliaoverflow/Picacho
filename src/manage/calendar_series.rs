@@ -4,12 +4,16 @@
 //! next_members`), each made as a resource of its own, and their
 //! LAST-SERIES-ID moved on, as §8.2 has a client do.
 //!
-//! Only masters without guests are extended: a member of one with guests
+//! Calendars kept as iCalendar are extended: a CalDAV server's (in jCal
+//! or xCal too) and a Pinal account's sealed ones. Only masters without
+//! guests are extended: a member of one with guests
 //! would be an invitation sent in the background, which is the organizer's
 //! to send. A member's UID comes from its master's and its start
 //! (`series::member_uid`), and new members are written only where none is
 //! (If-None-Match), so the window and the background monitor, or two
-//! computers, extending at once make each member once.
+//! computers, extending at once make each member once. Where the server
+//! names new items itself (Pinal's), a member made twice is taken out
+//! again at the next read (`drop_twin_members`).
 use super::*;
 use crate::sync::ical::series;
 
@@ -29,13 +33,18 @@ impl Backend {
         cals: &[caldav::Calendar],
         items: &mut Vec<Stored>,
     ) {
-        if server.feed || !server.dav() {
+        // Kept as iCalendar: a CalDAV server's (jCal and xCal ones too,
+        // which `jcal` reads the series' properties of) and a Pinal
+        // account's sealed calendars.
+        let pinal = matches!(self.calendar_pinal(server), Ok(Some(_)));
+        if server.feed || !(server.dav() || pinal) {
             return;
         }
+        self.drop_twin_members(server, items);
         let now = chrono::Utc::now().timestamp();
         let writable: HashSet<&str> = cals
             .iter()
-            .filter(|c| c.writable && c.data_type.is_empty())
+            .filter(|c| c.writable)
             .map(|c| c.href.as_str())
             .collect();
         let mut made: HashMap<String, Vec<i64>> = HashMap::new();
@@ -127,6 +136,38 @@ impl Backend {
             }
         }
         items.extend(added);
+    }
+
+    /// Takes out the copies of a member made twice: two processes making
+    /// it at once where the server names new items itself (a Pinal
+    /// account's, whose names never say a UID), so `If-None-Match` can't
+    /// stop the second. The one listed first by address stays.
+    fn drop_twin_members(&self, server: &caldav::Server, items: &mut Vec<Stored>) {
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        let mut twins = Vec::new();
+        let mut by_href: Vec<usize> = (0..items.len()).collect();
+        by_href.sort_by(|a, b| items[*a].href.cmp(&items[*b].href));
+        for i in by_href {
+            let s = &items[i];
+            if !s.event.uid.ends_with(series::MEMBER_UID_SUFFIX)
+                || s.href.is_empty()
+                || s.event.series_member().is_none()
+            {
+                continue;
+            }
+            if !seen.insert((s.calendar.clone(), s.event.uid.clone())) {
+                twins.push(i);
+            }
+        }
+        twins.sort_unstable_by(|a, b| b.cmp(a));
+        for i in twins {
+            match self.calendar_delete(server, &items[i]) {
+                Ok(()) => {
+                    items.remove(i);
+                }
+                Err(e) => eprintln!("Picacho: a series member made twice stayed: {e:#}"),
+            }
+        }
     }
 }
 

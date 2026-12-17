@@ -29,7 +29,7 @@ US_PLACES = [
     ("New York", "NY", "10017"), ("New York", "NY", "10271"),
     ("Brooklyn", "NY", "11201"), ("Buffalo", "NY", "14202"),
     ("Phoenix", "AZ", "85001"), ("Phoenix", "AZ", "85004"),
-    ("Queen Creek", "AZ", "85140"), ("Mesa", "AZ", "85201"),
+    ("Flagstaff", "AZ", "86001"), ("Mesa", "AZ", "85201"),
     ("Tucson", "AZ", "85701"), ("Scottsdale", "AZ", "85251"),
     ("Austin", "TX", "78701"), ("Dallas", "TX", "75201"),
     ("Houston", "TX", "77002"), ("San Antonio", "TX", "78205"),

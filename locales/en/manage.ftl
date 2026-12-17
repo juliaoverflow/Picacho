@@ -273,6 +273,8 @@ manage-calendar-attach-files-to-events-on-a = Attach files to events on a CalDAV
 
 manage-calendar-this-event-is-no-longer-in = This event is no longer in your calendar. Read it again.
 
+manage-calendar-reminders-unreadable = The reminders shared by your other devices couldn't be read.
+
 manage-calendar-attachments-are-kept-on-caldav-calendars = Attachments are kept on CalDAV calendars.
 
 manage-calendar-give-the-event-a-title = Give the event a title.

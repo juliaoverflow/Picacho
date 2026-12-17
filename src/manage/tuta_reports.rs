@@ -1,7 +1,8 @@
 //! Telling Tuta about mail (`sync::tuta::reports`): a message's Report
 //! Spam and Report Phishing (reported, and moved to Spam by the window, as
 //! Tuta's apps do), mail moved to Spam reported as spam where the
-//! account's "report moved mails" setting says so (`change_tuta`), and
+//! account's "report moved mails" setting says so (`change_tuta`), or
+//! once the person says to where it says to ask (`tuta_report_moved`), and
 //! one-click unsubscribing done by Tuta's server, so the sender doesn't
 //! see this device.
 use super::*;
@@ -78,6 +79,12 @@ impl Backend {
             return;
         }
         let _ = s.report(&ids[..ids.len().min(MAX_REPORTED)], ReportType::Spam);
+    }
+    /// The account's report-moved-mails setting (read once a session), for
+    /// the window to ask about mail moved to Spam where it says to.
+    pub fn tuta_report_moved(&self, a: &Account) -> Result<ReportMoved> {
+        ensure!(a.tuta(), t!("manage-tuta-not-tuta"));
+        self.with_tuta_locked(a, |s| s.report_moved())
     }
     /// Changes the account's report-moved-mails setting at Tuta.
     pub fn tuta_set_report_moved(&self, a: &Account, to: ReportMoved) -> Result<()> {

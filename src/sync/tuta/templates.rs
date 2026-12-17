@@ -11,8 +11,12 @@ use super::calendars::shown_text;
 use super::lists::writable;
 use super::{Explained, Session, block_on, mail_key, parse_key};
 use anyhow::{Context, Result, ensure};
+use safe_email_bridge::entity::Entity;
+use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::keys::GroupType;
+use safe_email_bridge::model::TypeModel;
 use safe_email_bridge::templates::{EmailTemplate, KnowledgeBaseEntry, TemplateClient};
+use std::sync::Arc;
 
 /// The most template groups read.
 pub const MAX_GROUPS: usize = 20;
@@ -64,6 +68,8 @@ pub struct Group {
     pub writable: bool,
     /// The user's own (not one shared with them).
     pub owned: bool,
+    /// The user may share it: their own, or shared with them to share on.
+    pub shares: bool,
     pub templates: Vec<Template>,
     pub entries: Vec<Entry>,
 }
@@ -216,9 +222,81 @@ fn read_entry(
     Some(out)
 }
 
+/// What a template group's root ({M}#1181) lists, and the templates
+/// ({M}#1158) and knowledge base entries ({M}#1171) with their parts.
+const ROOT: u64 = 1181;
+const ROOT_TEMPLATES: u64 = 1188;
+const ROOT_ENTRIES: u64 = 1189;
+const TEMPLATE: u64 = 1158;
+const T_TITLE: u64 = 1165;
+const T_TAG: u64 = 1166;
+const T_CONTENTS: u64 = 1167;
+const C_LANGUAGE: u64 = 1157;
+const C_TEXT: u64 = 1156;
+const ENTRY: u64 = 1171;
+const E_TITLE: u64 = 1178;
+const E_DESCRIPTION: u64 = 1179;
+const E_KEYWORDS: u64 = 1180;
+const K_KEYWORD: u64 = 1170;
+
+/// A template as decrypted, at most `MAX_LANGUAGES` + 1 languages read
+/// (one past, so too many is seen).
+pub(super) fn template_of(e: &Entity) -> EmailTemplate {
+    EmailTemplate {
+        title: e.string(T_TITLE),
+        tag: e.string(T_TAG),
+        contents: e
+            .aggregates(T_CONTENTS)
+            .iter()
+            .take(MAX_LANGUAGES + 1)
+            .map(|c| (c.string(C_LANGUAGE), c.string(C_TEXT)))
+            .collect(),
+    }
+}
+
+pub(super) fn entry_of(e: &Entity) -> KnowledgeBaseEntry {
+    KnowledgeBaseEntry {
+        title: e.string(E_TITLE),
+        description: e.string(E_DESCRIPTION),
+        keywords: e
+            .aggregates(E_KEYWORDS)
+            .iter()
+            .take(MAX_KEYWORDS + 1)
+            .map(|k| k.string(K_KEYWORD))
+            .collect(),
+    }
+}
+
+/// Which of a group's lists an id is in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Template,
+    Entry,
+}
+
 impl Session {
     fn template_client(&self) -> TemplateClient<'_> {
         TemplateClient::new(&self.ctx.entities)
+    }
+    fn mail_model(&self, type_id: u64) -> Result<Arc<TypeModel>> {
+        Ok(self
+            .ctx
+            .entities
+            .models()
+            .require(&super::mail_namespace(), type_id)
+            .explained()?
+            .clone())
+    }
+    /// Group `group`'s lists of templates and of knowledge base entries.
+    fn template_lists(&self, group: &str) -> Result<(String, String)> {
+        let model = self.mail_model(ROOT)?;
+        let root = block_on(self.ctx.entities.rest().load_root(group, &model)).explained()?;
+        Ok((
+            root.single_ref(ROOT_TEMPLATES)
+                .with_context(|| t!("sync-tuta-template-group-gone"))?,
+            root.single_ref(ROOT_ENTRIES)
+                .with_context(|| t!("sync-tuta-template-group-gone"))?,
+        ))
     }
     /// A template group of the user's they may change.
     fn writable_template_group(&self, group: &str) -> Result<()> {
@@ -232,33 +310,62 @@ impl Session {
         ensure!(writable(&m), t!("sync-tuta-template-read-only"));
         Ok(())
     }
+    /// Template or entry `id` of group `group`, one the user may change: an
+    /// id of another group's is refused.
+    fn item_in(&self, group: &str, kind: Kind, id: &str) -> Result<IdTuple> {
+        self.writable_template_group(group)?;
+        let key = parse_key(id).with_context(|| t!("sync-tuta-template-gone"))?;
+        let (templates, entries) = self.template_lists(group)?;
+        let list = if kind == Kind::Template {
+            templates
+        } else {
+            entries
+        };
+        ensure!(key.list_id == list, t!("sync-tuta-template-gone"));
+        Ok(key)
+    }
+    /// The first `MAX_ITEMS` of list `list` that decrypt whole, parsed.
+    fn read_items<T>(
+        &self,
+        type_id: u64,
+        list: &str,
+        parse: fn(&Entity) -> T,
+    ) -> Result<Vec<(IdTuple, T)>> {
+        let model = self.mail_model(type_id)?;
+        let read = block_on(super::paged::read_up_to(
+            &self.ctx.entities,
+            &model,
+            list,
+            MAX_ITEMS,
+        ))
+        .explained()?;
+        Ok(read
+            .into_iter()
+            .filter(|(_, d)| !d.has_errors())
+            .filter_map(|(wire, d)| Some((wire.id_tuple(&model)?, parse(&d.entity))))
+            .collect())
+    }
     /// The user's template groups, with their templates and knowledge
     /// base entries.
     pub fn template_groups(&self) -> Result<Vec<Group>> {
-        let client = self.template_client();
         let mut budget = MAX_TOTAL;
         let mut out = Vec::new();
         for (m, name) in self.named_groups(GroupType::Template, MAX_GROUPS)? {
-            let (templates, entries) = block_on(async {
-                Ok::<_, safe_email_bridge::Error>((
-                    client.templates(&m.group).await?,
-                    client.knowledge_base(&m.group).await?,
-                ))
-            })
-            .explained()?;
-            let templates = templates
+            let (templates_list, entries_list) = self.template_lists(&m.group)?;
+            let templates = self
+                .read_items(TEMPLATE, &templates_list, template_of)?
                 .iter()
-                .take(MAX_ITEMS)
-                .map_while(|t| read_template(&t.id, &t.value, &mut budget))
+                .map_while(|(id, t)| read_template(id, t, &mut budget))
                 .collect();
-            let entries = entries
+            let entries = self
+                .read_items(ENTRY, &entries_list, entry_of)?
                 .iter()
-                .take(MAX_ITEMS)
-                .map_while(|e| read_entry(&e.id, &e.value, &mut budget))
+                .map_while(|(id, e)| read_entry(id, e, &mut budget))
                 .collect();
             out.push(Group {
                 writable: writable(&m),
                 owned: m.capability.is_none(),
+                shares: super::lists::shares(&m),
                 group: m.group,
                 name,
                 templates,
@@ -266,6 +373,22 @@ impl Session {
             });
         }
         Ok(out)
+    }
+    /// Checks the user may share template group `group`: their own, or
+    /// shared with them to share on.
+    pub fn check_template_sharing(&self, group: &str) -> Result<()> {
+        let m = self
+            .membership_of(group)?
+            .with_context(|| t!("sync-tuta-template-group-gone"))?;
+        ensure!(
+            m.group_type == Some(GroupType::Template),
+            t!("sync-tuta-template-group-gone")
+        );
+        ensure!(
+            super::lists::shares(&m),
+            t!("sync-tuta-template-not-yours-to-share")
+        );
+        Ok(())
     }
     /// Makes a template group named `name`; returns its group.
     pub fn create_template_group(&self, name: &str) -> Result<String> {
@@ -297,6 +420,30 @@ impl Session {
         }
         block_on(self.template_client().delete_group(group)).explained()
     }
+    /// Writes `plain`'s values over item `key` (read alone by its id),
+    /// keeping what Picacho doesn't know of it.
+    fn update_item(&self, type_id: u64, key: &IdTuple, plain: Entity) -> Result<()> {
+        let model = self.mail_model(type_id)?;
+        block_on(async {
+            let entities = &self.ctx.entities;
+            let wire = entities
+                .rest()
+                .load(&model, Some(&key.list_id), &key.element_id)
+                .await?;
+            let mut e = entities.decrypt(&model, &wire).await?.entity;
+            for (k, v) in plain.0 {
+                e.0.insert(k, v);
+            }
+            entities.update(&model, &wire, &e).await
+        })
+        .map_err(|e| {
+            if matches!(e.status(), Some(404 | 410)) {
+                anyhow::anyhow!(t!("sync-tuta-template-gone"))
+            } else {
+                super::explain(e)
+            }
+        })
+    }
     /// Saves a template in group `group`: in place of template `id` where
     /// given, else as a new one. Returns its id.
     pub fn save_template(
@@ -305,27 +452,38 @@ impl Session {
         id: Option<&str>,
         template: &EmailTemplate,
     ) -> Result<String> {
-        self.writable_template_group(group)?;
-        let client = self.template_client();
         match id {
-            None => Ok(mail_key(
-                &block_on(client.create_template(group, template)).explained()?,
-            )),
+            None => {
+                self.writable_template_group(group)?;
+                Ok(mail_key(
+                    &block_on(self.template_client().create_template(group, template))
+                        .explained()?,
+                ))
+            }
             Some(id) => {
-                let key = parse_key(id).with_context(|| t!("sync-tuta-template-gone"))?;
-                let all = block_on(client.templates(group)).explained()?;
-                let stored = all
-                    .iter()
-                    .find(|t| t.id == key)
-                    .with_context(|| t!("sync-tuta-template-gone"))?;
-                block_on(client.update_template(stored, template)).explained()?;
+                let key = self.item_in(group, Kind::Template, id)?;
+                let mut plain = Entity::new()
+                    .with(T_TITLE, template.title.clone())
+                    .with(T_TAG, template.tag.clone());
+                plain.set_aggregates(
+                    T_CONTENTS,
+                    template
+                        .contents
+                        .iter()
+                        .map(|(lang, text)| {
+                            Entity::new()
+                                .with(C_LANGUAGE, lang.clone())
+                                .with(C_TEXT, text.clone())
+                        })
+                        .collect(),
+                );
+                self.update_item(TEMPLATE, &key, plain)?;
                 Ok(id.to_owned())
             }
         }
     }
     pub fn delete_template(&self, group: &str, id: &str) -> Result<()> {
-        self.writable_template_group(group)?;
-        let key = parse_key(id).with_context(|| t!("sync-tuta-template-gone"))?;
+        let key = self.item_in(group, Kind::Template, id)?;
         match block_on(self.template_client().delete_template(&key)) {
             Err(e) if matches!(e.status(), Some(404 | 410)) => Ok(()),
             other => other.explained(),
@@ -339,27 +497,33 @@ impl Session {
         id: Option<&str>,
         entry: &KnowledgeBaseEntry,
     ) -> Result<String> {
-        self.writable_template_group(group)?;
-        let client = self.template_client();
         match id {
-            None => Ok(mail_key(
-                &block_on(client.create_entry(group, entry)).explained()?,
-            )),
+            None => {
+                self.writable_template_group(group)?;
+                Ok(mail_key(
+                    &block_on(self.template_client().create_entry(group, entry)).explained()?,
+                ))
+            }
             Some(id) => {
-                let key = parse_key(id).with_context(|| t!("sync-tuta-template-gone"))?;
-                let all = block_on(client.knowledge_base(group)).explained()?;
-                let stored = all
-                    .iter()
-                    .find(|e| e.id == key)
-                    .with_context(|| t!("sync-tuta-template-gone"))?;
-                block_on(client.update_entry(stored, entry)).explained()?;
+                let key = self.item_in(group, Kind::Entry, id)?;
+                let mut plain = Entity::new()
+                    .with(E_TITLE, entry.title.clone())
+                    .with(E_DESCRIPTION, entry.description.clone());
+                plain.set_aggregates(
+                    E_KEYWORDS,
+                    entry
+                        .keywords
+                        .iter()
+                        .map(|k| Entity::new().with(K_KEYWORD, k.clone()))
+                        .collect(),
+                );
+                self.update_item(ENTRY, &key, plain)?;
                 Ok(id.to_owned())
             }
         }
     }
     pub fn delete_entry(&self, group: &str, id: &str) -> Result<()> {
-        self.writable_template_group(group)?;
-        let key = parse_key(id).with_context(|| t!("sync-tuta-template-gone"))?;
+        let key = self.item_in(group, Kind::Entry, id)?;
         match block_on(self.template_client().delete_entry(&key)) {
             Err(e) if matches!(e.status(), Some(404 | 410)) => Ok(()),
             other => other.explained(),

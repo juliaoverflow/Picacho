@@ -275,3 +275,60 @@ fn website_icons_fill_their_square_on_white_with_rounded_corners() {
     assert_eq!(*kept.get_pixel(SIDE / 2, 0), image::Rgba([255; 4]));
     assert_eq!(*kept.get_pixel(SIDE / 8, SIDE / 2), image::Rgba([255; 4]));
 }
+
+/// The composer's suggestions show contacts' photos, embedded or fetched
+/// from their address, and pictures found for senders, never website
+/// icons; nothing else is looked up.
+#[test]
+fn recipients_show_contacts_photos_embedded_or_by_address() {
+    use crate::sync::rest::test_server;
+    let (_dir, b) = backend();
+    let mut png = Vec::new();
+    image::DynamicImage::new_rgb8(4, 4)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let server =
+        test_server::start_raw(move |_| (200, "image/png".into(), png.clone(), Vec::new()));
+    b.save_contact(carddav::Card {
+        uid: "bo".into(),
+        name: "Bo Lee".into(),
+        emails: vec!["bo@example.org".into()],
+        photo: png_data_uri(),
+        ..Default::default()
+    })
+    .unwrap();
+    b.save_contact(carddav::Card {
+        uid: "cy".into(),
+        name: "Cy".into(),
+        emails: vec!["cy@example.org".into()],
+        photo: format!("{}/cy.png", server.base),
+        ..Default::default()
+    })
+    .unwrap();
+    let found = b.recipient_pictures(&[
+        "bo@example.org".into(),
+        "Cy@Example.org".into(),
+        "nobody@example.org".into(),
+    ]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for address in ["bo@example.org", "cy@example.org"] {
+        assert!(found[address].is_file(), "{address}");
+    }
+    assert_eq!(server.seen.lock().unwrap().len(), 1);
+    // Kept: the reader's lookup finds the same file without asking again.
+    assert_eq!(
+        b.sender_pictures().get("cy@example.org").map(|p| &p.path),
+        Some(&found["cy@example.org"])
+    );
+    assert_eq!(b.recipient_pictures(&["cy@example.org".into()]), {
+        let mut m = HashMap::new();
+        m.insert("cy@example.org".to_owned(), found["cy@example.org"].clone());
+        m
+    });
+    assert_eq!(server.seen.lock().unwrap().len(), 1);
+    // Hidden, none; turned off, none.
+    b.set_sender_picture_hidden("bo@example.org", true).unwrap();
+    assert!(b.recipient_pictures(&["bo@example.org".into()]).is_empty());
+    b.set_sender_picture_on(Source::Contact, false).unwrap();
+    assert!(b.recipient_pictures(&["cy@example.org".into()]).is_empty());
+}

@@ -105,6 +105,8 @@ pub(crate) struct Fake {
     pub alternate: Vec<(String, String, String)>,
     /// The EWS address POX Autodiscover answers, other than this server's.
     pub ews_url: Option<String>,
+    /// Reminders dismissed or snoozed: (item id, Dismiss or Snooze).
+    pub reminder_actions: Vec<(String, String)>,
 }
 
 impl Fake {
@@ -137,6 +139,7 @@ impl Fake {
             no_access: Vec::new(),
             alternate: Vec::new(),
             ews_url: None,
+            reminder_actions: Vec::new(),
         };
         f.folders.push(FakeFolder {
             id: "root".into(),
@@ -716,6 +719,38 @@ Rw0K</m:PictureData>"#
                 200,
                 format!(
                     r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="{SOAP}"><s:Body><m:GetUserPhotoResponse ResponseClass="{class}" xmlns:m="{MESSAGES}">{inner}</m:GetUserPhotoResponse></s:Body></s:Envelope>"#
+                ),
+            );
+        }
+        // PerformReminderAction is Exchange 2013's: refused in another
+        // version's schema.
+        if name == "PerformReminderAction" {
+            let version = find(doc.root(), "RequestServerVersion")
+                .and_then(|v| v.attribute("Version"))
+                .unwrap_or_default();
+            let inner = if version != "Exchange2013" {
+                Self::error(&name, "ErrorInvalidServerVersion")
+            } else {
+                for a in children(
+                    child(op, "ReminderItemActions").unwrap(),
+                    "ReminderItemAction",
+                ) {
+                    let id = child(a, "ItemId")
+                        .and_then(|i| i.attribute("Id"))
+                        .unwrap_or_default()
+                        .to_owned();
+                    let kind = super::text(a, "ActionType");
+                    if kind == "Snooze" {
+                        assert!(!super::text(a, "NewReminderTime").is_empty());
+                    }
+                    self.reminder_actions.push((id, kind));
+                }
+                Self::ok(&name, "")
+            };
+            return xml(
+                200,
+                format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="{SOAP}"><s:Body><m:{name}Response xmlns:m="{MESSAGES}" xmlns:t="{TYPES}"><m:ResponseMessages>{inner}</m:ResponseMessages></m:{name}Response></s:Body></s:Envelope>"#
                 ),
             );
         }

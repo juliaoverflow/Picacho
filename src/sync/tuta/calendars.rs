@@ -363,6 +363,11 @@ impl Session {
     pub fn received_list_invitations(&self) -> Result<Vec<ReceivedInvitation>> {
         self.received_of_kind(GroupType::ContactList)
     }
+    /// The invitations to other people's template groups the user hasn't
+    /// answered, as `received_invitations` reads them.
+    pub fn received_template_invitations(&self) -> Result<Vec<ReceivedInvitation>> {
+        self.received_of_kind(GroupType::Template)
+    }
     fn received_of_kind(&self, kind: GroupType) -> Result<Vec<ReceivedInvitation>> {
         let read = block_on(
             safe_email_bridge::groups::GroupClient::new(&self.ctx.entities)
@@ -383,6 +388,10 @@ impl Session {
     /// As `answer_invitation`, for an invitation to a contact list.
     pub fn answer_list_invitation(&self, id: &IdTuple, accept: bool) -> Result<bool> {
         self.answer_of_kind(id, accept, GroupType::ContactList)
+    }
+    /// As `answer_invitation`, for an invitation to a template group.
+    pub fn answer_template_invitation(&self, id: &IdTuple, accept: bool) -> Result<bool> {
+        self.answer_of_kind(id, accept, GroupType::Template)
     }
     fn answer_of_kind(&self, id: &IdTuple, accept: bool, kind: GroupType) -> Result<bool> {
         let client = safe_email_bridge::groups::GroupClient::new(&self.ctx.entities);

@@ -5,11 +5,13 @@ use std::prelude::v1::test;
 fn kept() -> Kept {
     Kept {
         read: 1,
+        invitations: Vec::new(),
         groups: vec![Group {
             group: "G".into(),
             name: "Support".into(),
             writable: true,
             owned: true,
+            shares: true,
             templates: vec![
                 Template {
                     id: "TL/1".into(),

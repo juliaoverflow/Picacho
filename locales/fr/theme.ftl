@@ -170,4 +170,12 @@ theme-token-hue-orange = Orange
 
 theme-token-hue-amber = Ambre
 
+theme-token-hue-lime = Citron vert
+
+theme-token-hue-brown = Brun
+
+theme-token-hue-slate = Ardoise
+
+theme-token-hue-fuchsia = Fuchsia
+
 theme-group-hues = Autres couleurs

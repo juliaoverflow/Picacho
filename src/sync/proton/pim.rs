@@ -193,6 +193,20 @@ pub fn membership_changes(
     (add, remove)
 }
 
+/// The contact a group member given by address (`mailto:…`) is: the one
+/// with that address (ignoring case), where there is one.
+pub fn mailto_contact<'a>(member: &str, emails: &'a [pcontacts::ContactEmail]) -> Option<&'a str> {
+    let address = member
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("mailto:"))
+        .map(|_| member[7..].trim())
+        .filter(|a| !a.is_empty())?;
+    emails
+        .iter()
+        .find(|e| e.email.trim().eq_ignore_ascii_case(address) && !e.contact_id.is_empty())
+        .map(|e| e.contact_id.as_str())
+}
+
 /// Whether a Proton id may go in a path or a body: Proton's are base64url.
 fn safe_label(id: &str) -> bool {
     !id.is_empty()
@@ -548,17 +562,23 @@ impl Session {
             pcontacts::list_contacts(api, page, size, None)
         }))
         .explained()?;
+        let emails = self.contact_emails()?;
         let mut wanted = HashSet::new();
         for uid in &card.members {
-            let contact = listed
-                .iter()
-                .find(|c| {
-                    (!c.uid.is_empty() && c.uid == *uid) || format!("proton-{}", c.id) == *uid
-                })
-                .with_context(|| t!("sync-proton-group-only-proton-contacts"))?;
-            wanted.insert(contact.id.clone());
+            // A member by address (`mailto:`): the contact with it.
+            let by_address = mailto_contact(uid, &emails);
+            let contact = match by_address {
+                Some(id) => id.to_owned(),
+                None => listed
+                    .iter()
+                    .find(|c| {
+                        (!c.uid.is_empty() && c.uid == *uid) || format!("proton-{}", c.id) == *uid
+                    })
+                    .map(|c| c.id.clone())
+                    .with_context(|| t!("sync-proton-group-only-proton-contacts"))?,
+            };
+            wanted.insert(contact);
         }
-        let emails = self.contact_emails()?;
         let (add, remove) = membership_changes(&id, &emails, &wanted);
         for (path, ids) in [
             ("/contacts/v4/contacts/emails/label", &add),
@@ -824,6 +844,28 @@ mod tests {
         // Its version changes with its members.
         let fewer = group_cards(&groups, &emails[..3], &uid_of);
         assert_ne!(fewer[0].etag, g.etag);
+    }
+
+    #[test]
+    fn members_by_address_are_the_contacts_with_it() {
+        let mut ana = email("e1", "c1", &[]);
+        ana.email = "Ana@Example.org".into();
+        let emails = [ana, email("e2", "c2", &[])];
+        assert_eq!(
+            mailto_contact("mailto:ana@example.org", &emails),
+            Some("c1")
+        );
+        assert_eq!(
+            mailto_contact("MAILTO: ana@example.org", &emails),
+            Some("c1")
+        );
+        assert_eq!(mailto_contact("mailto:bo@example.org", &emails), None);
+        assert_eq!(
+            mailto_contact("c1", &emails),
+            None,
+            "a UID isn't an address"
+        );
+        assert_eq!(mailto_contact("mailto:", &emails), None);
     }
 
     /// Every address of a member goes in; addresses of contacts no longer

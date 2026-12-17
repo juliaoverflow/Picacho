@@ -3,9 +3,12 @@
 //! Set `PICACHO_DEV_DIR` to a folder, then append lines to `<dir>/cmd`:
 //! `snap <name> <window-number>` saves `<dir>/<name>.png` of this window,
 //! `size <w> <h>`, `syncing` (toggles the sync spinner), `action <name>`, `select <index>`, `scroll <index>`,
-//! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`, `tutadrive`,
+//! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`, `tutadrive`, `tutakeys`,
 //! `rscroll <y|end>`, `sscroll <y|end>` (Settings), `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
-//! and `eml <path>` (opens a message file at the top of the list). End a line with
+//! `eml <path>` (opens a message file at the top of the list), `invite <path>`
+//! (a message or calendar file's calendar as the open message's card) and
+//! `travelevent <minutes>` (an event today at 14:00 with that travel time,
+//! kept in this profile's calendar). End a line with
 //! ` &` to run the next one without waiting. Capturing its own window needs no
 //! screen-recording permission. Release builds do not include this module.
 use super::*;
@@ -172,6 +175,7 @@ fn run(
                 Some("calendar") => Action::SettingsPage(Page::Calendar),
                 Some("encryption") => Action::SettingsPage(Page::Encryption),
                 Some("privacy") => Action::SettingsPage(Page::Privacy),
+                Some("organizing") => Action::SettingsPage(Page::Organizing),
                 Some("sendericons") => {
                     use crate::manage::sender_pictures::Source;
                     Action::SetSenderPictures(
@@ -215,6 +219,30 @@ fn run(
                 }
                 Some("summary") => Action::OpenSummary(ALL_MAIL.into()),
                 Some("alltab") => Action::Categories(super::categories::CatAction::AllMail),
+                Some("catmove") => {
+                    use super::categories::Tab;
+                    use crate::manage::categories::Category;
+                    // A category's key, or `all` for All Mail.
+                    let named = |i: usize| match words.get(i).copied() {
+                        Some("all") => Some(Tab::All),
+                        k => k.and_then(Category::parse).map(Tab::Is),
+                    };
+                    match (named(2), named(3)) {
+                        (Some(c), Some(to)) => {
+                            Action::Categories(super::categories::CatAction::MoveTab(c, to))
+                        }
+                        _ => return,
+                    }
+                }
+                Some("cattab") => {
+                    match words
+                        .get(2)
+                        .and_then(|k| crate::manage::categories::Category::parse(k))
+                    {
+                        Some(c) => Action::Categories(super::categories::CatAction::ToggleTab(c)),
+                        None => return,
+                    }
+                }
                 Some(
                     view @ ("calendar-view" | "tasks" | "notes" | "contacts-view" | "attachments"),
                 ) => {
@@ -227,6 +255,15 @@ fn run(
                         _ => AppView::Attachments,
                     }))
                 }
+                Some(span @ ("day-view" | "week-view")) => {
+                    use super::calendar_views::{CalAction, CalendarView};
+                    Action::Calendar(CalAction::View(if span == "day-view" {
+                        CalendarView::Day
+                    } else {
+                        CalendarView::Week
+                    }))
+                }
+                Some("newcontact") => Action::NewContact,
                 Some("about") => Action::About,
                 Some("finish") => Action::Finish,
                 Some("aboutpage") => Action::SettingsPage(Page::About),
@@ -245,6 +282,65 @@ fn run(
         // Tuta Drive set up for the first account with two links sent, in
         // memory only, to look at Settings → Composing without Tuta.
         Some("tutadrive") => this.stage_tuta_drive(),
+        Some("tutakeys") => this.stage_tuta_keys(),
+        Some("invite") => {
+            let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {
+                return;
+            };
+            let cal = crate::sync::ical::from_message(&raw).unwrap_or_else(|| {
+                let mut cal = crate::sync::ical::parse_file(&raw);
+                let lines = crate::sync::ical::unfold(&cal.text);
+                crate::sync::ical::imip::read_other_components(&mut cal, &lines);
+                cal
+            });
+            this.stage_invitation(cal);
+        }
+        Some("travelevent") => {
+            let minutes: i64 = words.get(1).and_then(|m| m.parse().ok()).unwrap_or(30);
+            let day = chrono::Local::now().date_naive();
+            let at = |h: u32| {
+                day.and_hms_opt(h, 0, 0)
+                    .and_then(|t| t.and_local_timezone(chrono::Local).single())
+                    .map_or(0, |t| t.timestamp())
+            };
+            let mut event = crate::sync::ical::Event {
+                uid: "dev-travel".into(),
+                summary: "Dentist".into(),
+                location: "Storgatan 1".into(),
+                start: at(14),
+                end: at(15),
+                ..Default::default()
+            };
+            event.set_travel_time(Some(minutes * 60));
+            let stored = crate::sync::caldav::Stored {
+                event,
+                calendar: "local:dev".into(),
+                href: "local:dev/dev-travel.ics".into(),
+                ..Default::default()
+            };
+            // A calendar server that isn't there, its one calendar holding it.
+            let server = crate::sync::caldav::Server {
+                url: "http://127.0.0.1:9".into(),
+                user: "dev".into(),
+                ..Default::default()
+            };
+            let calendar = crate::sync::caldav::Calendar {
+                href: "local:dev".into(),
+                name: "Home".into(),
+                writable: true,
+                ..Default::default()
+            };
+            let store = &this.backend.store;
+            for (key, json) in [
+                ("calendar_server", serde_json::to_string(&server)),
+                ("calendars", serde_json::to_string(&[calendar])),
+                ("calendar_events", serde_json::to_string(&[stored])),
+            ] {
+                if let Ok(json) = json {
+                    let _ = store.set_preference(key, &json);
+                }
+            }
+        }
         Some("eml") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {
                 return;

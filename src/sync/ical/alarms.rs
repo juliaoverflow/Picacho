@@ -746,6 +746,43 @@ pub fn default_alarms_in(text: &str) -> Vec<i64> {
     out
 }
 
+/// The reminders of a CalDAV task default-alarm property
+/// (`default-alarm-vtodo-*`): seconds before the task is due, of those to
+/// show at a time relative to it (or to its start, which a new task
+/// without one has as its due time), in order.
+pub fn default_task_alarms_in(text: &str) -> Vec<i64> {
+    let lines = unfold(text);
+    let mut out = Vec::new();
+    for block in valarm_blocks(&lines) {
+        let a = Valarm::read(block);
+        if !a.shown_at_a_time() {
+            continue;
+        }
+        if let Some(Trigger::FromStart(d) | Trigger::FromEnd(d)) = a.trigger
+            && !out.contains(&-d)
+        {
+            out.push(-d);
+        }
+    }
+    out
+}
+
+/// A CalDAV task default-alarm property's value for `alarms` (seconds
+/// before it's due): a display reminder each, relative to when it's due
+/// (RFC 5545 §3.8.6.3: a VTODO without DTSTART has them so).
+pub fn default_task_alarms_text(alarms: &[i64]) -> String {
+    alarms
+        .iter()
+        .map(|before| {
+            format!(
+                "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:{}\r\nTRIGGER;RELATED=END:{}\r\nEND:VALARM\r\n",
+                escape(t!("sync-ical-reminder")),
+                super::trigger(*before)
+            )
+        })
+        .collect()
+}
+
 /// A CalDAV default-alarm property's value for `alarms` (seconds before
 /// the start): a display reminder each. Empty for none (no defaults).
 pub fn default_alarms_text(alarms: &[i64]) -> String {

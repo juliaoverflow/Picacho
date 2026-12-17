@@ -35,12 +35,34 @@ fn backend() -> Result<(Backend, std::path::PathBuf)> {
     Ok((b, path))
 }
 
-/// A Google Calendar keeping events as they're inserted, changed and deleted.
+/// A Google Calendar keeping events as they're inserted, changed and
+/// deleted; an occurrence asked for by its original start is
+/// `<series>_<start>`, kept once changed.
 fn google_calendar(events: Arc<M<Vec<Value>>>) -> test_server::Server {
     test_server::start(move |r| {
         let path = r.path.split('?').next().unwrap_or_default().to_owned();
         let mut kept = events.lock().unwrap();
         match (r.method.as_str(), path.as_str()) {
+            ("GET", p) if p.ends_with("/instances") => {
+                let series = p.rsplit('/').nth(1).unwrap_or_default();
+                let at = r
+                    .path
+                    .split("originalStart=")
+                    .nth(1)
+                    .unwrap_or_default()
+                    .split('&')
+                    .next()
+                    .unwrap_or_default()
+                    .replace("%3A", ":");
+                answer(
+                    200,
+                    json!({"items": [{
+                        "id": format!("{series}_{}", at.replace([':', '-'], "")),
+                        "recurringEventId": series,
+                        "originalStartTime": {"dateTime": at},
+                    }]}),
+                )
+            }
             ("GET", "/calendar/v3/users/me/calendarList") => answer(
                 200,
                 json!({"items": [
@@ -59,6 +81,9 @@ fn google_calendar(events: Arc<M<Vec<Value>>>) -> test_server::Server {
             }
             ("PATCH", p) if p.starts_with("/calendar/v3/calendars/ana%40example.org/events/") => {
                 let id = p.rsplit('/').next().unwrap_or_default();
+                if id.contains('_') && !kept.iter().any(|e| e["id"] == id) {
+                    kept.push(json!({"id": id, "etag": "\"1\""}));
+                }
                 let Some(e) = kept.iter_mut().find(|e| e["id"] == id) else {
                     return answer(404, json!({"error": {"message": "gone"}}));
                 };
@@ -616,6 +641,48 @@ fn what_an_app_wrote_that_the_account_drops_is_kept_aside() -> Result<()> {
             .preference(&format!("dav_server_overlay@{}", cal.id))
             .is_none()
     );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Google keeps RDATEs as times alone: a repeat with its own length (an
+/// RDATE period) is saved as a changed occurrence with that end, once.
+#[test]
+fn rdate_periods_go_to_google_as_changed_occurrences() -> Result<()> {
+    let (b, path) = backend()?;
+    let google_events = Arc::new(M::new(Vec::new()));
+    let google = google_calendar(google_events.clone());
+    let a = gmail(&b, google.port)?;
+    b.connect_google_calendar(&a)?;
+    let start = 1_799_053_200; // 2027-01-04 09:00 UTC
+    let extra = start + 2 * 86_400;
+    let event = Event {
+        uid: "workshop".into(),
+        summary: "Workshop".into(),
+        start,
+        end: start + 3600,
+        utc: true,
+        rdates: vec![extra],
+        rdate_periods: vec![(extra, extra + 3 * 3600)],
+        ..Default::default()
+    };
+    let saved = b.save_event(event, None)?;
+    let kept = google_events.lock().unwrap().clone();
+    let series = kept.iter().find(|e| e["iCalUID"] == "workshop").unwrap();
+    assert_eq!(series["recurrence"], json!(["RDATE:20270106T090000Z"]));
+    let id = series["id"].as_str().unwrap();
+    let occurrence = kept
+        .iter()
+        .find(|e| e["id"] == format!("{id}_20270106T090000Z").as_str())
+        .unwrap();
+    assert_eq!(occurrence["end"]["dateTime"], "2027-01-06T12:00:00Z");
+    assert_eq!(saved.overrides.len(), 1);
+    assert_eq!(saved.overrides[0].end, extra + 3 * 3600);
+    // Saved again unchanged: that occurrence isn't added twice.
+    let patches = kept.len();
+    b.save_event(saved.event.clone(), None)?;
+    assert_eq!(google_events.lock().unwrap().len(), patches);
+    drop(b);
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }

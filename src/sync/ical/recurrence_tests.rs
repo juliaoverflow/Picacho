@@ -304,3 +304,113 @@ fn rscale_rules_are_understood() {
     assert!(!Rule::expandable("RSCALE=MARTIAN;FREQ=YEARLY"));
     assert!(Rule::expandable("RSCALE=CHINESE;FREQ=HOURLY;BYHOUR=9"));
 }
+
+/// A rule set on a task that had none gets a DTSTART (its due date) to
+/// repeat from; changed on an occurrence it's the series'; taken off, the
+/// task is due when that occurrence was, and repeats no more.
+#[test]
+fn a_tasks_rule_is_set_changed_and_taken_off() {
+    let now = at("20261118T120000");
+    let plain = parse_tasks(&calendar(&BINS.replace(
+        "DTSTART:20261102T090000Z\r\nDUE:20261102T100000Z\r\nRRULE:FREQ=WEEKLY\r\n",
+        "DUE:20261102T100000Z\r\n",
+    )))
+    .remove(0);
+    assert!(!task_repeats(&plain));
+    let set = Event {
+        recurrence: "FREQ=DAILY".into(),
+        ..plain.clone()
+    };
+    let text = tasks_to_store(&set, &[]);
+    assert!(text.contains("RRULE:FREQ=DAILY\r\n"), "{text}");
+    assert!(text.contains("DTSTART:20261102T100000Z\r\n"), "{text}");
+    assert!(text.contains("X-OTHER-APP:kept"));
+    let series = parse_tasks(&text).remove(0);
+    let t = task_occurrence(&series, &[], now).unwrap();
+    assert_eq!(t.recurrence_id, Some(at("20261118T100000")));
+    // A new task with a rule, written from its fields.
+    let new = Event {
+        uid: "n".into(),
+        task: true,
+        summary: "New".into(),
+        start: at("20261102T100000"),
+        end: at("20261102T100000"),
+        utc: true,
+        recurrence: "FREQ=WEEKLY".into(),
+        ..Default::default()
+    };
+    let text = task_to_store(&new);
+    assert!(text.contains("DTSTART:20261102T100000Z\r\n"), "{text}");
+    // Another rule, from an occurrence.
+    let series = parse_tasks(&calendar(BINS)).remove(0);
+    let t = task_occurrence(&series, &[], now).unwrap();
+    let monthly = Event {
+        recurrence: "FREQ=MONTHLY".into(),
+        ..t.clone()
+    };
+    let text = tasks_to_store(&monthly, &[]);
+    assert!(text.contains("RRULE:FREQ=MONTHLY\r\n") && !text.contains("FREQ=WEEKLY"));
+    // Taken off: due when this occurrence was, no RRULE, no overrides.
+    let done_before = Event {
+        recurrence_id: Some(at("20261109T090000")),
+        completed: true,
+        ..series.clone()
+    };
+    let off = Event {
+        recurrence: String::new(),
+        ..t
+    };
+    let text = tasks_to_store(&off, &[done_before]);
+    let back = parse_tasks(&text);
+    assert_eq!(back.len(), 1, "{text}");
+    assert!(!task_repeats(&back[0]));
+    assert_eq!(back[0].start, at("20261116T100000"));
+    assert!(!text.contains("RECURRENCE-ID"));
+}
+
+/// An all-day event's RDATEs are dates: a repeat of its own length is
+/// written as a changed occurrence, which other apps read too.
+#[test]
+fn all_day_rdate_periods_are_written_as_changed_occurrences() {
+    let text = calendar(
+        "BEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20260105\r\nDTEND;VALUE=DATE:20260106\r\nRDATE;VALUE=PERIOD:20260110/P3D\r\nEND:VEVENT\r\n",
+    );
+    let e = parse(&text).events.remove(0);
+    assert!(e.all_day);
+    assert_eq!(
+        e.rdate_periods,
+        [(at("20260110T000000"), at("20260113T000000"))]
+    );
+    let written = to_store(&Event {
+        source: String::new(),
+        ..e.clone()
+    });
+    assert!(!written.contains("PERIOD"), "{written}");
+    assert!(
+        written.contains("RDATE;VALUE=DATE:20260110\r\n"),
+        "{written}"
+    );
+    assert!(
+        written.contains("RECURRENCE-ID;VALUE=DATE:20260110\r\n"),
+        "{written}"
+    );
+    assert!(
+        written.contains("DTEND;VALUE=DATE:20260113\r\n"),
+        "{written}"
+    );
+    let (series, overrides) = files::grouped(parse(&written).events).remove(0);
+    let all = occurrences(&series, &overrides, 0, i64::MAX / 2);
+    let days: Vec<i64> = all.iter().map(|o| (o.end - o.start) / 86_400).collect();
+    assert_eq!(days, [1, 3]);
+    // Written whole, the same; a changed one already there is kept as is.
+    let whole = to_store_all(&e, &[]);
+    assert_eq!(whole.matches("BEGIN:VEVENT").count(), 2);
+    let own = Event {
+        start: at("20260111T000000"),
+        end: at("20260112T000000"),
+        recurrence_id: Some(at("20260110T000000")),
+        ..e.clone()
+    };
+    let kept = with_period_overrides(&e, std::slice::from_ref(&own));
+    assert_eq!(kept, [own]);
+}

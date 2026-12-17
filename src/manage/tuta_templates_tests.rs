@@ -40,12 +40,14 @@ fn kept_templates_are_read_again_only_when_they_change() {
     let b = backend();
     assert_eq!(*b.tuta_templates("t1"), Kept::default(), "never read");
     let kept = Kept {
+        invitations: Vec::new(),
         read: 1,
         groups: vec![Group {
             group: "G".into(),
             name: "Support".into(),
             writable: true,
             owned: true,
+            shares: true,
             templates: vec![template(&[("en", "<p>Thanks</p>")])],
             entries: vec![Entry {
                 id: "KL/e1".into(),
@@ -76,4 +78,27 @@ fn changes_heard_are_forgotten_with_the_account() {
     assert!(PUSHED.lock().unwrap().contains("acc"));
     backend().forget_tuta_templates("acc");
     assert!(!PUSHED.lock().unwrap().contains("acc"));
+}
+
+#[test]
+fn invitations_unread_stay_as_read_before() {
+    use crate::manage::model::Provider;
+    let b = backend();
+    let a = Account::new(Provider::Tuta);
+    let invitation = CalendarInvitation {
+        id: "IL/i1".into(),
+        name: "Legal".into(),
+        from: "Bo".into(),
+        address: "bo@tuta.com".into(),
+        access: crate::sync::dav::Access::Read,
+    };
+    b.keep_tuta_templates(&a, (Vec::new(), Some(vec![invitation.clone()])))
+        .unwrap();
+    let kept = b.keep_tuta_templates(&a, (Vec::new(), None)).unwrap();
+    assert_eq!(kept.invitations, std::slice::from_ref(&invitation));
+    assert_eq!(b.tuta_templates(&a.id).invitations, [invitation]);
+    let kept = b
+        .keep_tuta_templates(&a, (Vec::new(), Some(Vec::new())))
+        .unwrap();
+    assert!(kept.invitations.is_empty(), "answered elsewhere");
 }

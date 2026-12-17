@@ -616,8 +616,11 @@ pub fn member_uid(master_uid: &str, at: i64) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(format!("{master_uid}\n{at}").as_bytes());
     let hex: String = hash.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("{hex}-series@picacho")
+    format!("{hex}{MEMBER_UID_SUFFIX}")
 }
+
+/// How the UIDs of members Picacho makes end.
+pub const MEMBER_UID_SUFFIX: &str = "-series@picacho";
 
 #[cfg(test)]
 #[path = "series_tests.rs"]

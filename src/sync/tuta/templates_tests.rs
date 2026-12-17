@@ -99,3 +99,36 @@ fn languages_are_codes() {
         assert_eq!(language(bad), None, "{bad:?}");
     }
 }
+
+#[test]
+fn templates_and_entries_are_read_from_their_parts() {
+    let mut t = Entity::new().with(T_TITLE, "Thanks").with(T_TAG, "ty");
+    t.set_aggregates(
+        T_CONTENTS,
+        (0..40)
+            .map(|i| {
+                Entity::new()
+                    .with(C_LANGUAGE, format!("l{i}"))
+                    .with(C_TEXT, "x")
+            })
+            .collect(),
+    );
+    let read = template_of(&t);
+    assert_eq!((read.title.as_str(), read.tag.as_str()), ("Thanks", "ty"));
+    assert_eq!(read.contents.len(), MAX_LANGUAGES + 1, "one past the most");
+    assert_eq!(read.contents[0], ("l0".to_owned(), "x".to_owned()));
+    let mut e = Entity::new()
+        .with(E_TITLE, "VPN")
+        .with(E_DESCRIPTION, "<b>How to</b>");
+    e.set_aggregates(
+        E_KEYWORDS,
+        ["vpn", "network"]
+            .iter()
+            .map(|k| Entity::new().with(K_KEYWORD, *k))
+            .collect(),
+    );
+    let read = entry_of(&e);
+    assert_eq!(read.title, "VPN");
+    assert_eq!(read.description, "<b>How to</b>");
+    assert_eq!(read.keywords, ["vpn", "network"]);
+}

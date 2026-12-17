@@ -2426,6 +2426,7 @@ sync-tuta-template-write-it = Write its text first.
 sync-tuta-template-gone = It no longer exists at Tuta.
 sync-tuta-template-group-gone = That template group no longer exists.
 sync-tuta-template-read-only = This template group was shared with you to read only.
+sync-tuta-template-not-yours-to-share = Only its owner, or someone they let share it, can share this template group.
 sync-proton-address-invalid = That isn't a valid address.
 sync-proton-already-sent = Proton already sent this message.
 sync-proton-color-invalid = Choose a color like #3366ff.
@@ -2580,3 +2581,12 @@ sync-caldav-proxy-the-server-didnt-change-it = The server didn't change your del
 
 # Copying an event, task, note or contact to a calendar or address book that has one with the same identity.
 sync-dav-edit-that-collection-has-it-already = It's in that one already.
+sync-fido-the-key-made-an-odd-credential = The key's answer couldn't be read. Try another key.
+sync-fido-the-key-made-a-credential-for-another-site = The key answered for another site.
+sync-fido-the-key-cant-make-the-kind-of = Tuta needs a P-256 key, and this key made another kind.
+sync-tuta-new-key-not-asked-for = Tuta didn't ask for the new key.
+# $why: what went wrong checking the key
+sync-tuta-new-key-removed = The key wasn't kept, as it couldn't sign in: { $why }
+# $why: what went wrong checking the key
+sync-tuta-new-key-not-removed = The key couldn't sign in, and couldn't be removed again. Remove it under Two-step sign-in. { $why }
+sync-dav-out-of-time = There wasn't time to finish reading the server.

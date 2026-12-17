@@ -444,3 +444,66 @@ fn unknown_calendars_are_left_to_others() {
     assert!(!readable("RSCALE=HEBREW;FREQ=WEEKLY;WKST=XX"));
     assert!(readable("RSCALE=HEBREW;FREQ=SECONDLY"));
 }
+
+/// A leap second (BYSECOND=60) isn't a Unix time: a rule of it alone
+/// repeats never, and beside others it's left out.
+#[test]
+fn leap_seconds_never_happen() {
+    assert_eq!(
+        first_times(
+            &timed(
+                "20260101T000000",
+                "RSCALE=GREGORIAN;FREQ=DAILY;BYHOUR=23;BYMINUTE=59;BYSECOND=60;COUNT=3"
+            ),
+            9
+        ),
+        ["20260101T000000"]
+    );
+    assert_eq!(
+        first_times(
+            &timed(
+                "20260101T000000",
+                "RSCALE=GREGORIAN;FREQ=MINUTELY;BYSECOND=60;COUNT=3"
+            ),
+            9
+        ),
+        ["20260101T000000"]
+    );
+    assert_eq!(
+        first_times(
+            &timed(
+                "20260101T235959",
+                "RSCALE=GREGORIAN;FREQ=DAILY;BYHOUR=23;BYMINUTE=59;BYSECOND=59,60;COUNT=2"
+            ),
+            9
+        ),
+        ["20260101T235959", "20260102T235959"]
+    );
+}
+
+/// RFC 7529 §4.1: a day counted from the end that falls before the 1st
+/// moves to the day before it (the last of the month before), or after
+/// it (the 1st).
+#[test]
+fn days_before_the_first_skip_both_ways() {
+    assert_eq!(
+        first(
+            &series(
+                "20260131",
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=-31;SKIP=BACKWARD"
+            ),
+            5
+        ),
+        ["20260131", "20260301", "20260331", "20260501", "20260531"]
+    );
+    assert_eq!(
+        first(
+            &series(
+                "20260131",
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=-31;SKIP=FORWARD"
+            ),
+            5
+        ),
+        ["20260131", "20260201", "20260301", "20260401", "20260501"]
+    );
+}

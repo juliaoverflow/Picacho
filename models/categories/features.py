@@ -17,6 +17,7 @@ Everything is hashed into DIM slots.
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -48,8 +49,12 @@ LOCAL_TOKENS = 4
 # looked for across words ("free shipping").
 LEXICON = json.loads((HERE / "lexicon.json").read_text(encoding="utf-8"))
 # Marketing services, automated local parts, personal mail providers,
-# newsletter platforms, and mailing list hosts.
+# newsletter platforms, mailing list hosts, social hosts, and subdomain classes.
 SENDERS = json.loads((HERE / "senders.json").read_text(encoding="utf-8"))
+
+_PROMO_SUBS = frozenset(SENDERS["promo_subs"])
+_ALERT_SUBS = frozenset(SENDERS["alert_subs"])
+_NEWS_SUBS = frozenset(SENDERS["news_subs"])
 
 PROMO_EMOJI = "🛍🎁💸💰🏷🤑🛒🔥⚡🎉⏰💥✨🌟🎊🎀🥳📣🚨⏳"
 TRAVEL_EMOJI = "✈🛫🛬🚂🚆🏨🧳🚗🗺"
@@ -59,27 +64,96 @@ FWD_PREFIXES = ("fw:", "fwd:", "wg:", "tr:", "rv:", "转发:", "轉寄:", "vs:",
 TWO_PART_SLDS = {"co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "gr", "mil", "sch"}
 NAME_PARTICLES = {"de", "da", "di", "do", "dos", "das", "van", "von", "der", "den", "la", "le", "del", "bin", "al"}
 QUOTE_MARKERS = (" wrote:", " schrieb:", " escribió:", " a écrit", "-----original message", "\n>")
+QUOTE_START = ('"', "“", "«")
+AND_MORE_SUFFIXES = ("and more", "& more", "y más", "und mehr", "et plus")
+SUBJECT_SEPS = (" | ", " · ", " • ", " — ", " – ")
+
+NAME_NEWS = frozenset({
+    "news", "digest", "daily", "weekly", "brief", "briefing", "dispatch",
+    "gazette", "times", "journal", "newsletter", "insider", "letters",
+    "bulletin", "boletin", "tribune", "chronicle",
+})
+NAME_BANK = frozenset({
+    "bank", "banking", "credit", "card", "cards", "capital", "financial",
+    "finance", "investments", "brokerage", "insurance", "payroll", "tax",
+    "mutual", "savings", "wealth", "mortgage",
+})
+NAME_TRAVEL = frozenset({
+    "air", "airlines", "airways", "hotel", "hotels", "rail", "railway",
+    "resort", "inn", "suites", "travel", "flights", "rentals", "cruises",
+})
+NAME_CARRIER = frozenset({
+    "delivery", "shipping", "parcel", "postal", "courier", "tracking",
+    "freight", "cargo",
+})
+NAME_SHOP = frozenset({
+    "store", "shop", "deals", "offers", "rewards", "shopping", "market",
+    "outlet", "boutique", "mall",
+})
+NAME_SUPPORT = frozenset({
+    "support", "help", "helpdesk", "security", "alerts", "notifications",
+    "calendar", "billing", "account", "accounts",
+})
+NAME_DEV = frozenset({
+    "github", "gitlab", "bitbucket", "sentry", "datadog", "circleci",
+    "linear", "jira", "vercel", "cloudflare", "supabase", "builds", "ci", "devops",
+})
+NAME_JOBS = frozenset({
+    "jobs", "careers", "recruiting", "talent", "hiring", "indeed", "glassdoor", "greenhouse", "lever",
+})
+NAME_HEALTH = frozenset({
+    "health", "clinic", "medical", "pharmacy", "hospital", "dental", "mychart", "care", "lab", "doctor",
+})
+NAME_EVENTS = frozenset({
+    "calendar", "events", "tickets", "zoom", "calendly", "eventbrite", "ticketmaster", "rsvp",
+})
+SOCIAL_SEC_CONCEPTS = frozenset({"security", "password", "login", "policy", "acct_sec"})
+SOCIAL_PROMO_CONCEPTS = frozenset({"sale", "discount", "code", "free", "cart_promo"})
+SOCIAL_RECEIPT_CONCEPTS = frozenset({"receipt", "refund", "payment", "order"})
+
+
+def _compile_lexicon(lexicon):
+    compiled = []
+    for name, stems in lexicon:
+        exact = frozenset(st[1:] for st in stems if st.startswith("="))
+        prefix_word = tuple(st[1:] for st in stems if st.startswith("^") and " " not in st)
+        joined_pats = []
+        for st in stems:
+            if st.startswith("="):
+                continue
+            if st.startswith("^"):
+                if " " in st:
+                    joined_pats.append(re.escape(" " + st[1:]))
+            else:
+                # Non-space substrings can't span a space in `joined`; phrases match in `joined`.
+                joined_pats.append(re.escape(st))
+        joined_re = re.compile("|".join(joined_pats)) if joined_pats else None
+        compiled.append((name, exact, prefix_word, joined_re))
+    return compiled
+
+
+_COMPILED_LEXICON = _compile_lexicon(LEXICON)
 
 
 def concepts(ws):
     """The concepts named by the words, in lexicon order."""
-    joined = " " + " ".join(ws) + " "
+    if not ws:
+        return []
     whole = set(ws)
+    joined = None
     found = []
-    for name, stems in LEXICON:
-        for st in stems:
-            if st.startswith("="):
-                hit = st[1:] in whole
-            elif st.startswith("^"):
-                s = st[1:]
-                hit = (" " + s) in joined if " " in s else any(w.startswith(s) for w in ws)
-            elif " " in st:
-                hit = st in joined
-            else:
-                hit = any(st in w for w in ws)
-            if hit:
+    for name, exact, prefix_word, joined_re in _COMPILED_LEXICON:
+        if exact and not exact.isdisjoint(whole):
+            found.append(name)
+            continue
+        if prefix_word and any(w.startswith(prefix_word) for w in whole):
+            found.append(name)
+            continue
+        if joined_re is not None:
+            if joined is None:
+                joined = " " + " ".join(ws) + " "
+            if joined_re.search(joined) is not None:
                 found.append(name)
-                break
     return found
 
 
@@ -226,12 +300,22 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
         f.append("D:" + reg_label)
         f.append("DT:" + tld)
         f.append("R:" + reg_domain)
+        sub_toks = []
         for sub in subs:
             for t in tokens(sub)[:1]:
                 f.append("DS:" + t)
+                sub_toks.append(t)
         f.append(f"sub:{min(len(subs), 2)}")
-    f += ["C:" + c for c in concepts(words(subject + "\n" + preview, False))]
-    f += ["CS:" + c for c in concepts(words(subject, False))]
+        if any(t in _PROMO_SUBS for t in sub_toks):
+            f.append("sub:promo")
+        if any(t in _ALERT_SUBS for t in sub_toks):
+            f.append("sub:alert")
+        if any(t in _NEWS_SUBS for t in sub_toks):
+            f.append("sub:news")
+    all_c = concepts(words(subject + "\n" + preview, False))
+    subj_c = concepts(words(subject, False))
+    f += ["C:" + c for c in all_c]
+    f += ["CS:" + c for c in subj_c]
     lower_unsub = unsubscribe.lower()
     has_unsub = bool(unsubscribe.strip())
     if has_unsub:
@@ -240,15 +324,37 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
             f.append("unsub:mailto")
         if "http" in lower_unsub:
             f.append("unsub:http")
-    if any(s in lower_unsub or s in domain for s in SENDERS["services"]):
+    is_esp = any(s in lower_unsub or s in domain for s in SENDERS["services"])
+    if is_esp:
         f.append("esp")
-    if domain_matches(domain, SENDERS["freemail"]):
+    is_freemail = domain_matches(domain, SENDERS["freemail"])
+    if is_freemail:
         f.append("freemail")
-    if domain_matches(domain, SENDERS["newsletters"]):
+    is_nlhost = domain_matches(domain, SENDERS["newsletters"])
+    if is_nlhost:
         f.append("nlhost")
     lower_list = list_id.lower()
-    if domain_matches(domain, SENDERS["forums"]) or domain_matches(lower_list, SENDERS["forums"]):
+    is_forumhost = domain_matches(domain, SENDERS["forums"]) or domain_matches(lower_list, SENDERS["forums"])
+    if is_forumhost:
         f.append("forumhost")
+    is_socialhost = domain_matches(domain, SENDERS["social"])
+    if is_socialhost:
+        f.append("socialhost")
+    is_devhost = domain_matches(domain, SENDERS["dev_hosts"])
+    if is_devhost:
+        f.append("devhost")
+    is_jobhost = domain_matches(domain, SENDERS["job_hosts"])
+    if is_jobhost:
+        f.append("jobhost")
+    is_healthhost = domain_matches(domain, SENDERS["health_hosts"])
+    if is_healthhost:
+        f.append("healthhost")
+    is_supporthost = domain_matches(domain, SENDERS["support_hosts"])
+    if is_supporthost:
+        f.append("supporthost")
+    is_eventhost = domain_matches(domain, SENDERS["event_hosts"])
+    if is_eventhost:
+        f.append("eventhost")
     if list_id:
         f.append("listid")
         for l in lower_list.split(".")[:-1]:
@@ -256,10 +362,12 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
                 f.append("LI:" + t)
     if list_post:
         f.append("listpost")
-    if not has_unsub and not list_id and not list_post:
+    noheaders = not has_unsub and not list_id and not list_post
+    if noheaders:
         f.append("noheaders")
     squeezed = "".join(c for c in local if c.isascii() and c.isalnum())
-    if any(a in squeezed for a in SENDERS["automated"]):
+    is_auto = any(a in squeezed for a in SENDERS["automated"])
+    if is_auto:
         f.append("auto")
     text = subject + "\n" + preview
     if percent(text):
@@ -272,10 +380,18 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
         f.append("emoji")
     if any(e in subject for e in TRAVEL_EMOJI):
         f.append("temoji")
+    if percent(subject):
+        f.append("spct")
+    if priced(subject):
+        f.append("smoney")
+    if has_hash_num(subject):
+        f.append("shashnum")
     s = subject.strip().lower()
-    if s.startswith(REPLY_PREFIXES):
+    is_re = s.startswith(REPLY_PREFIXES)
+    if is_re:
         f.append("re")
-    if s.startswith(FWD_PREFIXES):
+    is_fwd = s.startswith(FWD_PREFIXES)
+    if is_fwd:
         f.append("fwd")
     stripped = strip_subject_prefixes(s)
     if stripped.startswith("[") and "]" in stripped:
@@ -291,23 +407,105 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
     if any(len(w) >= 3 and w.isascii() and w.isalpha() and w.isupper() for w in subject.split()):
         f.append("caps")
     f.append(f"digits:{min(sum(is_digit(c) for c in subject), 9) // 3}")
+    if subject.strip().startswith(QUOTE_START):
+        f.append("qsubj")
+    if s.endswith(AND_MORE_SUFFIXES):
+        f.append("andmore")
+    if any(sep in subject for sep in SUBJECT_SEPS):
+        f.append("sep")
+    sc_words = words(stripped, True)
+    if sc_words:
+        f.append("SC:" + sc_words[0])
     brand = reg_label.replace("-", "")
     squashed = "".join(name.lower().split())
     if len(brand) >= 3 and squashed and (brand in squashed or squashed in brand):
         f.append("brand")
     if " via " in name.lower():
         f.append("via")
-    if person(name):
+    is_person = person(name)
+    if is_person:
         f.append("person")
     if not name or name.lower() in (address.strip().lower(), local):
         f.append("noname")
     lower_prev = preview.lower()
-    if not preview.strip():
+    is_noprev = not preview.strip()
+    if is_noprev:
         f.append("noprev")
     elif lower_prev.lstrip().startswith(">") or any(m in lower_prev for m in QUOTE_MARKERS):
         f.append("quoted")
     f.append(f"slen:{min(len(sw) // 4, 4)}")
     f.append(f"plen:{min(len(pw) // 10, 4)}")
+    if any(w in NAME_NEWS for w in nw):
+        f.append("NR:news")
+    if any(w in NAME_BANK for w in nw):
+        f.append("NR:bank")
+    if any(w in NAME_TRAVEL for w in nw):
+        f.append("NR:travel")
+    if any(w in NAME_CARRIER for w in nw):
+        f.append("NR:carrier")
+    if any(w in NAME_SHOP for w in nw):
+        f.append("NR:shop")
+    if any(w in NAME_SUPPORT for w in nw):
+        f.append("NR:support")
+    if any(w in NAME_DEV for w in nw):
+        f.append("NR:dev")
+    if any(w in NAME_JOBS for w in nw):
+        f.append("NR:jobs")
+    if any(w in NAME_HEALTH for w in nw):
+        f.append("NR:health")
+    if any(w in NAME_EVENTS for w in nw):
+        f.append("NR:events")
+    is_bulk = has_unsub or bool(list_id) or is_esp or is_nlhost
+    is_auto_bulk = (
+        is_auto or is_bulk or list_post or is_socialhost
+        or is_devhost or is_jobhost or is_healthhost or is_supporthost or is_eventhost
+    )
+    is_human = (
+        noheaders
+        and (is_person or is_freemail)
+        and not is_auto
+        and not is_esp
+        and not is_nlhost
+        and not is_forumhost
+        and not is_socialhost
+        and not is_devhost
+        and not is_jobhost
+        and not is_healthhost
+        and not is_supporthost
+        and not is_eventhost
+    )
+    if is_human:
+        f.append("X:human")
+    if noheaders and (is_re or is_fwd) and not is_auto and not is_esp:
+        f.append("X:human_re")
+    if is_bulk:
+        f.append("X:bulk")
+    if is_auto_bulk:
+        f.append("X:auto_bulk")
+    if not all_c:
+        f.append("X:no_concept")
+    if is_noprev and is_bulk:
+        f.append("X:noprev_bulk")
+    if is_noprev and is_human:
+        f.append("X:noprev_human")
+    if is_noprev and is_socialhost:
+        f.append("X:noprev_social")
+    if is_socialhost:
+        s_sec = any(c in SOCIAL_SEC_CONCEPTS for c in all_c)
+        s_promo = any(c in SOCIAL_PROMO_CONCEPTS for c in all_c)
+        s_rcpt = any(c in SOCIAL_RECEIPT_CONCEPTS for c in all_c)
+        if s_sec:
+            f.append("X:social_sec")
+        if s_promo:
+            f.append("X:social_promo")
+        if not s_sec and not s_promo and not s_rcpt:
+            f.append("X:social_plain")
+    prefix_all = "X:B:" if is_auto_bulk else "X:H:"
+    for c in all_c:
+        f.append(prefix_all + c)
+    prefix_subj = "X:BS:" if is_auto_bulk else "X:HS:"
+    for c in subj_c:
+        f.append(prefix_subj + c)
     return f
 
 

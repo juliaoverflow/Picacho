@@ -689,9 +689,15 @@ dav-calendars-add-delegate = Add
 dav-calendars-delegate-for = Calendars you manage for others
 dav-calendars-no-delegators = No one made you their delegate.
 calendar-all-day-reminders = All-day events:
+calendar-task-reminders = Tasks due at a time:
+calendar-task-day-reminders = Tasks due on a day:
+calendar-task-when-due = When it's due
 calendar-all-day-on-the-day = On the day at 9:00
 calendar-all-day-the-day-before = The day before at 9:00
 calendar-all-day-a-week-before = A week before at 9:00
 
 calendar-proton-meet = Add a Proton Meet link
 calendar-proton-meet-caption = Proton makes a video meeting for this event. Guests get its link.
+# A poll that takes busy times: whether yours go with your votes.
+calendar-poll-share-busy = Send my busy times
+calendar-poll-keep-busy = Don't send them

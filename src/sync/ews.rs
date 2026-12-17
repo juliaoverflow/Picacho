@@ -34,6 +34,9 @@ const TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/types";
 const MESSAGES: &str = "http://schemas.microsoft.com/exchange/services/2006/messages";
 /// The oldest Exchange whose answers Picacho reads.
 const VERSION: &str = "Exchange2010_SP2";
+/// The version a reminder's dismissal or snooze is asked in
+/// (PerformReminderAction is Exchange 2013's).
+const REMINDER_VERSION: &str = "Exchange2013";
 /// The schema GetUserPhoto needs (Exchange 2013 and later).
 const PHOTO_VERSION: &str = "Exchange2013";
 /// The largest directory picture read.
@@ -1125,6 +1128,12 @@ impl Session {
         let (head, tail) = Self::envelope_parts();
         format!("{head}{body}{tail}")
     }
+    /// The SOAP envelope's text before an operation, for `version`.
+    fn envelope_head(version: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="{SOAP}" xmlns:t="{TYPES}" xmlns:m="{MESSAGES}"><soap:Header><t:RequestServerVersion Version="{version}"/></soap:Header><soap:Body>"#
+        )
+    }
     /// The SOAP envelope's text before an operation and after it.
     fn envelope_parts() -> (&'static str, &'static str) {
         static HEAD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -1648,6 +1657,42 @@ impl Session {
                     .and_then(|c| c.text())
                     .unwrap_or_default();
                 each(id, unb64(content)?)?;
+            }
+        }
+        Ok(())
+    }
+    /// Each of `ids` (contacts) still there as Exchange writes it (its
+    /// MIME, a vCard), with the named property `property` (PublicStrings)
+    /// where it has it: (id, vCard, property).
+    pub fn each_contact(
+        &self,
+        ids: &[String],
+        property: &str,
+        mut each: impl FnMut(String, Vec<u8>, Option<String>) -> Result<()>,
+    ) -> Result<()> {
+        for chunk in ids.chunks(20) {
+            let answer = self.call(
+                &format!(r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:IncludeMimeContent>true</t:IncludeMimeContent><t:AdditionalProperties><t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="{}" PropertyType="String"/></t:AdditionalProperties></m:ItemShape><m:ItemIds>{}</m:ItemIds></m:GetItem>"#, esc(property), item_ids(chunk)),
+                &["ErrorItemNotFound"],
+            )?;
+            let doc = roxmltree::Document::parse(&answer)?;
+            for item in doc
+                .descendants()
+                .filter(|n| n.is_element() && child(*n, "MimeContent").is_some())
+            {
+                let id = ItemId::of(item).id;
+                let content = child(item, "MimeContent")
+                    .and_then(|c| c.text())
+                    .unwrap_or_default();
+                let value = children(item, "ExtendedProperty")
+                    .find(|p| {
+                        child(*p, "ExtendedFieldURI").and_then(|u| u.attribute("PropertyName"))
+                            == Some(property)
+                    })
+                    .and_then(|p| child(p, "Value"))
+                    .and_then(|v| v.text())
+                    .map(str::to_owned);
+                each(id, unb64(content)?, value)?;
             }
         }
         Ok(())
@@ -2203,6 +2248,30 @@ impl Session {
             Err(e) if crate::sync::rest::not_found(&e) => Ok(()),
             other => other.map(drop),
         }
+    }
+    /// Dismisses calendar item `id`'s reminder, or snoozes it until
+    /// `snooze` (Unix seconds), so Outlook stops reminding of it too
+    /// (PerformReminderAction). The operation is Exchange 2013's: asked for
+    /// in that version, as Exchange 2010 SP2 has no other way to.
+    pub fn reminder_action(&self, id: &str, snooze: Option<i64>) -> Result<()> {
+        let action = match snooze {
+            Some(until) => format!(
+                "<t:ActionType>Snooze</t:ActionType><t:ItemId Id=\"{}\"/><t:NewReminderTime>{}</t:NewReminderTime>",
+                esc(id),
+                ews_time(until)
+            ),
+            None => format!(
+                "<t:ActionType>Dismiss</t:ActionType><t:ItemId Id=\"{}\"/>",
+                esc(id)
+            ),
+        };
+        let head = Self::envelope_head(REMINDER_VERSION);
+        let body = format!(
+            "<m:PerformReminderAction><m:ReminderItemActions><t:ReminderItemAction>{action}</t:ReminderItemAction></m:ReminderItemActions></m:PerformReminderAction>"
+        );
+        let (_, tail) = Self::envelope_parts();
+        self.send_envelope(&head, &body, &[], tail, &[])?;
+        Ok(())
     }
     /// Answers a meeting in the calendar (accepted, maybe, declined),
     /// without a reply of Exchange's own (Picacho sent one by mail).

@@ -64,6 +64,24 @@ pub enum Category {
     /// Banks, cards, bills, statements and payments (in Updates without a
     /// tab of its own).
     Finance,
+    /// Sign-ins, password resets, 2FA, recovery and account security alerts
+    /// (in Updates without a tab of its own).
+    Security,
+    /// Calendar invitations, RSVPs, appointments, meeting reminders and event
+    /// tickets (in Updates without a tab of its own).
+    Events,
+    /// Code hosting, CI builds, monitoring and developer tool alerts (in
+    /// Updates without a tab of its own).
+    Developer,
+    /// Job alerts, applications, recruiting and interview portals (in Updates
+    /// without a tab of its own).
+    Jobs,
+    /// Patient portals, lab results, pharmacy and medical notices (in Updates
+    /// without a tab of its own).
+    Health,
+    /// Helpdesk tickets, customer support cases and returns (in Updates
+    /// without a tab of its own).
+    Support,
     /// Notifications, alerts and reminders.
     Updates,
     /// Newsletters and digests to read (in Updates without a tab of its
@@ -78,11 +96,17 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 15] = [
         Self::Primary,
         Self::Transactions,
         Self::Travel,
         Self::Finance,
+        Self::Security,
+        Self::Events,
+        Self::Developer,
+        Self::Jobs,
+        Self::Health,
+        Self::Support,
         Self::Updates,
         Self::Newsletters,
         Self::Promotions,
@@ -95,7 +119,14 @@ impl Category {
         match self {
             Self::Primary => None,
             Self::Travel => Some(Self::Transactions),
-            Self::Finance | Self::Newsletters => Some(Self::Updates),
+            Self::Finance
+            | Self::Security
+            | Self::Events
+            | Self::Developer
+            | Self::Jobs
+            | Self::Health
+            | Self::Support
+            | Self::Newsletters => Some(Self::Updates),
             _ => Some(Self::Primary),
         }
     }
@@ -106,6 +137,12 @@ impl Category {
             Self::Transactions => "transactions",
             Self::Travel => "travel",
             Self::Finance => "finance",
+            Self::Security => "security",
+            Self::Events => "events",
+            Self::Developer => "developer",
+            Self::Jobs => "jobs",
+            Self::Health => "health",
+            Self::Support => "support",
             Self::Updates => "updates",
             Self::Newsletters => "newsletters",
             Self::Promotions => "promotions",
@@ -125,6 +162,12 @@ impl Category {
             "bank" | "banking" | "money" | "bills" | "statements" | "payments" => {
                 Some(Self::Finance)
             }
+            "auth" | "login" | "passwords" | "account" => Some(Self::Security),
+            "calendar" | "invites" | "appointments" | "meetings" | "tickets" => Some(Self::Events),
+            "dev" | "devtools" | "code" | "github" | "ci" => Some(Self::Developer),
+            "careers" | "recruiting" | "hiring" | "work" => Some(Self::Jobs),
+            "medical" | "clinic" | "pharmacy" | "doctor" | "wellness" => Some(Self::Health),
+            "help" | "helpdesk" | "cases" | "service" => Some(Self::Support),
             "notifications" | "alerts" => Some(Self::Updates),
             "news" | "digests" | "reading" => Some(Self::Newsletters),
             "deals" | "offers" | "marketing" | "promotional" | "promos" => Some(Self::Promotions),
@@ -143,6 +186,12 @@ impl Category {
             Self::Transactions => t!("categories-transactions"),
             Self::Travel => t!("categories-travel"),
             Self::Finance => t!("categories-finance"),
+            Self::Security => t!("categories-security"),
+            Self::Events => t!("categories-events"),
+            Self::Developer => t!("categories-developer"),
+            Self::Jobs => t!("categories-jobs"),
+            Self::Health => t!("categories-health"),
+            Self::Support => t!("categories-support"),
             Self::Updates => t!("categories-updates"),
             Self::Newsletters => t!("categories-newsletters"),
             Self::Promotions => t!("categories-promotions"),
@@ -157,6 +206,12 @@ impl Category {
             Self::Transactions => t!("categories-transactions-about"),
             Self::Travel => t!("categories-travel-about"),
             Self::Finance => t!("categories-finance-about"),
+            Self::Security => t!("categories-security-about"),
+            Self::Events => t!("categories-events-about"),
+            Self::Developer => t!("categories-developer-about"),
+            Self::Jobs => t!("categories-jobs-about"),
+            Self::Health => t!("categories-health-about"),
+            Self::Support => t!("categories-support-about"),
             Self::Updates => t!("categories-updates-about"),
             Self::Newsletters => t!("categories-newsletters-about"),
             Self::Promotions => t!("categories-promotions-about"),
@@ -170,6 +225,12 @@ impl Category {
             Self::Transactions => "receipt",
             Self::Travel => "plane",
             Self::Finance => "bank",
+            Self::Security => "shield",
+            Self::Events => "calendar",
+            Self::Developer => "code",
+            Self::Jobs => "briefcase",
+            Self::Health => "heart-pulse",
+            Self::Support => "life-buoy",
             Self::Updates => "info",
             Self::Newsletters => "subscriptions",
             Self::Promotions => "tag",
@@ -236,28 +297,80 @@ pub struct Categorizing {
     pub enabled: bool,
     /// Categories without a tab: their mail shows in the nearest category
     /// above them that has one (`Category::parent`).
+    #[serde(deserialize_with = "known_set")]
     pub hidden: BTreeSet<Category>,
     /// Where the person sorted senders: a lowercase address, or `@domain`
     /// for a whole domain (and its subdomains).
+    #[serde(deserialize_with = "known_senders")]
     pub senders: BTreeMap<String, Category>,
     /// New mail was announced only when it is in Primary: read once, to
     /// carry it over to Settings → Inbox Control
     /// (`InboxControl::from_categories`), which decides it now.
     pub notify_primary_only: bool,
-    /// All Mail is the first tab, and the inbox opens on it (rather than
-    /// on Primary, with All Mail last).
+    /// Where All Mail's tab is: after this many categories of `ordered()`
+    /// (those without a tab too), or after them all.
+    pub all_mail_at: Option<usize>,
+    /// All Mail was put first by a switch, before it could be moved: read
+    /// as `all_mail_at` 0 until it's moved, never written again.
+    #[serde(default, skip_serializing)]
     pub all_mail_first: bool,
+    /// The order the person put the categories in; those missing from it
+    /// (all of them at first) follow in `Category::ALL`'s.
+    #[serde(deserialize_with = "known_categories")]
+    pub order: Vec<Category>,
+}
+
+/// A place in the row of tabs above the inbox: a category's, or All
+/// Mail's (the whole inbox).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    Is(Category),
+    AllMail,
+}
+
+/// The category named by its key, if this version has it.
+fn known(name: &str) -> Option<Category> {
+    Category::ALL.into_iter().find(|c| c.key() == name)
+}
+/// The categories named, leaving out names this version doesn't know (a
+/// later one's, through Settings Sync), which would otherwise lose every
+/// other choice with them.
+fn known_categories<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Category>, D::Error> {
+    let names = Vec::<String>::deserialize(d)?;
+    Ok(names.iter().filter_map(|n| known(n)).collect())
+}
+fn known_set<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeSet<Category>, D::Error> {
+    Ok(known_categories(d)?.into_iter().collect())
+}
+fn known_senders<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Category>, D::Error> {
+    let senders = BTreeMap::<String, String>::deserialize(d)?;
+    Ok(senders
+        .into_iter()
+        .filter_map(|(address, name)| Some((address, known(&name)?)))
+        .collect())
 }
 
 impl Default for Categorizing {
     fn default() -> Self {
         Self {
             enabled: true,
-            // As Gmail starts: forums are few, and fold into Primary.
-            hidden: BTreeSet::from([Category::Forums]),
+            // Opt-in sub-categories start hidden and fold into their parent tab.
+            hidden: BTreeSet::from([
+                Category::Security,
+                Category::Events,
+                Category::Developer,
+                Category::Jobs,
+                Category::Health,
+                Category::Support,
+                Category::Forums,
+            ]),
             senders: BTreeMap::new(),
             notify_primary_only: false,
+            all_mail_at: None,
             all_mail_first: false,
+            order: Vec::new(),
         }
     }
 }
@@ -274,21 +387,94 @@ impl Categorizing {
             store.set_preference_soon(PREFERENCE, &json);
         }
     }
-    /// The tabs the inbox shows, in order: Primary and those not hidden.
+    /// Every category, in the person's order.
+    pub fn ordered(&self) -> Vec<Category> {
+        let mut out = Vec::with_capacity(Category::ALL.len());
+        for c in self.order.iter().chain(&Category::ALL) {
+            if !out.contains(c) {
+                out.push(*c);
+            }
+        }
+        out
+    }
+    /// The tabs the inbox shows, in order: the categories not turned off.
     pub fn tabs(&self) -> Vec<Category> {
-        Category::ALL
+        self.ordered()
             .into_iter()
-            .filter(|c| *c == Category::Primary || !self.hidden.contains(c))
+            .filter(|c| !self.hidden.contains(c))
             .collect()
     }
     /// Whether the inbox is sorted at all: on, with a tab besides Primary.
     pub fn sorting(&self) -> bool {
-        self.enabled && self.tabs().len() > 1
+        self.enabled && self.tabs().iter().any(|c| *c != Category::Primary)
     }
-    /// Turns a category's tab on or off. Primary always has one.
+    /// Turns a category's tab on or off. Primary's too: its mail then
+    /// shows only in All Mail.
     pub fn toggle_tab(&mut self, category: Category) {
-        if category != Category::Primary && !self.hidden.remove(&category) {
+        if !self.hidden.remove(&category) {
             self.hidden.insert(category);
+        }
+    }
+    /// Every category and All Mail, in the person's order.
+    pub fn arranged(&self) -> Vec<Place> {
+        let mut places: Vec<Place> = self.ordered().into_iter().map(Place::Is).collect();
+        let at = match self.all_mail_at {
+            Some(at) => at,
+            None if self.all_mail_first => 0,
+            None => places.len(),
+        };
+        places.insert(at.min(places.len()), Place::AllMail);
+        places
+    }
+    /// The row of tabs: the categories with one, and All Mail, in order.
+    pub fn row(&self) -> Vec<Place> {
+        self.arranged()
+            .into_iter()
+            .filter(|p| match p {
+                Place::Is(c) => !self.hidden.contains(c),
+                Place::AllMail => true,
+            })
+            .collect()
+    }
+    /// Puts `place` where `target` is, as a tab dragged onto another takes
+    /// its place: after it when it came before, else before it.
+    pub fn move_to(&mut self, place: Place, target: Place) {
+        let mut places = self.arranged();
+        let (Some(from), Some(to)) = (
+            places.iter().position(|p| *p == place),
+            places.iter().position(|p| *p == target),
+        ) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        places.remove(from);
+        places.insert(to, place);
+        let at = places.iter().position(|p| *p == Place::AllMail);
+        self.all_mail_at = at.filter(|&at| at + 1 < places.len());
+        self.all_mail_first = false;
+        self.order = places
+            .into_iter()
+            .filter_map(|p| match p {
+                Place::Is(c) => Some(c),
+                Place::AllMail => None,
+            })
+            .collect();
+    }
+    /// The place next to `place`, earlier (`later` false) or later: in the
+    /// row of tabs where `row_only`, else among every category.
+    pub fn neighbour(&self, place: Place, later: bool, row_only: bool) -> Option<Place> {
+        let list = if row_only {
+            self.row()
+        } else {
+            self.arranged()
+        };
+        let i = list.iter().position(|p| *p == place)?;
+        if later {
+            list.get(i + 1).copied()
+        } else {
+            i.checked_sub(1).map(|i| list[i])
         }
     }
     /// Where the person sorted mail from `address`: the address itself, or
@@ -339,7 +525,8 @@ impl Categorizing {
         self.fold(classify(m, self, known))
     }
     /// The tab mail of `category` shows under: its own, or else the
-    /// nearest category above it with one (Primary at the top).
+    /// nearest category above it with one (Primary at the top, which may
+    /// have none: that mail is then only in All Mail).
     pub fn fold(&self, category: Category) -> Category {
         let mut c = category;
         while self.hidden.contains(&c) {
@@ -851,7 +1038,19 @@ fn refines(theirs: Category, ours: Category) -> bool {
     use Category::*;
     matches!(
         (theirs, ours),
-        (Updates, Transactions | Travel | Finance | Newsletters) | (Promotions, Newsletters)
+        (
+            Updates,
+            Transactions
+                | Travel
+                | Finance
+                | Security
+                | Events
+                | Developer
+                | Jobs
+                | Health
+                | Support
+                | Newsletters
+        ) | (Promotions, Newsletters)
     )
 }
 
@@ -950,14 +1149,36 @@ impl<'a> Look<'a> {
             if self.marketing_service || words.offers() || priced {
                 return Category::Promotions;
             }
+            // The opt-in categories' words come up in newsletters too
+            // ("workflow", "pharmacy", "password"); a newsletter they took
+            // would leave Newsletters for Updates while their tabs are off.
+            let newsletter = self.newsletter(m, &words);
+            if !newsletter && words.any(SECURITY_PHRASES) {
+                return Category::Security;
+            }
             if travel || words.any(TRAVEL_PHRASES) {
                 return Category::Travel;
             }
             if finance || words.any(FINANCE_PHRASES) {
                 return Category::Finance;
             }
-            if self.newsletter(m, &words) {
+            if newsletter {
                 return Category::Newsletters;
+            }
+            if in_domains(self.domain, DEVELOPER_DOMAINS) || words.any(DEVELOPER_PHRASES) {
+                return Category::Developer;
+            }
+            if in_domains(self.domain, HEALTH_DOMAINS) || words.any(HEALTH_PHRASES) {
+                return Category::Health;
+            }
+            if in_domains(self.domain, JOBS_DOMAINS) || words.any(JOBS_PHRASES) {
+                return Category::Jobs;
+            }
+            if in_domains(self.domain, EVENTS_DOMAINS) || words.any(EVENTS_PHRASES) {
+                return Category::Events;
+            }
+            if in_domains(self.domain, SUPPORT_DOMAINS) || words.any(SUPPORT_PHRASES) {
+                return Category::Support;
             }
             return Category::Updates;
         }
@@ -1391,6 +1612,92 @@ const NEWSLETTER_DOMAINS: &[&str] = &[
     "tinyletter.com", "medium.com", "letterdrop.com",
 ];
 
+#[rustfmt::skip]
+const SECURITY_PHRASES: &[&str] = &[
+    "security alert", "new sign in", "new login", "new device", "password reset",
+    "reset your password", "password was changed", "password changed", "password inquiry",
+    "forgotten password", "two factor", "multifactor", "multi factor", "2fa", "mfa",
+    "passkey", "recovery email", "account security", "protect your account",
+    "scheduled for deletion", "about to be deleted", "account deleted", "security incident",
+    "sicherheitswarnung", "neue anmeldung", "passwort", "alerta de seguridad",
+    "inicio de sesión", "contraseña", "alerte de sécurité", "nouvelle connexion",
+    "mot de passe", "avviso di sicurezza", "alerta de segurança", "безопасност*",
+    "новый вход", "парол*", "セキュリティ", "ログイン", "パスワード", "安全提醒", "密码", "보안", "비밀번호",
+];
+
+#[rustfmt::skip]
+const DEVELOPER_DOMAINS: &[&str] = &[
+    "github.com", "gitlab.com", "bitbucket.org", "getsentry.com", "sentry.io",
+    "datadoghq.com", "pagerduty.com", "circleci.com", "vercel.com", "netlify.com",
+    "linear.app", "atlassian.net", "supabase.io", "cloudflare.com", "npmjs.com",
+    "crates.io", "docker.com", "heroku.com", "render.com", "fly.io",
+];
+
+#[rustfmt::skip]
+const DEVELOPER_PHRASES: &[&str] = &[
+    "pull request", "merge request", "run failed", "build failed", "build passed",
+    "workflow", "ci build", "requested your review", "error rate", "high error rate",
+    "deployment succeeded", "deployment failed", "billing alarm", "api rate limit",
+    "new api key", "repository transfer", "database storage", "disk allocation",
+];
+
+#[rustfmt::skip]
+const EVENTS_DOMAINS: &[&str] = &[
+    "calendly.com", "eventbrite.com", "ticketmaster.com", "luma.com", "lu.ma",
+    "meetup.com", "evite.com", "partiful.com", "fandango.com", "stubhub.com",
+    "zoom.us", "zocdoc.com", "opentable.com", "resy.com",
+];
+
+#[rustfmt::skip]
+const EVENTS_PHRASES: &[&str] = &[
+    "updated invitation", "canceled event", "cancelled event", "you have been invited",
+    "calendar invitation", "starts in 15", "starts in 10", "starts in 30",
+    "zoom meeting", "appointment confirmed", "appointment reminder", "rsvp",
+    "event tickets", "your tickets for", "table for",
+    "einladung", "invitación", "termin",
+];
+
+#[rustfmt::skip]
+const JOBS_DOMAINS: &[&str] = &[
+    "indeed.com", "glassdoor.com", "greenhouse.io", "lever.co", "ashbyhq.com",
+    "myworkdayjobs.com", "workday.com", "wellfound.com", "ziprecruiter.com",
+    "monster.com", "dice.com", "handshake.com",
+];
+
+#[rustfmt::skip]
+const JOBS_PHRASES: &[&str] = &[
+    "job alert", "new jobs", "new job matches", "application received",
+    "thank you for applying", "thanks for applying", "your application to",
+    "interview invitation", "interview scheduled", "hiring team", "recruiter",
+    "job opportunity", "role at",
+];
+
+#[rustfmt::skip]
+const HEALTH_DOMAINS: &[&str] = &[
+    "mychart.org", "cvs.com", "walgreens.com", "questdiagnostics.com",
+    "labcorp.com", "teladoc.com", "onemedical.com", "kaiserpermanente.org",
+];
+
+#[rustfmt::skip]
+const HEALTH_PHRASES: &[&str] = &[
+    "mychart", "test result", "lab result", "lab results", "patient portal",
+    "care team", "prescription", "rx ready", "refill ready", "pharmacy",
+    "explanation of benefits", "health record", "medical visit", "clinical summary",
+];
+
+#[rustfmt::skip]
+const SUPPORT_DOMAINS: &[&str] = &[
+    "zendesk.com", "freshdesk.com", "intercom.io", "helpscout.net",
+    "servicenow.com", "kayako.com",
+];
+
+#[rustfmt::skip]
+const SUPPORT_PHRASES: &[&str] = &[
+    "support ticket", "support request", "support agent", "support portal",
+    "helpdesk", "ticket has been", "updated your ticket", "your ticket",
+    "case id", "request received", "support case", "case resolved", "rma",
+];
+
 /// Words of newsletters (in the same languages as `TRAVEL_PHRASES`).
 #[rustfmt::skip]
 const NEWSLETTER_PHRASES: &[&str] = &[
@@ -1522,7 +1829,7 @@ mod tests {
                 "All checks have passed",
                 "Your pull request is ready"
             )),
-            Category::Updates
+            Category::Developer
         );
         assert_eq!(
             of(&mail(
@@ -1725,7 +2032,7 @@ mod tests {
                 "[repo] Issue #12 opened",
                 ""
             )),
-            Category::Updates
+            Category::Developer
         );
     }
 
@@ -2118,8 +2425,11 @@ mod tests {
         prefs.toggle_tab(Category::Promotions);
         assert_eq!(prefs.category(&m, &Known::default()), Category::Primary);
         assert!(!prefs.tabs().contains(&Category::Promotions));
+        // Primary turns off like the others; its mail stays Primary,
+        // without a tab.
         prefs.toggle_tab(Category::Primary);
-        assert!(prefs.tabs().contains(&Category::Primary));
+        assert!(!prefs.tabs().contains(&Category::Primary));
+        assert_eq!(prefs.category(&m, &Known::default()), Category::Primary);
     }
 
     #[test]
@@ -2174,7 +2484,7 @@ mod tests {
         );
         // Older or partial preferences keep the defaults for what they lack.
         let partial: Categorizing = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
-        assert!(!partial.all_mail_first);
+        assert_eq!(partial.row().last(), Some(&Place::AllMail));
         assert!(!partial.enabled && partial.hidden.contains(&Category::Forums));
     }
 
@@ -2405,5 +2715,176 @@ mod tests {
         assert_eq!(Content::fingerprint(&changed), Content::fingerprint(&promo));
         changed.subject = "Your weekly digest".into();
         assert_ne!(Content::fingerprint(&changed), Content::fingerprint(&promo));
+    }
+
+    #[test]
+    fn tabs_go_in_the_order_given_and_any_can_be_turned_off() {
+        let mut prefs = Categorizing::default();
+        assert_eq!(prefs.tabs()[0], Category::Primary);
+        assert_eq!(prefs.ordered(), Category::ALL.to_vec());
+        // Dragged onto Primary, Promotions takes its place; dragged back
+        // past Social, it goes after it.
+        let is = Place::Is;
+        prefs.move_to(is(Category::Promotions), is(Category::Primary));
+        assert_eq!(prefs.tabs()[..2], [Category::Promotions, Category::Primary]);
+        prefs.move_to(is(Category::Promotions), is(Category::Social));
+        let tabs = prefs.tabs();
+        let at = |c| tabs.iter().position(|t| *t == c).unwrap();
+        assert_eq!(at(Category::Promotions), at(Category::Social) + 1);
+        assert_eq!(
+            prefs.neighbour(is(Category::Promotions), false, true),
+            Some(is(Category::Social))
+        );
+        // Hidden categories keep their place in the order.
+        assert_eq!(prefs.ordered().len(), Category::ALL.len());
+        assert_eq!(prefs.neighbour(is(tabs[0]), false, true), None);
+
+        // All Mail moves like a category, and stays where it was put.
+        assert_eq!(prefs.row().last(), Some(&Place::AllMail));
+        assert_eq!(tabs[0], Category::Primary);
+        prefs.move_to(Place::AllMail, is(Category::Primary));
+        assert_eq!(prefs.row()[..2], [Place::AllMail, is(Category::Primary)]);
+        prefs.move_to(is(Category::Social), Place::AllMail);
+        assert_eq!(
+            prefs.row()[..3],
+            [is(Category::Social), Place::AllMail, is(Category::Primary)]
+        );
+        // Back at the end, it's after whatever comes later too.
+        let last = *prefs.arranged().last().unwrap();
+        prefs.move_to(Place::AllMail, last);
+        assert_eq!(prefs.all_mail_at, None);
+
+        // Primary can be turned off: its mail then has no tab.
+        let person = mail("ana@example.org", "Lunch?", "Free on Friday?");
+        prefs.toggle_tab(Category::Primary);
+        assert!(!prefs.tabs().contains(&Category::Primary));
+        assert!(prefs.sorting());
+        assert_eq!(
+            prefs.category(&person, &Known::default()),
+            Category::Primary
+        );
+        // With nothing but Primary, or nothing at all, there's nothing to sort.
+        let mut only = Categorizing::default();
+        for c in only.tabs() {
+            if c != Category::Primary {
+                only.toggle_tab(c);
+            }
+        }
+        assert!(!only.sorting());
+        only.toggle_tab(Category::Primary);
+        assert!(only.tabs().is_empty() && !only.sorting());
+    }
+
+    #[test]
+    fn an_order_saved_before_or_by_a_later_version_reads() {
+        let before: Categorizing = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert_eq!(before.ordered(), Category::ALL.to_vec());
+        let later: Categorizing = serde_json::from_str(
+            r#"{"order":["social","weather","primary"],"hidden":["weather","forums"],
+                "senders":{"a@b.c":"social","d@e.f":"weather"}}"#,
+        )
+        .unwrap();
+        assert_eq!(later.ordered()[..2], [Category::Social, Category::Primary]);
+        assert_eq!(later.hidden, BTreeSet::from([Category::Forums]));
+        assert_eq!(later.senders.len(), 1);
+        assert_eq!(later.senders["a@b.c"], Category::Social);
+        // The switch that put All Mail first is read as its place.
+        let first: Categorizing = serde_json::from_str(r#"{"all_mail_first":true}"#).unwrap();
+        assert_eq!(first.row()[0], Place::AllMail);
+        let mut moved = first.clone();
+        moved.move_to(Place::AllMail, Place::Is(Category::Primary));
+        assert!(
+            !serde_json::to_string(&moved)
+                .unwrap()
+                .contains("all_mail_first")
+        );
+        let mut saved = Categorizing::default();
+        saved.move_to(Place::Is(Category::Forums), Place::Is(Category::Primary));
+        saved.move_to(Place::AllMail, Place::Is(Category::Forums));
+        let back: Categorizing =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(back, saved);
+    }
+
+    #[test]
+    fn newsletters_stay_newsletters_whatever_they_talk_about() {
+        for (subject, snippet) in [
+            (
+                "Weekly digest: the workflow we use",
+                "Our recruiter tips and a pull request primer.",
+            ),
+            (
+                "This week's newsletter",
+                "Why your pharmacy and your password manager matter.",
+            ),
+        ] {
+            let m = bulk("newsletter@paper.example", subject, snippet);
+            assert_eq!(of(&m), Category::Newsletters, "{subject}");
+        }
+    }
+
+    #[test]
+    fn opt_in_categories_classify_and_fold_into_updates_until_enabled() {
+        let cases = [
+            (
+                mail(
+                    "no-reply@accounts.example",
+                    "Security alert: New sign-in on Linux",
+                    "If this wasn't you, reset your password.",
+                ),
+                Category::Security,
+            ),
+            (
+                mail(
+                    "calendar-notification@google.com",
+                    "Invitation: Sprint Planning @ Thu 10am",
+                    "You have been invited to this event.",
+                ),
+                Category::Events,
+            ),
+            (
+                mail(
+                    "noreply@md.getsentry.com",
+                    "[ALERT] High error rate in worker",
+                    "View stack trace in Sentry.",
+                ),
+                Category::Developer,
+            ),
+            (
+                mail(
+                    "alert@indeed.com",
+                    "12 new Senior Rust Engineer jobs",
+                    "Apply with your resume.",
+                ),
+                Category::Jobs,
+            ),
+            (
+                mail(
+                    "donotreply@mychart.pacifichealth.org",
+                    "You have a new test result in MyChart",
+                    "Sign in to your patient portal.",
+                ),
+                Category::Health,
+            ),
+            (
+                mail(
+                    "support@acme.zendesk.com",
+                    "[Request #94821] Your support ticket has been updated",
+                    "A support agent replied to your ticket.",
+                ),
+                Category::Support,
+            ),
+        ];
+
+        let mut prefs = Categorizing::default();
+        let known = Known::default();
+        for (m, expected) in &cases {
+            assert_eq!(of(m), *expected);
+            assert_eq!(prefs.category(m, &known), Category::Updates);
+        }
+        for (m, expected) in &cases {
+            prefs.toggle_tab(*expected);
+            assert_eq!(prefs.category(m, &known), *expected);
+        }
     }
 }

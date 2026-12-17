@@ -130,7 +130,7 @@ fn caldav_reminders_follow_the_defaults_and_are_dismissed_on_the_server() -> Res
         match method {
         "PROPFIND" => (
             "207 Multi-Status",
-            "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:default-alarm-vevent-datetime>BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\n</c:default-alarm-vevent-datetime></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into(),
+            "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:default-alarm-vevent-datetime>BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\n</c:default-alarm-vevent-datetime><c:default-alarm-vtodo-datetime>BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER;RELATED=END:-PT1H\r\nEND:VALARM\r\n</c:default-alarm-vtodo-datetime></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into(),
         ),
         "PUT" => {
             written.lock().unwrap().push(body.to_owned());
@@ -155,6 +155,7 @@ fn caldav_reminders_follow_the_defaults_and_are_dismissed_on_the_server() -> Res
     )?;
     assert!(cals[0].keeps_default_alarms);
     assert_eq!(cals[0].default_alarms, [1800]);
+    assert_eq!(cals[0].default_task_alarms, [3600]);
     b.store
         .set_preference("calendars", &serde_json::to_string(&cals)?)?;
     let href = format!("http://127.0.0.1:{port}/cal/e.ics");
@@ -184,6 +185,68 @@ fn caldav_reminders_follow_the_defaults_and_are_dismissed_on_the_server() -> Res
     // Dismissed, it doesn't go off again (here or after a restart).
     b.store.remove_preference(REMINDED)?;
     assert!(b.due_reminders(now + 1).is_empty());
+    // A new task due at a time gets the calendar's task defaults, marked
+    // so; one due on no day, none.
+    let mut task = Event {
+        uid: "t@x".into(),
+        task: true,
+        start: start + 86_400,
+        end: start + 86_400,
+        ..Default::default()
+    };
+    b.with_task_defaults(&cals[0].href, &mut task);
+    assert_eq!(task.alarms, [3600]);
+    assert!(task.alarm_state(3600).unwrap().default);
+    let written = ical::write_event(&task);
+    assert!(written.contains("TRIGGER;RELATED=END:-PT1H"), "{written}");
+    assert!(written.contains("DEFAULT-ALARM:TRUE"), "{written}");
+    let mut undated = Event {
+        task: true,
+        ..Default::default()
+    };
+    b.with_task_defaults(&cals[0].href, &mut undated);
+    assert!(undated.alarms.is_empty());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A reminder shown is taken back once it's dismissed elsewhere (RFC 9074
+/// §6), or its event is gone; not one dismissed here, nor one still due.
+#[test]
+fn reminders_dismissed_elsewhere_are_taken_back() -> Result<()> {
+    let (b, path) = backend()?;
+    let now = chrono::Utc::now().timestamp();
+    let start = now + 600;
+    let alarm = "BEGIN:VALARM\r\nUID:r1\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n";
+    b.in_calendar_source("", || {
+        b.save_events(vec![
+            stored("a@x", start, alarm, "", ""),
+            stored("b@x", start, alarm, "", ""),
+            stored("c@x", start, alarm, "", ""),
+        ])
+    })?;
+    let due = b.due_reminders(now);
+    assert_eq!(due.len(), 3, "{due:?}");
+    assert!(b.withdrawn_reminders(now).is_empty());
+    // On another device: a's dismissed, b's deleted; c is dismissed here.
+    let acked = alarm.replace(
+        "END:VALARM",
+        &format!("ACKNOWLEDGED:{}\r\nEND:VALARM", stamp(now)),
+    );
+    b.in_calendar_source("", || {
+        b.save_events(vec![
+            stored("a@x", start, &acked, "", ""),
+            stored("c@x", start, alarm, "", ""),
+        ])
+    })?;
+    let c = due.iter().find(|d| d.event.uid == "c@x").unwrap();
+    b.dismiss_reminder(&c.reminder)?;
+    let mut gone = b.withdrawn_reminders(now + 1);
+    gone.sort();
+    assert_eq!(gone, ["a@x", "b@x"]);
+    // Said once.
+    assert!(b.withdrawn_reminders(now + 2).is_empty());
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

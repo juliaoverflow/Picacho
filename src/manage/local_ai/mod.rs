@@ -139,11 +139,11 @@ pub const OTP: Model = Model {
     revision: "main",
     kind: Kind::Scorer,
     file: "otp-v2.bin",
-    local: false,
+    local: true,
     installed: "otp-v2.bin",
-    sha256: "06fed09644b75c2f03f9484fe6d00f876d87d90b5325e9518dc4cb01f8498793",
-    size: 1_179_928,
-    threshold: 0.5,
+    sha256: "795fe0b6f1393713ce51e888eab4ae46ebdaff649c1ccb1723e5f4487727eb1f",
+    size: 6_554_392,
+    threshold: 0.55,
 };
 
 /// Epoch TBS, the date and time model (see `models/tbs/train.py`): the
@@ -209,10 +209,10 @@ pub const CATEGORIES: Model = Model {
     revision: "main",
     kind: Kind::Tagger,
     file: "categories-v2.bin",
-    local: false,
+    local: true,
     installed: "categories-v2.bin",
-    sha256: "f5127299e74be63c14369e3f5ee62bf1ca415e2794038b7380e226e800ab7022",
-    size: 4_459_064,
+    sha256: "11b5b01aa824d27be28254e04068d906a611a9ff7e13ad96a232aedb525c78b1",
+    size: 8_659_024,
     threshold: 0.,
 };
 
@@ -334,7 +334,7 @@ pub fn categories_enabled(store: &Store) -> bool {
 pub fn categories_learned(store: &Store) -> categories::Learned {
     store
         .preference(CATEGORIES_LEARNED_PREFERENCE)
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| categories::Learned::from_json(&s))
         .unwrap_or_default()
 }
 /// Whether typed dates are understood (Local AI on, and the feature on).

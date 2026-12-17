@@ -1006,7 +1006,7 @@ pub fn reminder(
     }
     let target = target.reminded().is_some().then_some(target);
     show_with(
-        format!("reminder:{}", reminded.uid()),
+        reminder_key(reminded.uid()),
         if hiding {
             t!("notify-upcoming-event").to_owned()
         } else {
@@ -1100,7 +1100,6 @@ fn show_with(
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     std::thread::spawn(move || {
-        let _ = key;
         // Picacho's own sounds play as the notification shows, silently.
         crate::manage::sounds::play(&sound, false);
         let system_sound = sound == crate::manage::sounds::Sound::System;
@@ -1112,7 +1111,7 @@ fn show_with(
             // Clicking the notification is its default action.
             let mut actions = vec![("default", t!("notify-open"))];
             actions.extend(buttons.iter().copied());
-            let _ = xdg::show(
+            let shown = xdg::show(
                 xdg::Note {
                     app_name: "Picacho",
                     // The icon installed with the desktop entry; see `desktop`.
@@ -1132,6 +1131,15 @@ fn show_with(
                 },
                 respond,
             );
+            // Its id, to take it back by its key (`withdraw`).
+            if let Ok(id) = shown {
+                let mut ids = XDG_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+                ids.retain(|(k, _)| *k != key);
+                ids.push_back((key.clone(), id));
+                while ids.len() > MOST_SHOWN {
+                    ids.pop_front();
+                }
+            }
             // The specification has no subtitle: the account isn't shown.
             let _ = account;
         }
@@ -1141,6 +1149,7 @@ fn show_with(
         let _ = toast::show(
             toast::Note {
                 app_id: super::windows::APP_ID,
+                key: &key,
                 title: &title,
                 subtitle: &account,
                 body: &body,
@@ -1156,6 +1165,7 @@ fn show_with(
         #[cfg(target_os = "macos")]
         let _ = macos::show(
             macos::Note {
+                key: &key,
                 title: &title,
                 subtitle: &account,
                 body: &body,
@@ -1172,8 +1182,64 @@ fn show_with(
             windows,
             target_os = "macos"
         )))]
-        let _ = (title, account, body, target, buttons, system_sound, picture);
+        let _ = (
+            key,
+            title,
+            account,
+            body,
+            target,
+            buttons,
+            system_sound,
+            picture,
+        );
     });
+}
+
+/// The notifications shown lately on Linux and FreeBSD: (key, the id its
+/// server gave it), oldest first, to take one back by its key.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+static XDG_SHOWN: Mutex<std::collections::VecDeque<(String, u32)>> =
+    Mutex::new(std::collections::VecDeque::new());
+/// How many are remembered.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const MOST_SHOWN: usize = 256;
+
+/// A reminder's notification's key, for event or task `uid`.
+fn reminder_key(uid: &str) -> String {
+    format!("reminder:{uid}")
+}
+
+/// Takes back the reminder of event or task `uid` from the screen and the
+/// notification center: dismissed on another device, or gone.
+pub fn withdraw_reminder(uid: &str) {
+    withdraw(reminder_key(uid));
+}
+
+/// Takes back the notification of key `key`, where it's still shown.
+fn withdraw(key: String) {
+    #[cfg(target_os = "android")]
+    std::thread::spawn(move || crate::android::withdraw(&key));
+    #[cfg(target_os = "ios")]
+    crate::ios::withdraw(&key);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        let id = {
+            let mut ids = XDG_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+            ids.iter()
+                .position(|(k, _)| *k == key)
+                .and_then(|at| ids.remove(at))
+                .map(|(_, id)| id)
+        };
+        if let Some(id) = id {
+            std::thread::spawn(move || xdg::close(id));
+        }
+    }
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        let _ = toast::withdraw(super::windows::APP_ID, &key);
+    });
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || macos::withdraw(&key));
 }
 
 /// A notification's click ("default") or button, with what it acts on

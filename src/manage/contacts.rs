@@ -226,6 +226,13 @@ impl Backend {
             .and_then(|json| serde_json::from_str(&json).ok())
             .filter(|s: &carddav::Server| !s.url.is_empty())
     }
+    /// How many cards contacts source `id` keeps, without reading them.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(crate) fn kept_card_count(&self, id: &str) -> usize {
+        self.store
+            .record_count(&pim_sources::key_in(CARDS, id))
+            .unwrap_or(0)
+    }
     /// When the address book was last read from the server.
     pub fn contacts_synced(&self) -> Option<i64> {
         self.card_pref(SYNCED)?.parse().ok()
@@ -1173,7 +1180,9 @@ impl Backend {
                         .filter(|c| crate::sync::tuta::lists::list_group(&c.href).is_some()),
                 ),
             }
-            return self.replace_server_cards(cards);
+            let count = self.replace_server_cards(cards.clone())?;
+            self.refresh_tuta_birthdays(&a, &cards);
+            return Ok(count);
         }
         if let Some(a) = self.contacts_pinal(&server)? {
             return self.sync_pinal_contacts(&a, server);

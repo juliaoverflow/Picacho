@@ -9,14 +9,12 @@
 //! without a Z; DCREATED; AALARM, DALARM and MALARM; ATTENDEE's ROLE,
 //! STATUS, EXPECT and RSVP; TRANSP as a number; and the RRULE grammar of
 //! §3.2 (`W1 MO TH #10`, `MP1 1+ 2- FR`, `MD1 1 LD`, `YM1 6 7`, `YD3 1 100`,
-//! `D2 0800 1200 19971224T000000Z`).
+//! `D2 0800 1200 19971224T000000Z`). A file may mix VCALENDARs of both
+//! versions; each is read by its own.
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Timelike};
 use encoding_rs::Encoding;
 use sha2::Digest;
 
-/// Lines looked at for VERSION before deciding a text isn't vCalendar:
-/// the calendar's own properties (a DAYLIGHT a year, at most) come first.
-const MAX_HEADER_LINES: usize = 1_000;
 /// DAYLIGHT rules kept per calendar; more add nothing a file of today's
 /// events needs, and each is checked against every time zone.
 const MAX_DAYLIGHT: usize = 64;
@@ -26,12 +24,18 @@ const MAX_RULE_TOKENS: usize = 400;
 const MAX_LIST: usize = 1_000;
 /// Reminders (AALARM, DALARM, MALARM) per event or task.
 const MAX_ALARMS: usize = 16;
+/// A sound sent inside an AALARM, base64 as written: past this it's
+/// left out (the reminder still sounds, with the app's own sound).
+const MAX_INLINE_SOUND: usize = 1 << 20;
 /// A reminder's repeats (its third part).
 const MAX_ALARM_REPEAT: u32 = 100;
+/// Times of a rule with both a count and an end date walked to see
+/// which it reaches first.
+const MAX_COUNT_WALK: usize = 100_000;
 /// The length of a date or time value read; longer isn't one.
 const MAX_TIME_LEN: usize = 32;
 
-/// Whether `text` is a vCalendar 1.0 object: its VCALENDAR says
+/// Whether `text` holds a vCalendar 1.0 object: a VCALENDAR that says
 /// VERSION:1.0 before any component.
 pub fn is_vcal(text: &str) -> bool {
     is_vcal_bytes(text.as_bytes())
@@ -43,32 +47,85 @@ pub fn is_vcal_bytes(bytes: &[u8]) -> bool {
         return is_vcal(&text);
     }
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let mut inside = false;
-    for line in bytes.split(|&b| b == b'\n').take(MAX_HEADER_LINES) {
-        let line = line.trim_ascii();
-        if line.eq_ignore_ascii_case(b"BEGIN:VCALENDAR") {
-            inside = true;
-        } else if !inside {
-            continue;
-        } else if starts_with_ci(line, b"BEGIN:") || starts_with_ci(line, b"END:") {
-            return false;
-        } else if starts_with_ci(line, b"VERSION")
-            && let Some(colon) = line.iter().position(|&b| b == b':')
-            && matches!(line.get(7), Some(b':' | b';'))
-        {
-            return line[colon + 1..].trim_ascii() == b"1.0";
-        }
-    }
-    false
+    let lines: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
+    blocks(&lines).iter().any(|b| b.version_one)
 }
 
-/// A vCalendar 1.0 object read as text already (its values in UTF-8, as
-/// a String has them) as iCalendar 2.0.
+/// A top-level VCALENDAR of a text: its lines (BEGIN and END included)
+/// and whether it is vCalendar 1.0.
+#[derive(Debug, PartialEq, Eq)]
+struct Block {
+    start: usize,
+    end: usize,
+    version_one: bool,
+}
+
+/// The top-level VCALENDARs of `lines`. A file may hold several, of both
+/// versions; each is read by its own VERSION, the first one it gives
+/// before any component (one after is a component's, or a mistake).
+fn blocks<L: AsRef<[u8]>>(lines: &[L]) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    // The block being read: where it starts, whether its header is still
+    // being read, and its version once given.
+    let mut current: Option<(usize, bool, Option<bool>)> = None;
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.as_ref().trim_ascii();
+        if starts_with_ci(line, b"BEGIN:") {
+            if depth == 0 {
+                if line[6..].trim_ascii().eq_ignore_ascii_case(b"VCALENDAR") {
+                    current = Some((i, true, None));
+                    depth = 1;
+                }
+                continue;
+            }
+            if let Some(c) = current.as_mut() {
+                c.1 = false;
+            }
+            depth += 1;
+        } else if starts_with_ci(line, b"END:") {
+            if depth == 0 {
+                continue;
+            }
+            depth -= 1;
+            if depth == 0
+                && let Some((start, _, version)) = current.take()
+            {
+                out.push(Block {
+                    start,
+                    end: i,
+                    version_one: version == Some(true),
+                });
+            }
+        } else if depth == 1
+            && let Some((_, true, version @ None)) = current.as_mut()
+            && starts_with_ci(line, b"VERSION")
+            && matches!(line.get(7), Some(b':' | b';'))
+            && let Some(colon) = head_end(line)
+        {
+            *version = Some(line[colon + 1..].trim_ascii() == b"1.0");
+        }
+    }
+    // One cut short (no END:VCALENDAR) is read to the end.
+    if let Some((start, _, version)) = current {
+        out.push(Block {
+            start,
+            end: lines.len().saturating_sub(1),
+            version_one: version == Some(true),
+        });
+    }
+    out
+}
+
+/// A text read already (its values in UTF-8, as a String has them) with
+/// its vCalendar 1.0 objects as iCalendar 2.0, its iCalendar ones as
+/// they were.
 pub fn from_text(text: &str) -> String {
     convert(text.as_bytes(), None, true)
 }
 
-/// A vCalendar 1.0 object's bytes as iCalendar 2.0. A value is read in
+/// A file's or MIME part's bytes as iCalendar 2.0: its vCalendar 1.0
+/// objects turned, its iCalendar ones kept. A vCalendar value is read in
 /// the CHARSET it names, else in `charset` (its MIME part's), else as
 /// UTF-8 where it is that, else as Windows-1252.
 pub fn to_icalendar(bytes: &[u8], charset: Option<&str>) -> String {
@@ -264,18 +321,10 @@ fn decode_value(
     let charset = prop
         .param("CHARSET")
         .and_then(|c| Encoding::for_label(c.as_bytes()));
-    let bytes = match &transfer {
-        Some(b) => b.as_slice(),
+    match &transfer {
+        Some(b) => text_of(b, charset.or(container), false),
         // Read from a String: already UTF-8, whatever CHARSET says.
-        None if utf8 => return String::from_utf8_lossy(raw).into_owned(),
-        None => raw,
-    };
-    if let Some(e) = charset.or(container) {
-        return e.decode_without_bom_handling(bytes).0.into_owned();
-    }
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_owned(),
-        Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
+        None => text_of(raw, charset.or(container), utf8),
     }
 }
 
@@ -599,24 +648,43 @@ fn matching_zone(
     })
 }
 
-/// vCalendar 1.0 as iCalendar 2.0, each VCALENDAR in it in turn.
+/// Each VCALENDAR in turn: vCalendar 1.0 as iCalendar 2.0, iCalendar
+/// as it was (decoded as a whole value would be).
 fn convert(bytes: &[u8], container: Option<&'static Encoding>, utf8: bool) -> String {
-    let props: Vec<Prop> = unfold(bytes)
-        .iter()
-        .filter_map(|l| read_prop(l, container, utf8))
-        .collect();
+    let lines = unfold(bytes);
     let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < props.len() {
-        if props[i].name == "BEGIN" && props[i].value.trim().eq_ignore_ascii_case("VCALENDAR") {
-            let end = matching_end(&props, i);
-            calendar(&props[i + 1..end], &mut out);
-            i = end + 1;
+    for block in blocks(&lines) {
+        let lines = &lines[block.start..=block.end];
+        if block.version_one {
+            let props: Vec<Prop> = lines
+                .iter()
+                .filter_map(|l| read_prop(l, container, utf8))
+                .collect();
+            let end = matching_end(&props, 0);
+            calendar(
+                &props[1.min(props.len())..end.max(1).min(props.len())],
+                &mut out,
+            );
         } else {
-            i += 1;
+            out.extend(lines.iter().map(|l| text_of(l, container, utf8)));
         }
     }
     out.iter().map(|l| super::fold(l)).collect()
+}
+
+/// Bytes as text: already UTF-8 where read from a String, else in the
+/// container's charset, else UTF-8 where they are that, else Windows-1252.
+fn text_of(bytes: &[u8], container: Option<&'static Encoding>, utf8: bool) -> String {
+    if utf8 {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    if let Some(e) = container {
+        return e.decode_without_bom_handling(bytes).0.into_owned();
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
+    }
 }
 
 /// The index of the END matching the BEGIN at `begin` (or the last line
@@ -1093,9 +1161,7 @@ fn alarm(
     match p.name.as_str() {
         "AALARM" => {
             lines.push("ACTION:AUDIO".into());
-            if let Some(sound) = field(3).filter(|s| s.contains("://") || s.starts_with("cid:")) {
-                lines.push(format!("ATTACH:{sound}"));
-            }
+            lines.extend(field(3).and_then(|sound| alarm_sound(p, sound)));
         }
         "DALARM" => {
             lines.push("ACTION:DISPLAY".into());
@@ -1144,6 +1210,49 @@ fn alarm(
     Some(lines)
 }
 
+/// An AALARM's sound as ATTACH: a link (VALUE=URL), a part of the
+/// message (VALUE=CONTENT-ID), or the sound itself (ENCODING=BASE64),
+/// its TYPE (PCM, WAVE, AIFF or a media type) as FMTTYPE.
+fn alarm_sound(p: &Prop, sound: &str) -> Option<String> {
+    let kind = p.param("VALUE").unwrap_or_default().to_ascii_uppercase();
+    let encoding = p.param("ENCODING").unwrap_or_default().to_ascii_uppercase();
+    if matches!(kind.as_str(), "CONTENT-ID" | "CID") || sound.starts_with("cid:") {
+        let id = sound.trim_start_matches("cid:").trim_matches(['<', '>']);
+        return (!id.is_empty() && !id.contains(char::is_whitespace))
+            .then(|| format!("ATTACH:cid:{id}"));
+    }
+    if kind == "URL" || sound.contains("://") {
+        return (!sound.contains(char::is_whitespace)).then(|| format!("ATTACH:{sound}"));
+    }
+    if !matches!(encoding.as_str(), "BASE64" | "B") {
+        return None;
+    }
+    let data: String = sound.chars().filter(|c| !c.is_whitespace()).collect();
+    use base64::Engine;
+    if data.is_empty()
+        || data.len() > MAX_INLINE_SOUND
+        || base64::engine::general_purpose::STANDARD
+            .decode(&data)
+            .is_err()
+    {
+        return None;
+    }
+    let media = match p.param("TYPE").map(str::to_ascii_lowercase).as_deref() {
+        Some("wave" | "wav") => Some("audio/wav".to_owned()),
+        Some("aiff") => Some("audio/aiff".to_owned()),
+        Some("pcm") => Some("audio/basic".to_owned()),
+        Some(m)
+            if m.split_once('/')
+                .is_some_and(|(a, b)| is_token(a) && is_token(&b.replace(['.', '+'], "-"))) =>
+        {
+            Some(m.to_owned())
+        }
+        _ => None,
+    };
+    let fmt = media.map(|m| format!(";FMTTYPE={m}")).unwrap_or_default();
+    Some(format!("ATTACH{fmt};ENCODING=BASE64;VALUE=BINARY:{data}"))
+}
+
 fn weekday_code(day: chrono::Weekday) -> &'static str {
     use chrono::Weekday::*;
     match day {
@@ -1176,7 +1285,7 @@ fn signed(token: &str, most: i32) -> Option<i32> {
 
 /// A vCalendar 1.0 RRULE (§3.2's grammar) as an RFC 5545 one. Without a
 /// count (`#n`, `#0` for ever) or an end date it happens twice, as the
-/// grammar's default says. With both, the end date is kept.
+/// grammar's default says. With both, whichever it reaches first.
 fn rule(text: &str, start: Option<When>, all_day: bool, zone: &Zone) -> Option<String> {
     let mut tokens = text.split_whitespace();
     let first = tokens.next()?.to_ascii_uppercase();
@@ -1303,8 +1412,9 @@ fn rule(text: &str, start: Option<When>, all_day: bool, zone: &Zone) -> Option<S
             list(numbers.iter().map(i32::to_string).collect())
         ));
     }
-    // Times of day as BYHOUR and BYMINUTE, where every hour with every
-    // minute is exactly those times; otherwise the start's time alone.
+    // A day's times as BYHOUR and BYMINUTE: every hour with every minute,
+    // and where that grid has times not asked for, BYSETPOS picking those
+    // asked for out of each day's grid (in time order).
     if !times.is_empty() {
         times.sort_unstable();
         times.dedup();
@@ -1313,25 +1423,102 @@ fn rule(text: &str, start: Option<When>, all_day: bool, zone: &Zone) -> Option<S
         hours.dedup();
         minutes.sort_unstable();
         minutes.dedup();
-        if hours.len() * minutes.len() == times.len() {
+        parts.push(format!(
+            "BYHOUR={}",
+            list(hours.iter().map(u32::to_string).collect())
+        ));
+        parts.push(format!(
+            "BYMINUTE={}",
+            list(minutes.iter().map(u32::to_string).collect())
+        ));
+        if hours.len() * minutes.len() != times.len() {
+            let position = |(h, m): &(u32, u32)| {
+                let hi = hours.iter().position(|x| x == h).unwrap_or_default();
+                let mi = minutes.iter().position(|x| x == m).unwrap_or_default();
+                hi * minutes.len() + mi + 1
+            };
             parts.push(format!(
-                "BYHOUR={}",
-                list(hours.iter().map(u32::to_string).collect())
-            ));
-            parts.push(format!(
-                "BYMINUTE={}",
-                list(minutes.iter().map(u32::to_string).collect())
+                "BYSETPOS={}",
+                list(times.iter().map(|t| position(t).to_string()).collect())
             ));
         }
     }
-    let until = until.and_then(|u| until_value(u, start, all_day, zone));
-    match (until, count) {
+    let base = parts.join(";");
+    // RFC 5545 takes a count or an end, not both: the one reached first.
+    let forever = count == Some(0);
+    let count = count.filter(|&n| n > 0);
+    let until = until
+        .filter(|&u| count.is_none_or(|n| !count_ends_first(&base, n, start, u, all_day, zone)));
+    match (
+        until.and_then(|u| until_value(u, start, all_day, zone)),
+        count,
+    ) {
         (Some(u), _) => parts.push(format!("UNTIL={u}")),
-        (None, Some(0)) => {}
         (None, Some(n)) => parts.push(format!("COUNT={n}")),
+        // `#0`: for ever.
+        (None, None) if forever => {}
         (None, None) => parts.push("COUNT=2".into()),
     }
     Some(parts.join(";"))
+}
+
+/// Whether `rule` (without an end) happens `count` times before `until`,
+/// walking at most `MAX_COUNT_WALK` of its times: a count past that ends
+/// later than any end date worth keeping, so the end date is.
+fn count_ends_first(
+    rule: &str,
+    count: u32,
+    start: Option<When>,
+    until: When,
+    all_day: bool,
+    zone: &Zone,
+) -> bool {
+    let Some(start) = start else { return false };
+    let day_end = |w: When| match w {
+        When::Date(d) => d.and_hms_opt(23, 59, 59).map(When::Local),
+        other => Some(other),
+    };
+    let (dtstart, limit) = if all_day || matches!(start, When::Date(_)) {
+        let first = start.date().and_time(NaiveTime::MIN).and_utc();
+        let Some(last) = until.date().and_hms_opt(23, 59, 59) else {
+            return false;
+        };
+        (
+            first.with_timezone(&rrule::Tz::UTC),
+            last.and_utc().timestamp(),
+        )
+    } else {
+        let Some(limit) = day_end(until).and_then(|u| zone.utc(u)) else {
+            return false;
+        };
+        let dtstart = match (start, zone.iana) {
+            (When::Local(t), Some(z)) => rrule::Tz::from(z).from_local_datetime(&t).earliest(),
+            (When::Local(t), None) if zone.floating() => {
+                rrule::Tz::LOCAL.from_local_datetime(&t).earliest()
+            }
+            _ => zone
+                .utc(start)
+                .map(|t| t.and_utc().with_timezone(&rrule::Tz::UTC)),
+        };
+        let Some(dtstart) = dtstart else { return false };
+        (dtstart, limit.and_utc().timestamp())
+    };
+    let Ok(parsed) = format!("{rule};COUNT={count}").parse::<rrule::RRule<rrule::Unvalidated>>()
+    else {
+        return false;
+    };
+    let Ok(valid) = parsed.validate(dtstart) else {
+        return false;
+    };
+    if count as usize > MAX_COUNT_WALK {
+        return false;
+    }
+    rrule::RRuleSet::new(dtstart)
+        .rrule(valid)
+        .limit()
+        .into_iter()
+        .take(count as usize)
+        .all(|t| t.timestamp() <= limit)
 }
 
 /// An RRULE's end as UNTIL must be (RFC 5545 §3.3.10): a date for an

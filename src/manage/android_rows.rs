@@ -10,7 +10,8 @@
 //! - an event: `title`, `description`, `location`, `dtstart`, `dtend`,
 //!   `allDay`, `tz` (empty: the device's), `url`, `rrule`, `rdate` and `exdate`
 //!   (lists of times), `exrule` (written only: the series' EXRULEs, a line
-//!   each; kept as they were whatever the phone does), `status` (`TENTATIVE`, `CONFIRMED`, `CANCELLED`),
+//!   each; kept as they were whatever the phone does), `exruleDates`
+//!   (written only: the times they leave out, for iOS), `status` (`TENTATIVE`, `CONFIRMED`, `CANCELLED`),
 //!   `reminders` (minutes before), `organizer` and `attendees` (to show:
 //!   not taken back), `exceptions` (changed or cancelled occurrences, each
 //!   with its `recurrenceId` and the same fields);
@@ -31,6 +32,10 @@ use serde_json::{Value, json};
 
 /// The most exceptions, reminders and list entries taken from a row.
 const MAX_LIST: usize = 200;
+/// How far past now, and how many, the times a series' EXRULEs leave out
+/// are written as removed occurrences where only those can be kept.
+const EXRULE_AHEAD: i64 = 2 * 366 * 86_400;
+const MAX_EXRULE_DATES: usize = 1000;
 /// The longest text taken of a field.
 const MAX_TEXT: usize = 256 * 1024;
 /// The largest photo taken, in octets of base64.
@@ -131,6 +136,15 @@ fn event_fields(series: &Event, overrides: &[Event]) -> Value {
     v["rdate"] = json!(series.rdates.iter().map(|t| t * 1000).collect::<Vec<_>>());
     v["exdate"] = json!(series.exdates.iter().map(|t| t * 1000).collect::<Vec<_>>());
     v["exrule"] = json!(series.exrules.join("\n"));
+    // The times those rules leave out, for iOS, which has no EXRULE: from
+    // the start to `EXRULE_AHEAD` past now.
+    let until = chrono::Utc::now().timestamp() + EXRULE_AHEAD;
+    v["exruleDates"] = json!(
+        ical::exrule_starts(series, series.start, until, MAX_EXRULE_DATES)
+            .iter()
+            .map(|t| t * 1000)
+            .collect::<Vec<_>>()
+    );
     v["reminders"] = json!(
         series
             .alarms
@@ -157,8 +171,10 @@ fn event_fields(series: &Event, overrides: &[Event]) -> Value {
             }))
             .collect::<Vec<_>>()
     );
+    // The phone's RDATEs are times alone: a repeat of its own length goes
+    // as an exception.
     v["exceptions"] = json!(
-        overrides
+        ical::with_period_overrides(series, overrides)
             .iter()
             .filter_map(|o| {
                 let mut x = event_times(o);
@@ -327,6 +343,8 @@ fn apply_event(base: Option<(Event, Vec<Event>)>, f: &Value) -> String {
         .to_owned();
     series.rdates = times(&f["rdate"]);
     series.exdates = times(&f["exdate"]);
+    let rdates = &series.rdates;
+    series.rdate_periods.retain(|(s, _)| rdates.contains(s));
     if let Some(reminders) = f["reminders"].as_array() {
         series.alarms = reminders
             .iter()

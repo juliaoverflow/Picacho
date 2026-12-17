@@ -50,6 +50,9 @@ pub(super) enum TutaCalendarAction {
     Alarm(String, i64),
     /// The same for its all-day events (seconds before the day starts).
     AllDayAlarm(String, i64),
+    /// The same for its tasks: due on a day (`true`) or at a time, in
+    /// seconds before they're due.
+    TaskAlarm(String, bool, i64),
     /// Accepts (`true`) or declines an invitation to a calendar (its id).
     Answer(String, bool),
 }
@@ -123,6 +126,26 @@ impl MailApp {
                 let alarms = toggled(&now, seconds);
                 self.calendar_run(cx, move |b| {
                     b.set_calendar_default_all_day_alarms(&href, &alarms)?;
+                    Ok(t!("tuta-calendars-reminders-saved").to_owned())
+                });
+            }
+            TutaCalendarAction::TaskAlarm(href, all_day, seconds) => {
+                let now = self
+                    .backend
+                    .calendars()
+                    .into_iter()
+                    .find(|c| c.href == href)
+                    .map(|c| {
+                        if all_day {
+                            c.default_task_all_day_alarms
+                        } else {
+                            c.default_task_alarms
+                        }
+                    })
+                    .unwrap_or_default();
+                let alarms = toggled(&now, seconds);
+                self.calendar_run(cx, move |b| {
+                    b.set_calendar_default_task_alarms(&href, all_day, &alarms)?;
                     Ok(t!("tuta-calendars-reminders-saved").to_owned())
                 });
             }
@@ -443,13 +466,70 @@ impl MailApp {
                     minutes = other / 60
                 )));
             }
+            // Tasks' (`default-alarm-vtodo-*`), where it keeps tasks.
+            let takes_tasks =
+                cal.components.is_empty() || cal.components.iter().any(|k| k == "VTODO");
+            let task_rows = takes_tasks.then(|| {
+                let row = |all_day: bool, title: &'static str| {
+                    let (presets, current): (&[i64], &[i64]) = if all_day {
+                        (&ALL_DAY_PRESETS, &cal.default_task_all_day_alarms)
+                    } else {
+                        (&PRESETS, &cal.default_task_alarms)
+                    };
+                    let kind = if all_day { "day" } else { "time" };
+                    let mut row = div()
+                        .id(SharedString::from(format!("dav-task-{kind}-defaults-{i}")))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(muted(title.to_owned()));
+                    for (j, seconds) in presets.iter().enumerate() {
+                        let label = if all_day {
+                            all_day_label(*seconds)
+                        } else if *seconds == 0 {
+                            t!("calendar-task-when-due")
+                        } else {
+                            preset_label(*seconds)
+                        };
+                        row = row.child(self.button(
+                            format!("dav-task-{kind}-alarm-{i}-{j}"),
+                            label,
+                            if current.contains(seconds) {
+                                "check"
+                            } else {
+                                ""
+                            },
+                            Action::TutaCalendar(TutaCalendarAction::TaskAlarm(
+                                cal.href.clone(),
+                                all_day,
+                                *seconds,
+                            )),
+                            false,
+                            cx,
+                        ));
+                    }
+                    for other in current.iter().filter(|a| !presets.contains(a)) {
+                        row = row.child(muted(t!(
+                            "tuta-calendars-minutes-before",
+                            minutes = other / 60
+                        )));
+                    }
+                    row
+                };
+                [
+                    row(false, t!("calendar-task-reminders")),
+                    row(true, t!("calendar-task-day-reminders")),
+                ]
+            });
             list = list.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .child(presets)
-                    .child(all_day),
+                    .child(all_day)
+                    .children(task_rows.into_iter().flatten()),
             );
         }
         rows.row(self.setting(

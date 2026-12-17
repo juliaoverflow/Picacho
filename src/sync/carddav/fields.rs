@@ -533,6 +533,396 @@ pub(super) fn with_param(line: &str, name: &str, value: &str) -> String {
     format!("{}:{rest}", out.join(";"))
 }
 
+/// Picacho as a source of PIDs (RFC 6350 §6.7.7): the same for every
+/// install, which read each other's PIDs from the card they share and
+/// number on from them.
+pub const PICACHO_CLIENT: &str = "urn:uuid:7d3f6c52-1b84-5c0e-9a6f-2e41b8d0c937";
+
+/// PIDs for lines Picacho adds to a card that has PIDs (RFC 6350 §5.5):
+/// `local.source`, `source` Picacho's in CLIENTPIDMAP, `local` past every
+/// one used with it.
+pub(super) struct PidMaker {
+    on: bool,
+    source: u32,
+    next: u32,
+    /// Picacho isn't in the card's CLIENTPIDMAP yet.
+    new_source: bool,
+    used: bool,
+}
+
+impl PidMaker {
+    /// For a card of `lines` (unfolded) whose CLIENTPIDMAP is `clients`.
+    pub(super) fn new(lines: &[String], clients: &[(String, String)]) -> Self {
+        let mut pids: Vec<(u32, Option<u32>)> = Vec::new();
+        for line in lines {
+            let Some((head, _)) = super::split_content(line) else {
+                continue;
+            };
+            let Some(value) = super::param_of(head, "PID") else {
+                continue;
+            };
+            for pid in value.split(',') {
+                let (local, source) = match pid.trim().split_once('.') {
+                    Some((l, s)) => (l.parse().ok(), s.parse().ok()),
+                    None => (pid.trim().parse().ok(), None),
+                };
+                if let Some(local) = local {
+                    pids.push((local, source));
+                }
+            }
+        }
+        let ids: Vec<u32> = clients
+            .iter()
+            .filter_map(|(id, _)| id.trim().parse().ok())
+            .collect();
+        let ours = clients
+            .iter()
+            .find(|(_, uri)| uri.trim().eq_ignore_ascii_case(PICACHO_CLIENT))
+            .and_then(|(id, _)| id.trim().parse().ok());
+        let source = ours.unwrap_or_else(|| ids.iter().copied().max().unwrap_or(0) + 1);
+        let next = pids
+            .iter()
+            .filter(|(_, s)| *s == Some(source))
+            .map(|(l, _)| *l)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        Self {
+            on: !pids.is_empty() || !clients.is_empty(),
+            source,
+            next,
+            new_source: ours.is_none(),
+            used: false,
+        }
+    }
+    /// `line` with a PID of Picacho's, where the card has PIDs and the
+    /// line none.
+    pub(super) fn with_pid(&mut self, line: String) -> String {
+        let has = super::split_content(&line)
+            .is_some_and(|(head, _)| super::param_of(head, "PID").is_some());
+        if !self.on || has {
+            return line;
+        }
+        let pid = format!("{}.{}", self.next, self.source);
+        self.next += 1;
+        self.used = true;
+        with_param(&line, "PID", &pid)
+    }
+    /// The CLIENTPIDMAP line naming Picacho, where a PID of its was given
+    /// and the card didn't name it yet.
+    pub(super) fn map_line(&self) -> Option<String> {
+        (self.used && self.new_source)
+            .then(|| format!("CLIENTPIDMAP:{};{PICACHO_CLIENT}", self.source))
+    }
+}
+
+/// The most octets of a card's further properties kept with a service
+/// that has no place of its own for them (`Extras`).
+pub const MOST_EXTRAS: usize = 16 * 1024;
+
+/// A card's further properties, for services that keep a contact in a
+/// model of their own (Google, Exchange): those the service has no field
+/// for go with the contact as one JSON text, in a place the service keeps
+/// for apps (Google's `clientData`, an Exchange named property), and are
+/// read back from there. Each service clears what it keeps itself first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Extras {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub email_types: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phone_types: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub address_types: Vec<(String, String)>,
+    /// Postal addresses the service has no room for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alt_names: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub logo: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sound: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gender: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gender_identity: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub geo: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tz: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub langs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fb_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cal_uris: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cal_adr_uris: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expertise: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hobbies: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interests: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub org_directories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub js_props: Vec<(String, String)>,
+}
+
+impl Extras {
+    /// Every further property of `card`.
+    pub fn of(card: &super::Card) -> Self {
+        Self {
+            email_types: card.email_types.clone(),
+            phone_types: card.phone_types.clone(),
+            address_types: card.address_types.clone(),
+            addresses: Vec::new(),
+            alt_names: card.alt_names.clone(),
+            keys: card.keys.clone(),
+            logo: card.logo.clone(),
+            sound: card.sound.clone(),
+            gender: card.gender.clone(),
+            gender_identity: card.gender_identity.clone(),
+            categories: card.categories.clone(),
+            role: card.role.clone(),
+            geo: card.geo.clone(),
+            tz: card.tz.clone(),
+            langs: card.langs.clone(),
+            fb_urls: card.fb_urls.clone(),
+            cal_uris: card.cal_uris.clone(),
+            cal_adr_uris: card.cal_adr_uris.clone(),
+            expertise: card.expertise.clone(),
+            hobbies: card.hobbies.clone(),
+            interests: card.interests.clone(),
+            org_directories: card.org_directories.clone(),
+            js_props: card.js_props.clone(),
+        }
+    }
+    /// As JSON text, at most `MOST_EXTRAS` octets: past that, pictures,
+    /// sounds and keys the card holds (`data:` URIs) are left out first,
+    /// then every key, then JSPROP's; `None` where nothing is left or it
+    /// still doesn't fit.
+    pub fn to_json(&self) -> Option<String> {
+        let mut e = self.clone();
+        let fits = |e: &Extras| {
+            serde_json::to_string(e)
+                .ok()
+                .filter(|t| t.len() <= MOST_EXTRAS)
+        };
+        let shrink: [&dyn Fn(&mut Extras); 3] = [
+            &|e| {
+                for media in [&mut e.logo, &mut e.sound] {
+                    if media.starts_with("data:") {
+                        media.clear();
+                    }
+                }
+                e.keys.retain(|k| !k.starts_with("data:"));
+            },
+            &|e| e.keys.clear(),
+            &|e| e.js_props.clear(),
+        ];
+        let mut text = fits(&e);
+        for step in shrink {
+            if text.is_some() {
+                break;
+            }
+            step(&mut e);
+            text = fits(&e);
+        }
+        text.filter(|t| t != "{}")
+    }
+    /// Reads `text` (`to_json`'s, from the service), bounded; `None` where
+    /// it isn't that.
+    pub fn from_json(text: &str) -> Option<Self> {
+        if text.len() > MOST_EXTRAS * 2 {
+            return None;
+        }
+        serde_json::from_str(text).ok()
+    }
+    /// Puts what it holds into `card`; what it doesn't hold stays as the
+    /// service's own fields gave it.
+    pub fn apply(self, card: &mut super::Card) {
+        fn set<T: Default + PartialEq>(to: &mut T, from: T) {
+            if from != T::default() {
+                *to = from;
+            }
+        }
+        // Labels the service said are replaced, value by value, by those
+        // it couldn't say.
+        fn merge(to: &mut Vec<(String, String)>, from: Vec<(String, String)>) {
+            for (value, types) in from {
+                to.retain(|(v, _)| !v.eq_ignore_ascii_case(&value));
+                if !types.is_empty() {
+                    to.push((value, types));
+                }
+            }
+        }
+        merge(&mut card.email_types, self.email_types);
+        merge(&mut card.phone_types, self.phone_types);
+        merge(&mut card.address_types, self.address_types);
+        for a in self.addresses {
+            if !card.addresses.contains(&a) {
+                card.addresses.push(a);
+            }
+        }
+        set(&mut card.alt_names, self.alt_names);
+        set(&mut card.keys, self.keys);
+        set(&mut card.logo, self.logo);
+        set(&mut card.sound, self.sound);
+        set(&mut card.gender, self.gender);
+        set(&mut card.gender_identity, self.gender_identity);
+        set(&mut card.categories, self.categories);
+        set(&mut card.role, self.role);
+        set(&mut card.geo, self.geo);
+        set(&mut card.tz, self.tz);
+        set(&mut card.langs, self.langs);
+        set(&mut card.fb_urls, self.fb_urls);
+        set(&mut card.cal_uris, self.cal_uris);
+        set(&mut card.cal_adr_uris, self.cal_adr_uris);
+        set(&mut card.expertise, self.expertise);
+        set(&mut card.hobbies, self.hobbies);
+        set(&mut card.interests, self.interests);
+        set(&mut card.org_directories, self.org_directories);
+        set(&mut card.js_props, self.js_props);
+    }
+}
+
+/// Whether `types` (as `Card` keeps them) has `t`.
+pub fn has_type(types: &str, t: &str) -> bool {
+    types.split(',').any(|x| x == t)
+}
+
+/// A card with every further property, for services' tests.
+#[cfg(test)]
+pub fn full_card() -> super::Card {
+    super::Card {
+        uid: "full".into(),
+        name: "Ana Ek".into(),
+        emails: vec!["ana@work.example".into(), "ana@home.example".into()],
+        email_types: vec![
+            ("ana@work.example".into(), "pref,work".into()),
+            ("ana@home.example".into(), "home".into()),
+        ],
+        phones: vec!["+46 70 1".into(), "+46 8 2".into(), "+46 8 3".into()],
+        phone_types: vec![
+            ("+46 70 1".into(), "cell".into()),
+            ("+46 8 2".into(), "home".into()),
+            ("+46 8 3".into(), "fax,work".into()),
+        ],
+        addresses: vec![
+            "Storgatan 1, Lund, Skåne, 222 22, Sweden".into(),
+            "Kungsgatan 2, Stockholm, Stockholm, 111 22, Sweden".into(),
+        ],
+        address_types: vec![(
+            "Storgatan 1, Lund, Skåne, 222 22, Sweden".into(),
+            "home".into(),
+        )],
+        alt_names: vec![("sv".into(), "Ana Ek på svenska".into())],
+        keys: vec!["data:application/pgp-keys;base64,AAAA".into()],
+        logo: "https://example.com/logo.png".into(),
+        sound: "https://example.com/hi.ogg".into(),
+        gender: "O".into(),
+        gender_identity: "non-binary".into(),
+        categories: vec!["friends".into(), "board".into()],
+        role: "Treasurer".into(),
+        geo: "geo:55.7,13.19".into(),
+        tz: "Europe/Stockholm".into(),
+        langs: vec!["sv".into(), "en".into()],
+        fb_urls: vec!["https://example.com/fb".into()],
+        cal_uris: vec!["https://example.com/cal".into()],
+        cal_adr_uris: vec!["mailto:ana@work.example".into()],
+        expertise: vec![("expert".into(), "chemistry".into())],
+        hobbies: vec![("high".into(), "sailing".into())],
+        interests: vec![(String::new(), "jazz".into())],
+        org_directories: vec!["https://example.com/dir".into()],
+        js_props: vec![("example.com:foo".into(), "1".into())],
+        ..Default::default()
+    }
+}
+
+/// Whether `back` (a card read back from a service) has `card`'s further
+/// properties; `None`, else the first that differs.
+#[cfg(test)]
+pub fn further_differ(card: &super::Card, back: &super::Card) -> Option<&'static str> {
+    let types = |values: &[String], a: &dyn Fn(&str) -> String, b: &dyn Fn(&str) -> String| {
+        values.iter().all(|v| a(v) == b(v))
+    };
+    let checks: [(&'static str, bool); 26] = [
+        ("emails", card.emails == back.emails),
+        ("addresses", {
+            let mut a = card.addresses.clone();
+            let mut b = back.addresses.clone();
+            a.sort();
+            b.sort();
+            a == b
+        }),
+        (
+            "email_types",
+            types(&card.emails, &|e| card.email_types_of(e).into(), &|e| {
+                back.email_types_of(e).into()
+            }),
+        ),
+        (
+            "phone_types",
+            types(&card.phones, &|p| card.phone_types_of(p).into(), &|p| {
+                back.phone_types_of(p).into()
+            }),
+        ),
+        (
+            "address_types",
+            types(
+                &card.addresses,
+                &|a| card.address_types_of(a).into(),
+                &|a| back.address_types_of(a).into(),
+            ),
+        ),
+        ("alt_names", card.alt_names == back.alt_names),
+        ("keys", card.keys == back.keys),
+        ("logo", card.logo == back.logo),
+        ("sound", card.sound == back.sound),
+        ("gender", card.gender == back.gender),
+        (
+            "gender_identity",
+            card.gender_identity == back.gender_identity,
+        ),
+        ("categories", card.categories == back.categories),
+        ("role", card.role == back.role),
+        ("geo", card.geo == back.geo),
+        ("tz", card.tz == back.tz),
+        ("langs", card.langs == back.langs),
+        ("fb_urls", card.fb_urls == back.fb_urls),
+        ("cal_uris", card.cal_uris == back.cal_uris),
+        ("cal_adr_uris", card.cal_adr_uris == back.cal_adr_uris),
+        ("expertise", card.expertise == back.expertise),
+        ("hobbies", card.hobbies == back.hobbies),
+        ("interests", card.interests == back.interests),
+        (
+            "org_directories",
+            card.org_directories == back.org_directories,
+        ),
+        ("js_props", card.js_props == back.js_props),
+        ("phones", {
+            let mut a = card.phones.clone();
+            let mut b = back.phones.clone();
+            a.sort();
+            b.sort();
+            a == b
+        }),
+        ("model", back.model == MODEL),
+    ];
+    checks
+        .into_iter()
+        .find(|(_, same)| !same)
+        .map(|(name, _)| name)
+}
+
 #[cfg(test)]
 #[path = "fields_tests.rs"]
 mod tests;

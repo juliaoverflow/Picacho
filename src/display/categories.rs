@@ -11,11 +11,13 @@
 //! message (`Sorter`), so filtering the list never waits for it. Moving
 //! senders also teaches the model, on this computer (`learn_from_moved`).
 use super::*;
-use crate::manage::categories::{self as cats, Categorizing, Category, Known, Sorter, SortingAi};
+use crate::manage::categories::{
+    self as cats, Categorizing, Category, Known, Place, Sorter, SortingAi,
+};
 use crate::manage::local_ai;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A tab above the inbox: a category's, or All Mail at the end.
+/// A tab above the inbox: a category's, or All Mail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
     Is(Category),
@@ -23,7 +25,22 @@ pub(super) enum Tab {
     All,
 }
 
+impl From<Place> for Tab {
+    fn from(place: Place) -> Self {
+        match place {
+            Place::Is(c) => Self::Is(c),
+            Place::AllMail => Self::All,
+        }
+    }
+}
+
 impl Tab {
+    pub(super) fn place(self) -> Place {
+        match self {
+            Self::Is(c) => Place::Is(c),
+            Self::All => Place::AllMail,
+        }
+    }
     pub(super) fn key(self) -> &'static str {
         match self {
             Self::Is(c) => c.key(),
@@ -65,6 +82,12 @@ pub(super) fn hue_of(category: Category) -> Option<Hue> {
         Category::Transactions => Hue::Amber,
         Category::Travel => Hue::Sky,
         Category::Finance => Hue::Teal,
+        Category::Security => Hue::Red,
+        Category::Events => Hue::Lime,
+        Category::Developer => Hue::Slate,
+        Category::Jobs => Hue::Brown,
+        Category::Health => Hue::Green,
+        Category::Support => Hue::Fuchsia,
         Category::Updates => Hue::Blue,
         Category::Newsletters => Hue::Indigo,
         Category::Promotions => Hue::Pink,
@@ -85,9 +108,9 @@ pub(super) enum CatAction {
     ToggleEnabled,
     /// Turns a category's tab on or off.
     ToggleTab(Category),
-    /// Makes All Mail the first tab and the one the inbox opens on, or
-    /// puts it back last, after Primary.
-    ToggleAllMailFirst,
+    /// Puts a tab (All Mail's too) where another is: one dragged onto
+    /// another, or moved by one.
+    MoveTab(Tab, Tab),
     /// Lists the tabs to move these messages' senders to (none: the
     /// selection's).
     Menu(Vec<String>),
@@ -96,6 +119,13 @@ pub(super) enum CatAction {
     MoveSenders(Vec<String>, Category),
     /// Forgets where a sender (an address or `@domain`) was sorted.
     ForgetSender(String),
+}
+
+/// A tab dragged along the row, to put it elsewhere.
+#[derive(Clone)]
+pub(super) struct CategoryDrag {
+    tab: Tab,
+    label: String,
 }
 
 /// The inbox's sorting, as the window has it.
@@ -188,13 +218,18 @@ impl Sorting {
     pub(super) fn prefs(&self) -> &Categorizing {
         &self.sorter.prefs
     }
-    /// The tab the inbox opens on: All Mail where it comes first, else
-    /// Primary.
+    /// The tab the inbox opens on: the first in the row.
     fn first_tab(prefs: &Categorizing) -> Tab {
-        if prefs.all_mail_first {
-            Tab::All
+        prefs.row().first().map_or(Tab::All, |p| Tab::from(*p))
+    }
+    /// The tab rows not listed yet wait in: Primary's, or the first where
+    /// Primary has none.
+    pub(super) fn placeholder_tab(&self) -> Option<Category> {
+        let tabs = self.prefs().tabs();
+        if tabs.contains(&Category::Primary) {
+            Some(Category::Primary)
         } else {
-            Tab::Is(Category::Primary)
+            tabs.first().copied()
         }
     }
     /// The tab the inbox opens on.
@@ -202,14 +237,9 @@ impl Sorting {
         Self::first_tab(self.prefs())
     }
     /// The tabs shown, in order: the categories with one, and All Mail
-    /// last, or first where the person chose (`all_mail_first`).
+    /// where it was put.
     pub(super) fn tabs(&self) -> Vec<Tab> {
-        let categories = self.prefs().tabs().into_iter().map(Tab::Is);
-        if self.prefs().all_mail_first {
-            std::iter::once(Tab::All).chain(categories).collect()
-        } else {
-            categories.chain([Tab::All]).collect()
-        }
+        self.prefs().row().into_iter().map(Tab::from).collect()
     }
     /// Whether who is known has been read at least once: until then,
     /// everyone would look new to the Screener.
@@ -305,16 +335,18 @@ impl MailApp {
     }
 
     /// Keeps only the open tab's rows. Placeholders (rows not listed yet)
-    /// stay in Primary, where they hold their places until they load.
+    /// stay in Primary (or the first tab, where Primary has none), where
+    /// they hold their places until they load.
     pub(super) fn keep_tab(&mut self) {
         let Tab::Is(tab) = self.sorting.tab else {
             // All Mail keeps every row.
             return;
         };
+        let waits_here = self.sorting.placeholder_tab() == Some(tab);
         let listed = &self.messages;
         self.visible.retain(|&i| {
             if listed.entries()[i].pending() {
-                tab == Category::Primary
+                waits_here
             } else {
                 listed.verdict(i).tab == tab
             }
@@ -524,13 +556,13 @@ impl MailApp {
                 self.sorting.sorter_mut().prefs.toggle_tab(c);
                 self.save_categories(cx);
             }
-            CatAction::ToggleAllMailFirst => {
-                let prefs = &mut self.sorting.sorter_mut().prefs;
-                prefs.all_mail_first = !prefs.all_mail_first;
-                self.save_categories(cx);
-                // Shown from the start of the row, where the first tab is.
-                for scroll in [&self.sorting.tabs_scroll, &self.mobile.categories_scroll] {
-                    scroll.set_offset(point(px(0.), scroll.offset().y));
+            CatAction::MoveTab(c, to) => {
+                if c != to {
+                    self.sorting
+                        .sorter_mut()
+                        .prefs
+                        .move_to(c.place(), to.place());
+                    self.save_categories(cx);
                 }
             }
             CatAction::Menu(ids) => {
@@ -671,6 +703,35 @@ impl MailApp {
             .collect()
     }
 
+    /// A tab's menu: moving it along the row, or hiding it (but All
+    /// Mail's, which stays).
+    pub(super) fn cat_tab_menu(&self, tab: Tab) -> Vec<Entry> {
+        let prefs = self.sorting.prefs();
+        let mut entries = Vec::new();
+        if let Some(before) = prefs.neighbour(tab.place(), false, true) {
+            entries.push(entry(
+                t!("categories-move-earlier"),
+                "",
+                Action::Categories(CatAction::MoveTab(tab, before.into())),
+            ));
+        }
+        if let Some(after) = prefs.neighbour(tab.place(), true, true) {
+            entries.push(entry(
+                t!("categories-move-later"),
+                "",
+                Action::Categories(CatAction::MoveTab(tab, after.into())),
+            ));
+        }
+        if let Tab::Is(category) = tab {
+            entries.push(entry(
+                t!("categories-hide-tab"),
+                "eye-off",
+                Action::Categories(CatAction::ToggleTab(category)),
+            ));
+        }
+        entries
+    }
+
     /// The filter menu's switch for the inbox's tabs.
     pub(super) fn cat_filter_entries(&self) -> Vec<Entry> {
         if self.folder != Folder::Inbox || self.local_results.is_some() {
@@ -801,6 +862,33 @@ impl MailApp {
                 )
             })
             .tooltip(move |w, cx| Tooltip::new(tab.about()).build(w, cx))
+            // Dragged onto another tab, a tab (All Mail's too) takes its
+            // place; right-clicked, it offers moving and hiding.
+            .on_drag(
+                CategoryDrag {
+                    tab,
+                    label: tab.label().to_owned(),
+                },
+                move |d: &CategoryDrag, offset, _, cx| {
+                    cx.new(|_| organize::MailDragPreview {
+                        label: d.label.clone().into(),
+                        c,
+                        offset,
+                    })
+                },
+            )
+            .drag_over::<CategoryDrag>(move |s, _, _, _| s.bg(rgb(tint)).border_color(rgb(ink)))
+            .on_drop(cx.listener(move |this, d: &CategoryDrag, w, cx| {
+                this.cat_action(CatAction::MoveTab(d.tab, tab), w, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let entries = this.cat_tab_menu(tab);
+                    this.open_menu(e.position, entries, cx)
+                }),
+            )
             .map(|d| match tab {
                 // Messages dropped on a category's tab: their senders go
                 // there.
@@ -1124,26 +1212,66 @@ impl MailApp {
             prefs.enabled,
             t!("categories-sort-the-inbox"),
             |mut rows| {
-                rows = rows.row(self.switch_setting(
-                    t!("categories-all-mail-first"),
-                    t!("categories-all-mail-first-caption"),
-                    "categories-all-mail-first".into(),
-                    prefs.all_mail_first,
-                    act(CatAction::ToggleAllMailFirst),
-                    cx,
-                ));
-                for category in Category::ALL
-                    .into_iter()
-                    .filter(|c| *c != Category::Primary)
-                {
-                    rows = rows.row(self.switch_setting(
-                        category.label(),
-                        category.about(),
-                        format!("category-shown-{}", category.key()),
-                        !prefs.hidden.contains(&category),
-                        act(CatAction::ToggleTab(category)),
-                        cx,
-                    ));
+                // Every category and All Mail in the order their tabs take,
+                // each with its switch (All Mail stays) and the arrows that
+                // move it; an empty space keeps them in line where there's
+                // neither.
+                let slot = if self.mobile.on { mobile::TOUCH } else { 34. };
+                let switch_slot = if self.mobile.on {
+                    mobile::TOUCH.max(51.)
+                } else {
+                    38.
+                };
+                for place in prefs.arranged() {
+                    let tab = Tab::from(place);
+                    let key = tab.key();
+                    let arrow = |later: bool| match prefs.neighbour(place, later, false) {
+                        Some(to) => self
+                            .button(
+                                format!("category-{}-{key}", if later { "down" } else { "up" }),
+                                if later {
+                                    t!("categories-move-down")
+                                } else {
+                                    t!("categories-move-up")
+                                },
+                                if later { "arrow-down" } else { "arrow-up" },
+                                act(CatAction::MoveTab(tab, to.into())),
+                                false,
+                                cx,
+                            )
+                            .into_any_element(),
+                        None => div().w(px(slot)).into_any_element(),
+                    };
+                    let arrows = div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap_1()
+                        .child(arrow(false))
+                        .child(arrow(true));
+                    let row = match tab {
+                        Tab::Is(category) => self
+                            .switch_setting(
+                                category.label(),
+                                category.about(),
+                                format!("category-shown-{key}"),
+                                !prefs.hidden.contains(&category),
+                                act(CatAction::ToggleTab(category)),
+                                cx,
+                            )
+                            .child(arrows),
+                        Tab::All => div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                self.setting_label(tab.label(), tab.about())
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .child(div().flex_shrink_0().w(px(switch_slot)))
+                            .child(arrows),
+                    };
+                    rows = rows.row(row);
                 }
                 rows
             },

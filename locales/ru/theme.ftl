@@ -49,6 +49,14 @@ theme-token-hue-orange = Оранжевый
 
 theme-token-hue-amber = Янтарный
 
+theme-token-hue-lime = Лайм
+
+theme-token-hue-brown = Коричневый
+
+theme-token-hue-slate = Сланцевый
+
+theme-token-hue-fuchsia = Фуксия
+
 theme-radius-xs = Метки и чипы
 
 theme-radius-sm = Строки меню и малые кнопки

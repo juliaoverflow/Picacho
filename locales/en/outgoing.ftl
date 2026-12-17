@@ -90,3 +90,6 @@ outgoing-available-times = Here are some times that work for me ({ $zone }):
 outgoing-poll-votes = Votes: { $poll }
 # The text of a vote sent in someone's meeting poll. $name: the voter
 outgoing-voted-in-poll = { $name } voted in the poll { $poll }.
+# Sent to those who voted in a meeting poll from their calendar app, once
+# it's decided. $poll: its title. $when: the time chosen
+outgoing-poll-decided = The poll { $poll } is decided: { $when }.

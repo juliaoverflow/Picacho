@@ -6,6 +6,18 @@ categories-travel = Viajes
 
 categories-finance = Finanzas
 
+categories-security = Seguridad
+
+categories-events = Eventos
+
+categories-developer = Desarrollo
+
+categories-jobs = Empleo
+
+categories-health = Salud
+
+categories-support = Soporte
+
 categories-updates = Notificaciones
 
 categories-newsletters = Boletines
@@ -25,6 +37,18 @@ categories-updates-about = Notificaciones, alertas y recordatorios
 categories-travel-about = Vuelos, trenes, hoteles y otras reservas
 
 categories-finance-about = Bancos, tarjetas, facturas, extractos y pagos
+
+categories-security-about = Inicios de sesión, contraseñas, verificación en dos pasos y seguridad
+
+categories-events-about = Invitaciones, citas, recordatorios de reuniones y entradas
+
+categories-developer-about = Pull requests, compilaciones, alertas en la nube y herramientas de desarrollo
+
+categories-jobs-about = Ofertas de empleo, candidaturas, selección y entrevistas
+
+categories-health-about = Portales de pacientes, resultados médicos, farmacia y citas de salud
+
+categories-support-about = Tickets de ayuda, casos de soporte y devoluciones
 
 categories-newsletters-about = Boletines y resúmenes para leer
 
@@ -70,10 +94,6 @@ categories-sort-the-inbox = Clasificar la bandeja de entrada en categorías
 
 categories-sort-the-inbox-caption = Pestañas sobre la bandeja de entrada: Principal, Promociones, Social y otras, y después Todo el correo. Una categoría sin pestaña aparece en la que le corresponde.
 
-categories-all-mail-first = Abrir la bandeja de entrada en Todo el correo
-
-categories-all-mail-first-caption = Todo el correo pasa a ser la primera pestaña, antes de Principal
-
 categories-senders = Remitentes clasificados
 
 categories-senders-none = Haz clic derecho en un mensaje y elige Mover a categoría… para clasificar siempre a su remitente allí.
@@ -81,3 +101,13 @@ categories-senders-none = Haz clic derecho en un mensaje y elige Mover a categor
 categories-sender-goes-to = { $from } → { $category }
 
 categories-forget-sender = Olvidar
+
+categories-move-up = @Subir
+
+categories-move-down = @Bajar
+
+categories-move-earlier = Mover antes
+
+categories-move-later = Mover después
+
+categories-hide-tab = Ocultar pestaña

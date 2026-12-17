@@ -200,6 +200,11 @@ pub struct Card {
     /// (0) has them read again before it's shown or written (`upgrade`).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub model: u8,
+    /// What a service keeps with the contact for other apps (Google's
+    /// `clientData` but Picacho's), as JSON: written back as it was, as
+    /// the service replaces it whole.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service_data: String,
 }
 
 fn is_zero_u8(n: &u8) -> bool {
@@ -499,6 +504,27 @@ fn address_value(line: &str) -> String {
             format!(";;{};{};;;", escape(street), escape(rest))
         }
     }
+}
+
+/// A one-line address as its (street, city, region, postal code,
+/// country), as `address_value` divides it; and back, as `address_line`
+/// joins them.
+pub fn address_parts(line: &str) -> [String; 5] {
+    let value = address_value(line);
+    let parts: Vec<String> = components(&value)
+        .into_iter()
+        .skip(2)
+        .map(|p| unescape(p).trim().to_owned())
+        .collect();
+    std::array::from_fn(|i| parts.get(i).cloned().unwrap_or_default())
+}
+pub fn address_of_parts(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|p| p.trim().replace('\n', ", "))
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A BDAY value (`19900101`, `1990-01-01`, `--0101`, `--01-01`) as
@@ -1581,7 +1607,8 @@ pub fn write_vcard(card: &Card) -> String {
             "CALURI" => take(&mut cal_left, &unescape(value).trim().to_owned()),
             "CALADRURI" => take(&mut cal_adr_left, &unescape(value).trim().to_owned()),
             "ORG-DIRECTORY" => take(&mut directories_left, &unescape(value).trim().to_owned()),
-            "CLIENTPIDMAP" => before.client_pids == card.client_pids,
+            // PIDs on the card's lines name these: never taken off.
+            "CLIENTPIDMAP" => true,
             "EXPERTISE" => take(&mut expertise_left, &leveled_value(head, value)),
             "HOBBY" => take(&mut hobbies_left, &leveled_value(head, value)),
             "INTEREST" => take(&mut interests_left, &leveled_value(head, value)),
@@ -1684,6 +1711,7 @@ pub fn write_vcard(card: &Card) -> String {
     });
     // What changed, or wasn't there, written from the card's fields.
     let mut added: Vec<String> = Vec::new();
+    let mut pids = fields::PidMaker::new(&original, &before.client_pids);
     for line in own_lines(card) {
         let p = property(line.split(':').next().unwrap_or(""));
         let (head, value) = split_content(&line).unwrap_or((&line, ""));
@@ -1711,7 +1739,7 @@ pub fn write_vcard(card: &Card) -> String {
                     _ => addresses_left.iter().any(|a| **a == v),
                 };
                 if wanted {
-                    added.push(with_pid(&p, &v, line.clone()));
+                    added.push(pids.with_pid(with_pid(&p, &v, line.clone())));
                 }
                 continue;
             }
@@ -1753,8 +1781,19 @@ pub fn write_vcard(card: &Card) -> String {
                 contact_left.iter().any(|u| u.as_str() == v)
             }
             "GRAMGENDER" | "LANGUAGE" | "CREATED" | "BIRTHPLACE" | "DEATHPLACE" | "DEATHDATE"
-            | "LOGO" | "SOUND" | "GENDER" | "CATEGORIES" | "ROLE" | "GEO" | "TZ" | "LANG"
-            | "CLIENTPIDMAP" => !has(&p, &kept),
+            | "LOGO" | "SOUND" | "GENDER" | "CATEGORIES" | "ROLE" | "GEO" | "TZ" | "LANG" => {
+                !has(&p, &kept)
+            }
+            "CLIENTPIDMAP" => {
+                let pair = value.split_once(';').map(|(i, u)| (i.trim(), u.trim()));
+                !kept.iter().any(|l| {
+                    property(l.split(':').next().unwrap_or("")) == "CLIENTPIDMAP"
+                        && l.split_once(':')
+                            .and_then(|(_, v)| v.split_once(';'))
+                            .map(|(i, u)| (i.trim(), u.trim()))
+                            == pair
+                })
+            }
             "KEY" => keys_left.contains(&&fields::media_value(fields::Media::Key, head, value)),
             "FBURL" => fb_left.iter().any(|u| u.as_str() == value),
             "CALURI" => cal_left.iter().any(|u| u.as_str() == value),
@@ -1775,6 +1814,7 @@ pub fn write_vcard(card: &Card) -> String {
             added.push(line);
         }
     }
+    added.extend(pids.map_line());
     if !card.uid.is_empty() && !has("UID", &kept) {
         added.push(format!("UID:{}", escape(&card.uid)));
     }

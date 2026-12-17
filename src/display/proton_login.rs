@@ -484,7 +484,14 @@ impl MailApp {
     }
     /// What the security key or phone is waiting for.
     fn key_prompt_view(&self) -> AnyElement {
-        let c = self.colors();
+        key_prompt_element(&self.key_prompt, self.colors())
+    }
+}
+
+/// What a security key or phone is waiting for: a line, or the QR code a
+/// phone scans.
+pub(super) fn key_prompt_element(prompt: &KeyPrompt, c: Colors) -> AnyElement {
+    {
         let line = |text: &str| {
             div()
                 .flex()
@@ -496,7 +503,7 @@ impl MailApp {
                 .child(text.to_owned())
                 .into_any_element()
         };
-        match &self.key_prompt {
+        match prompt {
             KeyPrompt::Qr(url) => div()
                 .w_full()
                 .flex()

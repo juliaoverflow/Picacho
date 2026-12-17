@@ -27,6 +27,8 @@ use std::sync::{Mutex, OnceLock};
 
 /// A notification to show.
 pub(super) struct Note<'a> {
+    /// The notification's key, by which it's taken back (`withdraw`).
+    pub key: &'a str,
     pub title: &'a str,
     pub subtitle: &'a str,
     pub body: &'a str,
@@ -255,8 +257,17 @@ pub(super) fn show(note: Note<'_>, respond: fn(&str, &str)) -> Result<(), String
             content.setCategoryIdentifier(&NSString::from_str(&category(&center, note.buttons)));
         }
     }
+    let identifier = uuid::Uuid::new_v4().to_string();
+    {
+        let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        shown.retain(|(k, _)| k != note.key);
+        shown.push_back((note.key.to_owned(), identifier.clone()));
+        while shown.len() > MOST_SHOWN {
+            shown.pop_front();
+        }
+    }
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(&uuid::Uuid::new_v4().to_string()),
+        &NSString::from_str(&identifier),
         &content,
         None,
     );
@@ -271,4 +282,27 @@ pub(super) fn show(note: Note<'_>, respond: fn(&str, &str)) -> Result<(), String
     });
     center.addNotificationRequest_withCompletionHandler(&request, Some(&added));
     Ok(())
+}
+
+/// The notifications shown lately: (key, identifier), oldest first.
+static SHOWN: Mutex<std::collections::VecDeque<(String, String)>> =
+    Mutex::new(std::collections::VecDeque::new());
+/// How many are remembered to take back.
+const MOST_SHOWN: usize = 256;
+
+/// Takes back the notification of key `key`, on screen or in the
+/// notification center.
+pub(super) fn withdraw(key: &str) {
+    let identifier = {
+        let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(at) = shown.iter().position(|(k, _)| k == key) else {
+            return;
+        };
+        shown.remove(at).map(|(_, id)| id)
+    };
+    let (Some(identifier), Some(center)) = (identifier, center()) else {
+        return;
+    };
+    let ids = NSArray::from_retained_slice(&[NSString::from_str(&identifier)]);
+    center.removeDeliveredNotificationsWithIdentifiers(&ids);
 }

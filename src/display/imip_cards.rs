@@ -208,10 +208,14 @@ impl MailApp {
             .when(task.start != 0, |d| {
                 d.child(self.card_row(
                     t!("calendar-imip-due"),
+                    // One moment, not a span: the day, or the day and time.
                     if task.all_day {
                         period(task.start, task.start + 86_400)
                     } else {
-                        period(task.start, task.start)
+                        chrono::DateTime::from_timestamp(task.start, 0)
+                            .unwrap_or_default()
+                            .with_timezone(&chrono::Local)
+                            .local(t!("dates-weekday-month-day-time"))
                     },
                 ))
             })

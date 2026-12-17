@@ -10,7 +10,7 @@ use super::*;
 use crate::manage::backend::tuta_reports::Report;
 use crate::manage::label_colors as lc;
 use crate::sync::tuta::addresses::{AccountSettings, PropertyChange, Resolved, SignatureChoice};
-use crate::sync::tuta::reports::ReportMoved;
+use crate::sync::tuta::reports::{MAX_REPORTED, ReportMoved};
 use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::manage::DomainCheck;
 
@@ -37,6 +37,12 @@ pub(super) struct TutaSettingsUi {
     pub label_name: LazyInput,
     /// The label being renamed: (account, its path).
     pub renaming: Option<(String, String)>,
+    /// Mail moved to Spam that the person is asked to report: (account,
+    /// the mails as they were before the move).
+    pub asked: Option<(String, Vec<Mail>)>,
+    /// A report from a message's menu is moving it: that move isn't asked
+    /// about.
+    pub reporting: bool,
     /// The address whose sender name is being edited: (account, address).
     pub naming: Option<(String, String)>,
     /// The signature being edited: (account, its id).
@@ -61,6 +67,8 @@ impl Default for TutaSettingsUi {
             domain: LazyInput::new(|| "example.org".to_string(), false),
             label_name: LazyInput::new(|| t!("tuta-settings-label-name").to_string(), false),
             renaming: None,
+            asked: None,
+            reporting: false,
             naming: None,
             editing: None,
         }
@@ -119,6 +127,9 @@ pub(super) enum TutaAction {
     ReportMoved(String, ReportMoved),
     /// Reports a message (its row) and moves it to Spam.
     Report(String, Report),
+    /// Reports the mail just moved to Spam that the person was asked
+    /// about (`TutaSettingsUi::asked`), for this account.
+    ReportAsked(String),
 }
 
 /// What a DNS record type number says (Appendix A.36).
@@ -159,6 +170,26 @@ pub(super) fn check_lines(domain: &str, check: &DomainCheck) -> Vec<String> {
     }
     for r in check.invalid.iter().take(SHOWN) {
         out.push(t!("tuta-settings-dns-invalid", record = line(r)));
+    }
+    out
+}
+
+/// Tuta mail a move takes to Spam, by account, at most `MAX_REPORTED` of
+/// each: mail in Spam already, and other accounts', left out.
+pub(super) fn moved_to_spam(accounts: &[Account], before: &[Mail]) -> Vec<(Account, Vec<Mail>)> {
+    let mut out: Vec<(Account, Vec<Mail>)> = Vec::new();
+    for m in before.iter().filter(|m| m.folder != Folder::Junk) {
+        let Some(a) = accounts.iter().find(|a| *a.id == *m.account && a.tuta()) else {
+            continue;
+        };
+        match out.iter_mut().find(|(x, _)| x.id == a.id) {
+            Some((_, mails)) => {
+                if mails.len() < MAX_REPORTED {
+                    mails.push(m.clone());
+                }
+            }
+            None => out.push((a.clone(), vec![m.clone()])),
+        }
     }
     out
 }
@@ -513,6 +544,61 @@ impl MailApp {
                 "",
             ),
             TutaAction::Report(row, report) => self.report_tuta(row, report, cx),
+            TutaAction::ReportAsked(id) => {
+                let Some((_, mails)) = self.tuta_ui.asked.take().filter(|(acc, _)| *acc == id)
+                else {
+                    return;
+                };
+                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+                    return;
+                };
+                self.task(
+                    cx,
+                    move |b| b.tuta_report(&a, &mails, Report::Spam),
+                    |this, result, cx| match result {
+                        Ok(_) => this.notice(t!("tuta-reported-spam"), false, cx),
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            }
+        }
+    }
+
+    /// After mail is moved to Spam: where a Tuta account's setting says to
+    /// ask, asks whether to report it (once a move; the first account's,
+    /// should a move span several Tuta accounts asking).
+    pub(super) fn ask_tuta_report(
+        &mut self,
+        before: &[Mail],
+        change: &Change,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tuta_ui.reporting || *change != Change::Move(Folder::Junk) {
+            return;
+        }
+        for (a, mails) in moved_to_spam(&self.accounts, before) {
+            let id = a.id.clone();
+            self.task(
+                cx,
+                move |b| b.tuta_report_moved(&a),
+                move |this, result, cx| {
+                    if result.ok() != Some(ReportMoved::Ask) || this.modal.is_some() {
+                        return;
+                    }
+                    let count = mails.len();
+                    this.tuta_ui.asked = Some((id.clone(), mails));
+                    if let Action::Ask(confirm) = Self::ask(
+                        &t!("tuta-report-asked-title", count = count),
+                        t!("tuta-report-asked-body").to_owned(),
+                        t!("tuta-report-asked-report"),
+                        Action::Tuta(TutaAction::ReportAsked(id)),
+                    ) {
+                        this.modal = Some(Modal::Confirm(confirm));
+                        this.anim += 1;
+                    }
+                    cx.notify();
+                },
+            );
         }
     }
 
@@ -582,7 +668,9 @@ impl MailApp {
             },
         );
         if !in_spam {
+            self.tuta_ui.reporting = true;
             self.apply(vec![row], Change::Move(Folder::Junk), cx);
+            self.tuta_ui.reporting = false;
         }
     }
 

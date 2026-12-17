@@ -215,6 +215,9 @@ unsafe extern "C" {
     /// Notifications.swift: shows a notification, described by JSON (see
     /// `notify`).
     fn picacho_ios_notify(json: *const u8, len: usize);
+    /// Notifications.swift: takes back the notification of a key (UTF-8),
+    /// where it's still shown.
+    fn picacho_ios_withdraw_notification(key: *const u8, len: usize);
     /// Notifications.swift: the notification categories, by JSON (see
     /// `register_categories`).
     fn picacho_ios_notification_categories(json: *const u8, len: usize);
@@ -365,6 +368,13 @@ pub fn notify(key: &str, title: &str, subtitle: &str, body: &str, target: &str, 
     }
     // Safety: `json` is valid for the call; Swift copies what it keeps.
     unsafe { picacho_ios_notify(json.as_ptr(), json.len()) };
+}
+
+/// Takes back the notification of key `key` (as `notify` showed it), on
+/// screen or in the Notification Center.
+pub fn withdraw(key: &str) {
+    // Safety: `key` is valid for the call; Swift copies what it keeps.
+    unsafe { picacho_ios_withdraw_notification(key.as_ptr(), key.len()) };
 }
 
 /// Schedules the next delivery's announcement (`delivery::plan_next`)
@@ -739,6 +749,11 @@ pub extern "C" fn picacho_ios_background_refresh(
                     Ok(backend) if background::enabled(&backend.store) => {
                         let announce: background::Announce = Box::new(display::notify::announce);
                         let ok = background::check_once(backend.clone(), &announce, cancel.clone());
+                        // Calendars and contacts a WebDAV push named while
+                        // the app didn't run, too large for the extension.
+                        if !cancel.load(Ordering::Relaxed) {
+                            backend.refresh_pushed_pim();
+                        }
                         // Instant notifications' subscriptions are kept
                         // going (extended, made again where lost) with the
                         // time left: the app may not run otherwise for days.

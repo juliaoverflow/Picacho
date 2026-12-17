@@ -156,8 +156,13 @@ time in them:
 ## Training
 
 ```sh
-python3 train.py      # numpy only: tbs-v1.bin, parity.json, eval.json
+python3 train.py                  # auto-uses CUDA GPU if torch+CUDA is installed, else numpy CPU
+python3 train.py --device cuda    # require NVIDIA CUDA GPU
+python3 train.py --device cpu     # force pure-numpy CPU backend
 ```
+
+To run on an NVIDIA GPU (CUDA), install `numpy` and `torch` in a venv (or reuse
+`../otp/.venv/bin/python`).
 
 It takes about 25 minutes on a laptop CPU (`--final-only` trains just the published model) and is deterministic. The
 spellings, the surrounding wording and the texts without a time are split

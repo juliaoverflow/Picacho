@@ -35,9 +35,36 @@ categories-show-categories = 显示类别
 categories-section = 收件箱类别
 categories-sort-the-inbox = 将收件箱分类
 categories-sort-the-inbox-caption = 收件箱上方的分页：主要、促销、社区等，然后是所有邮件。没有分页的类别会显示在它所属的分页中。
-categories-all-mail-first = 以“所有邮件”打开收件箱
-categories-all-mail-first-caption = “所有邮件”会成为第一个分页，排在“主要”之前
 categories-senders = 已分类的发件人
 categories-senders-none = 在邮件上按右键并选择“移到类别…”，即可永远将其发件人归入该类别。
 categories-sender-goes-to = { $from } → { $category }
 categories-forget-sender = 忘记
+categories-move-up = @上移
+categories-move-down = @下移
+categories-move-earlier = 前移
+categories-move-later = 后移
+categories-hide-tab = 隐藏分页
+
+categories-security = 安全
+
+categories-events = 日程活动
+
+categories-developer = 开发者
+
+categories-jobs = 求职招聘
+
+categories-health = 医疗健康
+
+categories-support = 客服支持
+
+categories-security-about = 登录提醒、密码重置、双重验证和账户安全通知
+
+categories-events-about = 日历邀请、预约、会议提醒和活动门票
+
+categories-developer-about = 拉取请求、CI 构建、云监控告警和开发工具
+
+categories-jobs-about = 职位推荐、求职申请、招聘和面试通知
+
+categories-health-about = 患者门户、检查报告、药房处方和医疗通知
+
+categories-support-about = 客服工单、技术支持案件和退换货进度

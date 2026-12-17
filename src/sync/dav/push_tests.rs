@@ -98,3 +98,26 @@ fn registered_and_removed_on_the_server() -> Result<()> {
     server.join().unwrap();
     Ok(())
 }
+
+/// Under a deadline, a request goes with the time left, and none goes
+/// once it has passed; outside it, as before.
+#[test]
+fn requests_keep_to_a_deadline() -> Result<()> {
+    let (port, server) = test_server(2, |_, _, _| ("207 Multi-Status", SUPPORT.into()));
+    let c = Client::new(
+        "ana",
+        "secret",
+        crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+    )?;
+    let work = url::Url::parse(&format!("http://127.0.0.1:{port}/cal/ana/work/"))?;
+    let soon = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    assert!(super::super::by_deadline(soon, || c.push_support(&work))?.is_some());
+    let passed = std::time::Instant::now();
+    let late = super::super::by_deadline(passed, || c.push_support(&work)).unwrap_err();
+    assert_eq!(late.to_string(), t!("sync-dav-out-of-time"));
+    // The deadline is gone with its work.
+    assert!(c.push_support(&work)?.is_some());
+    let seen = server.join().unwrap();
+    assert_eq!(seen.len(), 2, "the late request was never sent");
+    Ok(())
+}

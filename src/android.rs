@@ -1798,6 +1798,23 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_open<'caller>(
     });
 }
 
+/// Takes back the notification of key `key` (`Notifier.cancel`), where
+/// it's still shown.
+pub fn withdraw(key: &str) {
+    with_java("Notifier.cancel", |env, java| {
+        env.call_static_method(
+            &java.notifier,
+            jni_str!("cancel"),
+            jni_sig!("(Landroid/content/Context;I)V"),
+            &[
+                JValue::Object(java.context.as_obj()),
+                JValue::Int(notification_id(key)),
+            ],
+        )
+        .map(drop)
+    });
+}
+
 /// `Native.quick(String target)`: a button on a new-mail notification was
 /// pressed (Mark as Read, Archive, Delete; `target` carries which, as its
 /// `action`), reaching `MailService`. The window acts on it when it's up,

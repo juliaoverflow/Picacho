@@ -1,11 +1,12 @@
 """Trains Echo Replies v2, the reply suggestion model, and writes what the
 app installs.
 
-    python3 train.py            # numpy only: replies-v2.bin, classes.json,
-                                # parity.json, eval.json
-    python3 train.py --quick    # fast check on held-out + real-world suite
-    python3 train.py --held-out # full 500k held-out + real-world suite
-    python3 train.py --sweep    # compare dim, hidden, dropout, l2, weights
+    python3 train.py                  # auto-uses CUDA GPU if torch+CUDA is installed, else numpy CPU
+    python3 train.py --device cuda    # require NVIDIA CUDA GPU
+    python3 train.py --device cpu     # force pure-numpy CPU backend
+    python3 train.py --quick          # fast check on held-out + real-world suite
+    python3 train.py --held-out       # full 500k held-out + real-world suite
+    python3 train.py --sweep          # compare dim, hidden, dropout, l2, weights
 
 The model reads a message (features.py) and scores every reply in
 catalog.json, and "none" for mail that wants no reply: a bag of hashed
@@ -186,10 +187,68 @@ def predict_batch(model, pairs):
     return p
 
 
-def score_csr(model, idx, ptr, batch=65536):
+def resolve_device(requested="auto"):
+    """Returns ('cuda', torch) when using an NVIDIA GPU, or ('cpu', None) for NumPy."""
+    if requested == "cpu":
+        return "cpu", None
+    try:
+        import torch
+    except ImportError:
+        if requested == "cuda":
+            sys.exit("--device cuda requires PyTorch with CUDA installed")
+        return "cpu", None
+    if torch.cuda.is_available():
+        return "cuda", torch
+    if requested == "cuda":
+        sys.exit("--device cuda requested, but torch.cuda.is_available() is False")
+    return "cpu", None
+
+
+def requested_device():
+    for i, arg in enumerate(sys.argv):
+        if arg == "--device" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if arg.startswith("--device="):
+            return arg.split("=", 1)[1]
+    return "auto"
+
+
+def score_csr(model, idx, ptr, batch=65536, device="auto"):
     """Scores an already-featurized CSR dataset in memory-friendly chunks."""
     n = len(ptr) - 1
     out = np.empty((n, len(CLASSES)), np.float32)
+    dev, torch = resolve_device(device)
+    if dev == "cuda":
+        with torch.no_grad():
+            d = torch.device("cuda:0")
+            E = torch.from_numpy(model.E).to(d)
+            b1 = torch.from_numpy(model.b1).to(d)
+            W2 = torch.from_numpy(model.W2).to(d)
+            b2 = torch.from_numpy(model.b2).to(d)
+            dim = model.dim
+            chunk = min(max(batch, 32768), 65536)
+            for lo in range(0, n, chunk):
+                hi = min(lo + chunk, n)
+                m = hi - lo
+                p_sub = ptr[lo:hi + 1] - ptr[lo]
+                i_sub = idx[ptr[lo]:ptr[hi]].astype(np.int32, copy=False)
+                pre = b1.unsqueeze(0).expand(m, -1).clone()
+                if len(i_sub) > 0:
+                    row_of = torch.from_numpy(np.repeat(np.arange(m, dtype=np.int32), np.diff(p_sub))).to(d, dtype=torch.int64)
+                    i_t = torch.from_numpy(i_sub).to(d, dtype=torch.int64)
+                    uniq, counts = torch.unique(row_of * dim + i_t, return_counts=True)
+                    ur = uniq // dim
+                    ui = uniq % dim
+                    c = counts.to(torch.float32)
+                    norm_sq = torch.zeros(m, device=d, dtype=torch.float32)
+                    norm_sq.index_add_(0, ur, c * c)
+                    val = c / torch.sqrt(norm_sq[ur].clamp_min(1e-18))
+                    pre.index_add_(0, ur, E[ui] * val.unsqueeze(1))
+                z = torch.relu(pre) @ W2 + b2
+                out[lo:hi] = torch.softmax(z, dim=1).cpu().numpy()
+            del E, b1, W2, b2
+            torch.cuda.empty_cache()
+        return out
     for lo in range(0, n, batch):
         hi = min(lo + batch, n)
         p_sub = ptr[lo:hi + 1] - ptr[lo]
@@ -198,6 +257,187 @@ def score_csr(model, idx, ptr, batch=65536):
         _, _, p = model.forward(r, i, val, hi - lo)
         out[lo:hi] = p
     return out
+
+
+def _train_csr_cuda(
+    torch,
+    idx,
+    lexical,
+    concept,
+    ptr,
+    T,
+    *,
+    dim,
+    hidden,
+    epochs,
+    lr,
+    l2,
+    drop,
+    words_out,
+    concepts_out,
+    none_weight,
+    sample_weight,
+    seed,
+    batch,
+    quiet,
+):
+    """GPU-resident Adam trainer using PyTorch CUDA (same network and math as CPU)."""
+    import torch.nn.functional as F
+
+    t0 = time.time()
+    dev = torch.device("cuda:0")
+    if not quiet:
+        print(f"training on GPU: {torch.cuda.get_device_name(dev)}", flush=True)
+
+    n = len(T)
+    rng = np.random.default_rng(seed)
+    model = Model(rng, hidden=hidden, dim=dim)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+    is_none = T[:, NONE] >= 0.5
+    base_w = np.where(is_none, none_weight, 1.0).astype(np.float32)
+    if sample_weight is not None:
+        base_w = base_w * sample_weight
+    idx32 = idx.astype(np.int32, copy=False)
+    ptr64 = ptr.astype(np.int64, copy=False)
+
+    # Keep CSR on GPU when it fits comfortably in VRAM; otherwise stream per-chunk from RAM.
+    static_bytes = len(idx32) * 6 + len(ptr64) * 8 + T.nbytes + n * 4
+    free_vram, _ = torch.cuda.mem_get_info(dev)
+    on_gpu = static_bytes < int(free_vram * 0.55)
+    if on_gpu:
+        idx_g = torch.from_numpy(idx32).to(dev)
+        lex_g = torch.from_numpy(lexical).to(dev)
+        con_g = torch.from_numpy(concept).to(dev)
+        ptr_g = torch.from_numpy(ptr64).to(dev)
+        T_g = torch.from_numpy(T).to(dev)
+        bw_g = torch.from_numpy(base_w).to(dev)
+
+    E = torch.nn.Parameter(torch.from_numpy(model.E.copy()).to(dev))
+    b1 = torch.nn.Parameter(torch.from_numpy(model.b1.copy()).to(dev))
+    W2 = torch.nn.Parameter(torch.from_numpy(model.W2.copy()).to(dev))
+    b2 = torch.nn.Parameter(torch.from_numpy(model.b2.copy()).to(dev))
+    opt = torch.optim.Adam(
+        [
+            {"params": [E, W2], "weight_decay": l2},
+            {"params": [b1, b2], "weight_decay": 0.0},
+        ],
+        lr=lr,
+    )
+
+    chunk = batch * 16
+
+    for epoch in range(epochs):
+        t_ep = time.time()
+        rate = lr * (0.5 * (1.0 + np.cos(np.pi * epoch / epochs)) * 0.96 + 0.04)
+        for pg in opt.param_groups:
+            pg["lr"] = rate
+
+        perm = torch.randperm(n, device=dev) if on_gpu else rng.permutation(n)
+        total_loss = torch.zeros((), device=dev)
+
+        for c0 in range(0, n, chunk):
+            sel = perm[c0:c0 + chunk]
+            cn = len(sel)
+            with torch.no_grad():
+                if on_gpu:
+                    st = ptr_g[sel]
+                    ln = ptr_g[sel + 1] - st
+                    tot = int(ln.sum().item())
+                    if tot > 0:
+                        off = torch.cumsum(ln, 0) - ln
+                        r_t = torch.repeat_interleave(torch.arange(cn, device=dev, dtype=torch.int64), ln)
+                        pos = torch.arange(tot, device=dev, dtype=torch.int64) + torch.repeat_interleave(st - off, ln)
+                        i_t = idx_g[pos].to(torch.int64)
+                        l_t = lex_g[pos]
+                        c_t = con_g[pos]
+                    bt_all = T_g[sel]
+                    bw_all = bw_g[sel]
+                else:
+                    st = ptr64[sel]
+                    ln = (ptr64[sel + 1] - st).astype(np.int64)
+                    tot = int(ln.sum())
+                    if tot > 0:
+                        off = np.cumsum(ln) - ln
+                        pos = np.arange(tot, dtype=np.int64) + np.repeat(st - off, ln)
+                        r_t = torch.from_numpy(np.repeat(np.arange(cn, dtype=np.int32), ln)).to(dev, dtype=torch.int64)
+                        i_t = torch.from_numpy(idx32[pos]).to(dev, dtype=torch.int64)
+                        l_t = torch.from_numpy(lexical[pos]).to(dev)
+                        c_t = torch.from_numpy(concept[pos]).to(dev)
+                    bt_all = torch.from_numpy(T[sel]).to(dev)
+                    bw_all = torch.from_numpy(base_w[sel]).to(dev)
+
+                edges = torch.arange(0, cn + batch, batch, device=dev, dtype=torch.int64)
+                if tot > 0:
+                    keep = torch.rand(tot, device=dev) >= drop
+                    u = torch.rand(cn, device=dev)
+                    wordless = u < words_out
+                    conceptless = (u >= words_out) & (u < words_out + concepts_out)
+                    keep &= ~(l_t & wordless[r_t])
+                    keep &= ~(c_t & conceptless[r_t])
+                    rk = r_t[keep]
+                    ik = i_t[keep]
+                    if rk.numel() > 0:
+                        uniq, counts = torch.unique(rk * dim + ik, return_counts=True)
+                        ur = uniq // dim
+                        ui = uniq % dim
+                        c = counts.to(torch.float32)
+                        norm_sq = torch.zeros(cn, device=dev, dtype=torch.float32)
+                        norm_sq.index_add_(0, ur, c * c)
+                        val = c / torch.sqrt(norm_sq[ur].clamp_min(1e-18))
+                        bounds = torch.searchsorted(ur, edges).cpu().tolist()
+                    else:
+                        ur = ui = torch.empty(0, device=dev, dtype=torch.int64)
+                        val = torch.empty(0, device=dev, dtype=torch.float32)
+                        bounds = [0] * len(edges)
+                else:
+                    ur = ui = torch.empty(0, device=dev, dtype=torch.int64)
+                    val = torch.empty(0, device=dev, dtype=torch.float32)
+                    bounds = [0] * len(edges)
+
+            for b in range(len(bounds) - 1):
+                lo, hi = bounds[b], bounds[b + 1]
+                first = b * batch
+                count = min(batch, cn - first)
+                if count <= 0:
+                    continue
+                br = ur[lo:hi] - first
+                bi = ui[lo:hi]
+                bv = val[lo:hi]
+                bt = bt_all[first:first + count]
+                bw = bw_all[first:first + count]
+
+                opt.zero_grad(set_to_none=True)
+                pre = b1.unsqueeze(0).expand(count, -1).clone()
+                if br.numel() > 0:
+                    pre.index_add_(0, br, E[bi] * bv.unsqueeze(1))
+                h = F.relu(pre)
+                z = h @ W2 + b2
+                log_p = F.log_softmax(z, dim=1)
+                losses = -(bt * log_p).sum(dim=1) * bw
+                loss = losses.mean()
+                loss.backward()
+                opt.step()
+                total_loss += losses.detach().sum()
+
+        if not quiet:
+            torch.cuda.synchronize()
+            print(
+                f"epoch {epoch + 1:2d}/{epochs}: loss {float(total_loss) / n:.4f} "
+                f"(lr {rate:.5f}, {time.time() - t_ep:.2f}s, total {time.time() - t0:.0f}s)",
+                flush=True,
+            )
+
+    model.E = E.detach().cpu().numpy().astype(np.float32)
+    model.b1 = b1.detach().cpu().numpy().astype(np.float32)
+    model.W2 = W2.detach().cpu().numpy().astype(np.float32)
+    model.b2 = b2.detach().cpu().numpy().astype(np.float32)
+    if on_gpu:
+        del idx_g, lex_g, con_g, ptr_g, T_g, bw_g
+    del E, b1, W2, b2, opt
+    torch.cuda.empty_cache()
+    return model
 
 
 def train_csr(
@@ -220,8 +460,33 @@ def train_csr(
     seed=1,
     batch=2048,
     quiet=False,
+    device="auto",
 ):
-    """Vectorized Adam with cosine decay and structured lexical/concept dropout."""
+    """Vectorized Adam with cosine decay and structured lexical/concept dropout.
+    Uses PyTorch CUDA when available; otherwise pure NumPy on CPU."""
+    dev, torch = resolve_device(device)
+    if dev == "cuda":
+        return _train_csr_cuda(
+            torch,
+            idx,
+            lexical,
+            concept,
+            ptr,
+            T,
+            dim=dim,
+            hidden=hidden,
+            epochs=epochs,
+            lr=lr,
+            l2=l2,
+            drop=drop,
+            words_out=words_out,
+            concepts_out=concepts_out,
+            none_weight=none_weight,
+            sample_weight=sample_weight,
+            seed=seed,
+            batch=batch,
+            quiet=quiet,
+        )
     t0 = time.time()
     n = len(T)
     row_of = np.repeat(np.arange(n, dtype=np.int64), np.diff(ptr))
@@ -470,7 +735,7 @@ def parity(model):
 
 
 def _sweep_worker(args):
-    cfg, seed, held = args
+    cfg, seed, held, dev_arg = args
     dim, hidden, epochs, lr, l2, wo, co, nw = cfg
     raw_idx, lex, con, ptr, T = _SWEEP_DATA["raw"]
     idx = raw_idx & (dim - 1)
@@ -478,7 +743,7 @@ def _sweep_worker(args):
     model = train_csr(
         idx, lex, con, ptr, T,
         dim=dim, hidden=hidden, epochs=epochs, lr=lr, l2=l2,
-        words_out=wo, concepts_out=co, none_weight=nw, seed=seed, quiet=True,
+        words_out=wo, concepts_out=co, none_weight=nw, seed=seed, quiet=True, device=dev_arg,
     )
     qmodel, _, _ = quantize(model)
     ho = evaluate(qmodel, held, "  held-out (8-bit)")
@@ -492,6 +757,8 @@ _SWEEP_DATA = {}
 
 def run_sweep():
     import multiprocessing as mp
+    dev_arg = requested_device()
+    dev, _ = resolve_device(dev_arg)
     rng = random.Random(20261215)
     held = data.examples(rng, 20000, half=1)
     _SWEEP_DATA["raw"] = build_parallel(400000, half=0, seed=20261215, dim=1 << 17)
@@ -505,9 +772,13 @@ def run_sweep():
         (1 << 17, 64, 14, 0.015, 1.5e-6, 0.22, 0.15, 1.10),
         (1 << 17, 96, 14, 0.013, 1.5e-6, 0.22, 0.15, 1.10),
     ]
-    tasks = [(cfg, 1, held) for cfg in configs]
-    with mp.get_context("fork").Pool(len(configs)) as pool:
-        results = pool.map(_sweep_worker, tasks)
+    tasks = [(cfg, 1, held, dev_arg) for cfg in configs]
+    if dev == "cuda":
+        # CUDA contexts cannot be forked; sequential GPU runs are much faster anyway.
+        results = [_sweep_worker(t) for t in tasks]
+    else:
+        with mp.get_context("fork").Pool(len(configs)) as pool:
+            results = pool.map(_sweep_worker, tasks)
     print("\n=== SWEEP SUMMARY ===", flush=True)
     for cfg, size_mb, dt, (t1, t3, nr, nfp), (rok, rn, hok, hn, aok, an, hnone) in results:
         dim, hidden, epochs, lr, l2, wo, co, nw = cfg
@@ -520,6 +791,13 @@ def run_sweep():
 
 
 def main():
+    dev_arg = requested_device()
+    dev, torch = resolve_device(dev_arg)
+    if dev == "cuda":
+        print(f"using CUDA device: {torch.cuda.get_device_name(0)}", flush=True)
+    else:
+        print("using CPU (NumPy)", flush=True)
+
     rng = random.Random(20261215)
     data.check()
     if "--sweep" in sys.argv:
@@ -527,7 +805,7 @@ def main():
         return
     if "--quick" in sys.argv:
         idx, lex, con, ptr, T = build_parallel(100000, half=0, seed=20261215)
-        model = train_csr(idx, lex, con, ptr, T, epochs=6)
+        model = train_csr(idx, lex, con, ptr, T, epochs=6, device=dev_arg)
         qmodel, _, _ = quantize(model)
         evaluate(qmodel, data.examples(rng, 4000, half=0), "seen wording (8-bit)")
         evaluate(qmodel, data.examples(rng, 8000, half=1), "held-out wording (8-bit)", by_situation=True)
@@ -535,7 +813,7 @@ def main():
         return
     if "--held-out" in sys.argv:
         idx, lex, con, ptr, T = build_parallel(600000, half=0, seed=20261215)
-        model = train_csr(idx, lex, con, ptr, T, epochs=16)
+        model = train_csr(idx, lex, con, ptr, T, epochs=16, device=dev_arg)
         qmodel, _, _ = quantize(model)
         held = data.examples(rng, 24000, half=1)
         evaluate(qmodel, data.examples(rng, 6000, half=0), "seen wording (8-bit)")
@@ -546,7 +824,7 @@ def main():
     # 1. Honest held-out evaluation on strictly disjoint wordings.
     print("=== Held-out evaluation (600,000 train / 24,000 held-out) ===", flush=True)
     idx_h, lex_h, con_h, ptr_h, T_h = build_parallel(600000, half=0, seed=20261215)
-    ho_model = train_csr(idx_h, lex_h, con_h, ptr_h, T_h, epochs=16)
+    ho_model = train_csr(idx_h, lex_h, con_h, ptr_h, T_h, epochs=16, device=dev_arg)
     ho_q, _, _ = quantize(ho_model)
     evaluate(ho_q, data.examples(rng, 6000, half=0), "seen wording (8-bit)")
     held = data.examples(rng, 24000, half=1)
@@ -560,8 +838,8 @@ def main():
     idx, lex, con, ptr, T = build_parallel(2000000, half=None, seed=20261299)
 
     print("--- Stage 1 (hard-example discovery, 12 epochs) ---", flush=True)
-    stage1 = train_csr(idx, lex, con, ptr, T, epochs=12, seed=1)
-    p1 = score_csr(stage1, idx, ptr)
+    stage1 = train_csr(idx, lex, con, ptr, T, epochs=12, seed=1, device=dev_arg)
+    p1 = score_csr(stage1, idx, ptr, device=dev_arg)
     pred_idx = np.argmax(p1, axis=1)
     is_none = T[:, NONE] >= 0.5
     fit_mass = (p1 * (T > 0)).sum(axis=1)
@@ -582,7 +860,7 @@ def main():
     boost[hard_human_cls] = 1.8
 
     print("--- Stage 2 (final model, 24 epochs) ---", flush=True)
-    model = train_csr(idx, lex, con, ptr, T, epochs=24, sample_weight=boost, seed=2)
+    model = train_csr(idx, lex, con, ptr, T, epochs=24, sample_weight=boost, seed=2, device=dev_arg)
     qmodel, q, scale = quantize(model)
     fresh = data.examples(rng, 24000)
     evaluate(model, fresh, "final, fresh messages (f32)")

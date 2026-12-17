@@ -3,7 +3,7 @@
 //!
 //! The interface draws everything from a few design tokens: the color roles
 //! of [`Colors`] (background, surfaces, text, the accent, the status colors
-//! and the hues things are told apart by, `hue_green` … `hue_amber`), the five corner radii (`radius_xs` … `radius_xl`) and two font
+//! and the hues things are told apart by, `hue_green` … `hue_fuchsia`), the five corner radii (`radius_xs` … `radius_xl`) and two font
 //! families. A theme is a JSON file in the themes folder (`dir_for`) that
 //! overrides any of them; whatever it leaves out keeps Picacho's own value:
 //!
@@ -77,9 +77,13 @@ pub(super) enum Token {
     HueRed,
     HueOrange,
     HueAmber,
+    HueLime,
+    HueBrown,
+    HueSlate,
+    HueFuchsia,
 }
 impl Token {
-    pub(super) const ALL: [Self; 24] = [
+    pub(super) const ALL: [Self; 28] = [
         Self::Bg,
         Self::Surface,
         Self::Raised,
@@ -104,9 +108,13 @@ impl Token {
         Self::HueRed,
         Self::HueOrange,
         Self::HueAmber,
+        Self::HueLime,
+        Self::HueBrown,
+        Self::HueSlate,
+        Self::HueFuchsia,
     ];
     /// The colors things are told apart by, in the editor's order.
-    pub(super) const HUES: [Self; 10] = [
+    pub(super) const HUES: [Self; 14] = [
         Self::HueGreen,
         Self::HueTeal,
         Self::HueSky,
@@ -117,6 +125,10 @@ impl Token {
         Self::HueRed,
         Self::HueOrange,
         Self::HueAmber,
+        Self::HueLime,
+        Self::HueBrown,
+        Self::HueSlate,
+        Self::HueFuchsia,
     ];
     /// The hue it gives, if it's one.
     pub(super) fn hue(self) -> Option<Hue> {
@@ -131,6 +143,10 @@ impl Token {
             Self::HueRed => Hue::Red,
             Self::HueOrange => Hue::Orange,
             Self::HueAmber => Hue::Amber,
+            Self::HueLime => Hue::Lime,
+            Self::HueBrown => Hue::Brown,
+            Self::HueSlate => Hue::Slate,
+            Self::HueFuchsia => Hue::Fuchsia,
             _ => return None,
         })
     }
@@ -161,6 +177,10 @@ impl Token {
             Self::HueRed => "hue_red",
             Self::HueOrange => "hue_orange",
             Self::HueAmber => "hue_amber",
+            Self::HueLime => "hue_lime",
+            Self::HueBrown => "hue_brown",
+            Self::HueSlate => "hue_slate",
+            Self::HueFuchsia => "hue_fuchsia",
         }
     }
     /// Its name in the theme editor.
@@ -190,6 +210,10 @@ impl Token {
             Self::HueRed => t!("theme-token-hue-red"),
             Self::HueOrange => t!("theme-token-hue-orange"),
             Self::HueAmber => t!("theme-token-hue-amber"),
+            Self::HueLime => t!("theme-token-hue-lime"),
+            Self::HueBrown => t!("theme-token-hue-brown"),
+            Self::HueSlate => t!("theme-token-hue-slate"),
+            Self::HueFuchsia => t!("theme-token-hue-fuchsia"),
         }
     }
     pub(super) fn get(self, c: &Colors) -> u32 {

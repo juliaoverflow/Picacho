@@ -170,4 +170,12 @@ theme-token-hue-orange = Laranja
 
 theme-token-hue-amber = Âmbar
 
+theme-token-hue-lime = Lima
+
+theme-token-hue-brown = Marrom
+
+theme-token-hue-slate = Ardósia
+
+theme-token-hue-fuchsia = Fúcsia
+
 theme-group-hues = Outras cores

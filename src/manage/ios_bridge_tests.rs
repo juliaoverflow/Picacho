@@ -72,6 +72,35 @@ fn events_go_to_eventkit_and_back_keeping_what_it_cant_hold() {
     );
 }
 
+/// EventKit has no EXRULE: the times a series' EXRULE leaves out go as
+/// removed occurrences, and the rule stays in Picacho's copy.
+#[test]
+fn exrules_go_to_eventkit_as_removed_occurrences() {
+    let text = EVENT.replace(
+        "RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=MO;WKST=MO\r\n",
+        "RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=MO;WKST=MO\r\nEXRULE:FREQ=MONTHLY;BYDAY=1MO\r\n",
+    );
+    let f = fields_of(Holds::Calendar, &text).unwrap();
+    // 4 January 2027, the first Monday of the month, at 09:00 in Berlin.
+    let first_monday = json!(1_799_049_600_000_i64);
+    let dates = f["exdates"].as_array().unwrap();
+    assert!(dates.contains(&first_monday), "{dates:?}");
+    // The kept EXDATE and the rule's first Mondays (4 January, 1 February);
+    // the rule's times past the series' end (COUNT=5) aren't sent.
+    assert_eq!(dates.len(), 3, "{dates:?}");
+    let back = from_ios(Holds::Calendar, &f, Some(&text));
+    assert_eq!(
+        crate::sync::ical::parse(
+            &super::super::android_bridge::rows::apply(Holds::Calendar, Some(&text), &back)
+                .unwrap()
+        )
+        .events
+        .remove(0)
+        .exrules,
+        ["FREQ=MONTHLY;BYDAY=1MO"]
+    );
+}
+
 #[test]
 fn an_occurrence_removed_in_calendar_is_removed_in_picacho() {
     let f = fields_of(Holds::Calendar, EVENT).unwrap();

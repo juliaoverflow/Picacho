@@ -1269,10 +1269,16 @@ impl Backend {
         self.with_ews_locked(a, |s| {
             let ids = s.item_ids("contacts", None, 50_000)?;
             let mut out = Vec::new();
-            s.each_mime(&ids, |id, vcard| {
+            s.each_contact(&ids, EXTRAS_PROPERTY, |id, vcard, extras| {
+                let extras = extras
+                    .as_deref()
+                    .and_then(carddav::fields::Extras::from_json);
                 for mut card in carddav::parse_vcards(&String::from_utf8_lossy(&vcard)) {
                     card.uid = format!("ews-{id}");
                     card.href = format!("ews:{id}");
+                    if let Some(extras) = extras.clone() {
+                        extras.apply(&mut card);
+                    }
                     out.push(card);
                 }
                 Ok(())
@@ -1327,14 +1333,116 @@ impl Backend {
     }
 }
 
+/// The named property (PublicStrings, as Graph's `EXTRAS_PROPERTY`) a
+/// card's further properties are kept in (`fields::Extras`).
+const EXTRAS_PROPERTY: &str = "PicachoCard";
+
+/// Exchange's numbers (`PhoneNumberKey`) for `types`, the likeliest
+/// first.
+fn phone_keys(types: &str) -> &'static [&'static str] {
+    let has = |t: &str| carddav::fields::has_type(types, t);
+    match () {
+        _ if has("fax") && has("home") => &["HomeFax"],
+        _ if has("fax") && has("work") => &["BusinessFax"],
+        _ if has("fax") => &["OtherFax", "BusinessFax", "HomeFax"],
+        _ if has("pager") => &["Pager"],
+        _ if has("cell") => &["MobilePhone"],
+        _ if has("home") => &["HomePhone", "HomePhone2"],
+        _ if has("work") => &["BusinessPhone", "BusinessPhone2"],
+        _ => &[],
+    }
+}
+
+/// A card's numbers as Exchange keeps them: each by its labels, the rest
+/// where there's room, at most one a key.
+fn phone_entries(c: &Card) -> Vec<(&'static str, &String)> {
+    const ANY: [&str; 7] = [
+        "MobilePhone",
+        "BusinessPhone",
+        "HomePhone",
+        "BusinessPhone2",
+        "HomePhone2",
+        "OtherTelephone",
+        "PrimaryPhone",
+    ];
+    let mut out: Vec<(&'static str, &String)> = Vec::new();
+    let mut later = Vec::new();
+    for p in &c.phones {
+        match phone_keys(c.phone_types_of(p))
+            .iter()
+            .find(|k| !out.iter().any(|(t, _)| t == *k))
+        {
+            Some(k) => out.push((k, p)),
+            None => later.push(p),
+        }
+    }
+    for p in later {
+        if let Some(k) = ANY.iter().find(|k| !out.iter().any(|(t, _)| t == *k)) {
+            out.push((k, p));
+        }
+    }
+    out
+}
+
+/// A card's postal addresses in Exchange's three (`Business`, `Home`,
+/// `Other`), by their labels; the rest left over.
+fn address_entries(c: &Card) -> (Vec<(&'static str, &String)>, Vec<String>) {
+    const KEYS: [&str; 3] = ["Business", "Home", "Other"];
+    let mut slots: [Option<&String>; 3] = [None; 3];
+    let mut more = Vec::new();
+    for a in &c.addresses {
+        let types = c.address_types_of(a);
+        let wanted = if carddav::fields::has_type(types, "work") {
+            0
+        } else if carddav::fields::has_type(types, "home") {
+            1
+        } else {
+            2
+        };
+        let slot = if slots[wanted].is_none() {
+            Some(wanted)
+        } else {
+            (0..3).rev().find(|&i| slots[i].is_none())
+        };
+        match slot {
+            Some(i) => slots[i] = Some(a),
+            None => more.push(a.clone()),
+        }
+    }
+    let placed = KEYS
+        .iter()
+        .zip(slots)
+        .filter_map(|(k, a)| Some((*k, a?)))
+        .collect();
+    (placed, more)
+}
+
 /// A card as an Exchange contact (`t:Contact`), in the schema's order.
-fn contact_xml(c: &Card) -> String {
+pub(super) fn contact_xml(c: &Card) -> String {
     let esc = ews::esc;
     let mut x = String::from("<t:Contact>");
     if !c.note.is_empty() {
         x.push_str(&format!(
             r#"<t:Body BodyType="Text">{}</t:Body>"#,
             esc(&c.note)
+        ));
+    }
+    if !c.categories.is_empty() {
+        x.push_str("<t:Categories>");
+        for cat in &c.categories {
+            x.push_str(&format!("<t:String>{}</t:String>", esc(cat)));
+        }
+        x.push_str("</t:Categories>");
+    }
+    let (addresses, more) = address_entries(c);
+    // What Exchange has no field for, whole: its own vCard of the contact
+    // says only part of it.
+    let mut extras = carddav::fields::Extras::of(c);
+    extras.addresses = more;
+    if let Some(text) = extras.to_json() {
+        x.push_str(&format!(
+            r#"<t:ExtendedProperty><t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="{EXTRAS_PROPERTY}" PropertyType="String"/><t:Value>{}</t:Value></t:ExtendedProperty>"#,
+            esc(&text)
         ));
     }
     x.push_str(&format!(
@@ -1358,18 +1466,25 @@ fn contact_xml(c: &Card) -> String {
         }
         x.push_str("</t:EmailAddresses>");
     }
-    if !c.phones.is_empty() {
+    if !addresses.is_empty() {
+        x.push_str("<t:PhysicalAddresses>");
+        for (key, a) in addresses {
+            let [street, city, state, code, country] = carddav::address_parts(a);
+            x.push_str(&format!(
+                r#"<t:Entry Key="{key}"><t:Street>{}</t:Street><t:City>{}</t:City><t:State>{}</t:State><t:CountryOrRegion>{}</t:CountryOrRegion><t:PostalCode>{}</t:PostalCode></t:Entry>"#,
+                esc(&street),
+                esc(&city),
+                esc(&state),
+                esc(&country),
+                esc(&code)
+            ));
+        }
+        x.push_str("</t:PhysicalAddresses>");
+    }
+    let phones = phone_entries(c);
+    if !phones.is_empty() {
         x.push_str("<t:PhoneNumbers>");
-        for (key, p) in [
-            "MobilePhone",
-            "BusinessPhone",
-            "HomePhone",
-            "BusinessPhone2",
-            "OtherTelephone",
-        ]
-        .iter()
-        .zip(&c.phones)
-        {
+        for (key, p) in phones {
             x.push_str(&format!(r#"<t:Entry Key="{key}">{}</t:Entry>"#, esc(p)));
         }
         x.push_str("</t:PhoneNumbers>");
@@ -1388,6 +1503,9 @@ fn contact_xml(c: &Card) -> String {
     }
     if !c.title.is_empty() {
         x.push_str(&format!("<t:JobTitle>{}</t:JobTitle>", esc(&c.title)));
+    }
+    if !c.role.is_empty() {
+        x.push_str(&format!("<t:Profession>{}</t:Profession>", esc(&c.role)));
     }
     x.push_str("</t:Contact>");
     x

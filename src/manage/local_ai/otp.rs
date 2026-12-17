@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// The hashed feature space for Veil OTP v2 (a power of two).
-pub const DIM: usize = 1 << 15;
+pub const DIM: usize = 1 << 16;
 pub(crate) const WINDOW: usize = 200;
 pub(crate) const CONTEXT: usize = 8;
 pub(crate) const NEAR: usize = 3;
@@ -69,11 +69,13 @@ const ZIP_LABEL_WORDS: &[&str] = &[
     "plz",
     "postleitzahl",
     "cep",
+    "cap",
     "郵便番号",
     "邮编",
     "邮政编码",
     "郵遞區號",
     "우편번호",
+    "postnummer",
 ];
 
 const NON_OTP_CODE_PHRASES: &[&str] = &[
@@ -90,6 +92,28 @@ const NON_OTP_CODE_PHRASES: &[&str] = &[
     "gift code",
     "offer code",
     "referral code",
+    "invite code",
+    "invitation code",
+    "booking code",
+    "reservation code",
+    "pickup code",
+    "pick-up code",
+    "locker code",
+    "door code",
+    "gate code",
+    "wifi code",
+    "wi-fi code",
+    "class code",
+    "classroom code",
+    "game pin",
+    "game code",
+    "parking code",
+    "approval code",
+    "claim code",
+    "warranty code",
+    "member code",
+    "loyalty code",
+    "short code",
     "error code",
     "status code",
     "exit code",
@@ -120,14 +144,27 @@ const NON_OTP_CODE_PHRASES: &[&str] = &[
     "codice postale",
     "código promocional",
     "código de descuento",
+    "código de cupom",
+    "código de desconto",
+    "código de reserva",
     "code promo",
+    "code de réservation",
+    "codice di prenotazione",
     "gutscheincode",
     "rabattcode",
+    "buchungscode",
+    "abholcode",
     "промокод",
     "код ошибки",
+    "код заказа",
+    "код бронирования",
     "クーポンコード",
+    "予約確認コード",
     "优惠码",
+    "优惠代码",
+    "折扣码",
     "할인코드",
+    "할인 코드",
     "kode pos",
 ];
 
@@ -149,6 +186,95 @@ const DIGEST_DOC_MARKERS: &[&str] = &[
     "дайджест",
     "ダイジェスト",
 ];
+
+const FOOTER_MARKERS: &[&str] = &[
+    "unsubscribe",
+    "manage preferences",
+    "email preferences",
+    "privacy policy",
+    "all rights reserved",
+    "this email was sent by",
+    "you are receiving this email",
+    "abmelden",
+    "désabonner",
+    "cancelar suscripción",
+    "darse de baja",
+    "配信停止",
+    "退订",
+    "구독 취소",
+    "отписаться",
+];
+
+const STREET_SUFFIXES: &[&str] = &[
+    "street",
+    "st",
+    "ave",
+    "avenue",
+    "blvd",
+    "boulevard",
+    "rd",
+    "road",
+    "dr",
+    "drive",
+    "ln",
+    "lane",
+    "way",
+    "pkwy",
+    "parkway",
+    "plaza",
+    "terrace",
+    "hwy",
+    "highway",
+    "strasse",
+    "straße",
+    "rue",
+    "calle",
+    "via",
+];
+
+const LOC_PREFIX_WORDS: &[&str] = &[
+    "pmb",
+    "suite",
+    "ste",
+    "apt",
+    "room",
+    "hall",
+    "ext",
+    "extension",
+    "port",
+    "pid",
+    "terminal",
+    "gate",
+    "line",
+    "block",
+    "nonce",
+];
+
+const POSTCODE_SHAPES: &[&str] = &[
+    "A9A 9A9", "AA9A 9AA", "A9A 9AA", "AA9 9AA", "AA99 9AA", "A99 9AA", "A99 A999",
+];
+
+const UNIT_SUFFIXES: &[&str] = &[
+    "GB", "MB", "KB", "TB", "PB", "GHZ", "MHZ", "KHZ", "HZ", "MM", "CM", "KM", "ML", "MG", "KG",
+    "LB", "LBS", "OZ", "FT", "PX", "DPI", "FPS", "RPM", "MAH", "WH", "KW", "MW", "P",
+];
+
+const NEG_CONCEPTS: &[&str] = &[
+    "order",
+    "money",
+    "shipping",
+    "contact",
+    "promo",
+    "reference",
+    "address",
+    "digest",
+    "stats",
+    "tech",
+    "travel_event",
+    "physical_access",
+];
+
+const OTP_SUPPORT_CONCEPTS: &[&str] = &["verify", "signin", "once", "expire", "share", "enter"];
 
 fn concepts_from(words: &[String], lexicon: &'static [(String, Vec<String>)]) -> Vec<&'static str> {
     lexicon
@@ -235,6 +361,58 @@ fn is_currency_symbol(c: char) -> bool {
         c,
         '$' | '€' | '£' | '¥' | '₹' | '₩' | '₽' | '฿' | '₫' | '₱' | '₺' | '₴'
     )
+}
+
+fn is_email_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-' | '%')
+}
+
+fn is_monotonic_digits(core: &str) -> bool {
+    if core.len() < 4 || !core.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let bytes = core.as_bytes();
+    bytes.windows(2).all(|w| w[1] == w[0] + 1) || bytes.windows(2).all(|w| w[0] == w[1] + 1)
+}
+
+fn alpha_then_digits_kind(core: &str) -> Option<(usize, usize)> {
+    if !core.is_ascii() {
+        return None;
+    }
+    let bytes = core.as_bytes();
+    let i = bytes.iter().take_while(|b| b.is_ascii_uppercase()).count();
+    if i == 0 || i == bytes.len() {
+        return None;
+    }
+    if bytes[i..].iter().all(|b| b.is_ascii_digit()) {
+        Some((i, bytes.len() - i))
+    } else {
+        None
+    }
+}
+
+fn is_digits_unit(core: &str) -> bool {
+    if !core.is_ascii() {
+        return false;
+    }
+    let bytes = core.as_bytes();
+    let i = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if i < 2 || i == bytes.len() {
+        return false;
+    }
+    UNIT_SUFFIXES.contains(&&core[i..])
+}
+
+fn is_word_digit_word(core: &str) -> bool {
+    if core.len() < 6 || !core.is_ascii() {
+        return false;
+    }
+    let bytes = core.as_bytes();
+    let i = bytes.iter().take_while(|b| b.is_ascii_uppercase()).count();
+    if i < 3 || i + 3 > bytes.len() {
+        return false;
+    }
+    bytes[i].is_ascii_digit() && bytes[i + 1..].iter().all(|b| b.is_ascii_uppercase())
 }
 
 /// A message's text as the model sees it (the subject, a newline and the
@@ -441,6 +619,26 @@ impl Text {
             if self.is_long_number_boundary(s, e) {
                 continue;
             }
+            // US/NANP phone numbers formatted as "(415) 555-0199" or "(415)555-0199".
+            if core.chars().count() == 8 {
+                let cvec: Vec<char> = core.chars().collect();
+                if cvec[3] == '-'
+                    && cvec[..3].iter().all(|c| c.is_numeric())
+                    && cvec[4..].iter().all(|c| c.is_numeric())
+                {
+                    let mut k = s;
+                    while k > 0 && matches!(self.chars[k - 1], ' ' | '\u{00a0}') {
+                        k -= 1;
+                    }
+                    if k >= 5
+                        && self.chars[k - 1] == ')'
+                        && self.chars[k - 5] == '('
+                        && self.chars[k - 4..k - 1].iter().all(|c| c.is_numeric())
+                    {
+                        continue;
+                    }
+                }
+            }
             if core.contains([' ', '\u{00a0}']) {
                 let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
                 let before = s.checked_sub(1).and_then(|i| self.at(i));
@@ -484,6 +682,28 @@ impl Text {
         if spaces == 0 || i < 2 {
             return false;
         }
+        if i >= 3
+            && self.chars[i - 3..i] == ['U', 'S', 'A']
+            && (i == 3 || !self.chars[i - 4].is_ascii_alphabetic())
+        {
+            let mut j = i - 3;
+            while j > 0 && matches!(self.chars[j - 1], ' ' | '\u{00a0}' | ',') {
+                j -= 1;
+            }
+            i = j;
+        } else if i >= 2
+            && self.chars[i - 2..i] == ['U', 'S']
+            && (i == 2 || !self.chars[i - 3].is_ascii_alphabetic())
+        {
+            let mut j = i - 2;
+            while j > 0 && matches!(self.chars[j - 1], ' ' | '\u{00a0}' | ',') {
+                j -= 1;
+            }
+            i = j;
+        }
+        if i < 2 {
+            return false;
+        }
         let st: String = self.chars[i - 2..i].iter().collect();
         if !US_STATES.contains(&st.as_str()) {
             return false;
@@ -512,6 +732,43 @@ impl Text {
             return true;
         }
         tok.contains('/') && tok.contains(['?', '=', '&', '.'])
+    }
+
+    fn is_in_email(&self, start: usize, end: usize) -> bool {
+        let mut j = end;
+        let rlim = self.chars.len().min(end + 40);
+        while j < rlim && is_email_char(self.chars[j]) {
+            j += 1;
+        }
+        if j < self.chars.len() && self.chars[j] == '@' {
+            let mut k = j + 1;
+            let dlim = self.chars.len().min(k + 60);
+            let mut has_dot = false;
+            while k < dlim {
+                let c = self.chars[k];
+                if c.is_whitespace()
+                    || matches!(
+                        c,
+                        '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';' | ':'
+                    )
+                {
+                    break;
+                }
+                if c == '.' {
+                    has_dot = true;
+                }
+                k += 1;
+            }
+            if has_dot && k > j + 3 {
+                return true;
+            }
+        }
+        let mut i = start;
+        let llim = start.saturating_sub(40);
+        while i > llim && is_email_char(self.chars[i - 1]) {
+            i -= 1;
+        }
+        i > 1 && self.chars[i - 1] == '@' && is_email_char(self.chars[i - 2])
     }
 
     fn is_currency(&self, start: usize, end: usize) -> bool {
@@ -582,6 +839,7 @@ impl Text {
         start: usize,
         end: usize,
         num_cands: usize,
+        cand_idx: usize,
     ) -> Vec<String> {
         let code = self.slice(start, end);
         let left = self.slice(start.saturating_sub(WINDOW), start);
@@ -624,7 +882,8 @@ impl Text {
         };
         f.push(format!("P:{}", lower(left.trim_end().chars().last())));
         f.push(format!("N:{}", lower(right.trim_start().chars().next())));
-        f.push(format!("shape:{}", shape(&code)));
+        let sh = shape(&code);
+        f.push(format!("shape:{sh}"));
         f.push(format!(
             "len:{}",
             code.chars().filter(|c| c.is_alphanumeric()).count()
@@ -640,6 +899,7 @@ impl Text {
             "kind:mixed".into()
         });
         let has_sep = code.chars().any(|c| c.is_whitespace() || c == '-');
+        let mut is_split_chars = false;
         if has_sep {
             f.push("sep".into());
             let parts: Vec<&str> = code
@@ -648,6 +908,7 @@ impl Text {
                 .collect();
             if parts.len() >= 4 && parts.iter().all(|p| p.chars().count() == 1) {
                 f.push("split:chars".into());
+                is_split_chars = true;
             } else if parts.len() >= 2 {
                 f.push("split:groups".into());
             }
@@ -655,12 +916,13 @@ impl Text {
         if code.contains('\n') {
             f.push("split:lines".into());
         }
-        if let Some(p) = code.find('-')
-            && (1..=3).contains(&p)
-            && code[..p].bytes().all(|b| b.is_ascii_uppercase())
-        {
+        let has_prefix = code.find('-').is_some_and(|p| {
+            (1..=3).contains(&p) && code[..p].bytes().all(|b| b.is_ascii_uppercase())
+        });
+        if has_prefix {
             f.push("has_prefix".into());
         }
+        let mut is_monotonic = false;
         if all_digits && core.is_ascii() {
             if core.len() == 4
                 && let Ok(yr) = core.parse::<u32>()
@@ -676,6 +938,48 @@ impl Text {
             if core.starts_with('0') {
                 f.push("leading_zero".into());
             }
+            if is_monotonic_digits(&core) {
+                f.push("seq:monotonic".into());
+                is_monotonic = true;
+            }
+        }
+        if core.chars().count() >= 4 {
+            let mut distinct = Vec::new();
+            for c in core.chars() {
+                if !distinct.contains(&c) {
+                    distinct.push(c);
+                    if distinct.len() > 2 {
+                        break;
+                    }
+                }
+            }
+            if distinct.len() <= 2 {
+                f.push("seq:repeat".into());
+            }
+        }
+        let mut is_word_digits = false;
+        if !all_digits
+            && !has_prefix
+            && !code.contains('-')
+            && !code.chars().any(char::is_whitespace)
+        {
+            if let Some((nl, nd)) = alpha_then_digits_kind(&core) {
+                if nl >= 3 && nd >= 2 {
+                    f.push("shape:word_digits".into());
+                    is_word_digits = true;
+                } else if nl == 2 && nd >= 3 {
+                    f.push("shape:alpha2_digits".into());
+                    is_word_digits = true;
+                }
+            } else if is_digits_unit(&core) {
+                f.push("shape:digits_unit".into());
+            } else if is_word_digit_word(&core) {
+                f.push("shape:word_digit_word".into());
+                is_word_digits = true;
+            }
+        }
+        if POSTCODE_SHAPES.contains(&sh.as_str()) {
+            f.push("ctx:postcode_shape".into());
         }
 
         let line_start = self.chars[..start]
@@ -688,7 +992,8 @@ impl Text {
             .map_or(self.chars.len(), |i| end + i);
         let line = self.slice(line_start, line_end);
         let line = line.trim();
-        if line == code {
+        let is_ownline = line == code;
+        if is_ownline {
             f.push("ownline".into());
         }
         f.push(format!("line:{}", (line.chars().count() / 10).min(10)));
@@ -696,7 +1001,8 @@ impl Text {
         let subj_len = self.subject_len;
         let body_start = self.chars.len().min(subj_len + 1);
         let body_len = self.chars.len() - body_start;
-        if start < subj_len {
+        let in_subject = start < subj_len;
+        if in_subject {
             f.push("insubject".into());
             f.push("pos_abs:0".into());
         } else {
@@ -735,6 +1041,23 @@ impl Text {
             }
             .into(),
         );
+        f.push(
+            match cand_idx {
+                0 => "cand_idx:0",
+                1 => "cand_idx:1",
+                2..=3 => "cand_idx:2-3",
+                _ => "cand_idx:4+",
+            }
+            .into(),
+        );
+        if num_cands > 1 {
+            if cand_idx == 0 {
+                f.push("cand_first".into());
+            }
+            if cand_idx + 1 == num_cands {
+                f.push("cand_last".into());
+            }
+        }
 
         let sw = words(subject, true);
         let sw = &sw[..sw.len().min(SUBJECT_WORDS)];
@@ -746,6 +1069,7 @@ impl Text {
             f.push(format!("SB:{}_{}", pair[0], pair[1]));
         }
 
+        let mut local_c: Vec<&'static str> = Vec::new();
         let near_left = &lw[lw.len().saturating_sub(NEAR)..];
         let near_right = &rw[..rw.len().min(NEAR)];
         for (region, ws) in [
@@ -757,6 +1081,9 @@ impl Text {
         ] {
             for name in concepts_v2(ws) {
                 f.push(format!("{region}:{name}"));
+                if matches!(region, "CNL" | "CNR") && !local_c.contains(&name) {
+                    local_c.push(name);
+                }
             }
         }
 
@@ -764,6 +1091,8 @@ impl Text {
         let line_right = self.slice(end, line_end);
         let sent_left = self.sentence_left(start);
         let sent_right = self.sentence_right(end);
+        let llw_whole = words(&line_left, false);
+        let lrw_whole = words(&line_right, false);
         let mut prev_line = String::new();
         if line_left.trim().is_empty() && line_start > 0 {
             let mut p_end = line_start - 1;
@@ -778,21 +1107,38 @@ impl Text {
                 .map_or(0, |i| i + 1);
             prev_line = self.slice(p_start.max(p_end.saturating_sub(120)), p_end);
         }
-        let mut regions: Vec<(&str, &str)> = vec![
-            ("CWL", left.as_str()),
-            ("CWR", right.as_str()),
-            ("CWS", subject),
-            ("CLL", line_left.as_str()),
-            ("CLR", line_right.as_str()),
-            ("CSL", sent_left.as_str()),
-            ("CSR", sent_right.as_str()),
+        let mut regions: Vec<(&str, Vec<String>)> = vec![
+            ("CWL", words(&left, false)),
+            ("CWR", words(&right, false)),
+            ("CWS", words(subject, false)),
+            ("CLL", llw_whole.clone()),
+            ("CLR", lrw_whole.clone()),
+            ("CSL", words(&sent_left, false)),
+            ("CSR", words(&sent_right, false)),
         ];
         if !prev_line.is_empty() {
-            regions.push(("CPL", prev_line.as_str()));
+            regions.push(("CPL", words(&prev_line, false)));
         }
-        for (region, t) in regions {
-            for name in concepts_v2(&words(t, false)) {
+        let mut cpl_c: Vec<&'static str> = Vec::new();
+        let mut subj_c: Vec<&'static str> = Vec::new();
+        let mut win_c: Vec<&'static str> = Vec::new();
+        for (region, ws) in &regions {
+            for name in concepts_v2(ws) {
                 f.push(format!("{region}:{name}"));
+                if matches!(*region, "CLL" | "CLR" | "CSL" | "CSR" | "CPL")
+                    && !local_c.contains(&name)
+                {
+                    local_c.push(name);
+                }
+                if matches!(*region, "CWL" | "CWR") && !win_c.contains(&name) {
+                    win_c.push(name);
+                }
+                if *region == "CPL" && !cpl_c.contains(&name) {
+                    cpl_c.push(name);
+                }
+                if *region == "CWS" && !subj_c.contains(&name) {
+                    subj_c.push(name);
+                }
             }
         }
 
@@ -800,20 +1146,25 @@ impl Text {
             f.push("ctx:us_state_zip".into());
         }
         let near_left_text = self.slice(start.saturating_sub(45), start).to_lowercase();
-        if words(&near_left_text, false)
-            .iter()
-            .any(|w| ZIP_LABEL_WORDS.contains(&w.as_str()))
+        let near_left_tail6 = self.slice(start.saturating_sub(6), start);
+        if near_left_tail6.contains('〒')
+            || words(&near_left_text, false)
+                .iter()
+                .any(|w| ZIP_LABEL_WORDS.contains(&w.as_str()))
         {
             f.push("ctx:zip_label".into());
         }
-        if NON_OTP_CODE_PHRASES
+        let is_non_otp_code = NON_OTP_CODE_PHRASES
             .iter()
-            .any(|phrase| near_left_text.contains(phrase))
-        {
+            .any(|phrase| near_left_text.contains(phrase));
+        if is_non_otp_code {
             f.push("ctx:non_otp_code".into());
         }
         if self.is_in_url(start) {
             f.push("ctx:in_url".into());
+        }
+        if self.is_in_email(start, end) {
+            f.push("ctx:in_email".into());
         }
         let near_copy = self.slice(start.saturating_sub(14), start).to_lowercase();
         if near_copy.contains('©') || near_copy.contains("(c)") || near_copy.contains("copyright")
@@ -827,6 +1178,146 @@ impl Text {
             format!("{subject}\n{}", self.slice(body_start, body_start + 300)).to_lowercase();
         if DIGEST_DOC_MARKERS.iter().any(|m| doc_head.contains(m)) {
             f.push("ctx:digest_doc".into());
+        }
+
+        let mut in_footer = false;
+        if !in_subject && start > body_start {
+            let pre_footer = self
+                .slice(body_start.max(start.saturating_sub(500)), start)
+                .to_lowercase();
+            if FOOTER_MARKERS.iter().any(|m| pre_footer.contains(m)) {
+                f.push("ctx:in_footer".into());
+                in_footer = true;
+            }
+        }
+
+        let mut is_street_addr = false;
+        if all_digits
+            && core.is_ascii()
+            && (4..=5).contains(&core.len())
+            && lrw_whole
+                .iter()
+                .take(4)
+                .any(|w| STREET_SUFFIXES.contains(&w.as_str()))
+        {
+            is_street_addr = true;
+        }
+        if !is_street_addr
+            && let Some(last) = llw_whole.last()
+            && (LOC_PREFIX_WORDS.contains(&last.as_str())
+                || (llw_whole.len() >= 2
+                    && last == "box"
+                    && matches!(llw_whole[llw_whole.len() - 2].as_str(), "po" | "o")))
+        {
+            is_street_addr = true;
+        }
+        if is_street_addr {
+            f.push("ctx:street_addr".into());
+        }
+
+        let body_head_c = if body_len > 0 {
+            concepts_v2(&words(&self.slice(body_start, body_start + 2000), false))
+        } else {
+            Vec::new()
+        };
+        let has_local_code = local_c.contains(&"code");
+        let has_local_otp = local_c.iter().any(|c| OTP_SUPPORT_CONCEPTS.contains(c));
+        let has_local_neg = local_c.iter().any(|c| NEG_CONCEPTS.contains(c));
+        let has_win_neg = win_c.iter().any(|c| NEG_CONCEPTS.contains(c));
+        let has_subj_code = subj_c.contains(&"code");
+        let has_subj_otp = has_subj_code
+            || subj_c
+                .iter()
+                .any(|c| matches!(*c, "verify" | "signin" | "once"));
+        let has_subj_neg = subj_c.iter().any(|c| NEG_CONCEPTS.contains(c));
+
+        f.push(if has_local_code {
+            "sum:local_code".into()
+        } else {
+            "sum:no_local_code".into()
+        });
+        f.push(if has_local_otp {
+            "sum:local_otp".into()
+        } else {
+            "sum:no_local_otp".into()
+        });
+        f.push(if has_local_neg {
+            "sum:local_neg".into()
+        } else {
+            "sum:no_local_neg".into()
+        });
+        if has_win_neg {
+            f.push("sum:win_neg".into());
+        }
+        if body_len > 0 {
+            f.push(if body_head_c.contains(&"code") {
+                "sum:body_code".into()
+            } else {
+                "sum:no_body_code".into()
+            });
+            if body_head_c.contains(&"linkonly") {
+                f.push("sum:body_linkonly".into());
+            }
+        }
+        f.push(if has_subj_code {
+            "sum:subj_code".into()
+        } else {
+            "sum:no_subj_code".into()
+        });
+        if has_subj_otp {
+            f.push("sum:subj_otp".into());
+        }
+        if has_subj_neg {
+            f.push("sum:subj_neg".into());
+        }
+
+        if has_local_code && is_non_otp_code {
+            f.push("x:code+non_otp".into());
+        }
+        if has_local_code && has_local_neg {
+            f.push("x:code+local_neg".into());
+        }
+        if has_local_code && has_win_neg {
+            f.push("x:code+win_neg".into());
+        }
+        if has_local_code && has_subj_neg {
+            f.push("x:code+subj_neg".into());
+        }
+        if has_local_code && !has_local_neg && !has_subj_neg && !is_non_otp_code {
+            f.push("x:code+clean".into());
+        }
+        if is_ownline {
+            if cpl_c.contains(&"code") {
+                f.push("x:ownline+cpl_code".into());
+            }
+            if cpl_c.iter().any(|c| NEG_CONCEPTS.contains(c)) {
+                f.push("x:ownline+cpl_neg".into());
+            }
+            if !cpl_c.contains(&"code")
+                && !cpl_c
+                    .iter()
+                    .any(|c| matches!(*c, "verify" | "signin" | "once" | "enter"))
+            {
+                f.push("x:ownline+no_cpl_otp".into());
+            }
+        }
+        if body_len > 0 && !body_head_c.contains(&"code") && body_head_c.contains(&"linkonly") {
+            f.push("x:no_code+linkonly".into());
+        }
+        if in_footer && !has_local_code {
+            f.push("x:footer+no_code".into());
+        }
+        if in_subject && has_subj_neg {
+            f.push("x:subj+neg".into());
+        }
+        if in_subject && has_subj_code && !has_subj_neg && !is_non_otp_code {
+            f.push("x:subj+clean_code".into());
+        }
+        if is_split_chars && is_monotonic {
+            f.push("x:split+monotonic".into());
+        }
+        if is_word_digits && (has_local_neg || has_subj_neg) {
+            f.push("x:word_digits+neg".into());
         }
         f
     }
@@ -941,8 +1432,9 @@ impl Detector {
         let nc = cands.len();
         cands
             .into_iter()
-            .filter_map(|(s, e)| {
-                let x = vector(&text.features(subject, s, e, nc));
+            .enumerate()
+            .filter_map(|(ci, (s, e))| {
+                let x = vector(&text.features(subject, s, e, nc, ci));
                 let score = self.scorer.score(&x).ok()?;
                 Some((text.slice(s, e), score))
             })
@@ -1414,10 +1906,10 @@ mod tests {
             let want = case["candidates"].as_array().unwrap();
             assert_eq!(found.len(), want.len(), "candidates in {subject:?}");
             let nc = found.len();
-            for ((s, e), w) in found.into_iter().zip(want) {
+            for (ci, ((s, e), w)) in found.into_iter().zip(want).enumerate() {
                 assert_eq!(s as u64, w["start"].as_u64().unwrap(), "{subject:?}");
                 assert_eq!(e as u64, w["end"].as_u64().unwrap(), "{subject:?}");
-                let features = text.features(subject, s, e, nc);
+                let features = text.features(subject, s, e, nc, ci);
                 let expected: Vec<String> = w["features"]
                     .as_array()
                     .unwrap()
@@ -1482,13 +1974,13 @@ mod tests {
             ),
             (
                 "Verify your address",
-                "Hi Sam,\nTo verify your billing address, please confirm your ZIP code: 85140.",
+                "Hi Sam,\nTo verify your billing address, please confirm your ZIP code: 62701.",
             ),
             (
                 "Your location",
                 "Enter your ZIP code:\n94041\nTo find stores near you.",
             ),
-            ("Update for zip code 85140", ""),
+            ("Update for zip code 62701", ""),
             (
                 "Sign in to Notion",
                 "Click the link below to sign in to your Notion account. This link is valid for 10 minutes and can only be used once.\n\nhttps://notion.test/auth?uid=482913\n\nNotion Labs, Inc.\n2300 Harrison Street, San Francisco, CA 94110",
@@ -1506,6 +1998,69 @@ mod tests {
         assert_eq!(
             detector.codes("Sign in code", "Code: 482913\nMesa, AZ 85201"),
             ["482913"]
+        );
+
+        let hard_negatives = [
+            (
+                "Reservation confirmed",
+                "Your Airbnb stay in Austin is confirmed!\n\nConfirmation code\nHM4K9X2P\n\nCheck-in: Friday, Mar 14.",
+            ),
+            (
+                "Your Delta flight is confirmed",
+                "Confirmation code: K9M2X4\nFlight DL1284 from SFO to JFK.",
+            ),
+            (
+                "Your exclusive code is ready",
+                "Use the code below at checkout to save 25%:\n\nSAVE2026\n\nValid through Friday.",
+            ),
+            ("Free Delivery | Use Code: TIME2EAT", ""),
+            (
+                "Your Amazon Hub Locker pickup code",
+                "Your package is ready for pickup at Locker Willow.\n\nPickup code: 482913\n\nPick up within 3 days.",
+            ),
+            (
+                "Payment approved at Whole Foods",
+                "Amount: $84.20\nCard ending in 4829\nApproval code: 084921\nDate: 2026-03-14",
+            ),
+            (
+                "You are invited to Bluesky!",
+                "Here is your invite code to join the waitlist:\n\nBSKY-4829-1307\n\nShare it with a friend!",
+            ),
+            ("SanDisk Ultra 128GB microSDXC...", ""),
+            (
+                "Your Mobile eSIM Activation Code for line (415) 555-0199 is here",
+                "",
+            ),
+            ("Re: [AB-CDE-1234] Deleting Example account", ""),
+            (
+                "[AppProject] [AB1-T13 Pin Groups] Task marked \"Closed\"",
+                "",
+            ),
+            (
+                "Your shipment is on the way 123456789012",
+                "To Sam Example 548 Market Rd Phoenix, AZ, US 85001 Ship date Mon 03/14/2026",
+            ),
+        ];
+        for (subject, body) in hard_negatives {
+            let found = detector.codes(subject, body);
+            assert!(found.is_empty(), "false positive in {subject:?}: {found:?}");
+        }
+
+        // Dual magic-link + OTP email veils ONLY the OTP, not the URL ID or address.
+        assert_eq!(
+            detector.codes(
+                "Sign in to Notion",
+                "Click the link below to sign in to Notion:\nhttps://notion.so/login?token=918273\n\nOr enter this temporary login code:\n\n482913\n\nExpires in 10 minutes.\n\nNotion Labs, Inc., 2300 Harrison Street, San Francisco, CA 94110",
+            ),
+            ["482913"]
+        );
+        assert_eq!(
+            detector.codes("Your authentication token is 482913", ""),
+            ["482913"]
+        );
+        assert_eq!(
+            detector.codes("Example email verification C7Z8", ""),
+            ["C7Z8"]
         );
     }
 
@@ -1701,5 +2256,123 @@ mod tests {
             ),
             r#"<a href="https://x.test/?c=G-551203">•-••••••</a><td>•••&nbsp;•••</td>"#
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn otp_in_a_real_cache() {
+        let Some(dir) = std::env::var_os("PICACHO_DIAG_DIR") else {
+            return;
+        };
+        let model_path = std::env::var_os("PICACHO_DIAG_MODEL")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| super::super::test_model(super::super::OTP.file));
+        let loaded = NativeModel::load(&model_path).expect("load model");
+        let th = loaded.threshold;
+        let detector = Detector::new(Box::new(loaded), th);
+        let store = crate::manage::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let redact = |s: &str| -> String {
+            let mut out = String::with_capacity(s.len().min(200));
+            let mut in_url = false;
+            for tok in s.split_whitespace() {
+                if tok.contains("://") || tok.starts_with("www.") {
+                    out.push_str("<url> ");
+                    in_url = true;
+                    continue;
+                }
+                let _ = in_url;
+                in_url = false;
+                if tok.contains('@') && tok.contains('.') {
+                    out.push_str("<email> ");
+                    continue;
+                }
+                let digits = tok.chars().filter(|c| c.is_numeric()).count();
+                if digits >= 4 {
+                    for c in tok.chars() {
+                        if c.is_numeric() {
+                            out.push('9');
+                        } else if c.is_ascii_uppercase() {
+                            out.push('A');
+                        } else {
+                            out.push(c);
+                        }
+                    }
+                    out.push(' ');
+                } else {
+                    out.push_str(tok);
+                    out.push(' ');
+                }
+                if out.len() >= 180 {
+                    break;
+                }
+            }
+            out.trim().to_owned()
+        };
+        let mut total_msgs = 0usize;
+        let mut msgs_with_cands = 0usize;
+        let mut total_cands = 0usize;
+        let mut pos_hits: Vec<(f32, String, String, String)> = Vec::new();
+        let mut borderline: Vec<(f32, String, String, String)> = Vec::new();
+        let mut low_otp_like: Vec<(f32, String, String, String)> = Vec::new();
+        store
+            .for_each_diag_text(|subject, body| {
+                total_msgs += 1;
+                let text = Text::new(subject, body);
+                let cands = text.candidates();
+                if cands.is_empty() {
+                    return;
+                }
+                msgs_with_cands += 1;
+                total_cands += cands.len();
+                let nc = cands.len();
+                for (ci, (s, e)) in cands.into_iter().enumerate() {
+                    let x = vector(&text.features(subject, s, e, nc, ci));
+                    let Ok(score) = detector.scorer.score(&x) else {
+                        continue;
+                    };
+                    let code = text.slice(s, e);
+                    let sh = shape(&code);
+                    let ctx_l = text.slice(s.saturating_sub(70), s);
+                    let ctx_r = text.slice(e, (e + 70).min(text.chars.len()));
+                    let snippet = format!("{} [{}] {}", redact(&ctx_l), sh, redact(&ctx_r));
+                    let rsubj = redact(subject);
+                    if score >= th {
+                        pos_hits.push((score, sh, rsubj, snippet));
+                    } else if score >= 0.15 {
+                        borderline.push((score, sh, rsubj, snippet));
+                    } else if score >= 0.02
+                        && (rsubj.to_lowercase().contains("code")
+                            || rsubj.to_lowercase().contains("verif")
+                            || rsubj.to_lowercase().contains("otp")
+                            || rsubj.to_lowercase().contains("sign")
+                            || rsubj.to_lowercase().contains("login"))
+                    {
+                        low_otp_like.push((score, sh, rsubj, snippet));
+                    }
+                }
+            })
+            .unwrap();
+        println!(
+            "SCANNED {total_msgs} msgs ({msgs_with_cands} with cands, {total_cands} total cands), \
+             hits(>={th:.2})={}, borderline(0.15..{th:.2})={}, low_otp_like={}",
+            pos_hits.len(),
+            borderline.len(),
+            low_otp_like.len()
+        );
+        pos_hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        println!("\n=== POSITIVE HITS (lowest score first, up to 120) ===");
+        for (sc, sh, subj, snip) in pos_hits.iter().take(120) {
+            println!("  POS {sc:.3} [{sh:12}] subj={subj:?} | {snip}");
+        }
+        borderline.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("\n=== BORDERLINE NEGATIVES (highest score first, up to 80) ===");
+        for (sc, sh, subj, snip) in borderline.iter().take(80) {
+            println!("  BRD {sc:.3} [{sh:12}] subj={subj:?} | {snip}");
+        }
+        low_otp_like.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("\n=== LOW OTP-LIKE (up to 40) ===");
+        for (sc, sh, subj, snip) in low_otp_like.iter().take(40) {
+            println!("  LOW {sc:.3} [{sh:12}] subj={subj:?} | {snip}");
+        }
     }
 }

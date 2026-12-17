@@ -5,20 +5,26 @@
 //!   the account (it is Picacho's own sign-in).
 //! - Second factors: the registered ones listed and removed, and an
 //!   authenticator app added once a code from it matches the new secret,
-//!   so a mistyped secret can't lock the user out.
+//!   so a mistyped secret can't lock the user out. A security key is added
+//!   as Tuta's web app adds one (`webauthn::creation_request`), then
+//!   signed in with once on a session of its own, ended at once; a key
+//!   Tuta doesn't accept there is removed again, so a key added here
+//!   always signs in.
 //! - The recovery code, shown or made new. Both prove the password to
 //!   Tuta (`authVerifier`), and Picacho asks for it first: the password
 //!   typed is checked against the session's own key, and dropped after.
 //! - Key rotation: the rotations Tuta scheduled for the user's groups are
 //!   run once a session (`rotate_if_scheduled`), as Tuta's apps do after
 //!   signing in, or from Settings.
-use super::{Explained, Session, block_on};
+use super::{Explained, Session, api_origin, block_on, client_name, explain_sign_in, webauthn};
+use crate::sync::fido;
 use anyhow::{Result, anyhow, ensure};
 use safe_email_bridge::auth::{self, SecondFactorType};
 use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::manage::AccountManager;
 use safe_email_bridge::rotation::{KeyRotation, RotationReport};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 /// The most sessions and second factors listed.
@@ -268,12 +274,7 @@ impl Session {
             !password.is_empty() && password.len() <= MAX_PASSWORD,
             t!("sync-tuta-wrong-password")
         );
-        let address = self
-            .mailbox
-            .addresses
-            .first()
-            .cloned()
-            .ok_or_else(|| anyhow!(t!("sync-tuta-this-tuta-account-has-no")))?;
+        let address = self.primary_address()?;
         let (salt, kdf) = block_on(auth::salt(self.auth.rest(), &address)).explained()?;
         let key = safe_email_bridge::crypto::kdf::passphrase_key(kdf, password, &salt)
             .map_err(|_| anyhow!(t!("sync-tuta-wrong-password")))?;
@@ -330,6 +331,125 @@ impl Session {
             safe_email_bridge::Error::Invalid(_) => anyhow!(t!("sync-tuta-code-doesnt-match")),
             e => super::explain(e),
         })
+    }
+
+    /// Adds a security key (`method`: USB or NFC, a phone, Windows Hello)
+    /// as a second factor named `name`, once `password` checks out: the key
+    /// makes a credential for Tuta's site, Tuta keeps it, and the key signs
+    /// in once to show Tuta takes it (two touches). A key Tuta doesn't
+    /// take is removed again. Fails with `fido::NeedsPin` where the key
+    /// wants its PIN.
+    pub fn add_security_key(
+        &self,
+        name: &str,
+        password: &str,
+        method: fido::Method,
+        pin: Option<String>,
+        prompt: Arc<Mutex<fido::Prompt>>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        self.check_password(password)?;
+        let manager = AccountManager::new(&self.ctx.entities);
+        let existing: Vec<Vec<u8>> = block_on(manager.second_factors())
+            .explained()?
+            .into_iter()
+            .filter_map(|f| f.key_handle)
+            .collect();
+        let address = self.primary_address()?;
+        let creation =
+            webauthn::creation_request(&api_origin(), self.auth.user_id(), &address, &existing)?;
+        let made = block_on(fido::register_for_site(
+            method,
+            creation.options,
+            &creation.origin,
+            &creation.client_data_hash,
+            pin.clone(),
+            prompt.clone(),
+            cancel,
+        ))?;
+        let key = webauthn::read_registration(
+            &made.attestation_object,
+            &made.credential_id,
+            &creation.rp_id,
+        )?;
+        let id = block_on(manager.add_webauthn(
+            &factor_name(name),
+            &key.handle,
+            &creation.rp_id,
+            &key.public_key,
+        ))
+        .map_err(|e| match e {
+            safe_email_bridge::Error::Invalid(_) => {
+                anyhow!(t!("sync-fido-the-key-made-an-odd-credential"))
+            }
+            e => super::explain(e),
+        })?;
+        if let Err(e) =
+            self.sign_in_with_key(&address, password, &key.handle, method, pin, prompt, cancel)
+        {
+            // Not kept unless it signs in: a key that can't would lock out.
+            let removed = block_on(manager.delete_second_factor(&id)).is_ok();
+            return Err(if removed {
+                anyhow!(t!("sync-tuta-new-key-removed", why = format!("{e:#}")))
+            } else {
+                anyhow!(t!("sync-tuta-new-key-not-removed", why = format!("{e:#}")))
+            });
+        }
+        Ok(())
+    }
+
+    /// Signs in to the account with `password` and the key `handle` alone,
+    /// on a session ended at once, whatever comes of it.
+    #[allow(clippy::too_many_arguments)]
+    fn sign_in_with_key(
+        &self,
+        address: &str,
+        password: &str,
+        handle: &[u8],
+        method: fido::Method,
+        pin: Option<String>,
+        prompt: Arc<Mutex<fido::Prompt>>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        let rest = super::rest_client(crate::sync::proxy::Route::ambient())?;
+        let pending = block_on(auth::login(rest, address, password, &client_name(), false))
+            .map_err(explain_sign_in)?;
+        let tried = (|| {
+            let request = webauthn::key_request_for(&pending.challenges, &api_origin(), handle)?;
+            let signed = block_on(fido::assert_for_site(
+                method,
+                request.options,
+                &request.origin,
+                &request.client_data_json,
+                &request.client_data_hash,
+                pin,
+                prompt,
+                cancel,
+            ))?;
+            let response = auth::WebAuthnResponse {
+                key_handle: signed.credential_id,
+                client_data: signed.client_data_json,
+                authenticator_data: signed.authenticator_data,
+                signature: signed.signature,
+            };
+            block_on(pending.submit_webauthn(&response)).map_err(|e| {
+                if matches!(e.status(), Some(400 | 401 | 403 | 404)) {
+                    anyhow!(t!("sync-tuta-tuta-didnt-accept-that-security-key"))
+                } else {
+                    super::explain(e)
+                }
+            })
+        })();
+        let _ = block_on(pending.cancel());
+        tried
+    }
+
+    fn primary_address(&self) -> Result<String> {
+        self.mailbox
+            .addresses
+            .first()
+            .cloned()
+            .ok_or_else(|| anyhow!(t!("sync-tuta-this-tuta-account-has-no")))
     }
 
     /// Removes a second factor; the password is checked first.

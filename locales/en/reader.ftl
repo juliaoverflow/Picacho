@@ -253,6 +253,7 @@ reader-me = me
 reader-server-check = server:
 reader-the-server-verified-the-signature = The mail server verified the S/MIME signature.
 reader-tuta-sender-verified = Tuta verified the sender's key.
+reader-tuta-sender-verified-by-you = Tuta verified the sender's key, which you verified.
 reader-tuta-sender-failed = Tuta couldn't verify the sender's key.
 reader-tuta-sender-downgraded = Older encryption: the sender isn't verified.
 reader-the-server-found-the-signature-isnt-valid = The mail server found the S/MIME signature isn't valid.
@@ -373,3 +374,9 @@ tuta-report-spam = Report spam
 tuta-report-phishing = Report phishing
 tuta-reported-spam = Reported to Tuta as spam.
 tuta-reported-phishing = Reported to Tuta as phishing.
+tuta-report-asked-title = { $count ->
+        [one] Report this message to Tuta as spam?
+       *[other] Report { $count } messages to Tuta as spam?
+    }
+tuta-report-asked-body = Tuta can then read these messages, and no others, to improve its spam filter.
+tuta-report-asked-report = Report

@@ -43,8 +43,14 @@ server's VAPID key. A push names a collection's `topic`; its source is
 noted (`dav_push_pushed`, in the store, so a push handled by another
 process counts) and read again with the window's next 20-second tick
 (`Backend::refresh_pushed_pim`). Pushes are only accepted encrypted to
-this installation's keys. On iPhone and iPad the extension notes the push
-and the app reads the source when it next runs.
+this installation's keys. On iPhone and iPad the extension reads a source that
+keeps at most 2,000 events or cards itself (`read_small_pushed`), every
+request finished within 15 seconds (`dav::by_deadline`: each request has
+the time left, none is sent after it, and a sync reads everything before
+it writes, so one cut short writes nothing); a larger one, or one that
+couldn't be read in time, is noted for the background refresh
+(`picacho_ios_background_refresh`, `Backend::refresh_pushed_pim`) or the
+app.
 
 ## On iPhone and iPad
 

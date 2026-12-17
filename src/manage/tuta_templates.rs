@@ -7,6 +7,7 @@
 //! the inbox's check when a day has passed or Tuta's event channel said
 //! they changed (`note_changed`).
 use super::*;
+use crate::manage::backend::calendar::tuta_calendars::CalendarInvitation;
 use crate::sync::tuta::templates::{self as tt, Group, Template};
 use std::collections::{BTreeSet, HashMap};
 
@@ -24,6 +25,9 @@ pub struct Kept {
     /// When they were last read (Unix seconds); 0: never.
     pub read: i64,
     pub groups: Vec<Group>,
+    /// Invitations to other people's template groups not answered (never
+    /// their keys).
+    pub invitations: Vec<CalendarInvitation>,
 }
 
 /// Accounts whose templates Tuta's event channel said changed, not read
@@ -113,13 +117,31 @@ impl Backend {
     /// them, and returns them.
     pub fn read_tuta_templates(&self, a: &Account) -> Result<Arc<Kept>> {
         ensure!(a.tuta(), t!("manage-tuta-not-tuta"));
-        let groups = self.with_tuta_locked(a, |s| s.template_groups())?;
-        self.keep_tuta_templates(a, groups)
+        let read = self.with_tuta_locked(a, Self::read_template_groups)?;
+        self.keep_tuta_templates(a, read)
     }
-    fn keep_tuta_templates(&self, a: &Account, groups: Vec<Group>) -> Result<Arc<Kept>> {
+    /// The groups, and the invitations to others' (those read before where
+    /// they can't be read now).
+    fn read_template_groups(
+        s: &crate::sync::tuta::Session,
+    ) -> Result<(Vec<Group>, Option<Vec<CalendarInvitation>>)> {
+        let groups = s.template_groups()?;
+        let invitations = s
+            .received_template_invitations()
+            .ok()
+            .map(|r| r.into_iter().map(Into::into).collect());
+        Ok((groups, invitations))
+    }
+    fn keep_tuta_templates(
+        &self,
+        a: &Account,
+        (groups, invitations): (Vec<Group>, Option<Vec<CalendarInvitation>>),
+    ) -> Result<Arc<Kept>> {
         let kept = Kept {
             read: chrono::Utc::now().timestamp(),
             groups,
+            invitations: invitations
+                .unwrap_or_else(|| self.tuta_templates(&a.id).invitations.clone()),
         };
         self.store
             .set_preference(&key(&a.id), &serde_json::to_string(&kept)?)?;
@@ -147,14 +169,65 @@ impl Backend {
             tried.insert(a.id.clone(), now);
             drop(tried);
             let _ = self
-                .with_tuta(a, |s| s.template_groups())
-                .and_then(|groups| self.keep_tuta_templates(a, groups));
+                .with_tuta(a, Self::read_template_groups)
+                .and_then(|read| self.keep_tuta_templates(a, read));
         }
     }
     /// Forgets the templates kept for account `id` (it's being removed).
     pub(super) fn forget_tuta_templates(&self, id: &str) {
         let _ = self.store.remove_preference(&key(id));
         PUSHED.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    }
+    /// Accepts (`accept`) or declines invitation `id` to a template group,
+    /// then reads the templates again.
+    pub fn tuta_answer_template_invitation(
+        &self,
+        a: &Account,
+        id: &str,
+        accept: bool,
+    ) -> Result<Arc<Kept>> {
+        let parsed = crate::sync::tuta::parse_key(id)
+            .filter(|_| id.len() <= 256)
+            .with_context(|| t!("manage-calendar-tuta-invitation-gone"))?;
+        let found = self.with_tuta_locked(a, |s| s.answer_template_invitation(&parsed, accept))?;
+        let kept = self.read_tuta_templates(a)?;
+        ensure!(found, t!("manage-calendar-tuta-invitation-gone"));
+        Ok(kept)
+    }
+    /// Who template group `group` is shared with, and invitations not
+    /// answered yet.
+    pub fn tuta_template_shares(
+        &self,
+        a: &Account,
+        group: &str,
+    ) -> Result<Vec<crate::sync::caldav::Share>> {
+        self.with_tuta_locked(a, |s| {
+            s.check_template_sharing(group)?;
+            super::calendar::tuta_group_shares(s, group)
+        })
+    }
+    /// Shares template group `group` with `principal` (an address typed, or
+    /// one listed), with `access`; `None` stops sharing it with them.
+    /// Returns who it's shared with now.
+    pub fn tuta_share_template_group(
+        &self,
+        a: &Account,
+        group: &str,
+        principal: &str,
+        access: Option<crate::sync::dav::Access>,
+    ) -> Result<Vec<crate::sync::caldav::Share>> {
+        let name = self
+            .tuta_templates(&a.id)
+            .groups
+            .iter()
+            .find(|g| g.group == group)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
+        self.with_tuta_locked(a, |s| {
+            s.check_template_sharing(group)?;
+            super::calendar::tuta_share_group(s, group, &name, principal, access)?;
+            super::calendar::tuta_group_shares(s, group)
+        })
     }
     /// Saves a template in group `group`: in place of `id`, else new.
     pub fn tuta_save_template(

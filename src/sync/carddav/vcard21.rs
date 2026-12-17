@@ -9,7 +9,8 @@
 //! quoted-printable values with soft line breaks; CHARSET on any value,
 //! quoted-printable or 8-bit; base64 data whose lines aren't indented,
 //! ended by a blank line; only `\;` escaped; GEO's comma; AGENT's card
-//! nested in the card.
+//! nested in the card, kept as 3.0's escaped AGENT value and nested again
+//! on writing.
 use super::{components, escape, split_content, text_list, unescape};
 use encoding_rs::Encoding;
 
@@ -460,10 +461,12 @@ fn uri_value(v: &str, cid: bool) -> String {
 }
 
 /// One 2.1 line as 3.0, or none where it has no place there (VERSION,
-/// written once; AGENT, whose card is left out).
+/// written once; an AGENT without its card or address).
 fn line_as_v3(p: &Prop, utf8: bool) -> Option<String> {
     let mut name = p.name.clone();
-    if matches!(name.as_str(), "VERSION" | "AGENT" | "BEGIN" | "END") {
+    if matches!(name.as_str(), "VERSION" | "BEGIN" | "END")
+        || (name == "AGENT" && p.value.trim_ascii().is_empty())
+    {
         return None;
     }
     if let Some(base) = name.strip_prefix("X-")
@@ -610,8 +613,16 @@ fn is_marker(line: &[u8], marker: &[u8]) -> bool {
 /// Every card in `bytes`, those of 2.1 as 3.0; what's outside a card is
 /// left out.
 fn convert(bytes: &[u8], utf8: bool) -> String {
-    let lines = unfold(bytes);
-    let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
+    convert_lines(&unfold(bytes), utf8, 0)
+}
+
+/// How deep agents' cards nested in one another are read (§2.6.4: a
+/// person's assistant, whose card may name theirs); deeper ones are left
+/// out.
+const MAX_AGENT_DEPTH: usize = 4;
+
+fn convert_lines(lines: &[Vec<u8>], utf8: bool, depth: usize) -> String {
+    let mut out = String::new();
     let mut i = 0;
     while i < lines.len() {
         if !is_marker(&lines[i], b"BEGIN") {
@@ -619,44 +630,67 @@ fn convert(bytes: &[u8], utf8: bool) -> String {
             continue;
         }
         let mut body: Vec<&[u8]> = Vec::new();
-        // An AGENT's card (§2.6.4) nested in this one: left out, BEGIN to
-        // its END. Another BEGIN, not after AGENT, starts the next card
-        // (this one lacked its END).
+        // An AGENT's card (§2.6.4), nested in this one from BEGIN to its
+        // END: read as a card of its own and kept as the AGENT line's
+        // value (by the AGENT line's index in `body`). Another BEGIN, not
+        // after AGENT, starts the next card (this one lacked its END).
+        let mut agents: Vec<(usize, Vec<Vec<u8>>)> = Vec::new();
         let mut nested = 0usize;
         let mut after_agent = false;
         let mut j = i + 1;
         while j < lines.len() {
             let line = lines[j].as_slice();
-            if is_marker(line, b"BEGIN") {
-                if nested == 0 && !after_agent {
-                    break;
+            j += 1;
+            if nested > 0 {
+                if is_marker(line, b"BEGIN") {
+                    nested += 1;
+                } else if is_marker(line, b"END") {
+                    nested -= 1;
                 }
-                nested += 1;
-            } else if is_marker(line, b"END") {
-                if nested == 0 {
-                    j += 1;
-                    break;
+                if let Some((_, agent)) = agents.last_mut() {
+                    agent.push(line.to_vec());
                 }
-                nested -= 1;
-            } else if nested == 0 {
-                let agent = mentions_agent(line)
-                    .then(|| read_prop(line))
-                    .flatten()
-                    .filter(|p| p.name == "AGENT");
-                if let Some(p) = &agent
-                    && p.value.trim_ascii().eq_ignore_ascii_case(b"BEGIN:VCARD")
-                {
-                    nested = 1;
-                }
-                after_agent = agent.is_some_and(|p| p.value.trim_ascii().is_empty());
-                body.push(line);
-                j += 1;
                 continue;
             }
+            if is_marker(line, b"BEGIN") {
+                if !after_agent {
+                    j -= 1;
+                    break;
+                }
+                nested = 1;
+                after_agent = false;
+                if let Some((_, agent)) = agents.last_mut() {
+                    agent.push(line.to_vec());
+                }
+                continue;
+            }
+            if is_marker(line, b"END") {
+                break;
+            }
+            let agent = mentions_agent(line)
+                .then(|| read_prop(line))
+                .flatten()
+                .filter(|p| p.name == "AGENT");
             after_agent = false;
-            j += 1;
+            if let Some(p) = &agent {
+                let value = p.value.trim_ascii();
+                if value.eq_ignore_ascii_case(b"BEGIN:VCARD") {
+                    nested = 1;
+                    agents.push((body.len(), vec![b"BEGIN:VCARD".to_vec()]));
+                } else if value.is_empty() {
+                    after_agent = true;
+                    agents.push((body.len(), Vec::new()));
+                }
+            }
+            body.push(line);
         }
-        card(&body, utf8, &mut out);
+        let agents: Vec<(usize, String)> = agents
+            .into_iter()
+            .filter(|(_, lines)| !lines.is_empty() && depth < MAX_AGENT_DEPTH)
+            .map(|(at, lines)| (at, convert_lines(&lines, utf8, depth + 1)))
+            .filter(|(_, text)| !text.is_empty())
+            .collect();
+        card(&body, &agents, utf8, &mut out);
         i = j;
     }
     out
@@ -670,7 +704,19 @@ fn mentions_agent(line: &[u8]) -> bool {
         .any(|w| w.eq_ignore_ascii_case(b"AGENT"))
 }
 
-fn card(body: &[&[u8]], utf8: bool, out: &mut String) {
+/// An agent's card (vCard 3.0 text) as an AGENT line's value, escaped as
+/// RFC 2426 §3.5.4 has it.
+fn agent_line(text: &str) -> String {
+    format!("AGENT:{}", escape(text.trim_end()))
+}
+
+fn card(body: &[&[u8]], agents: &[(usize, String)], utf8: bool, out: &mut String) {
+    let agent_at = |i: usize| {
+        agents
+            .iter()
+            .find(|(at, _)| *at == i)
+            .map(|(_, text)| text.as_str())
+    };
     let props: Vec<Option<Prop>> = body.iter().map(|l| read_prop(l)).collect();
     let v21 = props
         .iter()
@@ -679,15 +725,23 @@ fn card(body: &[&[u8]], utf8: bool, out: &mut String) {
     out.push_str("BEGIN:VCARD\r\n");
     if v21 {
         out.push_str("VERSION:3.0\r\n");
-        for p in props.iter().flatten() {
-            if let Some(line) = line_as_v3(p, utf8) {
+        for (i, p) in props.iter().enumerate() {
+            let Some(p) = p else { continue };
+            let line = match agent_at(i) {
+                Some(text) => Some(agent_line(text)),
+                None => line_as_v3(p, utf8),
+            };
+            if let Some(line) = line {
                 out.push_str(&line);
                 out.push_str("\r\n");
             }
         }
     } else {
-        for line in body {
-            out.push_str(&line_as_is(line, utf8));
+        for (i, line) in body.iter().enumerate() {
+            match agent_at(i) {
+                Some(text) => out.push_str(&agent_line(text)),
+                None => out.push_str(&line_as_is(line, utf8)),
+            }
             out.push_str("\r\n");
         }
     }
@@ -715,12 +769,17 @@ const CHAT: &[(&str, &str)] = &[
 /// folded and ended by a blank line, and the properties 2.1 lacks as
 /// `X-` ones.
 pub fn from_v3(text: &str) -> String {
+    from_v3_at(text, 0)
+}
+
+/// `from_v3` for a card `depth` agents deep.
+fn from_v3_at(text: &str, depth: usize) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 4);
     for line in super::unfold(text) {
         let Some((head, value)) = split_content(&line) else {
             continue;
         };
-        write_line(head, value, &mut out);
+        write_line(head, value, depth, &mut out);
     }
     out
 }
@@ -739,7 +798,7 @@ fn format_name(kind: &str) -> Option<String> {
         .then_some(kind)
 }
 
-fn write_line(head: &str, value: &str, out: &mut String) {
+fn write_line(head: &str, value: &str, depth: usize, out: &mut String) {
     let parts = head_parts(head);
     let full = parts.first().copied().unwrap_or("").trim();
     let (group, name) = match full.rsplit_once('.') {
@@ -768,6 +827,10 @@ fn write_line(head: &str, value: &str, out: &mut String) {
         _ => {}
     }
     let prefix = group.map(|g| format!("{g}.")).unwrap_or_default();
+    if name == "AGENT" {
+        write_agent(&prefix, param("VALUE"), value, depth, out);
+        return;
+    }
     if BINARY.contains(&name.as_str()) {
         write_binary(&prefix, &name, &params, value, out);
         return;
@@ -868,6 +931,62 @@ fn write_line(head: &str, value: &str, out: &mut String) {
                 .join(";");
             write_value(&head, &label, out);
         }
+    }
+}
+
+/// An AGENT (RFC 2426 §3.5.4): its card, escaped in the value, written
+/// as 2.1 nests it (§2.6.4: `AGENT:` and the card on the lines after), or
+/// its address.
+fn write_agent(
+    prefix: &str,
+    value_type: Option<&str>,
+    value: &str,
+    depth: usize,
+    out: &mut String,
+) {
+    if value_type.is_some_and(|v| v.eq_ignore_ascii_case("uri") || v.eq_ignore_ascii_case("url")) {
+        write_value(&format!("{prefix}AGENT;VALUE=URL"), value.trim(), out);
+        return;
+    }
+    let inner = unescape(value);
+    let is_card = inner
+        .trim_start()
+        .get(..11)
+        .is_some_and(|b| b.eq_ignore_ascii_case("BEGIN:VCARD"));
+    if !is_card {
+        write_value(&format!("{prefix}AGENT"), &inner, out);
+        return;
+    }
+    if depth >= MAX_AGENT_DEPTH {
+        return;
+    }
+    out.push_str(prefix);
+    out.push_str("AGENT:\r\n");
+    let nested = from_v3_at(&inner, depth + 1);
+    // One card only, and whole: a value holding more, or less, mustn't end
+    // the person's card early.
+    let mut cards = 0usize;
+    let mut open = false;
+    for line in nested.split_inclusive("\r\n") {
+        let marker = line.trim_end();
+        if marker.eq_ignore_ascii_case("BEGIN:VCARD") {
+            if open || cards > 0 {
+                break;
+            }
+            open = true;
+        } else if marker.eq_ignore_ascii_case("END:VCARD") {
+            if !open {
+                break;
+            }
+            open = false;
+            cards += 1;
+        } else if !open {
+            break;
+        }
+        out.push_str(line);
+    }
+    if open {
+        out.push_str("END:VCARD\r\n");
     }
 }
 

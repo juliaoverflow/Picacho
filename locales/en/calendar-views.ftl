@@ -238,3 +238,6 @@ calendar-views-remove-zone = Remove
 # ends in either zone during the days shown. $day: the day it changes;
 # $shown: the day whose hours the ruler shows
 calendar-views-zone-changes = The time difference changes on { $day }; the hours beside are { $shown }’s.
+
+# The Day and Week grids: the time to get to an event, above it. $minutes: a number
+calendar-views-travel = { $minutes } min travel

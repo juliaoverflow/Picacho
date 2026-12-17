@@ -240,6 +240,8 @@ pub(super) struct Invitation {
     pub poll: Option<ical::vpoll::Poll>,
     pub votes: Vec<(u32, ical::vpoll::Choice)>,
     pub sent: Option<crate::manage::backend::meeting_polls::VotesSent>,
+    /// Your busy times go with the votes (where the poll takes them).
+    pub share_busy: bool,
     /// In place of an event: a task (VTODO), a journal entry (VJOURNAL) or
     /// free/busy (VFREEBUSY) sent by mail.
     pub task: Option<Event>,
@@ -299,45 +301,7 @@ impl MailApp {
                 let Ok((Some(cal), sent, kept)) = result else {
                     return;
                 };
-                let mut other = Invitation {
-                    method: cal.method.clone(),
-                    kept,
-                    ..Default::default()
-                };
-                let found = match cal.events.into_iter().next() {
-                    Some(event) => Some(Invitation {
-                        method: cal.method,
-                        event,
-                        ..Default::default()
-                    }),
-                    None if cal.polls.is_empty() => {
-                        other.task = cal.tasks.into_iter().next();
-                        other.note = cal.journals.into_iter().next();
-                        other.free_busy = cal.free_busy.into_iter().next();
-                        (other.task.is_some() || other.note.is_some() || other.free_busy.is_some())
-                            .then_some(other)
-                    }
-                    None => cal.polls.into_iter().next().map(|poll| {
-                        // The votes sent before, chosen again.
-                        let votes = sent
-                            .as_ref()
-                            .filter(|s| s.uid == poll.uid)
-                            .map(|s| {
-                                s.votes
-                                    .iter()
-                                    .map(|&(i, r)| (i, ical::vpoll::Choice::of(r)))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        Invitation {
-                            method: cal.method,
-                            poll: Some(poll),
-                            votes,
-                            sent,
-                            ..Default::default()
-                        }
-                    }),
-                };
+                let found = Invitation::of(cal, sent, kept);
                 if let Some(found) = found {
                     this.invitations.insert(id, Some(found));
                     cx.notify();
@@ -346,6 +310,72 @@ impl MailApp {
         );
     }
 
+    /// Shows `cal` (a calendar file's, for a visual check) as the card of
+    /// the open message.
+    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn stage_invitation(&mut self, cal: ical::Calendar) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let kept = cal.method == "CANCEL";
+        if let Some(found) = Invitation::of(cal, None, kept) {
+            self.invitations.insert(id, Some(found));
+        }
+    }
+}
+
+impl Invitation {
+    /// The card for what `cal` carries: its first event, else its poll
+    /// (with the votes `sent` before), else its task, note or free/busy;
+    /// `kept` says a cancelled task or note is here to take out.
+    fn of(
+        cal: ical::Calendar,
+        sent: Option<crate::manage::backend::meeting_polls::VotesSent>,
+        kept: bool,
+    ) -> Option<Self> {
+        let mut other = Invitation {
+            method: cal.method.clone(),
+            kept,
+            ..Default::default()
+        };
+        match cal.events.into_iter().next() {
+            Some(event) => Some(Invitation {
+                method: cal.method,
+                event,
+                ..Default::default()
+            }),
+            None if cal.polls.is_empty() => {
+                other.task = cal.tasks.into_iter().next();
+                other.note = cal.journals.into_iter().next();
+                other.free_busy = cal.free_busy.into_iter().next();
+                (other.task.is_some() || other.note.is_some() || other.free_busy.is_some())
+                    .then_some(other)
+            }
+            None => cal.polls.into_iter().next().map(|poll| {
+                // The votes sent before, chosen again.
+                let votes = sent
+                    .as_ref()
+                    .filter(|s| s.uid == poll.uid)
+                    .map(|s| {
+                        s.votes
+                            .iter()
+                            .map(|&(i, r)| (i, ical::vpoll::Choice::of(r)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Invitation {
+                    method: cal.method,
+                    poll: Some(poll),
+                    votes,
+                    sent,
+                    ..Default::default()
+                }
+            }),
+        }
+    }
+}
+
+impl MailApp {
     /// Votes in the poll in message `id` (a VPOLL REQUEST): a REPLY to its
     /// owner with the choices made in its card.
     pub(super) fn send_poll_votes(&mut self, id: String, cx: &mut Context<Self>) {
@@ -353,11 +383,11 @@ impl MailApp {
             return;
         };
         let Some(a) = self.account_of(&m) else { return };
-        let Some(votes) = self
+        let Some((votes, share_busy)) = self
             .invitations
             .get(&id)
             .and_then(|i| i.as_ref())
-            .map(|i| i.votes.clone())
+            .map(|i| (i.votes.clone(), i.share_busy))
         else {
             return;
         };
@@ -367,7 +397,7 @@ impl MailApp {
         self.invitation_busy = Some(id.clone());
         self.task(
             cx,
-            move |b| b.vote_in_poll(&a, &m, &votes),
+            move |b| b.vote_in_poll(&a, &m, &votes, share_busy),
             move |this, result, cx| {
                 this.invitation_busy = None;
                 match result {
@@ -415,10 +445,12 @@ impl MailApp {
                         .any(|i| i.email.trim().eq_ignore_ascii_case(address))
             })
         };
-        let asked = inv.method == "REQUEST"
+        let invited = inv.method == "REQUEST"
             && !cancelled
             && !poll.closed()
             && poll.voters.iter().any(|v| mine(&v.address));
+        // Only BASIC mode's votes (one time wins) are Picacho's to send.
+        let asked = invited && poll.mode == "BASIC";
         let row = |label: &'static str, text: String| {
             div()
                 .flex()
@@ -566,6 +598,25 @@ impl MailApp {
                 d.child(row(t!("calendar-poll-closes"), when))
             })
             .child(choices)
+            // §4.6: busy times instead of (or with) votes, where it asks.
+            .when(asked && poll.accepts_busy(), |d| {
+                d.child(self.segmented(
+                    "poll-share-busy",
+                    vec![
+                        (
+                            t!("calendar-poll-share-busy").into(),
+                            Action::PollShareBusy(m.id.clone(), true),
+                            inv.share_busy,
+                        ),
+                        (
+                            t!("calendar-poll-keep-busy").into(),
+                            Action::PollShareBusy(m.id.clone(), false),
+                            !inv.share_busy,
+                        ),
+                    ],
+                    cx,
+                ))
+            })
             .when(asked, |d| {
                 d.child(
                     div().mt_2().flex().child(
@@ -577,8 +628,18 @@ impl MailApp {
                             true,
                             cx,
                         )
-                        .when(busy || inv.votes.is_empty(), |d| d.opacity(0.6)),
+                        .when(busy || (inv.votes.is_empty() && !inv.share_busy), |d| {
+                            d.opacity(0.6)
+                        }),
                     ),
+                )
+            })
+            .when(invited && !asked, |d| {
+                d.child(
+                    div()
+                        .text_size(c.ts(11.5))
+                        .text_color(rgb(c.muted))
+                        .child(t!("meetings-poll-other-mode")),
                 )
             })
             .when_some(inv.sent.as_ref().filter(|_| asked), |d, _| {
@@ -1010,6 +1071,11 @@ impl MailApp {
                 }
             }
             Action::SendPollVotes(id) => self.send_poll_votes(id, cx),
+            Action::PollShareBusy(id, on) => {
+                if let Some(Some(inv)) = self.invitations.get_mut(&id) {
+                    inv.share_busy = on;
+                }
+            }
             Action::RemoveCancelled(id) => {
                 let Some(m) = self.messages.find(&id).cloned() else {
                     return;
@@ -1512,13 +1578,14 @@ impl MailApp {
                         cx.notify();
                         return;
                     };
+                    // In someone else's calendar the account is a delegate
+                    // of, they organize it, sent by the account.
                     if event.organizer.is_none() {
-                        event.organizer = Some(ical::Attendee {
-                            email: a.email.clone(),
-                            name: a.name.clone(),
-                            status: None,
-                            ..Default::default()
-                        });
+                        event.organizer = Some(self.backend.organizer_for(
+                            &self.item_editors.event_calendar,
+                            &a.email,
+                            &a.name,
+                        ));
                     }
                     let kept = event.attendees.clone();
                     event.attendees = guests
@@ -1997,13 +2064,30 @@ impl MailApp {
         }
         self.task(
             cx,
-            |b| Ok(b.due_reminders(chrono::Utc::now().timestamp())),
+            |b| {
+                // What other devices dismissed or snoozed, where the
+                // calendar can't keep that itself (when it's time).
+                b.share_calendar_reminders();
+                let now = chrono::Utc::now().timestamp();
+                let gone = b.withdrawn_reminders(now);
+                Ok((b.due_reminders(now), gone))
+            },
             |this,
-             result: anyhow::Result<
+             result: anyhow::Result<(
                 Vec<crate::manage::backend::calendar::reminders::DueReminder>,
-            >,
+                Vec<String>,
+            )>,
              _| {
-                for due in result.unwrap_or_default() {
+                let (due, gone) = result.unwrap_or_default();
+                // Dismissed elsewhere (RFC 9074 §6): taken back, unless
+                // another of its reminders is shown now under its key.
+                for uid in gone
+                    .iter()
+                    .filter(|uid| !due.iter().any(|d| d.event.uid == **uid))
+                {
+                    crate::display::notify::withdraw_reminder(uid);
+                }
+                for due in due {
                     if !this.workspace_reminds(Some(due.calendar.as_str())) {
                         continue;
                     }
@@ -2230,6 +2314,10 @@ impl MailApp {
             rows = rows.rows(self.account_switches(&id, &server, cx));
             if !server.jmap_account.is_empty() {
                 rows = rows.row(self.participant_identities_setting(&id, cx));
+            }
+            // A CalDAV server's push and delegates, as the first source's.
+            if server.dav() {
+                rows = self.dav_source_rows(rows, &id, cx);
             }
         }
         // Another account, beside the first: as the first is set up.
@@ -2628,15 +2716,21 @@ impl MailApp {
         )
     }
     pub(super) fn organizer_account(&self, e: &Event) -> Option<Account> {
+        let holds = |a: &Account, address: &str| {
+            a.email.eq_ignore_ascii_case(address)
+                || a.identities
+                    .iter()
+                    .any(|i| i.email.trim().eq_ignore_ascii_case(address))
+        };
         match &e.organizer {
             Some(o) => self
                 .accounts
                 .iter()
-                .find(|a| {
-                    a.email.eq_ignore_ascii_case(&o.email)
-                        || a.identities
-                            .iter()
-                            .any(|i| i.email.trim().eq_ignore_ascii_case(&o.email))
+                .find(|a| holds(a, &o.email))
+                // Organized for someone by the account, their delegate.
+                .or_else(|| {
+                    let sender = crate::manage::backend::calendar::sent_by(o)?;
+                    self.accounts.iter().find(|a| holds(a, &sender))
                 })
                 .cloned()
                 // Another address of a Proton account whose calendars are

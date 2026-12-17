@@ -109,6 +109,9 @@ struct ScaleRule {
     by_set_pos: Vec<i32>,
     wkst: Weekday,
     skip: Skip,
+    /// BYHOUR, BYMINUTE or BYSECOND named only times a Unix time can't
+    /// be (BYSECOND=60, a leap second): the rule picks none but DTSTART.
+    no_times: bool,
 }
 
 fn parse_rule(text: &str) -> Option<ScaleRule> {
@@ -129,6 +132,7 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
         by_set_pos: Vec::new(),
         wkst: Weekday::Mon,
         skip: Skip::Omit,
+        no_times: false,
     };
     if text.len() > MAX_RULE_TEXT {
         return None;
@@ -237,10 +241,21 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
         |d| *d != 0 && (-MAX_SET_POS..=MAX_SET_POS).contains(d),
         780,
     );
-    // RFC 5545 allows a leap second (60); chrono's times have none.
+    // RFC 5545 allows a leap second (BYSECOND=60), which Unix time skips:
+    // it never happens, as a date a month lacks doesn't. A list left
+    // empty so mustn't mean "the start's".
+    let given = [
+        !rule.by_hour.is_empty(),
+        !rule.by_minute.is_empty(),
+        !rule.by_second.is_empty(),
+    ];
     tidy(&mut rule.by_hour, |h| *h < 24, 24);
     tidy(&mut rule.by_minute, |m| *m < 60, 60);
     tidy(&mut rule.by_second, |s| *s < 60, 60);
+    rule.no_times = [&rule.by_hour, &rule.by_minute, &rule.by_second]
+        .iter()
+        .zip(given)
+        .any(|(list, given)| given && list.is_empty());
     rule.by_day.retain(|(n, _)| (-53..=53).contains(n));
     rule.by_day
         .sort_by_key(|(n, w)| (*n, w.num_days_from_monday()));
@@ -373,10 +388,17 @@ fn day_in(month: &MonthSpan, day: i32, skip: Skip) -> Option<i64> {
     if (1..=len).contains(&n) {
         return Some(month.first + n - 1);
     }
+    // RFC 7529 §4.1: the valid day before or after. Before the 1st (a
+    // negative day past the month's start) that's the last day of the
+    // month before, or the 1st; past the end, the last day, or the first
+    // of the next month.
     match skip {
         Skip::Omit => None,
-        Skip::Backward => Some(month.first + if n < 1 { 0 } else { len - 1 }),
-        // The first day of the next month.
+        Skip::Backward => Some(if n < 1 {
+            month.first - 1
+        } else {
+            month.first + len - 1
+        }),
         Skip::Forward => Some(month.first + if n < 1 { 0 } else { len }),
     }
 }
@@ -756,11 +778,15 @@ pub(super) fn rscale_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i6
             by.to_vec()
         }
     };
-    let day_times = times(
-        &pick(&rule.by_hour, start_local.hour()),
-        &pick(&rule.by_minute, start_local.minute()),
-        &pick(&rule.by_second, start_local.second()),
-    );
+    let day_times = if rule.no_times && !series.all_day {
+        Vec::new()
+    } else {
+        times(
+            &pick(&rule.by_hour, start_local.hour()),
+            &pick(&rule.by_minute, start_local.minute()),
+            &pick(&rule.by_second, start_local.second()),
+        )
+    };
     let past = |rd: i64, sink: &Sink| -> bool {
         naive_of(rd).is_none_or(|d| {
             (instant)(d.and_time(NaiveTime::MIN)).is_none_or(|t| t > sink.to + 86_400)
@@ -847,6 +873,7 @@ pub(super) fn rscale_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i6
                 }
             }
         }
+        Freq::Hourly | Freq::Minutely | Freq::Secondly if rule.no_times => {}
         Freq::Hourly | Freq::Minutely | Freq::Secondly => {
             let unit = rule.freq.seconds();
             let skip = ahead(unit);

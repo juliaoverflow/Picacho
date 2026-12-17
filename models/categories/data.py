@@ -33,20 +33,26 @@ import random
 import sys
 from pathlib import Path
 
+import data_comp
 from data_extra import (
     CARRIERS,
     CROSS_PLATFORM_RECEIPTS,
     CROSS_PLATFORM_SECURITY,
     CROSS_PROMO_SENDERS,
-    DEV_AND_WORK_SENDERS,
+    DEV_SENDERS,
+    EVENT_SENDERS,
     EXTRA_KINDS,
     EXTRA_SOFT,
     EXTRA_TEMPLATES,
     FINANCE_SENDERS,
     FOOD_AND_DIGITAL,
+    HEALTH_SENDERS,
+    JOB_SENDERS,
     NEWSLETTER_SENDERS,
     SOCIAL_RICH_SENDERS,
+    SUPPORT_SENDERS,
     TRAVEL_SENDERS,
+    WORK_APP_SENDERS,
 )
 from data_hard import (
     HARD_PRIMARY_EN,
@@ -64,19 +70,34 @@ from templates_f import L as LF
 from templates_g import L as LG
 from templates_h import L as LH
 from templates_i import L as LI
+from templates_new_cats import NEW_CAT_TEMPLATES
+from templates_more_a import H as MORE_HUMAN
+from templates_more_a import M as MORE_A
+from templates_more_b import M as MORE_B
+from templates_more_c import M as MORE_C
 
 HERE = Path(__file__).parent
-CLASSES = ["primary", "transactions", "travel", "finance", "updates", "newsletters", "promotions", "social", "forums"]
+CLASSES = [
+    "primary", "transactions", "travel", "finance",
+    "security", "events", "developer", "jobs", "health", "support",
+    "updates", "newsletters", "promotions", "social", "forums",
+]
 INDEX = {c: i for i, c in enumerate(CLASSES)}
 
 
 def _replies():
     """The reply model's data module (people's mail in 38 languages)."""
+    # Both categories/ and replies/ have a data_hard.py; isolate replies' copy while loading it.
+    saved_hard = sys.modules.pop("data_hard", None)
     sys.path.insert(0, str(HERE.parent / "replies"))
-    spec = importlib.util.spec_from_file_location("replies_data", HERE.parent / "replies" / "data.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    sys.path.pop(0)
+    try:
+        spec = importlib.util.spec_from_file_location("replies_data", HERE.parent / "replies" / "data.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
+        if saved_hard is not None:
+            sys.modules["data_hard"] = saved_hard
     return module
 
 
@@ -96,9 +117,20 @@ for lang, entries in OTHER_LANGUAGES.items():
     for kind, text in entries.items():
         if not kind.startswith("_"):
             TEMPLATES.setdefault(kind, {})[lang] = [text]
+for kind, by_lang in NEW_CAT_TEMPLATES.items():
+    for lang, alts in by_lang.items():
+        TEMPLATES.setdefault(kind, {})[lang] = list(alts)
 for kind, by_lang in EXTRA_TEMPLATES.items():
     for lang, alts in by_lang.items():
         TEMPLATES.setdefault(kind, {})[lang] = list(alts)
+# Appended after each kind's own wordings, so the even/odd held-out split
+# still divides old and new alike.
+for more in (MORE_A, MORE_B, MORE_C):
+    for lang, kinds in more.items():
+        for kind, alts in kinds.items():
+            TEMPLATES[kind][lang] = TEMPLATES[kind].get(lang, []) + list(alts)
+for lang, alts in MORE_HUMAN.items():
+    HARD_PRIMARY_MULTI[lang] = HARD_PRIMARY_MULTI.get(lang, []) + list(alts)
 
 LANGUAGES = list(REPLY_LANGUAGES)
 LANGUAGE_WEIGHT = {"en": 5.5, **{l: 1.6 for l in WORDED if l != "en"}}
@@ -107,7 +139,13 @@ KINDS = {
     "transactions": ["order", "shipped", "delivered", "receipt", "refund"],
     "travel": ["booking", "flight"],
     "finance": ["statement", "bill", "banking", "account", "money"],
-    "updates": ["security", "reminder", "renewal", "notification", "welcome", "policy"],
+    "security": ["security"],
+    "events": ["reminder"],
+    "developer": ["dev_alert"],
+    "jobs": ["jobs_alert"],
+    "health": ["health_portal"],
+    "support": ["support_ticket"],
+    "updates": ["renewal", "notification", "welcome", "policy"],
     "newsletters": ["newsletter", "issue"],
     "promotions": ["sale", "code", "arrivals", "freeship", "loyalty", "event", "comeback"],
     "social": ["comment", "follow", "message", "friend", "mention", "memories", "like"],
@@ -115,8 +153,10 @@ KINDS = {
 }
 SOFT = {
     "newsletter": {"newsletters": 0.85, "updates": 0.08, "promotions": 0.07},
-    "welcome": {"updates": 0.85, "promotions": 0.15},
-    "event": {"promotions": 0.85, "updates": 0.15},
+    # Confirming a new account's address is a sign-up step and a security one.
+    "welcome": {"updates": 0.72, "security": 0.18, "promotions": 0.10},
+    "event": {"promotions": 0.85, "events": 0.15},
+    "reminder": {"events": 0.90, "updates": 0.10},
     "memories": {"social": 0.88, "updates": 0.12},
     "booking": {"travel": 0.9, "transactions": 0.1},
     "bill": {"finance": 0.88, "updates": 0.12},
@@ -126,15 +166,21 @@ SOFT = {
     **EXTRA_SOFT,
 }
 SHARE = {
-    "primary": 0.26,
-    "transactions": 0.11,
-    "travel": 0.07,
-    "finance": 0.10,
-    "updates": 0.13,
-    "newsletters": 0.09,
-    "promotions": 0.12,
-    "social": 0.07,
-    "forums": 0.05,
+    "primary": 0.21,
+    "transactions": 0.085,
+    "travel": 0.05,
+    "finance": 0.075,
+    "security": 0.06,
+    "events": 0.05,
+    "developer": 0.05,
+    "jobs": 0.045,
+    "health": 0.045,
+    "support": 0.045,
+    "updates": 0.06,
+    "newsletters": 0.055,
+    "promotions": 0.085,
+    "social": 0.05,
+    "forums": 0.035,
 }
 REAL_BY_CATEGORY = {
     "travel": ["Booking.com", "Airbnb", "Delta", "Lufthansa", "Ryanair", "Iberia", "Expedia", "KLM",
@@ -179,7 +225,7 @@ REAL_BRANDS = ["Amazon", "IKEA", "Zara", "Nike", "Delta", "Spotify", "Netflix", 
 TLDS = ["com", "com", "com", "co", "io", "de", "fr", "es", "it", "nl", "pl", "com.br", "co.uk", "app", "shop", "co.jp"]
 
 REAL_SOCIAL = [("Facebook", "facebookmail.com"), ("Instagram", "mail.instagram.com"), ("LinkedIn", "linkedin.com"),
-               ("X", "x.com"), ("TikTok", "tiktok.com"), ("Pinterest", "pinterest.com"), ("Reddit", "redditmail.com"),
+               ("Twitter", "twitter.com"), ("X", "x.com"), ("TikTok", "tiktok.com"), ("Pinterest", "pinterest.com"), ("Reddit", "redditmail.com"),
                ("Nextdoor", "nextdoor.com"), ("Strava", "strava.com"), ("Bluesky", "bsky.app"),
                ("Discord", "discord.com"), ("Tinder", "gotinder.com"), ("Bumble", "bumble.com"),
                ("Meetup", "meetup.com"), ("Goodreads", "goodreads.com"), ("YouTube", "youtube.com"),
@@ -191,11 +237,22 @@ SOCIAL_LOCALS = ["notification", "notifications", "no-reply", "noreply", "friend
 
 LOCALS = {
     "transactions": ["orders", "order-update", "auto-confirm", "shipment-tracking", "receipts", "noreply", "no-reply",
-                     "payments", "billing", "store", "shop", "service", "info", "support", "pkginfo",
+                     "payments", "billing", "store", "shop", "service", "info", "pkginfo",
                      "trackingupdates", "confirmation", "ship-confirm", "transaction", "invoice"],
-    "updates": ["noreply", "no-reply", "notifications", "alerts", "account", "security", "info", "hello", "news",
-                "team", "support", "updates", "do-not-reply", "calendar-notification", "mailer",
-                "notify", "comments-noreply", "donotreply", "security-noreply"],
+    "security": ["security", "security-noreply", "accounts", "no-reply", "noreply", "verify", "auth",
+                 "account-security", "alerts", "identity", "donotreply"],
+    "events": ["calendar-notification", "invites", "events", "reservations", "tickets", "noreply", "no-reply",
+               "notifications", "rsvp", "reminders"],
+    "developer": ["notifications", "noreply", "no-reply", "alerts", "ci", "builds", "deployments",
+                  "bot", "gitlab", "jira", "monitor"],
+    "jobs": ["jobs", "careers", "recruiting", "talent", "hiring", "jobalerts-noreply", "alert",
+             "no-reply", "noreply", "notifications"],
+    "health": ["donotreply", "noreply", "no-reply", "patientportal", "care", "pharmacy", "rx",
+               "appointments", "notifications", "health"],
+    "support": ["support", "help", "helpdesk", "tickets", "care", "service", "servicedesk",
+                "case", "customercare", "support-reply"],
+    "updates": ["noreply", "no-reply", "notifications", "alerts", "account", "info", "hello", "news",
+                "team", "updates", "do-not-reply", "mailer", "notify", "comments-noreply", "donotreply"],
     "promotions": ["news", "hello", "offers", "deals", "marketing", "newsletter", "info", "shop", "store", "team",
                    "promo", "rewards", "vip", "email", "hi", "events", "discover", "weeklyad"],
     "travel": ["reservations", "bookings", "noreply", "no-reply", "travel", "flights", "itinerary", "checkin",
@@ -207,7 +264,13 @@ LOCALS = {
 }
 SUBDOMAINS = {
     "transactions": ["", "", "", "", "mail.", "orders.", "email.", "e.", "notifications."],
-    "updates": ["", "", "", "mail.", "notifications.", "alerts.", "accounts.", "notify.", "docs."],
+    "security": ["", "", "accounts.", "security.", "auth.", "id.", "mail.", "notify."],
+    "events": ["", "", "calendar.", "events.", "tickets.", "mail.", "notifications."],
+    "developer": ["", "", "notify.", "alerts.", "ci.", "cloud.", "mail.", "notifications."],
+    "jobs": ["", "", "jobs.", "careers.", "hire.", "mail.", "alerts."],
+    "health": ["", "", "mychart.", "portal.", "care.", "pharmacy.", "mail."],
+    "support": ["", "", "support.", "help.", "helpdesk.", "mail.", "desk."],
+    "updates": ["", "", "", "mail.", "notifications.", "alerts.", "notify.", "docs."],
     "promotions": ["", "", "e.", "email.", "mail.", "em.", "news.", "info.", "go.", "m.", "mkt.", "notices."],
     "travel": ["", "", "", "mail.", "email.", "t.", "reservations.", "notifications."],
     "finance": ["", "", "", "alerts.", "ealerts.", "mail.", "notifications.", "bill.", "notification."],
@@ -215,12 +278,18 @@ SUBDOMAINS = {
 }
 HEADERS = {  # unsubscribe, list-id, list-post, through a marketing service
     "transactions": (0.30, 0.04, 0.0, 0.04),
-    "updates": (0.50, 0.25, 0.0, 0.06),
+    "security": (0.12, 0.02, 0.0, 0.0),
+    "events": (0.40, 0.08, 0.0, 0.04),
+    "developer": (0.38, 0.28, 0.0, 0.01),
+    "jobs": (0.72, 0.15, 0.0, 0.06),
+    "health": (0.15, 0.02, 0.0, 0.0),
+    "support": (0.18, 0.03, 0.0, 0.0),
+    "updates": (0.50, 0.22, 0.0, 0.06),
     "promotions": (0.96, 0.38, 0.0, 0.50),
     "social": (0.78, 0.20, 0.0, 0.04),
     "travel": (0.35, 0.05, 0.0, 0.04),
     "finance": (0.28, 0.03, 0.0, 0.02),
-    "newsletters": (0.97, 0.68, 0.0, 0.22),
+    "newsletters": (0.95, 0.35, 0.0, 0.22),
 }
 SERVICE_LINKS = ["https://{b}.us{n}.list-manage.com/unsubscribe?u=a1b2&id=c3d4", "https://manage.kmail-lists.com/klclick/{b}",
                  "https://click.e.{d}/unsub_center.aspx?qs=exct.net", "https://{b}.hs-sites.com/hubspotemail/unsub",
@@ -357,14 +426,19 @@ def footers(lang):
     return FOOTERS[lang] if lang in FOOTERS else [OTHER_LANGUAGES[lang]["_footer"]]
 
 
-def fill(text, rng, lang, brand, app):
+def fill(text, rng, lang, brand, app, order_style="any"):
     first = rng.choice(FIRST)
+    if order_style == "otp":
+        order_val = data_comp._safe_id(str(rng.randint(100000, 999999)))
+    else:
+        order_val = data_comp.rand_order_id(rng, order_style)
+    last4 = data_comp._safe_id(f"{rng.randint(0, 9999):04d}")
     values = {
         "{brand}": brand, "{app}": app, "{name}": first, "{group}": rng.choice(GROUPS),
         "{topic}": rng.choice(topics(lang)), "{item}": rng.choice(items(lang)), "{n}": str(rng.randint(2, 9)),
         "{pct}": str(rng.choice([10, 15, 20, 25, 30, 40, 50, 60, 70])), "{price}": price(rng, lang),
-        "{order}": str(rng.randint(100000, 99999999)), "{day}": rng.choice(days(lang)),
-        "{last4}": f"{rng.randint(0, 9999):04d}", "{city}": rng.choice(CITIES),
+        "{order}": order_val, "{day}": rng.choice(days(lang)),
+        "{last4}": last4, "{city}": rng.choice(CITIES),
     }
     for k, v in values.items():
         text = text.replace(k, v)
@@ -386,14 +460,15 @@ def unsubscribe(rng, domain, brand, service):
         return f"<{link}>" + (f", <mailto:unsub@{domain}>" if rng.random() < 0.4 else "")
     if rng.random() < 0.5:
         return f"<mailto:unsubscribe@{domain}?subject=unsubscribe>"
-    return f"<https://{domain}/email/unsubscribe?u={rng.randint(1000, 99999)}>" + (
+    uid = data_comp._safe_id(str(rng.randint(1000, 99999)))
+    return f"<https://{domain}/email/unsubscribe?u={uid}>" + (
         f", <mailto:unsubscribe@{domain}>" if rng.random() < 0.5 else "")
 
 
 def untidy(rng, subject, preview):
     if rng.random() < 0.08:
         subject, preview = subject.lower(), preview.lower()
-    if rng.random() < 0.06:
+    if rng.random() < 0.28:
         preview = ""
     return subject, preview
 
@@ -448,6 +523,8 @@ def primary(rng, half):
         name = rng.choice([f"{first} from {b}", f"{first} at {b}", f"Support — {first}", first, name])
     if rng.random() < 0.05 and not subject.startswith(("Fwd:", "Re:")):
         subject = "Fwd: " + subject
+    if rng.random() < 0.20:
+        preview = ""
     unsub = list_id = ""
     if rng.random() < 0.005:
         unsub = f"<mailto:leave@{domain}>"
@@ -496,12 +573,27 @@ def automated(rng, category, half):
     elif kind in ("brokerage", "payroll_tax", "utility_ins", "fraud_card") and rng.random() < 0.60:
         brand, domain, local = rng.choice(FINANCE_SENDERS)
         name = rng.choice([brand, f"{brand} Alerts", ""])
-    elif kind in ("devtools", "cal_medical") and rng.random() < 0.65:
-        brand, domain, local = rng.choice(DEV_AND_WORK_SENDERS)
+    elif category == "developer" and rng.random() < 0.65:
+        brand, domain, local = rng.choice(DEV_SENDERS)
         name = brand
         if domain == "github.com":
             forced_list_id = f"{ascii_name(brand)}/{ascii_name(rng.choice(TOPICS['en']))[:10]}.github.com"
-    elif kind == "security_cross" and rng.random() < 0.72:
+    elif category == "events" and rng.random() < 0.62:
+        brand, domain, local = rng.choice(EVENT_SENDERS)
+        name = rng.choice([brand, f"{brand} Events", ""])
+    elif category == "jobs" and rng.random() < 0.62:
+        brand, domain, local = rng.choice(JOB_SENDERS)
+        name = rng.choice([brand, f"{brand} Recruiting", ""])
+    elif category == "health" and rng.random() < 0.62:
+        brand, domain, local = rng.choice(HEALTH_SENDERS)
+        name = rng.choice([brand, f"{brand} Care Team", ""])
+    elif category == "support" and rng.random() < 0.62:
+        brand, domain, local = rng.choice(SUPPORT_SENDERS)
+        name = rng.choice([brand, f"{brand} Helpdesk", ""])
+    elif kind == "app_updates" and rng.random() < 0.62:
+        brand, domain, local = rng.choice(WORK_APP_SENDERS)
+        name = brand
+    elif category == "security" and rng.random() < 0.72:
         brand, domain, local = rng.choice(CROSS_PLATFORM_SECURITY)
         name = brand
     elif kind in ("editorial", "digest_read") and rng.random() < 0.65:
@@ -514,6 +606,8 @@ def automated(rng, category, half):
             domain = rng.choice(NEWSLETTER_HOSTS)
             name = rng.choice([f"{first} {last}", brand, f"{brand} by {first}"])
             forced_list_id = f"{ascii_name(brand) or local}.{domain}"
+        if rng.random() < 0.55:
+            forced_list_id = ""
     elif kind in ("subtle_promo", "cart_upsell", "brand_promo") and rng.random() < 0.62:
         brand, domain, local = rng.choice(CROSS_PROMO_SENDERS)
         name = rng.choice([brand, brand, f"{brand} Team", ""])
@@ -542,20 +636,40 @@ def automated(rng, category, half):
             domain = rng.choice(NEWSLETTER_HOSTS)
             name = rng.choice([brand, f"{first} {last}", f"{brand} by {first}"])
 
+    if kind in ("parcel_pickup", "shipped", "delivered") and rng.random() < 0.55:
+        order_style = "tracking"
+    elif category == "travel" and rng.random() < 0.70:
+        order_style = "pnr"
+    elif category == "support":
+        order_style = "ticket"
+    elif category == "developer" and rng.random() < 0.65:
+        order_style = "dev"
+    elif category == "finance" and rng.random() < 0.65:
+        order_style = "invoice"
+    elif category == "security":
+        order_style = "otp"
+    elif category == "health":
+        order_style = "rx"
+    elif category == "jobs" and rng.random() < 0.7:
+        order_style = "job"
+    else:
+        order_style = "any"
+
     subject, preview = template(rng, kind, lang, half)
-    subject = fill(subject, rng, lang, brand, app)
-    preview = fill(preview, rng, lang, brand, app)
-    if category in ("promotions", "updates", "transactions", "newsletters", "travel") and rng.random() < 0.25:
+    subject = fill(subject, rng, lang, brand, app, order_style)
+    preview = fill(preview, rng, lang, brand, app, order_style)
+    if category in ("promotions", "updates", "transactions", "newsletters", "travel", "jobs", "events") and rng.random() < 0.25:
         preview = fill(rng.choice(preheaders(lang)), rng, lang, brand, app) + " " + preview
-    if category in ("promotions", "updates", "social", "newsletters") and rng.random() < 0.22:
+    if category in ("promotions", "updates", "social", "newsletters", "jobs") and rng.random() < 0.22:
         preview = preview + " " + fill(rng.choice(footers(lang)), rng, lang, brand, app)
 
     p_unsub, p_list, p_post, p_service = HEADERS[category]
-    service = category not in ("social", "updates", "finance", "travel") and rng.random() < p_service
+    service = category not in ("social", "updates", "finance", "travel", "security", "health", "support", "developer") and rng.random() < p_service
     unsub = unsubscribe(rng, domain, brand, service) if (rng.random() < p_unsub or forced_list_id) else ""
     list_id = forced_list_id
     if not list_id and rng.random() < p_list:
-        list_id = rng.choice([f"{rng.randint(10**5, 10**9):x}.list-id.mcsv.net", f"news.{domain}",
+        hex_id = data_comp._safe_id(f"{rng.randint(10**5, 10**9):x}")
+        list_id = rng.choice([f"{hex_id}.list-id.mcsv.net", f"news.{domain}",
                               f"{ascii_name(rng.choice(TOPICS['en']))[:12] or 'news'}.{domain}"])
     subject, preview = untidy(rng, subject, preview)
     target = SOFT.get(kind, {category: 1.0})
@@ -599,6 +713,8 @@ def forum(rng, half):
 
 def message(rng, half=None):
     category = rng.choices(list(SHARE), list(SHARE.values()))[0]
+    if rng.random() < 0.34:
+        return data_comp.sample(rng, category, half)
     if category == "primary":
         return primary(rng, half)
     if category == "forums":
@@ -611,10 +727,12 @@ def examples(rng, n, half=None):
 
 
 def check():
-    """Validates all base, extra, and hard-Primary templates and placeholders."""
+    """Validates all base, new-category, extra, and hard-Primary templates and placeholders."""
     import re
     known = {"{brand}", "{app}", "{name}", "{group}", "{topic}", "{item}", "{n}", "{pct}", "{price}",
              "{order}", "{day}", "{last4}", "{city}"}
+    assert set(CLASSES) == {"primary"} | set(KINDS), set(CLASSES) ^ ({"primary"} | set(KINDS))
+    assert abs(sum(SHARE.values()) - 1.0) < 1e-9, sum(SHARE.values())
     assert set(LANGUAGES) == set(WORDED) | set(OTHER_LANGUAGES), set(LANGUAGES) ^ (set(WORDED) | set(OTHER_LANGUAGES))
     kinds_all = {k for ks in KINDS.values() for k in ks}
     for lang, entries in OTHER_LANGUAGES.items():
@@ -632,6 +750,14 @@ def check():
                     assert a.count(" || ") == 1, (kind, lang, a)
                     unknown = set(re.findall(r"\{\w+\}", a)) - known
                     assert not unknown, (kind, lang, unknown)
+    for kind, by_lang in NEW_CAT_TEMPLATES.items():
+        for lang, alts in by_lang.items():
+            assert lang in LANGUAGES, (kind, lang)
+            assert len(alts) >= 2, (kind, lang)
+            for a in alts:
+                assert a.count(" || ") == 1, (kind, lang, a)
+                unknown = set(re.findall(r"\{\w+\}", a)) - known
+                assert not unknown, (kind, lang, unknown)
     for kind, by_lang in EXTRA_TEMPLATES.items():
         for lang, alts in by_lang.items():
             assert lang in LANGUAGES, (kind, lang)

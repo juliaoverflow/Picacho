@@ -27,8 +27,7 @@ const REPORT_MOVED: u64 = 1202;
 /// Whether mail moved to Spam is reported to Tuta as spam (Appendix A.32).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReportMoved {
-    /// Tuta's apps ask each time. Picacho doesn't report on a move then:
-    /// Report Spam in a message's menu does.
+    /// Asked each time mail is moved to Spam.
     #[default]
     Ask,
     /// Reported as spam whenever moved to Spam.

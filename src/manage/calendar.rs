@@ -13,6 +13,7 @@ use crate::sync::ical::{self, Event, PartStat};
 
 #[path = "calendar_delegation.rs"]
 mod calendar_delegation;
+pub(crate) use calendar_delegation::sent_by;
 #[path = "calendar_series.rs"]
 mod calendar_series;
 #[path = "dav_invitations.rs"]
@@ -36,7 +37,7 @@ pub mod tuta_calendars;
 mod tuta_itip;
 use proton_pim::PREFIX as DRIVE_PREFIX;
 pub(crate) use tuta_birthdays::is_tuta_birthdays;
-use tuta_birthdays::{birthdays_href, tuta_birthday, tuta_birthday_calendar};
+use tuta_birthdays::{birthdays_href, tuta_birthday, tuta_birthday_calendar, writing_birthdays};
 
 const SERVER: &str = "calendar_server";
 const CALENDARS: &str = "calendars";
@@ -1190,6 +1191,9 @@ impl Backend {
             .stored_event(&stored.event.uid)
             .filter(|b| b.href == stored.href);
         let mut saved = stored.clone();
+        // Google's RDATEs are times alone: a repeat of its own length is
+        // saved as a changed occurrence, kept with the others.
+        saved.overrides = crate::sync::ical::with_period_overrides(&saved.event, &saved.overrides);
         self.with_google(a, |s| {
             let (id, etag) = s.save_event(calendar_id, event_id, &stored.event, true, invite)?;
             saved.calendar = calendar.to_owned();
@@ -1251,6 +1255,8 @@ impl Backend {
             .unwrap_or_default();
         self.copy_tuta_subscriptions(a, &settings);
         self.read_tuta_invitations(a);
+        // From the contacts a contacts source keeps, where one keeps them.
+        let kept_cards = self.kept_tuta_cards(&a.id);
         let (cals, events, birthdays) = self.with_tuta_locked(a, |s| {
             let cals = s.calendars()?;
             let mut events = Vec::new();
@@ -1261,7 +1267,14 @@ impl Backend {
                         .map(|e| (c.group.clone(), e)),
                 );
             }
-            Ok((cals, events, s.birthdays()))
+            let birthdays = match &kept_cards {
+                Some(cards) => Ok(crate::sync::tuta::birthdays::birthday_events(
+                    &crate::sync::tuta::birthdays::contacts_of_cards(cards),
+                    chrono::Utc::now().timestamp_millis(),
+                )),
+                None => s.birthdays(),
+            };
+            Ok((cals, events, birthdays))
         })?;
         // The contacts' birthdays as read before where they can't be read
         // now: a failure there doesn't empty that calendar.
@@ -1341,6 +1354,19 @@ impl Backend {
                 })
             })
             .collect();
+        // Written with the birthdays as the contacts are now: a contacts
+        // read since those above were made wrote newer ones.
+        let _writing = writing_birthdays();
+        let birthdays = match self.kept_tuta_cards(&a.id) {
+            Some(cards) if kept_cards.is_some() => crate::sync::tuta::birthdays::birthday_events(
+                &crate::sync::tuta::birthdays::contacts_of_cards(&cards),
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .into_iter()
+            .filter_map(|e| tuta_birthday(&birthdays_at, e))
+            .collect(),
+            _ => birthdays,
+        };
         if !birthdays.is_empty() {
             calendars.push(tuta_birthday_calendar(&birthdays_at, &previous));
         }
@@ -1780,6 +1806,12 @@ impl Backend {
         let hrefs: HashSet<&str> = calendars.iter().map(|c| c.href.as_str()).collect();
         events.retain(|e| hrefs.contains(e.calendar.as_str()));
         tasks.retain(|t| hrefs.contains(t.calendar.as_str()));
+        // Series (draft-ietf-calext-icalendar-series) kept going, as over
+        // CalDAV.
+        if let Some(server) = self.calendar_server() {
+            self.extend_series(&server, &calendars, &mut events);
+            self.extend_series(&server, &calendars, &mut tasks);
+        }
         let mut open: Vec<Stored> = tasks
             .iter()
             .filter(|t| !t.event.completed)
@@ -3202,16 +3234,18 @@ impl Backend {
                 .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?
                 .href
         };
+        let mut event = Event {
+            uid: format!("{}@picacho", uuid::Uuid::new_v4()),
+            summary: summary.trim().to_owned(),
+            start: due,
+            end: due,
+            task: true,
+            utc: true,
+            ..Default::default()
+        };
+        self.with_task_defaults(&calendar, &mut event);
         let stored = Stored {
-            event: Event {
-                uid: format!("{}@picacho", uuid::Uuid::new_v4()),
-                summary: summary.trim().to_owned(),
-                start: due,
-                end: due,
-                task: true,
-                utc: true,
-                ..Default::default()
-            },
+            event,
             calendar: calendar.clone(),
             ..Default::default()
         };
@@ -3371,28 +3405,7 @@ impl Backend {
         let mut read = Heard::default();
         // CalDAV and CardDAV sources a WebDAV push named (`dav_push`).
         for (kind, id) in self.take_dav_pushed() {
-            let done = match kind {
-                Pim::Calendar => self
-                    .in_calendar_source(&id, || {
-                        self.calendar_server().is_some().then(|| {
-                            let events = self.sync_calendar().map(|_| read.calendars = true);
-                            // Tasks aren't worth reading the calendars again for.
-                            if self.sync_tasks().is_ok() {
-                                read.tasks = true;
-                            }
-                            events
-                        })
-                    })
-                    .unwrap_or(Ok(())),
-                Pim::Contacts => self
-                    .in_contacts_source(&id, || {
-                        self.contacts_server()
-                            .is_some()
-                            .then(|| self.sync_contacts().map(|_| read.contacts = true))
-                    })
-                    .unwrap_or(Ok(())),
-            };
-            if done.is_err() {
+            if self.read_pushed_source(kind, &id, &mut read).is_err() {
                 self.dav_pushed_again(kind, &id);
             }
         }
@@ -3441,6 +3454,41 @@ impl Backend {
             super::jmap_push::note_pim(&account, failed);
         }
         read
+    }
+    /// Reads calendar or contacts source `id` again, as a push asked,
+    /// noting in `read` what was read. A source gone reads nothing.
+    pub(crate) fn read_pushed_source(
+        &self,
+        kind: Pim,
+        id: &str,
+        read: &mut crate::sync::jmap::Heard,
+    ) -> Result<()> {
+        match kind {
+            Pim::Calendar => self.in_calendar_source(id, || {
+                if self.calendar_server().is_none() {
+                    return Ok(());
+                }
+                let events = self.sync_calendar().map(|_| read.calendars = true);
+                // Tasks aren't worth reading the calendars again for.
+                if self.sync_tasks().is_ok() {
+                    read.tasks = true;
+                }
+                events.map(|_| ())
+            }),
+            Pim::Contacts => self.in_contacts_source(id, || {
+                if self.contacts_server().is_none() {
+                    return Ok(());
+                }
+                self.sync_contacts().map(|_| read.contacts = true)
+            }),
+        }
+    }
+    /// How many events calendar source `id` keeps, without reading them.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(crate) fn kept_event_count(&self, id: &str) -> usize {
+        self.store
+            .record_count(&pim_sources::key_in(EVENTS, id))
+            .unwrap_or(0)
     }
     /// Reads the calendars and their events again.
     pub fn sync_calendar(&self) -> Result<usize> {
@@ -5271,24 +5319,41 @@ impl Backend {
                     .any(|i| i.email.trim().eq_ignore_ascii_case(e))
                 || proton.iter().any(|p| p.eq_ignore_ascii_case(e))
         };
+        // Sent for its organizer by the account, their delegate (SENT-BY):
+        // from the account, which the guests' answers don't go to.
+        let on_behalf = event
+            .organizer
+            .as_ref()
+            .filter(|o| !mine(&o.email))
+            .and_then(calendar_delegation::sent_by)
+            .filter(|s| mine(s));
         ensure!(
-            event.organizer.as_ref().is_none_or(|o| mine(&o.email)),
+            on_behalf.is_some() || event.organizer.as_ref().is_none_or(|o| mine(&o.email)),
             t!("manage-calendar-only-the-organizer-can-send-this")
         );
+        let organizer = event.organizer.as_ref().map(|o| o.email.trim().to_owned());
         let guests: Vec<String> = event
             .attendees
             .iter()
             .map(|g| g.email.trim().to_owned())
-            .filter(|g| !g.is_empty() && !mine(g))
+            .filter(|g| {
+                !g.is_empty()
+                    && !mine(g)
+                    && !organizer
+                        .as_deref()
+                        .is_some_and(|o| o.eq_ignore_ascii_case(g))
+            })
             .collect();
         ensure!(
             !guests.is_empty(),
             t!("manage-calendar-this-event-has-no-guests-to")
         );
-        let me = event
-            .organizer
-            .as_ref()
-            .map_or(a.email.clone(), |o| o.email.clone());
+        let me = on_behalf.unwrap_or_else(|| {
+            event
+                .organizer
+                .as_ref()
+                .map_or(a.email.clone(), |o| o.email.clone())
+        });
         let mut event = event.clone();
         if event.organizer.is_none() {
             event.organizer = Some(ical::Attendee {

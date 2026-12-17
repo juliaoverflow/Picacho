@@ -72,10 +72,6 @@ categories-sort-the-inbox = Сортировать входящие по кат�
 
 categories-sort-the-inbox-caption = Вкладки над входящими: «Основные», «Акции», «Соцсети» и другие, затем «Вся почта». Категория без вкладки показывается в той, к которой относится.
 
-categories-all-mail-first = Открывать входящие на вкладке «Вся почта»
-
-categories-all-mail-first-caption = «Вся почта» становится первой вкладкой, перед «Основными»
-
 categories-senders = Отсортированные отправители
 
 categories-senders-none = Нажмите письмо правой кнопкой и выберите «Переместить в категорию…», чтобы письма его отправителя всегда попадали туда.
@@ -83,3 +79,37 @@ categories-senders-none = Нажмите письмо правой кнопко�
 categories-sender-goes-to = { $from } → { $category }
 
 categories-forget-sender = Забыть
+
+categories-move-up = @Переместить вверх
+
+categories-move-down = @Переместить вниз
+
+categories-move-earlier = Переместить раньше
+
+categories-move-later = Переместить дальше
+
+categories-hide-tab = Скрыть вкладку
+
+categories-security = Безопасность
+
+categories-events = События
+
+categories-developer = Разработка
+
+categories-jobs = Работа
+
+categories-health = Здоровье
+
+categories-support = Поддержка
+
+categories-security-about = Входы в аккаунт, сброс пароля, 2FA и предупреждения безопасности
+
+categories-events-about = Приглашения, встречи, напоминания и билеты на мероприятия
+
+categories-developer-about = Pull-запросы, сборки CI, облачные алерты и инструменты разработки
+
+categories-jobs-about = Вакансии, отклики, рекрутинг и собеседования
+
+categories-health-about = Порталы пациентов, анализы, аптека и медицинские уведомления
+
+categories-support-about = Тикеты поддержки, обращения и возвраты

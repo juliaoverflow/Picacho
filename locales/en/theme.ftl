@@ -49,6 +49,14 @@ theme-token-hue-orange = Orange
 
 theme-token-hue-amber = Amber
 
+theme-token-hue-lime = Lime
+
+theme-token-hue-brown = Brown
+
+theme-token-hue-slate = Slate
+
+theme-token-hue-fuchsia = Fuchsia
+
 theme-radius-xs = Marks and chips
 
 theme-radius-sm = Menu rows and small buttons

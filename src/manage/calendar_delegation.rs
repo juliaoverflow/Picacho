@@ -12,7 +12,8 @@ pub(super) const DELEGATORS: &str = "calendar_delegators";
 const MOST_SHOWN: usize = 20;
 
 impl Backend {
-    /// The CalDAV server of the first calendar source, for delegation.
+    /// The CalDAV server of the calendar source worked in (outside any, the
+    /// first), for delegation.
     fn delegation_server(&self) -> Result<caldav::Server> {
         let server = self
             .calendar_server()
@@ -155,6 +156,45 @@ impl Backend {
             t!("manage-calendar-delegated-calendar-isnt-yours")
         );
         Ok(())
+    }
+}
+
+/// The address an organizer's `SENT-BY` names (`mailto:` taken off), if
+/// it has one: the delegate who sent it for them.
+pub(crate) fn sent_by(o: &ical::Attendee) -> Option<String> {
+    let value = ical::extra_param(&o.extra, "SENT-BY")?;
+    let value = value.trim();
+    let address = value
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("mailto:"))
+        .map_or(value, |_| &value[7..]);
+    crate::sync::dav::plain_address(address)
+}
+
+impl Backend {
+    /// Who organizes a new event in calendar `href`, made by the account
+    /// at `address` (named `name`): the account itself, or, in someone
+    /// else's calendar it's a delegate of, that owner, sent by the account
+    /// (RFC 5545 §3.2.18 `SENT-BY`), as their own apps show it.
+    pub fn organizer_for(&self, href: &str, address: &str, name: &str) -> ical::Attendee {
+        let owner = self.calendars().into_iter().find(|c| {
+            c.href == href
+                && !c.delegated_by.is_empty()
+                && crate::sync::dav::plain_address(&c.delegated_address).is_some()
+        });
+        match (owner, crate::sync::dav::plain_address(address)) {
+            (Some(c), Some(me)) => ical::Attendee {
+                email: c.delegated_address,
+                name: c.delegated_name,
+                extra: format!("SENT-BY={}", ical::param_value(&format!("mailto:{me}"))),
+                ..Default::default()
+            },
+            _ => ical::Attendee {
+                email: address.to_owned(),
+                name: name.to_owned(),
+                ..Default::default()
+            },
+        }
     }
 }
 

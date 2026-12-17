@@ -35,7 +35,8 @@ Portuguese, Italian, Dutch, Swedish, Polish, Japanese, Chinese (simplified
 and traditional), Korean, Russian, Ukrainian, Turkish, Arabic, Persian,
 Hebrew, Hindi, Bengali, Indonesian, Malay, Vietnamese, Thai, Greek, Czech,
 Slovak, Danish, Norwegian, Finnish, Romanian, Hungarian, Catalan, Croatian,
-Bulgarian, Tagalog and Swahili, with codes in ASCII, fullwidth, Arabic-Indic,
+Bulgarian, Tagalog, Swahili, Estonian, Latvian, Lithuanian, Slovenian, Urdu,
+Tamil, Telugu and Marathi, with codes in ASCII, fullwidth, Arabic-Indic,
 Persian, Devanagari, Bengali and Thai digits. Copy Code gives ASCII digits.
 
 ## How it works
@@ -57,20 +58,23 @@ Persian, Devanagari, Bengali and Thai digits. Copy Code gives ASCII digits.
 3. **Features.** For each candidate: the words before and after it and their
    first four letters, the nearest words and multi-step word pairs, the
    characters next to it, its normalized shape (`999999`, `9 9 9 9 9 9`,
-   `A-999999`), split/year/round-number/leading-zero indicators, whether it
-   sits on its own line or in the subject, document position and candidate
-   count, the subject's words and bigrams, and the **concepts** (`lexicon_v2.json`:
-   code, verify, sign in, one-time, expiry, don't share, enter, order, money,
-   shipping, contact, promotion, reference, address, digest, stats, tech,
-   link-only) across nearby words, the 200-character windows, the same line,
-   the same sentence, and the preceding label line for own-line codes. Soft
-   structural cues flag US `ST ZIP` pairs, postal/non-OTP `"X code"` phrases,
-   URLs, copyright lines, currencies, and digest headers. Everything is hashed
-   into 32,768 slots.
+   `A-999999`), split/year/round-number/leading-zero/monotonic/repeat/unit/word-digit
+   indicators, whether it sits on its own line or in the subject, document
+   position, candidate index and count, the subject's words and bigrams, and
+   the **concepts** (`lexicon_v2.json`: code, verify, sign in, one-time,
+   expiry, don't share, enter, order, money, shipping, contact, promotion,
+   reference, address, digest, stats, tech, link-only, travel/events,
+   physical/non-auth access) across nearby words, the 200-character windows,
+   the same line, the same sentence, and the preceding label line for own-line
+   codes. Soft structural cues flag US `ST ZIP` and `ST, US ZIP` pairs,
+   international postcode shapes, postal/non-OTP `"X code"` phrases, URLs,
+   email addresses, copyright lines, footers, street addresses, currencies,
+   digest headers, and local/document contrast interactions. Everything is
+   hashed into 65,536 slots.
 4. **Model.** A bag-of-features network (fastText style): one hidden layer of
-   32 units and a logistic output, about 1,050,000 weights stored as 8-bit
-   integers with a scale per row (`PICAOTP2` format, 1.18 MB). A candidate
-   scoring 0.5 or more is a code.
+   96 units and a logistic output, about 6.3M weights stored as 8-bit integers
+   with a scale per row (`PICAOTP2` format, 6.55 MB). A candidate scoring 0.55
+   or more is a code.
 
 `features.py` and `lexicon_v2.json` are the reference (`lexicon.json` is kept
 untouched for `parcel-v1`); the app builds the same features in
@@ -82,31 +86,44 @@ checked by `cargo test matches_the_training_code`.
 ## Training
 
 ```sh
-python3 train.py            # numpy: otp-v2.bin, parity.json
+python3 train.py                  # auto-uses CUDA GPU if torch+CUDA is installed, else numpy CPU
+.venv/bin/python train.py --device cuda   # require NVIDIA CUDA GPU
+python3 train.py --device cpu             # force pure-numpy CPU backend
+```
+
+To use an NVIDIA GPU (CUDA):
+
+```sh
+uv venv --python 3.13 .venv && uv pip install --python .venv numpy torch
+.venv/bin/python train.py --device cuda
 ```
 
 The files it writes here are ignored by git. Tests use them when they are
 the published ones; otherwise they download the published files once into
 `target/test-models` (so the first `cargo test` needs to reach Hugging Face).
 
-The training mail is synthetic (`data.py`, `data_neg.py`): sign-in messages
-(including split-character codes) in the languages above, mail full of numbers
-that aren't codes (Quora and newsletter digests, US ZIP and international
-postal codes, code-less magic-link/verification/password-reset/security emails,
-orders, invoices, tracking and booking references, GitHub/CI/error codes, phone
-numbers, addresses, rating scales, account endings, coupons, license keys,
-meeting IDs), and sign-in messages with footer ZIPs and other distractors beside
-the code. Training is deterministic (400,000 messages, ~1.68M candidates, with
-lexical dropout and two-stage hard-example weighting).
+The training mail is synthetic (`data.py`, `data_neg.py`, `data_extra.py`):
+compositional and template sign-in messages (including split-character codes,
+dual magic-link + OTP emails, and 3D Secure banking OTPs) in 45 languages,
+mail full of numbers that aren't codes (Quora and newsletter digests, US ZIP
+and international postal codes, code-less magic-link/verification/password-reset/security
+emails, hotel/flight/Airbnb/event confirmation codes, promos and invite codes,
+locker/Wi-Fi/door/parking/meeting/classroom codes, POS approval codes, orders,
+invoices, tracking and booking references, GitHub/CI/hardware/storage/error
+codes, phone numbers, addresses, rating scales, account endings, license keys),
+and sign-in messages with footer ZIPs and other distractors beside the code.
+Training is deterministic (2,500,000 messages, ~7.94M candidates, with lexical
+dropout, asymmetric precision weighting, and two-stage hard-example boosting).
 
-On messages built from templates held out of training (6,000 each) and an
-independent 86-case real-world suite (`eval_real.py`):
+On messages built from strictly disjoint templates and compositional pools
+held out of training (10,000 each) and an independent 241-case real-world
+suite (`eval_real.py`):
 
 | Evaluation | Precision | Recall | Messages exactly right |
 | --- | --- | --- | --- |
-| Held-out English (and Latin-script) templates | 100.0% | 98.6% | 99.5% |
-| Held-out templates in the other languages | 100.0% | 98.2% | 99.3% |
-| Real-world suite (Quora, ZIPs, auth links, split codes) | 100.0% | 100.0% | 100.0% (86/86) |
+| Held-out English (and Latin-script) templates | 99.94% | 96.36% | 98.80% |
+| Held-out templates in the other languages | 100.00% | 96.44% | 98.83% |
+| Real-world suite (241 cases: digests, ZIPs, auth links, travel, promos, lockers, split codes) | 100.00% | 100.00% | 100.00% (241/241) |
 
 Those are the honest figures for wording the model hasn't seen; on familiar
 wording it is right nearly every time. The lexicon was written knowing every

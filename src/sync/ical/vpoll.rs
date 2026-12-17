@@ -103,6 +103,9 @@ pub struct Poll {
     pub mode: String,
     /// POLL-PROPERTIES: what differs between the choices.
     pub properties: Vec<String>,
+    /// ACCEPT-RESPONSE (§5.4.1): what else a voter may answer with
+    /// (VFREEBUSY, VAVAILABILITY…), uppercase; empty: only votes.
+    pub accepts: Vec<String>,
     /// POLL-WINNER: the choice that won.
     pub winner: Option<u32>,
     /// When voting ends (DTEND, or DTSTART and DURATION).
@@ -114,6 +117,20 @@ pub struct Poll {
 impl Poll {
     pub fn item(&self, id: u32) -> Option<&Item> {
         self.items.iter().find(|i| i.id == id)
+    }
+    /// Whether a voter may answer with their busy times (§4.6).
+    pub fn accepts_busy(&self) -> bool {
+        self.accepts.iter().any(|a| a == "VFREEBUSY")
+    }
+    /// The span its choices cover: the first start to the last end.
+    pub fn span(&self) -> Option<(i64, i64)> {
+        let from = self.items.iter().map(|i| i.event.start).min()?;
+        let to = self
+            .items
+            .iter()
+            .map(|i| i.event.end.max(i.event.start))
+            .max()?;
+        Some((from, to))
     }
     /// Whether voting is over: confirmed, submitted, completed or
     /// cancelled.
@@ -308,6 +325,14 @@ pub(super) fn polls_in(lines: &[String]) -> Vec<Poll> {
                         .collect()
                 }
                 "POLL-WINNER" => p.winner = value.trim().parse().ok(),
+                "ACCEPT-RESPONSE" => {
+                    p.accepts = value
+                        .split(',')
+                        .map(|v| v.trim().to_ascii_uppercase())
+                        .filter(|v| !v.is_empty())
+                        .take(16)
+                        .collect()
+                }
                 "DTSTART" => start = parse_time(&value, &params).map(|(t, _)| t),
                 "DTEND" => p.closes = parse_time(&value, &params).map(|(t, _)| t),
                 "DURATION" => duration = parse_duration(&value),
@@ -534,7 +559,24 @@ fn vote_lines(votes: &[Vote]) -> Vec<String> {
 /// SEQUENCE and summary, and the voter `me` (named `my_name`) alone with a
 /// VOTE for each choice in `votes`. In BASIC mode each REPLY replaces the
 /// voter's earlier votes whole.
+#[cfg(test)]
 pub fn reply(poll: &Poll, me: &str, my_name: &str, votes: &[Vote]) -> anyhow::Result<String> {
+    reply_with_busy(poll, me, my_name, votes, None)
+}
+
+/// The most busy periods sent in a reply.
+const MAX_BUSY: usize = 500;
+
+/// `reply`, with the voter's busy times over the poll's span (`busy`) as
+/// a VOTE without POLL-ITEM-ID holding a VFREEBUSY (§4.6), where the poll
+/// accepts that (ACCEPT-RESPONSE VFREEBUSY).
+pub fn reply_with_busy(
+    poll: &Poll,
+    me: &str,
+    my_name: &str,
+    votes: &[Vote],
+    busy: Option<&[(i64, i64)]>,
+) -> anyhow::Result<String> {
     anyhow::ensure!(
         !poll.uid.is_empty(),
         t!("sync-ical-this-invitation-has-no-identifier-to")
@@ -571,6 +613,26 @@ pub fn reply(poll: &Poll, me: &str, my_name: &str, votes: &[Vote]) -> anyhow::Re
         .cloned()
         .collect();
     lines.extend(vote_lines(&known));
+    if let (Some(busy), true, Some((from, to))) = (busy, poll.accepts_busy(), poll.span()) {
+        lines.push("BEGIN:VOTE".to_owned());
+        lines.push("BEGIN:VFREEBUSY".to_owned());
+        lines.push(format!("DTSTAMP:{}", stamp(now)));
+        lines.push(format!("DTSTART:{}", stamp(from)));
+        lines.push(format!("DTEND:{}", stamp(to)));
+        for &(s, e) in busy
+            .iter()
+            .filter(|(s, e)| e > s && *e > from && *s < to)
+            .take(MAX_BUSY)
+        {
+            lines.push(format!(
+                "FREEBUSY;FBTYPE=BUSY:{}/{}",
+                stamp(s.max(from)),
+                stamp(e.min(to))
+            ));
+        }
+        lines.push("END:VFREEBUSY".to_owned());
+        lines.push("END:VOTE".to_owned());
+    }
     lines.push("END:PARTICIPANT".to_owned());
     lines.push("END:VPOLL".to_owned());
     lines.push("END:VCALENDAR".to_owned());

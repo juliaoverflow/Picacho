@@ -149,3 +149,56 @@ fn a_failed_registration_takes_a_new_token() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// In iOS's extension: a small source a push named is read at once (here
+/// its server can't be reached, so it waits for the app); a large one, or
+/// any once time is up, waits without a request.
+#[test]
+fn only_small_sources_are_read_in_the_extension() -> Result<()> {
+    use std::sync::atomic::AtomicBool;
+    let (b, path) = backend()?;
+    b.store.set_preference(
+        "calendar_server",
+        &serde_json::to_string(&caldav::Server {
+            url: "http://127.0.0.1:9".into(),
+            user: "ana".into(),
+            ..Default::default()
+        })?,
+    )?;
+    let many: Vec<caldav::Stored> = (0..=MOST_IN_EXTENSION)
+        .map(|i| caldav::Stored {
+            event: crate::sync::ical::Event {
+                uid: format!("e{i}"),
+                ..Default::default()
+            },
+            href: format!("http://127.0.0.1:9/cal/e{i}.ics"),
+            ..Default::default()
+        })
+        .collect();
+    assert_eq!(b.kept_event_count(""), 0);
+    b.note_dav_pushed(Pim::Calendar, "");
+    let started = std::time::Instant::now();
+    assert_eq!(b.read_small_pushed(&AtomicBool::new(false)), 0);
+    assert!(started.elapsed() < EXTENSION_TIME);
+    assert_eq!(
+        b.take_dav_pushed(),
+        [(Pim::Calendar, String::new())],
+        "out of reach: left for the app"
+    );
+    b.store.set_records("calendar_events", &many)?;
+    assert_eq!(b.kept_event_count(""), MOST_IN_EXTENSION + 1);
+    b.note_dav_pushed(Pim::Calendar, "");
+    assert_eq!(b.read_small_pushed(&AtomicBool::new(false)), 0);
+    assert_eq!(b.take_dav_pushed().len(), 1, "too large: left for the app");
+    b.store.set_records("calendar_events", &many[..1])?;
+    b.note_dav_pushed(Pim::Calendar, "");
+    assert_eq!(b.read_small_pushed(&AtomicBool::new(true)), 0);
+    assert_eq!(
+        b.take_dav_pushed().len(),
+        1,
+        "no time left: left for the app"
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

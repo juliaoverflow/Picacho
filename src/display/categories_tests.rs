@@ -521,11 +521,7 @@ fn settings_list_the_tabs_and_sorted_senders(cx: &mut TestAppContext) {
     act(&view, Action::SettingsPage(Page::Organizing), cx);
     frame(cx);
     frame(cx);
-    for s in [
-        "categories-on",
-        "categories-all-mail-first",
-        "category-shown-forums",
-    ] {
+    for s in ["categories-on", "category-up-all", "category-shown-forums"] {
         assert!(cx.debug_bounds(s).is_some(), "{s}");
     }
     assert!(cx.debug_bounds("forget-category-sender-0").is_some());
@@ -551,6 +547,114 @@ fn settings_list_the_tabs_and_sorted_senders(cx: &mut TestAppContext) {
     view.read_with(cx, |this, _| {
         assert!(this.sorting.prefs().enabled);
         assert!(this.sorting.prefs().tabs().contains(&Category::Forums));
+    });
+}
+
+#[gpui::test]
+fn tabs_are_reordered_and_any_turns_off(cx: &mut TestAppContext) {
+    let (store, id) = sorted_inbox();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    act(
+        &view,
+        Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
+        cx,
+    );
+    frame(cx);
+    let tabs = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| this.sorting.prefs().tabs())
+    };
+    // Transactions dragged onto Primary takes its place.
+    let from = cx
+        .debug_bounds("category-tab-transactions")
+        .unwrap()
+        .center();
+    let to = cx.debug_bounds("category-tab-primary").unwrap().center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for i in 1..=8 {
+        let t = i as f32 / 8.;
+        let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    frame(cx);
+    assert_eq!(
+        tabs(&view, cx)[..2],
+        [Category::Transactions, Category::Primary]
+    );
+    // A tab's menu moves it one place, and hides it.
+    view.read_with(cx, |this, _| {
+        let menu = names(this.cat_tab_menu(categories::Tab::Is(Category::Transactions)));
+        assert_eq!(menu, ["Move Later", "Hide Tab"]);
+        let menu = names(this.cat_tab_menu(categories::Tab::Is(Category::Primary)));
+        assert_eq!(menu, ["Move Earlier", "Move Later", "Hide Tab"]);
+        // All Mail moves too, but stays.
+        let menu = names(this.cat_tab_menu(categories::Tab::All));
+        assert_eq!(menu, ["Move Earlier"]);
+    });
+    act(
+        &view,
+        Action::Categories(categories::CatAction::MoveTab(
+            categories::Tab::Is(Category::Transactions),
+            categories::Tab::Is(Category::Primary),
+        )),
+        cx,
+    );
+    assert_eq!(
+        tabs(&view, cx)[..2],
+        [Category::Primary, Category::Transactions]
+    );
+    // Settings' arrows move a category, hidden ones too.
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Organizing), cx);
+    frame(cx);
+    frame(cx);
+    assert!(cx.debug_bounds("category-up-primary").is_none(), "first");
+    // (scrolled to, below the window's edge)
+    let y = cx.debug_bounds("category-up-promotions").unwrap().origin.y;
+    view.update(cx, |this, _| {
+        this.settings_scroll.set_offset(point(px(0.), px(450.) - y));
+    });
+    frame(cx);
+    let up = cx.debug_bounds("category-up-promotions").unwrap().center();
+    cx.simulate_click(up, Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let order = this.sorting.prefs().ordered();
+        let at = |c| order.iter().position(|o| *o == c).unwrap();
+        assert_eq!(at(Category::Promotions) + 1, at(Category::Newsletters));
+    });
+    store.flush();
+    assert_eq!(
+        Categorizing::load(&store).ordered(),
+        view.read_with(cx, |this, _| this.sorting.prefs().ordered())
+    );
+    act(&view, Action::Close, cx);
+
+    // Primary off: the inbox opens on the first tab left, and people's
+    // mail is only in All Mail.
+    act(
+        &view,
+        Action::Categories(categories::CatAction::ToggleTab(Category::Primary)),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("category-tab-primary").is_none());
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.sorting.tab,
+            categories::Tab::Is(Category::Transactions)
+        );
+        assert!(!listed(this).contains(&"Alex Morgan".to_owned()));
+    });
+    act(
+        &view,
+        Action::Categories(categories::CatAction::AllMail),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert!(listed(this).contains(&"Alex Morgan".to_owned()))
     });
 }
 
@@ -623,11 +727,11 @@ fn the_model_sorts_learns_and_forgets(cx: &mut TestAppContext) {
     assert!(!local_ai::CATEGORIES.is_installed(&store));
 }
 
-/// With "Open the inbox on All Mail", All Mail is the first tab and the
-/// one the inbox opens on (and comes back to), on a desktop and a phone;
-/// saved, and read back at the next start. Off again, Primary leads.
+/// All Mail's tab dragged first: the inbox opens on it, in this window
+/// and the next, and the phone's chips follow; moved back to the end, the
+/// inbox opens on Primary again.
 #[gpui::test]
-fn the_inbox_can_open_on_all_mail(cx: &mut TestAppContext) {
+fn all_mail_dragged_first_is_where_the_inbox_opens(cx: &mut TestAppContext) {
     let (store, id) = sorted_inbox();
     let (view, cx) = open(store.clone(), cx);
     cx.simulate_resize(size(px(1440.), px(900.)));
@@ -636,9 +740,42 @@ fn the_inbox_can_open_on_all_mail(cx: &mut TestAppContext) {
         Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
         cx,
     );
+    frame(cx);
+    // All Mail's tab, at the end of the row, dragged onto Social's before it.
+    let list = cx.debug_bounds("category-tabs").unwrap();
+    for _ in 0..10 {
+        if within(cx.debug_bounds("category-tab-all").unwrap(), list) {
+            break;
+        }
+        let arrow = cx.debug_bounds("category-tabs-later").unwrap();
+        cx.simulate_click(arrow.center(), Modifiers::none());
+        cx.run_until_parked();
+        frame(cx);
+    }
+    let from = cx.debug_bounds("category-tab-all").unwrap().center();
+    let to = cx.debug_bounds("category-tab-social").unwrap().center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for i in 1..=8 {
+        let t = i as f32 / 8.;
+        let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let tabs = this.sorting.tabs();
+        assert_eq!(
+            tabs[tabs.len() - 2..],
+            [categories::Tab::All, categories::Tab::Is(Category::Social)]
+        );
+    });
+    // Then all the way to the front, where Primary was.
     act(
         &view,
-        Action::Categories(categories::CatAction::ToggleAllMailFirst),
+        Action::Categories(categories::CatAction::MoveTab(
+            categories::Tab::All,
+            categories::Tab::Is(Category::Primary),
+        )),
         cx,
     );
     frame(cx);
@@ -683,7 +820,7 @@ fn the_inbox_can_open_on_all_mail(cx: &mut TestAppContext) {
     });
     // Saved, and a new window opens the inbox on All Mail.
     store.flush();
-    assert!(Categorizing::load(&store).all_mail_first);
+    assert_eq!(Categorizing::load(&store).all_mail_at, Some(0));
     assert_eq!(categories::Sorting::load(&store).tab, categories::Tab::All);
     // On a phone, its chip leads too.
     view.update(cx, |this, cx| {
@@ -695,10 +832,13 @@ fn the_inbox_can_open_on_all_mail(cx: &mut TestAppContext) {
     let chip_all = cx.debug_bounds("mobile-category-all").unwrap();
     let chip_primary = cx.debug_bounds("mobile-category-primary").unwrap();
     assert!(chip_all.right() <= chip_primary.left());
-    // Off: Primary first, All Mail last, and the inbox opens on Primary.
+    // Moved back to the end: Primary first, and the inbox opens on it.
     act(
         &view,
-        Action::Categories(categories::CatAction::ToggleAllMailFirst),
+        Action::Categories(categories::CatAction::MoveTab(
+            categories::Tab::All,
+            categories::Tab::Is(Category::Social),
+        )),
         cx,
     );
     act(
@@ -715,4 +855,16 @@ fn the_inbox_can_open_on_all_mail(cx: &mut TestAppContext) {
         assert_eq!(this.sorting.tab, categories::Tab::Is(Category::Primary));
         assert_eq!(this.sorting.tabs().last(), Some(&categories::Tab::All));
     });
+}
+
+#[test]
+fn every_category_has_a_color_of_its_own() {
+    let hues: Vec<_> = Category::ALL
+        .into_iter()
+        .filter_map(super::categories::hue_of)
+        .collect();
+    assert_eq!(hues.len(), Category::ALL.len() - 1);
+    for (i, a) in hues.iter().enumerate() {
+        assert!(!hues[i + 1..].contains(a), "{a:?} is used twice");
+    }
 }

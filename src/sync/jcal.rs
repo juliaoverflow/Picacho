@@ -256,6 +256,11 @@ fn default_type(kind: Kind, name: &str) -> &'static str {
         Kind::Calendar => match name {
             "DTSTART" | "DTEND" | "DUE" | "RECURRENCE-ID" | "EXDATE" | "RDATE" | "COMPLETED"
             | "CREATED" | "DTSTAMP" | "LAST-MODIFIED" | "ACKNOWLEDGED" => "date-time",
+            // Series (draft-ietf-calext-icalendar-series §8).
+            "SDATE" | "SXDATE" | "SERIES-ID" | "LAST-SERIES-ID" => "date-time",
+            "SRULE" => "recur",
+            // Polls (draft-ietf-calext-vpoll §5.4).
+            "POLL-ITEM-ID" | "POLL-WINNER" | "RESPONSE" => "integer",
             "DURATION" | "TRIGGER" | "REFRESH-INTERVAL" => "duration",
             "PERCENT-COMPLETE" | "PRIORITY" | "REPEAT" | "SEQUENCE" => "integer",
             "GEO" => "float",
@@ -273,7 +278,8 @@ fn default_type(kind: Kind, name: &str) -> &'static str {
             | "TZID" | "TZNAME" | "CONTACT" | "RELATED-TO" | "UID" | "ACTION" | "NAME"
             | "COLOR" | "BUSYTYPE" | "STYLED-DESCRIPTION" | "STRUCTURED-DATA" | "LOCATION-TYPE"
             | "PARTICIPANT-TYPE" | "RESOURCE-TYPE" | "REFID" | "PROXIMITY" | "TZID-ALIAS-OF"
-            | "TZUNTIL" => {
+            | "TZUNTIL" | "SERIES-UID" | "POLL-MODE" | "POLL-COMPLETION" | "POLL-PROPERTIES"
+            | "ACCEPT-RESPONSE" => {
                 if matches!(name, "TZUNTIL") {
                     "date-time"
                 } else {
@@ -305,7 +311,14 @@ fn multi_valued(kind: Kind, name: &str) -> bool {
     match kind {
         Kind::Calendar => matches!(
             name,
-            "CATEGORIES" | "RESOURCES" | "EXDATE" | "RDATE" | "FREEBUSY" | "LOCATION-TYPE"
+            "CATEGORIES"
+                | "RESOURCES"
+                | "EXDATE"
+                | "RDATE"
+                | "FREEBUSY"
+                | "LOCATION-TYPE"
+                | "SDATE"
+                | "SXDATE"
         ),
         Kind::Card => matches!(
             name,
@@ -1293,6 +1306,27 @@ mod tests {
         assert!(!x.contains("<evil"), "{x}");
         assert!(roxmltree::Document::parse(&x).is_ok(), "{x}");
         assert!(x.contains("<uid>"));
+        Ok(())
+    }
+
+    /// A series master's properties (draft-ietf-calext-icalendar-series)
+    /// keep their values through jCal and xCal: SXDATE's list isn't
+    /// escaped into text.
+    #[test]
+    fn series_properties_go_through_jcal_and_xcal() -> Result<()> {
+        let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:m\r\nSERIES-UID:s-1\r\nDTSTART:20270104T090000Z\r\nSRULE;LOOKAHEAD-COUNT=4:FREQ=WEEKLY;BYDAY=MO\r\nSXDATE:20270111T090000Z,20270118T090000Z\r\nLAST-SERIES-ID:20270125T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        for kind in ["application/calendar+json", "application/calendar+xml"] {
+            let back = to_text(kind, &from_text(kind, text)?)?;
+            let m = crate::sync::ical::series::master_in(
+                &crate::sync::ical::series::first_component(&back).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(m.excluded.len(), 2, "{kind}: {back}");
+            assert_eq!(m.rule, "FREQ=WEEKLY;BYDAY=MO", "{kind}: {back}");
+            assert_eq!(m.lookahead_count, Some(4));
+            assert_eq!(m.series_uid, "s-1", "{kind}: {back}");
+            assert!(m.last.is_some(), "{kind}: {back}");
+        }
         Ok(())
     }
 

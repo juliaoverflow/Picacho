@@ -106,15 +106,89 @@ fn eight_bit_values_are_read_in_their_charset() {
 }
 
 /// §2.6.4: AGENT's card is nested in the person's, and isn't a contact of
-/// its own; a card missing its END ends where the next begins.
+/// its own: it's kept as 3.0's AGENT value (RFC 2426 §3.5.4). A card
+/// missing its END ends where the next begins.
 #[test]
-fn agents_are_left_out_and_cards_without_end_end_at_the_next() {
-    let text = "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Boss\r\nTEL:1\r\nAGENT:\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:Assistant\r\nTEL:2\r\nEND:VCARD\r\nEMAIL:boss@example.org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:No End\r\nTEL:3\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:Next\r\nTEL:4\r\nEND:VCARD\r\n";
+fn agents_are_kept_and_cards_without_end_end_at_the_next() {
+    let text = "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Boss\r\nTEL:1\r\nAGENT:\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Ren=C3=A9e\r\nTEL;WORK:2\r\nEND:VCARD\r\nEMAIL:boss@example.org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:No End\r\nTEL:3\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:Next\r\nTEL:4\r\nAGENT:BEGIN:VCARD\r\nFN:Inline\r\nEND:VCARD\r\nEND:VCARD\r\n";
     let cards = parse_vcards(text);
     let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Boss", "No End", "Next"]);
     assert_eq!(cards[0].emails, ["boss@example.org"]);
-    assert!(!cards[0].vcard.contains("AGENT"));
+    assert_eq!(cards[0].phones, ["1"]);
+    let boss = &cards[0].vcard;
+    assert!(
+        boss.contains(
+            "AGENT:BEGIN:VCARD\\nVERSION:3.0\\nFN:Renée\\nTEL\\;TYPE=WORK:2\\nEND:VCARD\r\n"
+        ),
+        "{boss}"
+    );
+    assert!(
+        cards[2]
+            .vcard
+            .contains("AGENT:BEGIN:VCARD\\nFN:Inline\\nEND:VCARD"),
+        "{}",
+        cards[2].vcard
+    );
+    // Kept as the card is saved to a server, and written back nested.
+    let saved = write_vcard(&cards[0]);
+    assert!(saved.contains("Ren"), "{saved}");
+    let back = parse_vcards(&saved).remove(0);
+    let out = write_vcards21(&[back]);
+    assert!(
+        out.contains("\r\nAGENT:\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Ren=C3=A9e\r\nTEL;WORK:2\r\nEND:VCARD\r\nEMAIL:boss@example.org\r\n"),
+        "{out}"
+    );
+    let again = parse_vcards(&out);
+    assert_eq!(again.len(), 1, "{out}");
+    assert_eq!(again[0].name, "Boss");
+    assert!(again[0].vcard.contains("FN:Renée"), "{}", again[0].vcard);
+}
+
+/// An agent given by address stays one; an agent's card can't end the
+/// person's early, and nesting is bounded.
+#[test]
+fn agent_addresses_and_unruly_agents() {
+    let text = "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Boss\r\nTEL:1\r\nAGENT;VALUE=URL:https://example.org/ana.vcf\r\nEND:VCARD\r\n";
+    let card = parse_vcards(text).remove(0);
+    assert!(
+        card.vcard
+            .contains("AGENT;VALUE=uri:https://example.org/ana.vcf"),
+        "{}",
+        card.vcard
+    );
+    let out = write_vcards21(&[card]);
+    assert!(
+        out.contains("\r\nAGENT;VALUE=URL:https://example.org/ana.vcf\r\n"),
+        "{out}"
+    );
+    // Two cards in one value: only the first is written; one unended is ended.
+    let two = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:P\r\nTEL:1\r\nAGENT:BEGIN:VCARD\\nFN:A\\nEND:VCARD\\nBEGIN:VCARD\\nFN:Evil\\nEND:VCARD\r\nAGENT:BEGIN:VCARD\\nFN:Open\r\nNOTE:after\r\nEND:VCARD\r\n";
+    let out = from_v3(two);
+    assert!(!out.contains("Evil"), "{out}");
+    assert!(
+        out.contains("FN:Open\r\nEND:VCARD\r\nNOTE:after\r\n"),
+        "{out}"
+    );
+    let read = parse_vcards(&out);
+    assert_eq!(read.len(), 1, "{out}");
+    assert_eq!(read[0].note, "after");
+    // Deeply nested agents: those past the bound are left out.
+    let mut deep = String::new();
+    for i in 0..10 {
+        deep.push_str(&format!(
+            "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:L{i}\r\nAGENT:\r\n"
+        ));
+    }
+    for _ in 0..10 {
+        deep.push_str("END:VCARD\r\n");
+    }
+    let converted = from_text(&deep);
+    assert!(
+        converted.contains("L4") && !converted.contains("L6"),
+        "{converted}"
+    );
+    assert_eq!(parse_vcards(&deep).len(), 1);
 }
 
 /// Cards imported from a 2.1 file before it was turned on reading kept

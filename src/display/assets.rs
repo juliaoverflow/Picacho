@@ -89,6 +89,9 @@ pub const DRAWN: &[&str] = &[
     "table",
     "smile",
     "tasks",
+    "briefcase",
+    "heart-pulse",
+    "life-buoy",
 ];
 
 pub struct Assets;
@@ -328,6 +331,18 @@ impl AssetSource for Assets {
             "mail/tag.svg" => Some(
                 "<path d='M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z'/><circle cx='7.5' cy='7.5' r='.5'/>",
             ),
+            // Jobs: a briefcase.
+            "mail/briefcase.svg" => Some(
+                "<rect x='2' y='7' width='20' height='14' rx='2'/><path d='M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20'/>",
+            ),
+            // Health: a heart with a pulse line.
+            "mail/heart-pulse.svg" => Some(
+                "<path d='M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z'/><path d='M3.2 12H9.5l1.5-3 2 6 1.5-3H20.8'/>",
+            ),
+            // Support: a lifebuoy.
+            "mail/life-buoy.svg" => Some(
+                "<circle cx='12' cy='12' r='10'/><circle cx='12' cy='12' r='4'/><path d='m4.9 4.9 4.3 4.3M14.8 14.8l4.3 4.3M14.8 9.2l4.3-4.3M4.9 19.1l4.3-4.3'/>",
+            ),
             _ => None,
         };
         if let Some(shape) = shape {
@@ -493,6 +508,7 @@ gpui_component_assets::icon_assets!(
         Circle,
         CircleDot,
         CircleStop,
+        ClipboardPaste,
         CloudCheck,
         Command,
         Copy,

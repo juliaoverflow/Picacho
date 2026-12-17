@@ -66,6 +66,39 @@ pub fn birthday_events(contacts: &[StoredContact], now_ms: i64) -> Vec<TutaEvent
         .collect()
 }
 
+/// Tuta's contacts as the address book keeps them (`card_of`), for their
+/// birthdays: those of Tuta's (`tuta:` href) with a birthday, each its own
+/// contact again with what names it.
+pub fn contacts_of_cards(cards: &[crate::sync::carddav::Card]) -> Vec<StoredContact> {
+    cards
+        .iter()
+        .filter(|c| !c.group && !c.birthday.trim().is_empty())
+        .filter_map(|c| {
+            let id = super::parse_key(c.href.strip_prefix("tuta:")?)?;
+            Some(StoredContact {
+                id,
+                contact: Contact {
+                    first_name: c.name.clone(),
+                    nickname: c.nicknames.first().cloned().unwrap_or_default(),
+                    company: c.org.clone(),
+                    mail_addresses: c
+                        .emails
+                        .iter()
+                        .take(1)
+                        .map(|e| safe_email_bridge::contacts::Field {
+                            value: e.clone(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    birthday: Some(c.birthday.trim().to_owned()),
+                    ..Default::default()
+                },
+                wire: Default::default(),
+            })
+        })
+        .collect()
+}
+
 impl Session {
     /// The birthday calendar's events, from the user's contacts as Tuta
     /// has them now.

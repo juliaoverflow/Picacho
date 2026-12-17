@@ -49,6 +49,14 @@ theme-token-hue-orange = Orange
 
 theme-token-hue-amber = Bernstein
 
+theme-token-hue-lime = Limette
+
+theme-token-hue-brown = Braun
+
+theme-token-hue-slate = Schiefergrau
+
+theme-token-hue-fuchsia = Fuchsia
+
 theme-radius-xs = Markierungen und Chips
 
 theme-radius-sm = Menüzeilen und kleine Schaltflächen

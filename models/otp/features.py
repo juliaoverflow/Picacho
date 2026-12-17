@@ -13,7 +13,7 @@ from pathlib import Path
 
 # Hashed feature space (a power of two) and context sizes.
 BASE_DIM = 1 << 14
-DIM = 1 << 15
+DIM = 1 << 16
 WINDOW = 200
 CONTEXT = 8
 NEAR = 3
@@ -62,23 +62,31 @@ US_STATES = frozenset({
 })
 
 ZIP_LABEL_WORDS = frozenset({
-    "zip", "zipcode", "postcode", "postal", "plz", "postleitzahl", "cep",
-    "郵便番号", "邮编", "邮政编码", "郵遞區號", "우편번호",
+    "zip", "zipcode", "postcode", "postal", "plz", "postleitzahl", "cep", "cap",
+    "郵便番号", "邮编", "邮政编码", "郵遞區號", "우편번호", "postnummer",
 })
 
 NON_OTP_CODE_PHRASES = (
     "zip code", "postal code", "post code", "area code", "country code",
     "promo code", "promotional code", "coupon code", "discount code",
     "voucher code", "gift code", "offer code", "referral code",
-    "error code", "status code", "exit code", "http code",
-    "source code", "dress code", "color code", "colour code",
-    "product code", "item code", "tracking code", "qr code", "bar code",
-    "swift code", "bic code", "sort code", "routing code", "branch code",
-    "bank code", "airport code", "course code", "tax code", "building code",
-    "redeem code", "partner code", "código postal", "code postal",
-    "codice postale", "código promocional", "código de descuento",
-    "code promo", "gutscheincode", "rabattcode", "промокод", "код ошибки",
-    "クーポンコード", "优惠码", "할인코드", "kode pos",
+    "invite code", "invitation code", "booking code", "reservation code",
+    "pickup code", "pick-up code", "locker code", "door code", "gate code",
+    "wifi code", "wi-fi code", "class code", "classroom code", "game pin",
+    "game code", "parking code", "approval code", "claim code", "warranty code",
+    "member code", "loyalty code", "short code", "error code", "status code",
+    "exit code", "http code", "source code", "dress code", "color code",
+    "colour code", "product code", "item code", "tracking code", "qr code",
+    "bar code", "swift code", "bic code", "sort code", "routing code",
+    "branch code", "bank code", "airport code", "course code", "tax code",
+    "building code", "redeem code", "partner code", "código postal",
+    "code postal", "codice postale", "código promocional",
+    "código de descuento", "código de cupom", "código de desconto",
+    "código de reserva", "code promo", "code de réservation",
+    "codice di prenotazione", "gutscheincode", "rabattcode", "buchungscode",
+    "abholcode", "промокод", "код ошибки", "код заказа", "код бронирования",
+    "クーポンコード", "予約確認コード", "优惠码", "优惠代码", "折扣码",
+    "할인코드", "할인 코드", "kode pos",
 )
 
 CURRENCY_SYMBOLS = frozenset("$€£¥₹₩₽฿₫₱₺₴")
@@ -93,6 +101,43 @@ DIGEST_DOC_MARKERS = (
     "дайджест", "ダイジェスト",
 )
 
+FOOTER_MARKERS = (
+    "unsubscribe", "manage preferences", "email preferences", "privacy policy",
+    "all rights reserved", "this email was sent by", "you are receiving this email",
+    "abmelden", "désabonner", "cancelar suscripción", "darse de baja",
+    "配信停止", "退订", "구독 취소", "отписаться",
+)
+
+STREET_SUFFIXES = frozenset({
+    "street", "st", "ave", "avenue", "blvd", "boulevard", "rd", "road",
+    "dr", "drive", "ln", "lane", "way", "pkwy", "parkway", "plaza",
+    "terrace", "hwy", "highway", "strasse", "straße", "rue", "calle", "via",
+})
+
+LOC_PREFIX_WORDS = frozenset({
+    "pmb", "suite", "ste", "apt", "room", "hall", "ext", "extension",
+    "port", "pid", "terminal", "gate", "line", "block", "nonce",
+})
+
+POSTCODE_SHAPES = frozenset({
+    "A9A 9A9", "AA9A 9AA", "A9A 9AA", "AA9 9AA", "AA99 9AA", "A99 9AA", "A99 A999",
+})
+
+UNIT_SUFFIXES = frozenset({
+    "GB", "MB", "KB", "TB", "PB", "GHZ", "MHZ", "KHZ", "HZ",
+    "MM", "CM", "KM", "ML", "MG", "KG", "LB", "LBS", "OZ", "FT",
+    "PX", "DPI", "FPS", "RPM", "MAH", "WH", "KW", "MW", "P",
+})
+
+NEG_CONCEPTS = frozenset({
+    "order", "money", "shipping", "contact", "promo", "reference",
+    "address", "digest", "stats", "tech", "travel_event", "physical_access",
+})
+
+OTP_SUPPORT_CONCEPTS = frozenset({
+    "verify", "signin", "once", "expire", "share", "enter",
+})
+
 # v1 lexicon kept intact for `base_features` (used by parcel-v1).
 LEXICON = json.loads((Path(__file__).parent / "lexicon.json").read_text(encoding="utf-8"))
 # v2 lexicon used by Veil OTP v2.
@@ -101,6 +146,7 @@ LEXICON_V2 = json.loads((Path(__file__).parent / "lexicon_v2.json").read_text(en
 _ASCII_WORD_RE = re.compile(r"[a-z0-9_]+")
 _NON_OTP_RE = re.compile("|".join(re.escape(p) for p in NON_OTP_CODE_PHRASES))
 _DIGEST_DOC_RE = re.compile("|".join(re.escape(m) for m in DIGEST_DOC_MARKERS))
+_FOOTER_RE = re.compile("|".join(re.escape(m) for m in FOOTER_MARKERS))
 
 
 def _compile_lexicon(lexicon):
@@ -281,6 +327,13 @@ def candidates(text):
                 continue
         if _is_long_number_boundary(text, s, e):
             continue
+        # US/NANP phone numbers formatted as "(415) 555-0199" or "(415)555-0199".
+        if len(core) == 8 and core[3] == "-" and core[:3].isdigit() and core[4:].isdigit():
+            k = s
+            while k > 0 and text[k - 1] in (" ", "\u00a0"):
+                k -= 1
+            if k >= 5 and text[k - 1] == ")" and text[k - 5] == "(" and text[k - 4:k - 1].isdigit():
+                continue
         # Parts of multi-group phone or meeting numbers ("812 3456 7890", "06 12 34 56 78").
         if " " in core or "\u00a0" in core:
             before = text[s - 1] if s > 0 else ""
@@ -454,6 +507,19 @@ def _is_us_state_zip(text, start, code):
         spaces += 1
     if spaces == 0 or i < 2:
         return False
+    # Optional country token between state and ZIP: "IL, US 62701" / "CA, USA 94043"
+    if i >= 3 and text[i - 3:i] == "USA" and (i == 3 or not (text[i - 4].isascii() and text[i - 4].isalpha())):
+        j = i - 3
+        while j > 0 and text[j - 1] in (" ", "\u00a0", ","):
+            j -= 1
+        i = j
+    elif i >= 2 and text[i - 2:i] == "US" and (i == 2 or not (text[i - 3].isascii() and text[i - 3].isalpha())):
+        j = i - 2
+        while j > 0 and text[j - 1] in (" ", "\u00a0", ","):
+            j -= 1
+        i = j
+    if i < 2:
+        return False
     st = text[i - 2:i]
     if st not in US_STATES:
         return False
@@ -473,6 +539,36 @@ def _is_in_url(text, start):
     if "http://" in tok or "https://" in tok or "www." in tok:
         return True
     return "/" in tok and any(ch in tok for ch in "?=&.")
+
+
+def _is_email_char(c):
+    return (c.isascii() and c.isalnum()) or c in "._+-%-"
+
+
+def _is_in_email(text, start, end):
+    # Candidate inside local part before '@domain.tld'
+    j = end
+    rlim = min(len(text), end + 40)
+    while j < rlim and _is_email_char(text[j]):
+        j += 1
+    if j < len(text) and text[j] == "@":
+        k = j + 1
+        dlim = min(len(text), k + 60)
+        has_dot = False
+        while k < dlim and not text[k].isspace() and text[k] not in "<>\"'()[],;:":
+            if text[k] == ".":
+                has_dot = True
+            k += 1
+        if has_dot and k > j + 3:
+            return True
+    # Candidate inside domain part after 'user@'
+    i = start
+    llim = max(0, start - 40)
+    while i > llim and _is_email_char(text[i - 1]):
+        i -= 1
+    if i > 1 and text[i - 1] == "@" and _is_email_char(text[i - 2]):
+        return True
+    return False
 
 
 def _is_currency(text, start, end):
@@ -499,6 +595,57 @@ def _is_currency(text, start, end):
     return False
 
 
+def _is_monotonic_digits(core):
+    if len(core) < 4 or not (core.isascii() and core.isdigit()):
+        return False
+    diffs = [ord(core[i + 1]) - ord(core[i]) for i in range(len(core) - 1)]
+    return all(d == 1 for d in diffs) or all(d == -1 for d in diffs)
+
+
+def _alpha_then_digits_kind(core):
+    """If `core` is strictly ASCII uppercase letters followed by ASCII digits,
+    returns (n_letters, n_digits), else None."""
+    if not core.isascii():
+        return None
+    i = 0
+    n = len(core)
+    while i < n and "A" <= core[i] <= "Z":
+        i += 1
+    if i == 0 or i == n:
+        return None
+    if all("0" <= c <= "9" for c in core[i:]):
+        return (i, n - i)
+    return None
+
+
+def _is_digits_unit(core):
+    """Hardware/measurement values like 128GB, 256GB, 32GB, 1080P, 2400MHZ."""
+    if not core.isascii():
+        return False
+    i = 0
+    n = len(core)
+    while i < n and "0" <= core[i] <= "9":
+        i += 1
+    if i < 2 or i == n:
+        return False
+    return core[i:] in UNIT_SUFFIXES
+
+
+def _is_word_digit_word(core):
+    """Promo-like tokens such as TIME2EAT, EAT4FREE, SAVE2DAY (3+ letters, 1 digit, 2+ letters)."""
+    if len(core) < 6 or not core.isascii():
+        return False
+    i = 0
+    n = len(core)
+    while i < n and "A" <= core[i] <= "Z":
+        i += 1
+    if i < 3 or i + 3 > n:
+        return False
+    if not ("0" <= core[i] <= "9"):
+        return False
+    return all("A" <= c <= "Z" for c in core[i + 1:])
+
+
 def _sentence_left(text, start):
     lo = max(0, start - WINDOW)
     i = start
@@ -521,7 +668,7 @@ def _sentence_right(text, end):
     return text[end:i]
 
 
-def features(subject, text, start, end, num_cands=1):
+def features(subject, text, start, end, num_cands=1, cand_idx=0, _msg_cache=None):
     """The v2 feature strings of the candidate at text[start:end], where text is
     the subject, a newline, and the body."""
     code = text[start:end]
@@ -540,8 +687,6 @@ def features(subject, text, start, end, num_cands=1):
         f.append(f"L{i}:{w}")
     for i, w in enumerate(rw[:NEAR]):
         f.append(f"R{i}:{w}")
-    # Multi-step bigrams on left and right to catch phrases like "zip code is",
-    # "verification code is", "answered by", "read more".
     lw_tail = lw[-4:]
     for i in range(len(lw_tail) - 1):
         f.append(f"LB:{lw_tail[i]}_{lw_tail[i + 1]}")
@@ -556,24 +701,30 @@ def features(subject, text, start, end, num_cands=1):
     nxt = right.lstrip()[:1]
     f.append("P:" + prev.lower())
     f.append("N:" + nxt.lower())
-    f.append("shape:" + shape(code))
+    sh = shape(code)
+    f.append("shape:" + sh)
     alnum = sum(1 for c in code if c.isalnum())
     f.append(f"len:{alnum}")
     core = "".join(c for c in code if not c.isspace() and c != "-")
     all_digits = bool(core) and core.isdigit()
     f.append("kind:digits" if all_digits else "kind:mixed")
     has_sep = any(c.isspace() or c == "-" for c in code)
+    is_split_chars = False
     if has_sep:
         f.append("sep")
         parts = [p for p in re.split(r"[\s\-]+", code) if p]
         if len(parts) >= 4 and all(len(p) == 1 for p in parts):
             f.append("split:chars")
+            is_split_chars = True
         elif len(parts) >= 2:
             f.append("split:groups")
     if "\n" in code:
         f.append("split:lines")
-    if re.match(r"^[A-Z]{1,3}-", code):
+    has_prefix = bool(re.match(r"^[A-Z]{1,3}-", code))
+    if has_prefix:
         f.append("has_prefix")
+
+    is_monotonic = False
     if all_digits and core.isascii():
         if len(core) == 4 and 1900 <= int(core) <= 2099:
             f.append("is_year")
@@ -583,20 +734,47 @@ def features(subject, text, start, end, num_cands=1):
             f.append("round:00")
         if core.startswith("0"):
             f.append("leading_zero")
+        if _is_monotonic_digits(core):
+            f.append("seq:monotonic")
+            is_monotonic = True
+    if len(core) >= 4 and len(set(core)) <= 2:
+        f.append("seq:repeat")
+
+    is_word_digits = False
+    if not all_digits and not has_prefix and "-" not in code and not any(c.isspace() for c in code):
+        atd = _alpha_then_digits_kind(core)
+        if atd is not None:
+            nl, nd = atd
+            if nl >= 3 and nd >= 2:
+                f.append("shape:word_digits")
+                is_word_digits = True
+            elif nl == 2 and nd >= 3:
+                f.append("shape:alpha2_digits")
+                is_word_digits = True
+        elif _is_digits_unit(core):
+            f.append("shape:digits_unit")
+        elif _is_word_digit_word(core):
+            f.append("shape:word_digit_word")
+            is_word_digits = True
+
+    if sh in POSTCODE_SHAPES:
+        f.append("ctx:postcode_shape")
 
     line_start = text.rfind("\n", 0, start) + 1
     line_end = text.find("\n", end)
     if line_end < 0:
         line_end = len(text)
     line = text[line_start:line_end].strip()
-    if line == code:
+    is_ownline = line == code
+    if is_ownline:
         f.append("ownline")
     f.append(f"line:{min(len(line) // 10, 10)}")
 
     subj_len = len(subject)
     body_start = min(len(text), subj_len + 1)
     body_len = len(text) - body_start
-    if start < subj_len:
+    in_subject = start < subj_len
+    if in_subject:
         f.append("insubject")
         f.append("pos_abs:0")
     else:
@@ -634,30 +812,62 @@ def features(subject, text, start, end, num_cands=1):
     else:
         f.append("ncands:8+")
 
-    sw = words(subject)[:SUBJECT_WORDS]
-    for w in sw:
-        f.append("S:" + w)
-        f.append("SP:" + w[:4])
-    sw_head = sw[:8]
-    for i in range(len(sw_head) - 1):
-        f.append(f"SB:{sw_head[i]}_{sw_head[i + 1]}")
+    if cand_idx == 0:
+        f.append("cand_idx:0")
+    elif cand_idx == 1:
+        f.append("cand_idx:1")
+    elif cand_idx <= 3:
+        f.append("cand_idx:2-3")
+    else:
+        f.append("cand_idx:4+")
+    if num_cands > 1:
+        if cand_idx == 0:
+            f.append("cand_first")
+        if cand_idx == num_cands - 1:
+            f.append("cand_last")
+
+    if _msg_cache is not None:
+        sw, subj_feats, cs_sw, cws_list, body_head_c, is_digest_doc = _msg_cache
+        f.extend(subj_feats)
+    else:
+        sw = words(subject)[:SUBJECT_WORDS]
+        for w in sw:
+            f.append("S:" + w)
+            f.append("SP:" + w[:4])
+        sw_head = sw[:8]
+        for i in range(len(sw_head) - 1):
+            f.append(f"SB:{sw_head[i]}_{sw_head[i + 1]}")
+        cs_sw = None
+        cws_list = None
+        body_head_c = None
+        is_digest_doc = None
 
     # v2 concepts across near, window, same-line, and same-sentence regions.
+    local_c = set()
     for region, ws in (("CL", lw), ("CR", rw), ("CS", sw), ("CNL", lw[-NEAR:]), ("CNR", rw[:NEAR])):
-        for name in concepts_v2(ws):
+        cs = cs_sw if (region == "CS" and cs_sw is not None) else concepts_v2(ws)
+        for name in cs:
             f.append(f"{region}:{name}")
+        if region in ("CNL", "CNR"):
+            local_c.update(cs)
 
     line_left = text[line_start:start]
     line_right = text[end:line_end]
     sent_left = _sentence_left(text, start)
     sent_right = _sentence_right(text, end)
+    llw_whole = words(line_left, pairs=False)
+    lrw_whole = words(line_right, pairs=False)
+
     regions = [
-        ("CWL", left), ("CWR", right), ("CWS", subject),
-        ("CLL", line_left), ("CLR", line_right),
-        ("CSL", sent_left), ("CSR", sent_right),
+        ("CWL", words(left, pairs=False)),
+        ("CWR", words(right, pairs=False)),
+        ("CWS", None if cws_list is not None else words(subject, pairs=False)),
+        ("CLL", llw_whole),
+        ("CLR", lrw_whole),
+        ("CSL", words(sent_left, pairs=False)),
+        ("CSR", words(sent_right, pairs=False)),
     ]
-    # When the candidate starts its own line (as boxed/split codes often do),
-    # look at the immediately preceding non-empty line for its label.
+    cpl_c = set()
     if not line_left.strip() and line_start > 0:
         p_end = line_start - 1
         while p_end > 0 and text[p_end - 1] in " \t\r\n\u00a0":
@@ -665,31 +875,146 @@ def features(subject, text, start, end, num_cands=1):
         p_start = text.rfind("\n", 0, p_end) + 1
         prev_line = text[max(p_start, p_end - 120):p_end]
         if prev_line:
-            regions.append(("CPL", prev_line))
-    for region, t in regions:
-        for name in concepts_v2(words(t, pairs=False)):
+            regions.append(("CPL", words(prev_line, pairs=False)))
+
+    subj_c = set()
+    win_c = set()
+    for region, ws in regions:
+        cs = cws_list if (region == "CWS" and cws_list is not None) else concepts_v2(ws)
+        for name in cs:
             f.append(f"{region}:{name}")
+        if region in ("CLL", "CLR", "CSL", "CSR", "CPL"):
+            local_c.update(cs)
+        if region in ("CWL", "CWR"):
+            win_c.update(cs)
+        if region == "CPL":
+            cpl_c.update(cs)
+        if region == "CWS":
+            subj_c.update(cs)
 
     # High-precision structural context cues (soft features).
     if _is_us_state_zip(text, start, code):
         f.append("ctx:us_state_zip")
     near_left = left[-45:].lower()
-    if any(w in ZIP_LABEL_WORDS for w in words(near_left, pairs=False)):
+    if "〒" in near_left[-6:] or any(w in ZIP_LABEL_WORDS for w in words(near_left, pairs=False)):
         f.append("ctx:zip_label")
-    if _NON_OTP_RE.search(near_left):
+    is_non_otp_code = bool(_NON_OTP_RE.search(near_left))
+    if is_non_otp_code:
         f.append("ctx:non_otp_code")
     if _is_in_url(text, start):
         f.append("ctx:in_url")
+    if _is_in_email(text, start, end):
+        f.append("ctx:in_email")
     near_copy = text[max(0, start - 14):start].lower()
     if "©" in near_copy or "(c)" in near_copy or "copyright" in near_copy:
         f.append("ctx:copyright")
     if _is_currency(text, start, end):
         f.append("ctx:currency")
-    doc_head = (subject + "\n" + text[body_start:body_start + 300]).lower()
-    if _DIGEST_DOC_RE.search(doc_head):
+    if is_digest_doc is None:
+        doc_head = (subject + "\n" + text[body_start:body_start + 300]).lower()
+        is_digest_doc = bool(_DIGEST_DOC_RE.search(doc_head))
+    if is_digest_doc:
         f.append("ctx:digest_doc")
 
+    in_footer = False
+    if not in_subject and start > body_start:
+        pre_footer = text[max(body_start, start - 500):start].lower()
+        if _FOOTER_RE.search(pre_footer):
+            f.append("ctx:in_footer")
+            in_footer = True
+
+    is_street_addr = False
+    if all_digits and core.isascii() and 4 <= len(core) <= 5:
+        if any(w in STREET_SUFFIXES for w in lrw_whole[:4]):
+            is_street_addr = True
+    if not is_street_addr and llw_whole:
+        if llw_whole[-1] in LOC_PREFIX_WORDS or (len(llw_whole) >= 2 and llw_whole[-1] == "box" and llw_whole[-2] in ("po", "o")):
+            is_street_addr = True
+    if is_street_addr:
+        f.append("ctx:street_addr")
+
+    # Document-level summary & local contrast features.
+    if body_head_c is None:
+        body_head_c = set(concepts_v2(words(text[body_start:body_start + 2000], pairs=False))) if body_len > 0 else set()
+    has_local_code = "code" in local_c
+    has_local_otp = not local_c.isdisjoint(OTP_SUPPORT_CONCEPTS)
+    has_local_neg = not local_c.isdisjoint(NEG_CONCEPTS)
+    has_win_neg = not win_c.isdisjoint(NEG_CONCEPTS)
+    has_subj_code = "code" in subj_c
+    has_subj_otp = has_subj_code or not subj_c.isdisjoint(("verify", "signin", "once"))
+    has_subj_neg = not subj_c.isdisjoint(NEG_CONCEPTS)
+
+    f.append("sum:local_code" if has_local_code else "sum:no_local_code")
+    f.append("sum:local_otp" if has_local_otp else "sum:no_local_otp")
+    f.append("sum:local_neg" if has_local_neg else "sum:no_local_neg")
+    if has_win_neg:
+        f.append("sum:win_neg")
+    if body_len > 0:
+        f.append("sum:body_code" if "code" in body_head_c else "sum:no_body_code")
+        if "linkonly" in body_head_c:
+            f.append("sum:body_linkonly")
+    f.append("sum:subj_code" if has_subj_code else "sum:no_subj_code")
+    if has_subj_otp:
+        f.append("sum:subj_otp")
+    if has_subj_neg:
+        f.append("sum:subj_neg")
+
+    # Crisp interaction features for common precision traps.
+    if has_local_code and is_non_otp_code:
+        f.append("x:code+non_otp")
+    if has_local_code and has_local_neg:
+        f.append("x:code+local_neg")
+    if has_local_code and has_win_neg:
+        f.append("x:code+win_neg")
+    if has_local_code and has_subj_neg:
+        f.append("x:code+subj_neg")
+    if has_local_code and not has_local_neg and not has_subj_neg and not is_non_otp_code:
+        f.append("x:code+clean")
+    if is_ownline:
+        if "code" in cpl_c:
+            f.append("x:ownline+cpl_code")
+        if not cpl_c.isdisjoint(NEG_CONCEPTS):
+            f.append("x:ownline+cpl_neg")
+        if "code" not in cpl_c and cpl_c.isdisjoint(("verify", "signin", "once", "enter")):
+            f.append("x:ownline+no_cpl_otp")
+    if body_len > 0 and "code" not in body_head_c and "linkonly" in body_head_c:
+        f.append("x:no_code+linkonly")
+    if in_footer and not has_local_code:
+        f.append("x:footer+no_code")
+    if in_subject and has_subj_neg:
+        f.append("x:subj+neg")
+    if in_subject and has_subj_code and not has_subj_neg and not is_non_otp_code:
+        f.append("x:subj+clean_code")
+    if is_split_chars and is_monotonic:
+        f.append("x:split+monotonic")
+    if is_word_digits and (has_local_neg or has_subj_neg):
+        f.append("x:word_digits+neg")
+
     return f
+
+
+def make_msg_cache(subject, text):
+    """Precomputes per-message subject/body features shared across all candidates."""
+    subj_len = len(subject)
+    body_start = min(len(text), subj_len + 1)
+    body_len = len(text) - body_start
+    sw = words(subject)[:SUBJECT_WORDS]
+    subj_feats = []
+    for w in sw:
+        subj_feats.append("S:" + w)
+        subj_feats.append("SP:" + w[:4])
+    sw_head = sw[:8]
+    for i in range(len(sw_head) - 1):
+        subj_feats.append(f"SB:{sw_head[i]}_{sw_head[i + 1]}")
+    cs_sw = concepts_v2(sw)
+    cws_list = concepts_v2(words(subject, pairs=False))
+    body_head_c = (
+        set(concepts_v2(words(text[body_start:body_start + 2000], pairs=False)))
+        if body_len > 0 else set()
+    )
+    doc_head = (subject + "\n" + text[body_start:body_start + 300]).lower()
+    is_digest_doc = bool(_DIGEST_DOC_RE.search(doc_head))
+    return (sw, subj_feats, cs_sw, cws_list, body_head_c, is_digest_doc)
 
 
 def fnv1a(s):

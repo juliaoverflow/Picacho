@@ -9,6 +9,18 @@ categories-travel = Reisen
 
 categories-finance = Finanzen
 
+categories-security = Sicherheit
+
+categories-events = Termine
+
+categories-developer = Entwicklung
+
+categories-jobs = Jobs
+
+categories-health = Gesundheit
+
+categories-support = Support
+
 categories-updates = Benachrichtigungen
 
 categories-newsletters = Newsletter
@@ -28,6 +40,18 @@ categories-updates-about = Benachrichtigungen, Warnungen und Erinnerungen
 categories-travel-about = Flüge, Züge, Hotels und andere Buchungen
 
 categories-finance-about = Banken, Karten, Rechnungen, Kontoauszüge und Zahlungen
+
+categories-security-about = Anmeldungen, Passwörter, Zwei-Faktor-Schutz und Kontosicherheit
+
+categories-events-about = Einladungen, Termine, Besprechungserinnerungen und Tickets
+
+categories-developer-about = Pull-Requests, Builds, Cloud-Warnungen und Entwicklertools
+
+categories-jobs-about = Jobangebote, Bewerbungen, Recruiting und Vorstellungsgespräche
+
+categories-health-about = Patientenportale, Laborwerte, Apotheke und medizinische Hinweise
+
+categories-support-about = Support-Tickets, Anfragen und Rücksendungen
 
 categories-newsletters-about = Newsletter und Übersichten zum Lesen
 
@@ -73,10 +97,6 @@ categories-sort-the-inbox = Posteingang in Kategorien sortieren
 
 categories-sort-the-inbox-caption = Tabs über dem Posteingang: Allgemein, Werbung, Soziale Netzwerke und weitere, dann Alle E-Mails. Eine Kategorie ohne Tab erscheint in der, zu der sie gehört.
 
-categories-all-mail-first = Posteingang mit „Alle E-Mails“ öffnen
-
-categories-all-mail-first-caption = „Alle E-Mails“ wird der erste Tab, vor „Allgemein“
-
 categories-senders = Sortierte Absender
 
 categories-senders-none = Klicken Sie mit der rechten Maustaste auf eine Nachricht und wählen Sie „In Kategorie verschieben …“, um ihren Absender immer dort einzusortieren.
@@ -84,3 +104,13 @@ categories-senders-none = Klicken Sie mit der rechten Maustaste auf eine Nachric
 categories-sender-goes-to = { $from } → { $category }
 
 categories-forget-sender = Vergessen
+
+categories-move-up = @Nach oben
+
+categories-move-down = @Nach unten
+
+categories-move-earlier = Nach vorne
+
+categories-move-later = Nach hinten
+
+categories-hide-tab = Tab ausblenden

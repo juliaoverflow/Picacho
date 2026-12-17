@@ -61,6 +61,37 @@ fn events_go_to_the_calendars_columns_and_back_keeping_what_they_cant_hold() {
     assert!(new.contains("@picacho"));
 }
 
+/// The provider's RDATEs are times alone: a repeat with its own length
+/// (RDATE;VALUE=PERIOD) goes as an exception, and comes back the same.
+#[test]
+fn rdate_periods_go_to_the_phone_as_exceptions() {
+    let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:p-1\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nRDATE;VALUE=PERIOD:20270106T090000Z/PT3H\r\nRDATE:20270108T090000Z\r\nSUMMARY:Workshop\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let f = fields_of(Holds::Calendar, text).unwrap();
+    assert_eq!(f["rdate"].as_array().unwrap().len(), 2);
+    let exceptions = f["exceptions"].as_array().unwrap();
+    assert_eq!(exceptions.len(), 1);
+    let x = &exceptions[0];
+    assert_eq!(x["recurrenceId"], x["dtstart"]);
+    assert_eq!(
+        x["dtend"].as_i64().unwrap() - x["dtstart"].as_i64().unwrap(),
+        3 * 3_600_000
+    );
+    assert_eq!(x["title"], "Workshop");
+    // Back from the phone as it was: that repeat still lasts three hours.
+    let back = apply(Holds::Calendar, Some(text), &f).unwrap();
+    let cal = crate::sync::ical::parse(&back);
+    let (series, overrides) = crate::sync::ical::files::grouped(cal.events).remove(0);
+    let all = crate::sync::ical::occurrences(&series, &overrides, 0, i64::MAX / 2);
+    let lengths: Vec<i64> = all.iter().map(|o| o.end - o.start).collect();
+    assert_eq!(lengths, [3600, 3 * 3600, 3600]);
+    // An extra date the phone took away takes its period along.
+    let mut fewer = f.clone();
+    fewer["rdate"] = serde_json::json!([f["rdate"][1].clone()]);
+    fewer["exceptions"] = serde_json::json!([]);
+    let back = apply(Holds::Calendar, Some(text), &fewer).unwrap();
+    assert!(!back.contains("PERIOD"), "{back}");
+}
+
 #[test]
 fn tasks_notes_and_cards_go_to_their_apps_columns_and_back() {
     let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t-1\r\nSUMMARY:Stamps\r\nDUE;VALUE=DATE:20270110\r\nPRIORITY:1\r\nX-JTX:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";

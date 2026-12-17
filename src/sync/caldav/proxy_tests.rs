@@ -100,6 +100,13 @@ fn a_delegates_calendars_are_read_beside_its_own() -> Result<()> {
     let work = &cals[0];
     assert_eq!(work.name, "Work (Dee)");
     assert_eq!(work.delegated_by, "/p/dee/");
+    assert_eq!(
+        (
+            work.delegated_address.as_str(),
+            work.delegated_name.as_str()
+        ),
+        ("dee@example.se", "Dee")
+    );
     assert!(work.no_sharing && !work.joined);
     // A read delegate doesn't change them, whatever the server said.
     assert!(!work.writable);

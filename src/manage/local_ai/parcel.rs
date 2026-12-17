@@ -9,12 +9,12 @@
 //! training (`lexicon_v2.json` compiled in); `models/parcel/parity.json` checks
 //! that Rust and Python agree. `concepts` still uses v1 `lexicon.json` for
 //! `manage::parcels::{text, words}` heuristics.
-use super::otp::{self, CONTEXT, NEAR, SUBJECT_WORDS, Text, WINDOW, vector_in, words};
+use super::otp::{CONTEXT, NEAR, SUBJECT_WORDS, Text, WINDOW, vector_in, words};
 use super::runtime::Scorer;
 use std::sync::LazyLock;
 
 /// The hashed feature space for Vast Parcel v2 (32,768 slots).
-pub const DIM: usize = otp::DIM;
+pub const DIM: usize = 1 << 15;
 const CLOSE: usize = 60;
 const LINE_CAP: usize = 120;
 const CLAUSE_CAP: usize = 80;

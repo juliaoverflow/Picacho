@@ -1286,14 +1286,17 @@ struct Observance {
     rdates: Vec<NaiveDateTime>,
 }
 
-/// An observance's RRULE (RFC 5545 §3.6.5: yearly), as far as zones use
-/// it: every INTERVAL years, in BYMONTH (else the start's month), on
+/// An observance's RRULE (RFC 5545 §3.6.5), as far as zones use it:
+/// YEARLY (MONTHLY, WEEKLY and DAILY too, with WKST), every INTERVAL
+/// periods, in BYMONTH (else the start's month), on
 /// BYDAY (`-1SU`, `2SU`, or `SU` with BYMONTHDAY `8,…,14` as older
 /// Outlook and Lotus Notes write "the second Sunday") or BYMONTHDAY, the
-/// year's BYSETPOS, until UNTIL. COUNT is worked out once when read
+/// period's BYSETPOS, until UNTIL. COUNT is worked out once when read
 /// (`Zones::read`), as RDATEs.
 #[derive(Clone, Debug)]
 struct ZoneRule {
+    freq: ZoneFreq,
+    wkst: chrono::Weekday,
     interval: i32,
     count: Option<u32>,
     until: Option<NaiveDateTime>,
@@ -1306,6 +1309,8 @@ struct ZoneRule {
 impl ZoneRule {
     fn parse(value: &str) -> Self {
         let mut rule = ZoneRule {
+            freq: ZoneFreq::Yearly,
+            wkst: chrono::Weekday::Mon,
             interval: 1,
             count: None,
             until: None,
@@ -1334,6 +1339,19 @@ impl ZoneRule {
                     rule.interval = v.trim().parse().ok().filter(|n| *n >= 1).unwrap_or(1)
                 }
                 "COUNT" => rule.count = v.trim().parse().ok(),
+                "FREQ" => {
+                    rule.freq = match v.trim().to_ascii_uppercase().as_str() {
+                        "MONTHLY" => ZoneFreq::Monthly,
+                        "WEEKLY" => ZoneFreq::Weekly,
+                        "DAILY" | "HOURLY" | "MINUTELY" | "SECONDLY" => ZoneFreq::Daily,
+                        _ => ZoneFreq::Yearly,
+                    }
+                }
+                "WKST" => {
+                    if let Some(w) = weekday(&v.trim().to_ascii_uppercase()) {
+                        rule.wkst = w;
+                    }
+                }
                 "BYMONTH" => rule.months = numbers(v, |m| (1..=12).contains(m)),
                 "BYMONTHDAY" => rule.month_days = numbers(v, |d| *d != 0 && (-31..=31).contains(d)),
                 "BYSETPOS" => rule.set_pos = numbers(v, |p| *p != 0 && (-366..=366).contains(p)),
@@ -1376,6 +1394,30 @@ impl ZoneRule {
     }
 }
 
+/// An observance rule's FREQ. Zones change clocks yearly; the others are
+/// read too (anything shorter than a day changes them more often than
+/// any zone has, and is taken as DAILY).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoneFreq {
+    Yearly,
+    Monthly,
+    Weekly,
+    Daily,
+}
+
+/// The days in `d`'s month.
+fn month_length(d: &NaiveDate) -> u32 {
+    use chrono::Datelike;
+    let (y, m) = (d.year(), d.month());
+    let next = if m == 12 {
+        NaiveDate::from_ymd_opt(y + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(y, m + 1, 1)
+    };
+    next.and_then(|n| NaiveDate::from_ymd_opt(y, m, 1).map(|f| (n - f).num_days() as u32))
+        .unwrap_or(31)
+}
+
 /// The most values of one RRULE list a zone is read with.
 const MAX_ZONE_RULE_LIST: usize = 64;
 
@@ -1394,73 +1436,164 @@ impl Observance {
                 Vec::new()
             };
         };
-        if (year - first_year) % rule.interval != 0 {
+        let start = self.start.date();
+        let (Some(year_first), Some(year_last)) = (
+            NaiveDate::from_ymd_opt(year, 1, 1),
+            NaiveDate::from_ymd_opt(year, 12, 31),
+        ) else {
             return Vec::new();
-        }
-        let time = self.start.time();
-        let months = if rule.months.is_empty() {
-            vec![self.start.month()]
-        } else {
-            rule.months.clone()
         };
-        let mut days: Vec<NaiveDate> = Vec::new();
-        for month in months {
-            let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
-                continue;
-            };
-            let all: Vec<NaiveDate> = first
-                .iter_days()
-                .take_while(|d| d.month() == month)
-                .collect();
-            let len = all.len() as i32;
-            let weekday_ok = |d: &NaiveDate, nth: i32, w: chrono::Weekday| {
-                if d.weekday() != w {
-                    return false;
+        let month_ok = |d: &NaiveDate| rule.months.is_empty() || rule.months.contains(&d.month());
+        let weekday_ok = |d: &NaiveDate| {
+            rule.days.is_empty() || rule.days.iter().any(|(_, w)| d.weekday() == *w)
+        };
+        let month_day_ok = |d: &NaiveDate| {
+            let len = month_length(d) as i32;
+            let i = d.day() as i32;
+            rule.month_days.is_empty()
+                || rule.month_days.iter().any(|m| *m == i || *m == i - len - 1)
+        };
+        // Each period's days (RFC 5545 §3.3.10: BYSETPOS picks within a
+        // period): a year, a month, a week or a day.
+        let periods: Vec<Vec<NaiveDate>> = match rule.freq {
+            ZoneFreq::Yearly => {
+                if (year - first_year) % rule.interval != 0 {
+                    return Vec::new();
                 }
-                let i = d.day() as i32;
-                match nth {
-                    0 => true,
-                    n if n > 0 => (i - 1) / 7 + 1 == n,
-                    n => (len - i) / 7 + 1 == -n,
-                }
-            };
-            if !rule.month_days.is_empty() {
-                days.extend(all.iter().filter(|d| {
-                    let i = d.day() as i32;
-                    rule.month_days.iter().any(|m| *m == i || *m == i - len - 1)
-                        && (rule.days.is_empty()
-                            || rule.days.iter().any(|(_, w)| d.weekday() == *w))
-                }));
-            } else if !rule.days.is_empty() {
-                days.extend(
-                    all.iter()
-                        .filter(|d| rule.days.iter().any(|(n, w)| weekday_ok(d, *n, *w))),
-                );
-            } else {
-                days.extend(NaiveDate::from_ymd_opt(year, month, self.start.day()));
+                let months = if rule.months.is_empty() {
+                    vec![self.start.month()]
+                } else {
+                    rule.months.clone()
+                };
+                vec![
+                    months
+                        .into_iter()
+                        .filter_map(|m| NaiveDate::from_ymd_opt(year, m, 1))
+                        .flat_map(|first| self.month_days(rule, first))
+                        .collect(),
+                ]
             }
-        }
-        days.sort_unstable();
-        days.dedup();
-        if !rule.set_pos.is_empty() {
-            let n = days.len() as i32;
-            let mut picked: Vec<NaiveDate> = rule
-                .set_pos
-                .iter()
-                .filter_map(|p| {
-                    let i = if *p > 0 { p - 1 } else { n + p };
-                    (0..n).contains(&i).then(|| days[i as usize])
+            ZoneFreq::Monthly => (1..=12)
+                .filter_map(|m| NaiveDate::from_ymd_opt(year, m, 1))
+                .filter(|first| {
+                    let apart = (first.year() - start.year()) * 12 + first.month() as i32
+                        - start.month() as i32;
+                    apart >= 0 && apart % rule.interval == 0 && month_ok(first)
                 })
-                .collect();
-            picked.sort_unstable();
-            picked.dedup();
-            days = picked;
-        }
-        days.into_iter()
+                .map(|first| self.month_days(rule, first))
+                .collect(),
+            ZoneFreq::Weekly => {
+                let week_of = |d: NaiveDate| {
+                    d - chrono::Days::new(u64::from(
+                        (7 + d.weekday().num_days_from_monday() - rule.wkst.num_days_from_monday())
+                            % 7,
+                    ))
+                };
+                let first_week = week_of(start);
+                let mut out = Vec::new();
+                let mut week = week_of(year_first);
+                while week <= year_last {
+                    let apart = (week - first_week).num_days() / 7;
+                    if apart >= 0 && apart % i64::from(rule.interval) == 0 {
+                        out.push(
+                            week.iter_days()
+                                .take(7)
+                                .filter(|d| d.year() == year && month_ok(d) && month_day_ok(d))
+                                .filter(|d| {
+                                    if rule.days.is_empty() {
+                                        d.weekday() == start.weekday()
+                                    } else {
+                                        weekday_ok(d)
+                                    }
+                                })
+                                .collect(),
+                        );
+                    }
+                    week = week + chrono::Days::new(7);
+                }
+                out
+            }
+            ZoneFreq::Daily => year_first
+                .iter_days()
+                .take_while(|d| *d <= year_last)
+                .filter(|d| {
+                    let apart = (*d - start).num_days();
+                    apart >= 0
+                        && apart % i64::from(rule.interval) == 0
+                        && month_ok(d)
+                        && month_day_ok(d)
+                        && weekday_ok(d)
+                })
+                .map(|d| vec![d])
+                .collect(),
+        };
+        let time = self.start.time();
+        periods
+            .into_iter()
+            .flat_map(|mut days| {
+                days.sort_unstable();
+                days.dedup();
+                if rule.set_pos.is_empty() {
+                    return days;
+                }
+                let n = days.len() as i32;
+                let mut picked: Vec<NaiveDate> = rule
+                    .set_pos
+                    .iter()
+                    .filter_map(|p| {
+                        let i = if *p > 0 { p - 1 } else { n + p };
+                        (0..n).contains(&i).then(|| days[i as usize])
+                    })
+                    .collect();
+                picked.sort_unstable();
+                picked.dedup();
+                picked
+            })
             .map(|d| d.and_time(time))
             .filter(|at| *at >= self.start && rule.until.is_none_or(|u| *at <= u))
             .take(MAX_ONSETS_PER_YEAR)
             .collect()
+    }
+    /// The days of the month starting `first` a rule picks: BYMONTHDAY
+    /// (narrowed by BYDAY), BYDAY with or without an ordinal, else the
+    /// start's day.
+    fn month_days(&self, rule: &ZoneRule, first: NaiveDate) -> Vec<NaiveDate> {
+        use chrono::Datelike;
+        let month = first.month();
+        let all: Vec<NaiveDate> = first
+            .iter_days()
+            .take_while(|d| d.month() == month)
+            .collect();
+        let len = all.len() as i32;
+        let nth_ok = |d: &NaiveDate, nth: i32, w: chrono::Weekday| {
+            if d.weekday() != w {
+                return false;
+            }
+            let i = d.day() as i32;
+            match nth {
+                0 => true,
+                n if n > 0 => (i - 1) / 7 + 1 == n,
+                n => (len - i) / 7 + 1 == -n,
+            }
+        };
+        if !rule.month_days.is_empty() {
+            all.into_iter()
+                .filter(|d| {
+                    let i = d.day() as i32;
+                    rule.month_days.iter().any(|m| *m == i || *m == i - len - 1)
+                        && (rule.days.is_empty()
+                            || rule.days.iter().any(|(_, w)| d.weekday() == *w))
+                })
+                .collect()
+        } else if !rule.days.is_empty() {
+            all.into_iter()
+                .filter(|d| rule.days.iter().any(|(n, w)| nth_ok(d, *n, *w)))
+                .collect()
+        } else {
+            NaiveDate::from_ymd_opt(first.year(), month, self.start.day())
+                .into_iter()
+                .collect()
+        }
     }
     /// Its onsets around `year`, as UTC instants: this year's and last,
     /// and its latest before them (a rule every few years, or one that
@@ -1473,8 +1606,16 @@ impl Observance {
         if let Some(rule) = &self.rule {
             let top = rule.until.map_or(year, |u| u.year().min(year));
             if top >= first {
-                let aligned = top - (top - first) % rule.interval;
-                years.extend([aligned, aligned - rule.interval]);
+                // A yearly rule's latest year with onsets; a shorter one's
+                // are in every year it runs (or nearly: one every few
+                // months may skip a year, and is looked for back one more).
+                let step = if rule.freq == ZoneFreq::Yearly {
+                    rule.interval
+                } else {
+                    1
+                };
+                let aligned = top - (top - first) % step;
+                years.extend([aligned, aligned - step]);
             }
         } else if first <= year {
             years = vec![first];
@@ -1506,7 +1647,11 @@ impl Observance {
         use chrono::Datelike;
         let Some(rule) = &self.rule else { return };
         let Some(count) = rule.count else { return };
-        let interval = rule.interval;
+        let interval = if rule.freq == ZoneFreq::Yearly {
+            rule.interval
+        } else {
+            1
+        };
         let mut left = (count as usize).min(*room);
         let mut onsets: Vec<NaiveDateTime> = Vec::new();
         let mut year = self.start.year();
@@ -1565,11 +1710,12 @@ type Zone = (Vec<Observance>, Vec<(i64, i32)>);
 /// these a calendar is made to be slow, not to say when clocks change.
 const MAX_OBSERVANCES: usize = 1000;
 const MAX_ZONE_RDATES: usize = 10_000;
-/// The most (zone, year) onset lists kept while a calendar is read.
-const MAX_ZONE_CACHE: usize = 64;
+/// The most onsets kept for the (zone, year)s of a calendar being read.
+const MAX_CACHED_ONSETS: usize = 100_000;
 /// The most onsets an observance's rule gives in a year: clocks change
-/// at most a few times a year (four, around Ramadan in Morocco).
-const MAX_ONSETS_PER_YEAR: usize = 4;
+/// at most a few times a year (four, around Ramadan in Morocco); a
+/// monthly rule's are all kept.
+const MAX_ONSETS_PER_YEAR: usize = 12;
 /// The furthest a UTC offset may be (RFC 5545 allows up to ±23:59:59).
 const MAX_OFFSET: i64 = 24 * 3600;
 impl Zones {
@@ -1671,7 +1817,7 @@ impl Zones {
         let (observances, rdates) = self.0.get(tzid)?;
         let year = t.year();
         let mut cache = self.1.borrow_mut();
-        if cache.len() >= MAX_ZONE_CACHE {
+        if cache.values().map(Vec::len).sum::<usize>() >= MAX_CACHED_ONSETS {
             cache.clear();
         }
         let onsets = cache
@@ -1885,10 +2031,13 @@ pub fn extra_param(extra: &str, name: &str) -> Option<String> {
 /// too (`start` 0). A task's DUE is when it's due even where it also has
 /// a DTSTART (when work on it starts).
 pub fn parse_tasks(text: &str) -> Vec<Event> {
-    if vcal::is_vcal(text) {
-        return parse_tasks(&vcal::from_text(text));
-    }
-    let lines = unfold(text);
+    // Not read again through this check: a file `vcal` reads otherwise
+    // (a VERSION folded over two lines) would go round for ever.
+    let lines = if vcal::is_vcal(text) {
+        unfold(&vcal::from_text(text))
+    } else {
+        unfold(text)
+    };
     with_zones(&lines, || parse_task_lines(&lines))
 }
 fn parse_task_lines(lines: &[String]) -> Vec<Event> {
@@ -2150,10 +2299,30 @@ pub fn update_task(e: &Event) -> String {
         "PRIORITY",
         "CATEGORIES",
         TASK_STATUS,
+        // Written from `recurrence`: the editor sets, changes or clears it.
+        "RRULE",
     ];
     // The link as it came, unless it changed.
     let url_kept = url_kept(&own_source_lines(&e.source), &e.url);
     let lines = unfold(&e.source);
+    let own = own_source_lines(&e.source);
+    let own_has = |property: &str| {
+        let mut depth = 0usize;
+        unfold(&own).iter().any(|l| {
+            let u = l.to_ascii_uppercase();
+            if u.starts_with("BEGIN:") {
+                depth += 1;
+            } else if u.starts_with("END:") {
+                depth = depth.saturating_sub(1);
+            }
+            depth == 0 && split_line(l).is_some_and(|(n, ..)| n == property)
+        })
+    };
+    // A rule taken off: the times it added and left out go with it.
+    let unrepeated = e.recurrence.trim().is_empty() && own_has("RRULE");
+    // A rule needs a start to repeat from (RFC 5545 §3.8.5.3): its due
+    // date, where it has none.
+    let start_needed = !e.recurrence.trim().is_empty() && e.start != 0 && !own_has("DTSTART");
     // How far along it was (PERCENT-COMPLETE, RFC 5545 §3.8.1.8), kept
     // while it's still under way.
     let percent = in_process_percent(&lines);
@@ -2172,9 +2341,10 @@ pub fn update_task(e: &Event) -> String {
         let (name, params) = split_line(line).map(|(n, p, _)| (n, p)).unwrap_or_default();
         let parent = name == "RELATED-TO" && names_parent(&params);
         let url = name == "URL" && !url_kept;
+        let repeat = unrepeated && matches!(name.as_str(), "RDATE" | "EXDATE" | "EXRULE");
         if nested == 0
             && upper != "BEGIN:VTODO"
-            && (edited.contains(&name.as_str()) || parent || url)
+            && (edited.contains(&name.as_str()) || parent || url || repeat)
         {
             continue;
         }
@@ -2188,17 +2358,29 @@ pub fn update_task(e: &Event) -> String {
             if !e.description.is_empty() {
                 out.push(format!("DESCRIPTION:{}", escape(&e.description)));
             }
-            if e.start != 0 {
-                out.push(if e.all_day {
-                    format!("DUE;{}", when(e.start, true))
+            let due_like = |name: &str| {
+                if e.all_day {
+                    format!("{name};{}", when(e.start, true))
                 } else if let Ok(zone) = e.tzid.parse::<chrono_tz::Tz>() {
                     let local = DateTime::from_timestamp(e.start, 0)
                         .unwrap_or_default()
                         .with_timezone(&zone);
-                    format!("DUE;TZID={}:{}", e.tzid, local.format("%Y%m%dT%H%M%S"))
+                    format!("{name};TZID={}:{}", e.tzid, local.format("%Y%m%dT%H%M%S"))
                 } else {
-                    format!("DUE{}", when(e.start, false))
-                });
+                    format!("{name}{}", when(e.start, false))
+                }
+            };
+            if e.start != 0 {
+                out.push(due_like("DUE"));
+            }
+            if start_needed {
+                out.push(due_like("DTSTART"));
+            }
+            if !e.recurrence.trim().is_empty() {
+                out.push(format!(
+                    "RRULE:{}",
+                    e.recurrence.trim().replace(['\r', '\n'], "")
+                ));
             }
             if e.completed {
                 out.push("STATUS:COMPLETED".to_owned());
@@ -2470,6 +2652,21 @@ pub fn tasks_to_store(task: &Event, overrides: &[Event]) -> String {
         // A series as a whole (one imported), with its overrides.
         return whole_task(task, &overrides);
     };
+    // Its rule taken off: a task of its own, due when this occurrence is,
+    // its other occurrences gone.
+    if task.recurrence.trim().is_empty() && !series.recurrence.is_empty() {
+        return task_to_store(&Event {
+            recurrence_id: None,
+            rdates: Vec::new(),
+            exdates: Vec::new(),
+            exrules: Vec::new(),
+            ..task.clone()
+        });
+    }
+    // Another rule: the series' (its overrides kept, as for events).
+    if !task.recurrence.trim().is_empty() {
+        series.recurrence = task.recurrence.trim().to_owned();
+    }
     // The occurrence as it was: its override's, else the series'.
     let due_after = match own_start(&series.source) {
         Some((t, ..)) if series.start != 0 => series.start - t,
@@ -2548,10 +2745,11 @@ fn whole_task(series: &Event, overrides: &[Event]) -> String {
 /// Reads an iCalendar object, or a vCalendar 1.0 one (`vcal`). Events
 /// without a start are left out.
 pub fn parse(text: &str) -> Calendar {
-    if vcal::is_vcal(text) {
-        return parse(&vcal::from_text(text));
-    }
-    let lines = unfold(text);
+    let lines = if vcal::is_vcal(text) {
+        unfold(&vcal::from_text(text))
+    } else {
+        unfold(text)
+    };
     with_zones(&lines, || {
         // Most objects have no poll: not read through twice for one.
         let polls = if lines
@@ -3713,6 +3911,30 @@ fn excluded_by_rules(series: &Event, from: i64, to: i64) -> std::collections::Ha
     out
 }
 
+/// The starts `series`' EXRULEs leave out between `from` and `to`, in
+/// order, at most `most`: for apps that keep only EXDATEs (iOS's EventKit).
+pub fn exrule_starts(series: &Event, from: i64, to: i64, most: usize) -> Vec<i64> {
+    if series.exrules.is_empty() {
+        return Vec::new();
+    }
+    let excluded = excluded_by_rules(series, from, to);
+    // Only the series' own times: a rule's past its end aren't removals.
+    let plain = Event {
+        exrules: Vec::new(),
+        exdates: Vec::new(),
+        source: String::new(),
+        kept: String::new(),
+        description: String::new(),
+        ..series.clone()
+    };
+    occurrences(&plain, &[], from, to)
+        .into_iter()
+        .filter_map(|o| o.recurrence_id)
+        .filter(|t| excluded.contains(t))
+        .take(most)
+        .collect()
+}
+
 /// The start times by Picacho's own expander, for rules the full one
 /// refuses (it is strict about some combinations servers still send).
 fn simple_starts(series: &Event, to: i64) -> Option<Vec<i64>> {
@@ -3777,11 +3999,51 @@ pub fn to_store_all(series: &Event, overrides: &[Event]) -> String {
         "//EN\r\n"
     ));
     out.push_str(&write_event(series));
-    for o in overrides {
+    // An all-day event's RDATEs are dates, so a repeat of its own length
+    // is written as a changed occurrence.
+    let overrides = if series.all_day {
+        with_period_overrides(series, overrides)
+    } else {
+        overrides.to_vec()
+    };
+    for o in &overrides {
         out.push_str(&write_event(o));
     }
     out.push_str("END:VCALENDAR\r\n");
     with_timezones(&out)
+}
+
+/// `overrides`, and after them the repeats of `series` an RDATE period
+/// gives a length of their own, as changed occurrences with that end, for
+/// what can't keep a period: all-day events (their RDATEs are dates),
+/// Google Calendar and phones' calendars. A repeat already changed, or
+/// left out, is as it was.
+pub fn with_period_overrides(series: &Event, overrides: &[Event]) -> Vec<Event> {
+    let mut out = overrides.to_vec();
+    let length = series.end - series.start;
+    for &(start, end) in &series.rdate_periods {
+        if end - start == length
+            || !series.rdates.contains(&start)
+            || series.exdates.contains(&start)
+            || out.iter().any(|o| o.recurrence_id == Some(start))
+        {
+            continue;
+        }
+        out.push(Event {
+            start,
+            end,
+            recurrence_id: Some(start),
+            this_and_future: false,
+            recurrence: String::new(),
+            source: String::new(),
+            exdates: Vec::new(),
+            rdates: Vec::new(),
+            rdate_periods: Vec::new(),
+            exrules: Vec::new(),
+            ..series.clone()
+        });
+    }
+    out
 }
 
 /// When an event is, for an invitation's text: in the event's own zone
@@ -4031,6 +4293,13 @@ pub fn to_store(event: &Event) -> String {
     ));
     if event.source.is_empty() {
         out.push_str(&write_event(event));
+        // An all-day event's RDATEs are dates, so a repeat of its own
+        // length is written as a changed occurrence.
+        if event.all_day {
+            for o in &with_period_overrides(event, &[]) {
+                out.push_str(&write_event(o));
+            }
+        }
     } else {
         for line in event.source.split("\r\n").filter(|l| !l.is_empty()) {
             out.push_str(&fold(line));
@@ -4380,9 +4649,13 @@ pub fn write_event(e: &Event) -> String {
         });
     }
     if e.task {
-        // A task is due then (0: no due date); done or not.
+        // A task is due then (0: no due date); done or not. A repeating
+        // one starts then too: its rule repeats from DTSTART.
         if e.start != 0 {
             lines.push(at("DUE", e.start));
+            if !e.recurrence.is_empty() && e.recurrence_id.is_none() {
+                lines.push(at("DTSTART", e.start));
+            }
         }
         if e.completed {
             lines.push("STATUS:COMPLETED".to_owned());

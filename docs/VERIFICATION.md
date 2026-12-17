@@ -234,3 +234,11 @@ Tests cover: RFC 7529's examples; rata die against chrono's day count; HOURLY, M
 Checked by hand on the virtual desktop (`scripts/dev-desktop.sh`), light and dark: the custom repeat form with Yearly and the Hebrew calendar chosen (calendar pills, the month-number field, the missing-date choice).
 
 Not verified here: nothing ran on macOS, Windows, Android or iOS; Google Calendar and the Android calendar bridge weren't sent an RDATE period.
+
+## RDATE periods on Google, phones and all-day events; leap seconds, SKIP before the 1st, non-yearly VTIMEZONE rules (December 17, 2026)
+
+Verified on Linux x86_64 with Rust 1.100.1: `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` pass. `cargo test --locked -- sync::ical calendar android_bridge pim_tests google jscal caldav` passes (407), and with `--features sample-data` `calendar sync::ical` (328). The whole suite ran while another change to the mail-category model was being made in the same tree; its failures (`local_ai::categories`, `categories_tests`, and the `i18n::tests` translation checks) moved between runs and are in files this change doesn't touch.
+
+Tests cover: an RDATE period sent to a loopback Google as a changed instance with its end, kept with the overrides and not added twice; sent to the phone's provider as an exception and read back with its length, and dropped with its RDATE; an all-day event's period written as a RECURRENCE-ID component and read back; an already changed occurrence left as it is; BYSECOND=60 alone and beside 59; BYMONTHDAY=-31 with SKIP=BACKWARD and FORWARD; MONTHLY and bi-weekly VTIMEZONE observances.
+
+Not verified here: Google's real API and a real Android calendar provider weren't sent an RDATE period.

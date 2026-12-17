@@ -116,8 +116,8 @@ T = {
         "en": [
             "Your booking is confirmed || Reservation {order} in {city}, check-in {day}. We look forward to welcoming you.",
             "Your e-ticket and itinerary || Flight to {city} on {day}. Booking reference {order}.",
-            "Booking confirmation: table for {n} || Your reservation at {brand} on {day} at 7:30 PM is confirmed.",
-            "Your tickets for {day} || Order {order}: {n} tickets. Show this email at the entrance.",
+            "Hotel reservation confirmed in {city} || Stay at {brand} Hotel checking in {day}. Confirmation #{order}.",
+            "Train itinerary to {city} on {day} || Booking {order}: {n} rail tickets. Show this e-ticket at boarding.",
         ],
         "es": [
             "Tu reserva está confirmada || Reserva {order} en {city}, entrada el {day}. ¡Te esperamos!",
@@ -197,8 +197,8 @@ T = {
         "en": [
             "Reminder: your appointment on {day} || This is a reminder of your appointment at {brand} on {day} at 10:00.",
             "Don't forget: {topic} tomorrow || Your event starts tomorrow. Add it to your calendar.",
-            "Your library books are due soon || {n} items are due on {day}. Renew online.",
-            "Reminder: complete your profile || You're almost done setting up your {brand} account.",
+            "Upcoming meeting: {topic} on {day} || Your session starts at 2:00 PM. Calendar invite and join details inside.",
+            "Event reminder: {brand} meetup on {day} || Doors open at 6:00 PM. Confirm your RSVP in the calendar.",
         ],
         "es": [
             "Recordatorio: tu cita del {day} || Te recordamos tu cita en {brand} el {day} a las 10:00.",
@@ -255,7 +255,7 @@ T = {
     },
     "notification": {
         "en": [
-            "[{brand}] Build failed on main || The latest run of CI failed. View the logs.",
+            "Your {brand} workspace export is ready || Your archive for {topic} is ready to download before {day}.",
             "{name} assigned you a task || {topic} — due {day}. Open in {brand}.",
             "{name} shared a document with you || \"{topic}\" was shared with you. Open document.",
             "Your report is ready || The {topic} report you requested is ready to download.",

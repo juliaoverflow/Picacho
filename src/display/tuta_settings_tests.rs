@@ -3,7 +3,7 @@ use super::super::tests::{act, frame, open, store};
 use super::*;
 use crate::sync::tuta::addresses::{Address, Domain, Properties, Signature};
 use crate::sync::tuta::labels::Label;
-use crate::sync::tuta::reports::ReportMoved;
+use crate::sync::tuta::reports::{MAX_REPORTED, ReportMoved};
 use safe_email_bridge::manage::{AliasCounts, DnsRecord};
 use std::prelude::v1::test;
 
@@ -391,4 +391,58 @@ fn tuta_mail_is_reported_from_its_menu(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(labels(inbox), ["Report spam", "Report phishing"]);
     assert!(sent.is_empty());
+}
+
+/// A move to Spam asks about Tuta mail alone, each account's apart, mail
+/// in Spam already left out, and at most `MAX_REPORTED` of an account.
+#[test]
+fn moves_to_spam_ask_about_tuta_mail() {
+    let mut tuta = Account::new(Provider::Tuta);
+    tuta.id = "t".into();
+    let mut other = Account::new(Provider::Imap);
+    other.id = "i".into();
+    let mail = |account: &str, id: String, folder: Folder| Mail {
+        id,
+        account: account.into(),
+        folder,
+        ..Default::default()
+    };
+    let mut before: Vec<Mail> = (0..MAX_REPORTED + 3)
+        .map(|i| mail("t", format!("t:tuta:L/{i}"), Folder::Inbox))
+        .collect();
+    before.push(mail("t", "t:tuta:L/spam".into(), Folder::Junk));
+    before.push(mail("i", "i:1".into(), Folder::Inbox));
+    let asked = moved_to_spam(&[tuta, other], &before);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0.id, "t");
+    assert_eq!(asked[0].1.len(), MAX_REPORTED);
+    assert!(asked[0].1.iter().all(|m| m.folder != Folder::Junk));
+}
+
+/// Report Asked reports only what was asked about for its account, once.
+#[gpui::test]
+fn reports_asked_are_taken_once(cx: &mut gpui::TestAppContext) {
+    let store = store();
+    let a = tuta_account(&store);
+    let (view, cx) = open(store, cx);
+    view.update(cx, |this, _| {
+        this.tuta_ui.asked = Some((a.id.clone(), Vec::new()));
+    });
+    act(
+        &view,
+        Action::Tuta(TutaAction::ReportAsked("other".into())),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert!(this.tuta_ui.asked.is_none(), "dropped")
+    });
+    view.update(cx, |this, _| {
+        this.tuta_ui.asked = Some((a.id.clone(), Vec::new()));
+    });
+    act(
+        &view,
+        Action::Tuta(TutaAction::ReportAsked(a.id.clone())),
+        cx,
+    );
+    view.read_with(cx, |this, _| assert!(this.tuta_ui.asked.is_none()));
 }

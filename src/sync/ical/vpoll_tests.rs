@@ -140,3 +140,27 @@ fn polls_are_bounded() {
         .is_empty()
     );
 }
+
+/// §4.6: where a poll accepts free/busy, a voter's busy times over its
+/// choices go in a VOTE without POLL-ITEM-ID; where it doesn't, none.
+#[test]
+fn busy_times_go_where_the_poll_takes_them() {
+    let mut p = ical::parse(&REQUEST.replace(
+        "POLL-MODE:BASIC\r\n",
+        "POLL-MODE:BASIC\r\nACCEPT-RESPONSE:VFREEBUSY,VAVAILABILITY\r\n",
+    ))
+    .polls
+    .remove(0);
+    assert!(p.accepts_busy());
+    let (from, to) = p.span().unwrap();
+    let busy = [(from - 3600, from + 1800), (to + 10, to + 20)];
+    let text = reply_with_busy(&p, "eric@example.com", "", &[], Some(&busy)).unwrap();
+    assert!(text.contains("BEGIN:VFREEBUSY"), "{text}");
+    assert_eq!(text.matches("FREEBUSY;FBTYPE=BUSY:").count(), 1, "{text}");
+    // The vote without a choice isn't read as one.
+    let back = ical::parse(&text).polls.remove(0);
+    assert!(back.voters[0].votes.is_empty());
+    p.accepts.clear();
+    let text = reply_with_busy(&p, "eric@example.com", "", &[], Some(&busy)).unwrap();
+    assert!(!text.contains("VFREEBUSY"));
+}

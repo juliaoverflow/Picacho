@@ -1474,6 +1474,8 @@ enum Action {
     PollChoice(String, u32, crate::sync::ical::vpoll::Choice),
     /// Sends the votes chosen in the poll in this message.
     SendPollVotes(String),
+    /// Whether your busy times go with the votes in this message's poll.
+    PollShareBusy(String, bool),
     /// Takes the cancelled event in this message out of the calendar.
     RemoveCancelled(String),
     /// Adds the event in this message to the calendar.
@@ -9560,6 +9562,7 @@ impl MailApp {
         if before.is_empty() {
             return;
         }
+        self.ask_tuta_report(&before, &change, cx);
         self.messages
             .update_where(|m| ids.contains(&*m.id), |m| change.apply(m));
         for m in self.demo.iter_mut().filter(|m| ids.contains(&m.id)) {
@@ -12060,6 +12063,7 @@ impl MailApp {
             action @ (Action::AnswerInvitation(..)
             | Action::PollChoice(..)
             | Action::SendPollVotes(_)
+            | Action::PollShareBusy(..)
             | Action::RemoveCancelled(_)
             | Action::AddEventFromMail(_)
             | Action::ProposeTime(_)

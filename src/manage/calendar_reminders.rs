@@ -6,13 +6,21 @@
 //! too: CalDAV's and a Pinal account's iCalendar (ACKNOWLEDGED, and a
 //! snooze reminder beside the original, RFC 9074 §6–§7), JMAP's alerts
 //! (`acknowledged` and a snoozed alert, RFC 8984 §4.5.2), and Microsoft
-//! 365's reminders (`dismissReminder`, `snoozeReminder`). Elsewhere
-//! (Google, Exchange, Proton, Tuta, feeds) it's kept on this device: a
-//! reminder is shown once anyway (`REMINDED`), and a snooze waits here
-//! (`SNOOZES`) until it's due.
+//! 365's and Exchange's reminders (`dismissReminder`, `snoozeReminder`,
+//! PerformReminderAction). Where the format has no room for it (Google,
+//! Proton, Tuta) or isn't read back (Microsoft 365, Exchange), it's shared
+//! with Picacho on the account's other devices through the account
+//! (`shared`). A feed's is kept on this device: a reminder is shown once
+//! anyway (`REMINDED`), and a snooze waits here (`SNOOZES`) until it's
+//! due.
 use super::*;
 use crate::sync::ical::alarms::Dismissal;
 use std::collections::{BTreeSet, HashSet};
+
+/// Reminders dismissed and snoozed, shared through the account where its
+/// calendar can't keep that.
+#[path = "calendar_reminders_shared.rs"]
+mod shared;
 
 /// Reminders snoozed on this device for calendars that can't keep a
 /// snooze themselves: `[(reminder, until)]`.
@@ -70,7 +78,24 @@ pub struct DueReminder {
     /// The calendar (href) it's in.
     pub calendar: String,
     pub reminder: ReminderRef,
+    /// It's a snooze going off (kept here or shared), not one of the
+    /// item's own reminders.
+    pub snoozed: bool,
 }
+
+/// A reminder shown lately, to take back once it's dismissed elsewhere
+/// (`Backend::withdrawn_reminders`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Showing {
+    reminder: ReminderRef,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    snoozed: bool,
+}
+
+/// The reminders shown lately: `[Showing]`.
+const SHOWING: &str = "calendar_reminders_showing";
+/// The most remembered.
+const MOST_SHOWING: usize = 200;
 
 impl Backend {
     /// The reminders due by `now` that haven't been shown. Each is shown
@@ -86,8 +111,198 @@ impl Backend {
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
         let mut due = Vec::new();
+        // Source by source: each may share what was dismissed through its
+        // own account.
+        let sources = if within_one() {
+            vec![None]
+        } else {
+            self.calendar_source_ids().into_iter().map(Some).collect()
+        };
+        for id in sources {
+            match id {
+                Some(id) => self
+                    .in_calendar_source(&id, || self.due_reminders_here(now, &mut shown, &mut due)),
+                None => self.due_reminders_here(now, &mut shown, &mut due),
+            }
+        }
+        let late = |at: i64| at <= now && at > now - LATE;
+        // Snoozes kept on this device.
+        let snoozes = self.local_snoozes();
+        for (r, until) in snoozes.iter().filter(|(_, until)| late(*until)) {
+            let key = format!("{}|snooze@{}@{until}", r.uid, r.start);
+            if shown.contains(&key) {
+                continue;
+            }
+            let Some((event, calendar)) = self.reminded_item(r) else {
+                continue;
+            };
+            shown.insert(key);
+            due.push(DueReminder {
+                event,
+                calendar,
+                reminder: ReminderRef {
+                    fires: *until,
+                    ..r.clone()
+                },
+                snoozed: true,
+            });
+        }
+        if snoozes.iter().any(|(_, until)| *until <= now - LATE) {
+            let kept: Vec<(ReminderRef, i64)> = snoozes
+                .into_iter()
+                .filter(|(_, until)| *until > now - LATE)
+                .collect();
+            let _ = self.set_local_snoozes(&kept);
+        }
+        // Keep only keys for the last week.
+        let before = shown.len();
+        shown.retain(|k| {
+            k.rsplit('@')
+                .nth(1)
+                .and_then(|t| t.parse::<i64>().ok())
+                .is_some_and(|start| start > now - 7 * 86_400)
+        });
+        if (!due.is_empty() || shown.len() != before)
+            && let Ok(json) = serde_json::to_string(&shown)
+        {
+            let _ = self.store.set_preference(REMINDED, &json);
+        }
+        // Followed while shown, to be taken back once dismissed elsewhere.
+        if !due.is_empty() {
+            let mut showing = self.showing();
+            showing.extend(due.iter().map(|d| Showing {
+                reminder: d.reminder.clone(),
+                snoozed: d.snoozed,
+            }));
+            self.set_showing(showing);
+        }
+        due
+    }
+
+    /// The events and tasks (UIDs) whose reminders shown lately are no
+    /// longer to be shown: dismissed or snoozed on another device (RFC
+    /// 9074 §6: "clients SHOULD dismiss or cancel any alert"), or gone.
+    /// Each is said once; a UID with another reminder still due isn't.
+    pub fn withdrawn_reminders(&self, now: i64) -> Vec<String> {
+        let showing: Vec<Showing> = self
+            .showing()
+            .into_iter()
+            .filter(|s| s.reminder.fires > now - LATE)
+            .collect();
+        if showing.is_empty() {
+            self.set_showing(showing);
+            return Vec::new();
+        }
+        let (kept, gone): (Vec<Showing>, Vec<Showing>) = showing
+            .into_iter()
+            .partition(|s| self.still_due(&s.reminder, s.snoozed));
+        let mut out: Vec<String> = Vec::new();
+        for g in gone {
+            let uid = g.reminder.uid;
+            if !kept.iter().any(|k| k.reminder.uid == uid) && !out.contains(&uid) {
+                out.push(uid);
+            }
+        }
+        self.set_showing(kept);
+        out
+    }
+
+    /// Whether reminder `r`, shown, is still due: its item is there, and
+    /// it wasn't dismissed since (on the server, or in the shared list).
+    fn still_due(&self, r: &ReminderRef, snoozed: bool) -> bool {
+        if let Some(id) = self.route_event(&r.uid) {
+            return self.in_calendar_source(&id, || self.still_due(r, snoozed));
+        }
+        let shared = self
+            .calendar_server()
+            .and_then(|s| self.reminders_account(&s))
+            .map(|a| shared::Shared::of(self, &a.id));
+        if shared
+            .as_ref()
+            .is_some_and(|s| s.done(&r.uid, r.start, r.fires))
+        {
+            return false;
+        }
+        if r.task {
+            return self
+                .calendar_tasks()
+                .iter()
+                .find(|t| t.event.uid == r.uid)
+                .is_some_and(|t| snoozed || t.event.firings("").iter().any(|f| f.at == r.fires));
+        }
+        let events = self.cached_events();
+        let Some(s) = events.iter().find(|s| s.event.uid == r.uid) else {
+            return false;
+        };
+        if snoozed {
+            return true;
+        }
+        let Some(mut e) = ical::occurrences(&s.event, &s.overrides, r.start, r.start + 1)
+            .into_iter()
+            .find(|o| o.start == r.start)
+        else {
+            return false;
+        };
+        with_defaults(&self.calendars(), &s.calendar, &mut e);
+        let kept = s
+            .overrides
+            .iter()
+            .find(|o| o.recurrence_id.is_some() && o.recurrence_id == e.recurrence_id)
+            .map_or(s.event.kept.as_str(), |o| o.kept.as_str());
+        e.firings(kept).iter().any(|f| f.at == r.fires)
+    }
+
+    fn showing(&self) -> Vec<Showing> {
+        self.store
+            .preference(SHOWING)
+            .and_then(|j| serde_json::from_str::<Vec<Showing>>(&j).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s.reminder.valid())
+            .collect()
+    }
+
+    fn set_showing(&self, mut showing: Vec<Showing>) {
+        let excess = showing.len().saturating_sub(MOST_SHOWING);
+        showing.drain(..excess);
+        let now = self.store.preference(SHOWING);
+        let result = if showing.is_empty() {
+            if now.is_none() {
+                return;
+            }
+            self.store.remove_preference(SHOWING)
+        } else {
+            match serde_json::to_string(&showing) {
+                Ok(json) if now.as_deref() != Some(json.as_str()) => {
+                    self.store.set_preference(SHOWING, &json)
+                }
+                _ => return,
+            }
+        };
+        if let Err(e) = result {
+            eprintln!("Picacho: the reminders shown couldn't be kept: {e:#}");
+        }
+    }
+
+    /// `due_reminders` of the calendar source worked within, those already
+    /// `shown` left out.
+    fn due_reminders_here(
+        &self,
+        now: i64,
+        shown: &mut BTreeSet<String>,
+        due: &mut Vec<DueReminder>,
+    ) {
         let calendars = self.calendars();
         let events = self.cached_events();
+        // Dismissed and snoozed on the account's other devices, where the
+        // calendar can't keep that itself.
+        let shared = self
+            .calendar_server()
+            .and_then(|s| self.reminders_account(&s))
+            .map(|a| shared::Shared::of(self, &a.id));
+        let done = |uid: &str, start: i64, at: i64| {
+            shared.as_ref().is_some_and(|s| s.done(uid, start, at))
+        };
         // An event in several calendars (bound) reminds once.
         let mut seen = HashSet::new();
         // A reminder at a time of its own (a snooze) is the same for every
@@ -118,7 +333,7 @@ impl Backend {
                     .find(|o| o.recurrence_id.is_some() && o.recurrence_id == e.recurrence_id)
                     .map(|o| ical::alarms::kept_valarms(&o.kept));
                 for f in e.firings_with(own.as_deref().unwrap_or(&series_alarms)) {
-                    if !late(f.at) {
+                    if !late(f.at) || done(&e.uid, e.start, f.at) {
                         continue;
                     }
                     if f.absolute
@@ -146,22 +361,22 @@ impl Backend {
                         },
                         calendar: s.calendar.clone(),
                         event: e.clone(),
+                        snoozed: false,
                     });
                 }
             }
         }
         // Tasks, whose reminders are before they're due (CalDAV's VALARMs
         // by `ical::task_alarms`, JMAP's alerts by `jscal::task_alarms`).
-        for t in self
-            .calendar_tasks()
-            .into_iter()
-            .filter(|t| t.event.start != 0)
-        {
+        let tasks = self.calendar_tasks();
+        for t in tasks.iter().filter(|t| t.event.start != 0) {
             for f in t.event.firings("") {
                 let Some(before) = f.before.filter(|_| late(f.at)) else {
                     continue;
                 };
-                if !shown.insert(format!("{}@{}@{before}", t.event.uid, t.event.start)) {
+                if done(&t.event.uid, t.event.start, f.at)
+                    || !shown.insert(format!("{}@{}@{before}", t.event.uid, t.event.start))
+                {
                     continue;
                 }
                 due.push(DueReminder {
@@ -176,50 +391,52 @@ impl Backend {
                     },
                     calendar: t.calendar.clone(),
                     event: t.event.clone(),
+                    snoozed: false,
                 });
             }
         }
-        // Snoozes kept on this device.
-        let snoozes = self.local_snoozes();
-        for (r, until) in snoozes.iter().filter(|(_, until)| late(*until)) {
-            let key = format!("{}|snooze@{}@{until}", r.uid, r.start);
+        // Snoozes shared through the account.
+        for (uid, start, until) in shared.iter().flat_map(|s| s.snoozes()) {
+            if !late(until) || done(uid, start, until) {
+                continue;
+            }
+            let key = format!("{uid}|snooze@{start}@{until}");
             if shown.contains(&key) {
                 continue;
             }
-            let Some((event, calendar)) = self.reminded_item(r) else {
+            let task = tasks
+                .iter()
+                .find(|t| t.event.uid == uid && t.event.start == start);
+            let found = match task {
+                Some(t) => Some((t.event.clone(), t.calendar.clone(), true)),
+                None => self
+                    .reminded_item(&ReminderRef {
+                        uid: uid.to_owned(),
+                        start,
+                        end: start,
+                        ..Default::default()
+                    })
+                    .map(|(e, c)| (e, c, false)),
+            };
+            let Some((event, calendar, task)) = found else {
                 continue;
             };
             shown.insert(key);
             due.push(DueReminder {
-                event,
-                calendar,
                 reminder: ReminderRef {
-                    fires: *until,
-                    ..r.clone()
+                    uid: uid.to_owned(),
+                    task,
+                    occurrence: event.recurrence_id,
+                    start,
+                    end: if task { start } else { event.end },
+                    fires: until,
+                    alarm: String::new(),
                 },
+                calendar,
+                event,
+                snoozed: true,
             });
         }
-        if snoozes.iter().any(|(_, until)| *until <= now - LATE) {
-            let kept: Vec<(ReminderRef, i64)> = snoozes
-                .into_iter()
-                .filter(|(_, until)| *until > now - LATE)
-                .collect();
-            let _ = self.set_local_snoozes(&kept);
-        }
-        // Keep only keys for the last week.
-        let before = shown.len();
-        shown.retain(|k| {
-            k.rsplit('@')
-                .nth(1)
-                .and_then(|t| t.parse::<i64>().ok())
-                .is_some_and(|start| start > now - 7 * 86_400)
-        });
-        if (!due.is_empty() || shown.len() != before)
-            && let Ok(json) = serde_json::to_string(&shown)
-        {
-            let _ = self.store.set_preference(REMINDED, &json);
-        }
-        due
     }
 
     /// Dismisses a reminder that went off: on the server where its
@@ -242,6 +459,10 @@ impl Backend {
             return self.in_calendar_source(&id, || self.acknowledge_reminder(r, snooze));
         }
         let now = chrono::Utc::now().timestamp();
+        // Acted on here: its notification is done with.
+        let mut showing = self.showing();
+        showing.retain(|s| !(s.reminder.uid == r.uid && s.reminder.start == r.start));
+        self.set_showing(showing);
         // Acted on: whatever was snoozed of it here is done with.
         let mut snoozes = self.local_snoozes();
         let before = snoozes.len();
@@ -260,7 +481,19 @@ impl Backend {
             }
             _ => false,
         };
-        if let Some(until) = snooze.filter(|_| !carried) {
+        if carried {
+            return Ok(());
+        }
+        // Where the calendar can't keep it: shared through its account
+        // with Picacho on the account's other devices.
+        if let Some(a) = self
+            .calendar_server()
+            .and_then(|s| self.reminders_account(&s))
+        {
+            let _route = crate::sync::proxy::scope(&a.id);
+            return self.share_acknowledged(&a, r, now, snooze);
+        }
+        if let Some(until) = snooze {
             snoozes.retain(|(s, _)| !(s.uid == r.uid && s.start == r.start));
             snoozes.push((r.clone(), until));
             // The oldest give way.
@@ -350,7 +583,24 @@ impl Backend {
                 }
             })?;
             // Microsoft 365 reminds from its own reminder: Picacho's is
-            // snoozed here.
+            // shared through the account (`shared`).
+            return Ok(false);
+        }
+        if let Some(a) = self.calendar_ews(server)? {
+            let Some(id) = events[i]
+                .href
+                .strip_prefix("ews:")
+                .filter(|i| !i.is_empty())
+            else {
+                return Ok(false);
+            };
+            // A series' item: Exchange acts on the reminder it has now,
+            // the one that went off. A server older than 2013 can't, and
+            // the shared list stands in.
+            let until = snooze.as_ref().map(|(until, _)| *until);
+            if let Err(e) = self.with_ews_locked(&a, |s| s.reminder_action(id, until)) {
+                eprintln!("Picacho: Exchange didn't take the reminder's dismissal: {e:#}");
+            }
             return Ok(false);
         }
         // iCalendar kept whole: CalDAV's, and a Pinal account's sealed one.
@@ -504,6 +754,33 @@ impl Backend {
         let url = ical::extended::fetchable_styled(uri)
             .with_context(|| t!("sync-ical-not-a-description"))?;
         ical::extended::fetch_styled(&url, self.tls_connector_pub()?)
+    }
+
+    /// A new task's reminders: its list's default reminders for tasks,
+    /// where its CalDAV server keeps them (`default-alarm-vtodo-*`) and
+    /// it's due at all, marked as the defaults (DEFAULT-ALARM). One given
+    /// reminders of its own keeps them.
+    pub(crate) fn with_task_defaults(&self, list: &str, task: &mut Event) {
+        if task.start == 0 || !task.alarms.is_empty() {
+            return;
+        }
+        let Some(c) = self
+            .calendars()
+            .into_iter()
+            .find(|c| c.href == list && c.keeps_default_alarms)
+        else {
+            return;
+        };
+        let defaults = if task.all_day {
+            c.default_task_all_day_alarms
+        } else {
+            c.default_task_alarms
+        };
+        if defaults.is_empty() {
+            return;
+        }
+        task.alarms = defaults;
+        task.mark_default_alarms();
     }
 
     /// `stored` with its default reminders as its calendar's are now

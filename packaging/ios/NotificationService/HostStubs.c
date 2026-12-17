@@ -26,6 +26,10 @@ WEAK void picacho_ios_notify(const uint8_t *json, size_t len) {
     (void)json;
     (void)len;
 }
+WEAK void picacho_ios_withdraw_notification(const uint8_t *key, size_t len) {
+    (void)key;
+    (void)len;
+}
 WEAK void picacho_ios_notification_categories(const uint8_t *json, size_t len) {
     (void)json;
     (void)len;

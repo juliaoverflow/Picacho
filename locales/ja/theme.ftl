@@ -49,6 +49,14 @@ theme-token-hue-orange = オレンジ
 
 theme-token-hue-amber = アンバー
 
+theme-token-hue-lime = ライム
+
+theme-token-hue-brown = ブラウン
+
+theme-token-hue-slate = スレート
+
+theme-token-hue-fuchsia = フューシャ
+
 theme-radius-xs = マークとチップ
 
 theme-radius-sm = メニューの行と小さなボタン

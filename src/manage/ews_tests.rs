@@ -352,6 +352,54 @@ fn exchange_calendars_contacts_and_directory_through_ews() -> Result<()> {
         fake.lock().unwrap().answered,
         [("cal1".to_owned(), "AcceptItem".to_owned())]
     );
+    // Its reminder dismissed, then snoozed: at Exchange (in Exchange
+    // 2013's schema), and the snooze shared through the account, going
+    // off here at its time.
+    let reminder = crate::manage::backend::calendar::reminders::ReminderRef {
+        uid: "weekly-1".into(),
+        start: weekly.event.start,
+        end: weekly.event.end,
+        fires: weekly.event.start - 900,
+        ..Default::default()
+    };
+    b.dismiss_reminder(&reminder)?;
+    let until = chrono::Utc::now().timestamp() + 600;
+    b.snooze_reminder(&reminder, until)?;
+    assert_eq!(
+        fake.lock().unwrap().reminder_actions,
+        [
+            ("cal1".to_owned(), "Dismiss".to_owned()),
+            ("cal1".to_owned(), "Snooze".to_owned())
+        ]
+    );
+    assert!(
+        b.due_reminders(until)
+            .iter()
+            .any(|r| r.reminder.uid == "weekly-1" && r.reminder.fires == until && r.snoozed)
+    );
+    // Shared for the account's other devices: a note in Picacho's folder,
+    // which another computer reads; the snooze goes off there too.
+    assert!(
+        fake.lock()
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| i.subject == "Picacho: dismissed reminders")
+    );
+    {
+        let (b2, a2, path2) = setup(server.port)?;
+        // A computer checking its mail knows the account's folders.
+        b2.sync(&a2, Folder::Inbox, 50)?;
+        b2.use_mail_account_for_calendar(&a2, cancel.clone())?;
+        assert!(b2.share_calendar_reminders());
+        assert!(
+            b2.due_reminders(until)
+                .iter()
+                .any(|r| r.reminder.uid == "weekly-1" && r.reminder.fires == until)
+        );
+        drop(b2);
+        let _ = std::fs::remove_dir_all(path2);
+    }
     // A new event: made from iCalendar.
     let made = b.save_event(
         crate::sync::ical::Event {
@@ -1043,4 +1091,47 @@ fn programs_triage_exchange_mail_and_put_it_back() -> Result<()> {
     drop(agent);
     let _ = std::fs::remove_dir_all(path);
     Ok(())
+}
+
+#[test]
+fn a_cards_further_properties_go_to_exchange_web_services() {
+    use crate::sync::carddav::fields::{Extras, full_card, further_differ};
+    let card = full_card();
+    let xml = super::ews::contact_xml(&card);
+    // In the schema's order: Body, Categories, ExtendedProperty, then the
+    // contact's own.
+    let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} in {xml}"));
+    assert!(at("<t:Categories>") < at("<t:ExtendedProperty>"));
+    assert!(at("<t:ExtendedProperty>") < at("<t:FileAs>"));
+    assert!(at("<t:EmailAddresses>") < at("<t:PhysicalAddresses>"));
+    assert!(at("<t:PhysicalAddresses>") < at("<t:PhoneNumbers>"));
+    assert!(xml.contains(r#"<t:Entry Key="MobilePhone">+46 70 1</t:Entry>"#));
+    assert!(xml.contains(r#"<t:Entry Key="HomePhone">+46 8 2</t:Entry>"#));
+    assert!(xml.contains(r#"<t:Entry Key="BusinessFax">+46 8 3</t:Entry>"#));
+    assert!(
+        xml.contains(
+            r#"<t:Entry Key="Home"><t:Street>Storgatan 1</t:Street><t:City>Lund</t:City>"#
+        )
+    );
+    assert!(xml.contains("<t:Profession>Treasurer</t:Profession>"));
+    // What the named property holds reads back whole, over what
+    // Exchange's own vCard of it says.
+    let value = xml
+        .split("<t:Value>")
+        .nth(1)
+        .and_then(|v| v.split("</t:Value>").next())
+        .unwrap()
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let mut back = crate::sync::carddav::Card {
+        emails: card.emails.clone(),
+        phones: card.phones.clone(),
+        addresses: card.addresses.clone(),
+        model: crate::sync::carddav::fields::MODEL,
+        ..Default::default()
+    };
+    Extras::from_json(&value).unwrap().apply(&mut back);
+    assert_eq!(further_differ(&card, &back), None, "{back:#?}");
 }

@@ -131,6 +131,11 @@ pub struct DefaultAlarms {
     pub timed: Option<String>,
     /// `default-alarm-vevent-date`: for all-day events.
     pub all_day: Option<String>,
+    /// `default-alarm-vtodo-datetime`: for tasks due at a time.
+    pub task: Option<String>,
+    /// `default-alarm-vtodo-date`: for tasks due on a day, or with no
+    /// due date.
+    pub task_all_day: Option<String>,
 }
 
 /// The longest default-alarm property read: a few VALARMs.
@@ -436,6 +441,38 @@ fn note_server(url: &url::Url, response: &reqwest::blocking::Response) {
         )
         .detail("server", software),
     );
+}
+
+thread_local! {
+    /// When every request on this thread must be done by (`by_deadline`).
+    static DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `work` with every request it makes on this thread done by `until`:
+/// each given only the time left, none sent once it's passed. For iOS's
+/// notification extension, which has seconds, where a request may
+/// otherwise wait a minute.
+pub fn by_deadline<T>(until: std::time::Instant, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<std::time::Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEADLINE.with(|d| d.set(self.0));
+        }
+    }
+    let _restore = Restore(DEADLINE.with(|d| d.replace(Some(until))));
+    work()
+}
+
+/// The time a request has, where `by_deadline` set one; an error once
+/// it's passed.
+fn time_left() -> Result<Option<Duration>> {
+    let Some(until) = DEADLINE.with(std::cell::Cell::get) else {
+        return Ok(None);
+    };
+    let left = until.saturating_duration_since(std::time::Instant::now());
+    ensure!(!left.is_zero(), t!("sync-dav-out-of-time"));
+    Ok(Some(left))
 }
 
 pub struct Client {
@@ -767,6 +804,8 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         // draft-daboo-valarm-extensions §11.1, as Apple's servers keep them.
         | "default-alarm-vevent-datetime"
         | "default-alarm-vevent-date"
+        | "default-alarm-vtodo-datetime"
+        | "default-alarm-vtodo-date"
         // RFC 7529 §10.1.
         | "supported-rscale-set"
         | "supported-rscale" => CALDAV,
@@ -997,6 +1036,9 @@ impl Client {
             }
             if conditional && let Some(condition) = &submitted {
                 request = request.header("If", condition.as_str());
+            }
+            if let Some(left) = time_left()? {
+                request = request.timeout(left);
             }
             request.body(body).send().with_context(|| {
                 t!(
@@ -1237,7 +1279,7 @@ impl Client {
     /// The collections of kind `kind` (`addressbook` or `calendar`) at
     /// `home` (Depth 1), or `home` itself if it is one.
     fn collections(&self, home: &url::Url, kind: &str) -> Result<Vec<Collection>> {
-        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/><c:default-alarm-vevent-datetime/><c:default-alarm-vevent-date/><d:share-access/><c:calendar-description/><r:addressbook-description/></d:prop></d:propfind>";
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/><c:default-alarm-vevent-datetime/><c:default-alarm-vevent-date/><c:default-alarm-vtodo-datetime/><c:default-alarm-vtodo-date/><d:share-access/><c:calendar-description/><r:addressbook-description/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", home, "1", body)?;
         let doc = parse(&text)?;
         let mut out = Vec::new();
@@ -1245,6 +1287,10 @@ impl Client {
             timed: text_of(response, "default-alarm-vevent-datetime")
                 .filter(|t| t.len() <= MAX_DEFAULT_ALARMS),
             all_day: text_of(response, "default-alarm-vevent-date")
+                .filter(|t| t.len() <= MAX_DEFAULT_ALARMS),
+            task: text_of(response, "default-alarm-vtodo-datetime")
+                .filter(|t| t.len() <= MAX_DEFAULT_ALARMS),
+            task_all_day: text_of(response, "default-alarm-vtodo-date")
                 .filter(|t| t.len() <= MAX_DEFAULT_ALARMS),
         };
         // The home's own, for calendars without theirs (§11.1).
@@ -1383,6 +1429,10 @@ impl Client {
                     DefaultAlarms {
                         timed: own.timed.or_else(|| home_defaults.timed.clone()),
                         all_day: own.all_day.or_else(|| home_defaults.all_day.clone()),
+                        task: own.task.or_else(|| home_defaults.task.clone()),
+                        task_all_day: own
+                            .task_all_day
+                            .or_else(|| home_defaults.task_all_day.clone()),
                     }
                 },
                 shared_in: sharing::shared_in(response),

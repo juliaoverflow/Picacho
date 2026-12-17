@@ -74,10 +74,6 @@ categories-sort-the-inbox = Separar a caixa de entrada em categorias
 
 categories-sort-the-inbox-caption = Abas acima da caixa de entrada: Principal, Promoções, Social e outras, depois Todos os e-mails. Uma categoria sem aba aparece na aba a que pertence.
 
-categories-all-mail-first = Abrir a caixa de entrada em Todos os e-mails
-
-categories-all-mail-first-caption = Todos os e-mails passa a ser a primeira aba, antes de Principal
-
 categories-senders = Remetentes classificados
 
 categories-senders-none = Clique com o botão direito em uma mensagem e escolha Mover para categoria… para sempre classificar o remetente dela ali.
@@ -85,3 +81,37 @@ categories-senders-none = Clique com o botão direito em uma mensagem e escolha 
 categories-sender-goes-to = { $from } → { $category }
 
 categories-forget-sender = Esquecer
+
+categories-move-up = @Mover para cima
+
+categories-move-down = @Mover para baixo
+
+categories-move-earlier = Mover para antes
+
+categories-move-later = Mover para depois
+
+categories-hide-tab = Ocultar aba
+
+categories-security = Segurança
+
+categories-events = Eventos
+
+categories-developer = Desenvolvimento
+
+categories-jobs = Vagas
+
+categories-health = Saúde
+
+categories-support = Suporte
+
+categories-security-about = Acessos, redefinições de senha, 2FA e alertas de segurança
+
+categories-events-about = Convites, compromissos, lembretes de reunião e ingressos
+
+categories-developer-about = Pull requests, builds de CI, alertas de nuvem e ferramentas dev
+
+categories-jobs-about = Alertas de vagas, candidaturas, recrutamento e entrevistas
+
+categories-health-about = Portais de pacientes, exames, farmácia e avisos médicos
+
+categories-support-about = Chamados de suporte, casos de atendimento e devoluções

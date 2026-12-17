@@ -41,9 +41,36 @@ categories-show-categories = הצגת קטגוריות
 categories-section = קטגוריות הדואר הנכנס
 categories-sort-the-inbox = מיון הדואר הנכנס לקטגוריות
 categories-sort-the-inbox-caption = לשוניות מעל הדואר הנכנס: ראשי, קידום מכירות, חברתי ואחרות, ואז כל הדואר. קטגוריה בלי לשונית מופיעה באחת שהיא שייכת אליה.
-categories-all-mail-first = פתיחת הדואר הנכנס על "כל הדואר"
-categories-all-mail-first-caption = "כל הדואר" הופך ללשונית הראשונה, לפני "ראשי"
 categories-senders = שולחים ממוינים
 categories-senders-none = לחצו לחיצה ימנית על הודעה ובחרו "העברה לקטגוריה…" כדי למיין את השולח שלה תמיד לשם.
 categories-sender-goes-to = { $from } ← { $category }
 categories-forget-sender = שכחה
+categories-move-up = @העברה למעלה
+categories-move-down = @העברה למטה
+categories-move-earlier = העברה קדימה
+categories-move-later = העברה אחורה
+categories-hide-tab = הסתרת הלשונית
+
+categories-security = אבטחה
+
+categories-events = אירועים
+
+categories-developer = פיתוח
+
+categories-jobs = משרות
+
+categories-health = בריאות
+
+categories-support = תמיכה
+
+categories-security-about = התחברויות, איפוס סיסמה, אימות דו-שלבי והתראות אבטחה
+
+categories-events-about = הזמנות, פגישות, תזכורות וכרטיסים לאירועים
+
+categories-developer-about = בקשות משיכה, בניית קוד, התראות ענן וכלי פיתוח
+
+categories-jobs-about = התראות דרושים, מועמדויות, גיוס וראיונות
+
+categories-health-about = פורטלים רפואיים, תוצאות בדיקות, בית מרקחת והודעות בריאות
+
+categories-support-about = קריאות שירות, פניות תמיכה והחזרות
