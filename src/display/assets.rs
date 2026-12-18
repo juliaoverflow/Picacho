@@ -476,6 +476,7 @@ gpui_component_assets::icon_assets!(
         Undo2,
         Undo,
         User,
+        WholeWord,
         WindowClose,
         WindowMaximize,
         WindowMinimize,

@@ -1,7 +1,7 @@
 //! Announcements for screen readers: notices (the toast), sync progress and
 //! errors, spoken without moving focus.
 //!
-//! On the desktop, an announcement is a live region (`aria_live`, gpui-pre's
+//! On the desktop, an announcement is a live region (`aria_live`, gpui's
 //! patch 0004): a hidden label, drawn only in the window that was frontmost
 //! when it was made, whose value is the text. AccessKit announces a live
 //! node when it is added with a name, so each announcement is a node of its

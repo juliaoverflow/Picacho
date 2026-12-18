@@ -230,7 +230,7 @@ again on a restyle; only what changed is sent. An email is cut at 3,000
 nodes or 512 KB of text, and then ends with a note saying so; labels are cut
 at 1,000 bytes.
 
-The nested nodes need gpui-pre's patch 0003 (`push_child_of`), whose test
+The nested nodes need gpui's patch 0003 (`push_child_of`), whose test
 windows can also act as a screen reader: `html/tests.rs`'
 `screen_readers_read_the_emails_structure_and_follow_its_links` reads the
 tree and activates its nodes.

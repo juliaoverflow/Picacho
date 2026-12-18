@@ -122,7 +122,7 @@ impl CredentialApi for PortalCredential {
 
 /// Whether `keyring` is the sandbox's own file, not the host's service.
 fn file_backed(keyring: &oo7::Keyring) -> bool {
-    matches!(keyring, oo7::Keyring::File(_))
+    matches!(keyring, oo7::Keyring::File(..))
 }
 
 /// An oo7 error, as keyring-core's: the storage couldn't be used.
