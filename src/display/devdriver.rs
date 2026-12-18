@@ -282,6 +282,10 @@ fn run(
         // Tuta Drive set up for the first account with two links sent, in
         // memory only, to look at Settings → Composing without Tuta.
         Some("tutadrive") => this.stage_tuta_drive(),
+        // A sign-in waiting for another device, and a custom DNS over
+        // HTTPS service, in memory only.
+        Some("devicecode") => this.stage_device_code(),
+        Some("dohcustom") => this.stage_doh_custom(),
         Some("tutakeys") => this.stage_tuta_keys(),
         Some("invite") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {

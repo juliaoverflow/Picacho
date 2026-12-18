@@ -2164,3 +2164,31 @@ sync-caldav-proxy-not-your-own-delegate = 你不能成為自己的代理人。
 sync-caldav-proxy-the-server-didnt-change-it = 伺服器未變更你的代理人。
 
 sync-dav-edit-that-collection-has-it-already = 它已在那裡。
+
+sync-dns-address-invalid = 這不是 DNS over HTTPS 位址。
+
+sync-dns-address-not-https = 位址必須以 https:// 開頭。
+
+sync-dns-service-unavailable = 無法使用 DNS over HTTPS 服務。
+
+sync-dns-timed-out = DNS over HTTPS 服務未及時回應。
+
+sync-dns-not-found = 找不到該名稱。
+
+sync-oauth-key-unsupported = Picacho 支援 2048 位元以上的 RSA 金鑰或 P-256 金鑰。
+
+sync-oauth-key-unreadable = 檔案中沒有 Picacho 能讀取的私密金鑰。不支援受密碼短語保護的金鑰。
+
+sync-oauth-pushed-request-refused = 登入服務未接受登入要求。
+
+sync-oauth-service-account-unreadable = 這不是服務帳戶金鑰檔案。
+
+sync-oauth-service-account-google-only = 服務帳戶金鑰僅適用於 Google 帳戶。
+
+sync-oauth-service-account-needs-address = 輸入服務帳戶代表的位址。
+
+sync-oauth-device-unreadable = 登入服務傳送的代碼 Picacho 無法使用。
+
+sync-oauth-device-expired = 代碼已過期，請重試。
+
+sync-oauth-device-not-offered = 此帳戶無法在其他裝置上登入。

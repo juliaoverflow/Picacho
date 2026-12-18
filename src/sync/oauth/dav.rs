@@ -10,8 +10,10 @@
 //! metadata at its origin. Picacho signs in as a native public client
 //! with PKCE (RFC 8252, RFC 7636), registered with the authorization
 //! server for the sign-in where it allows that (RFC 7591), or as the
-//! client id given. The tokens are kept in the keychain with what renews
-//! them (`DavTokens`), never in the database.
+//! client id given. The authorization request is pushed first where the
+//! server takes that (RFC 9126), and the tokens are bound to a key of the
+//! sign-in's own where it takes DPoP (RFC 9449). The tokens are kept in
+//! the keychain with what renews them (`DavTokens`), never in the database.
 use super::*;
 
 /// The most authorization servers a resource's metadata is read for.
@@ -47,6 +49,12 @@ pub struct DavTokens {
     /// server named itself so (RFC 9728); asked again with each renewal.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub resource: String,
+    /// The DPoP key the tokens are bound to (`DpopKey::to_text`), and
+    /// whether the access token is (RFC 9449).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dpop_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dpop: bool,
 }
 
 impl std::fmt::Debug for DavTokens {
@@ -72,6 +80,13 @@ impl DavTokens {
     /// Whether the access token expires within `RENEW_BEFORE` of `now`.
     pub fn expiring(&self, now: i64) -> bool {
         self.expires_at <= now + RENEW_BEFORE
+    }
+    /// Makes the access token's DPoP key known to the clients it's used
+    /// with (`dav::Client::with_token`), where it's bound to one.
+    pub fn bind(&self) {
+        if self.dpop {
+            dpop::remember(&self.access_token, &self.dpop_key);
+        }
     }
 }
 
@@ -315,24 +330,38 @@ pub fn sign_in(
         bail!(t!("sync-oauth-dav-doesnt-let-apps-register"));
     };
     let scope = dav_scopes(&found);
-    let mut url = url::Url::parse(&metadata.authorization)?;
-    url.query_pairs_mut().extend_pairs([
-        ("client_id", client_id.as_str()),
-        ("redirect_uri", &browser.redirect),
+    let dpop = if dpop::offered(&metadata.dpop_algs) {
+        Some(dpop::DpopKey::generate()?)
+    } else {
+        None
+    };
+    let jkt = dpop.as_ref().map(|k| k.thumbprint()).transpose()?;
+    let mut params = vec![
+        ("redirect_uri", browser.redirect.as_str()),
         ("response_type", "code"),
         ("state", &browser.state),
         ("code_challenge", &browser.challenge),
         ("code_challenge_method", "S256"),
-    ]);
+    ];
     if !scope.is_empty() {
-        url.query_pairs_mut().append_pair("scope", &scope);
+        params.push(("scope", &scope));
     }
     if let Some(resource) = &found.resource {
-        url.query_pairs_mut().append_pair("resource", resource);
+        params.push(("resource", resource));
     }
     if !user.trim().is_empty() {
-        url.query_pairs_mut().append_pair("login_hint", user.trim());
+        params.push(("login_hint", user.trim()));
     }
+    if let Some(jkt) = &jkt {
+        params.push(("dpop_jkt", jkt));
+    }
+    let client = TokenClient {
+        id: &client_id,
+        secret: "",
+        auth: metadata.client_auth,
+        dpop: dpop.as_ref(),
+    };
+    let url = authorization_url(metadata, &params, &client)?;
     let code = zeroize::Zeroizing::new(browser.code(&url, &cancel)?);
     let mut fields = vec![
         ("code", code.as_str()),
@@ -343,13 +372,14 @@ pub fn sign_in(
     if let Some(resource) = &found.resource {
         fields.push(("resource", resource));
     }
-    let client = TokenClient {
-        id: &client_id,
-        secret: "",
-        auth: metadata.client_auth,
-    };
     let (secret, _) = exchange(&metadata.token, &fields, &client)?;
     let tokens = DavTokens {
+        dpop: secret.dpop,
+        dpop_key: dpop
+            .as_ref()
+            .map(|k| k.to_text())
+            .transpose()?
+            .unwrap_or_default(),
         access_token: secret.access_token,
         refresh_token: secret.refresh_token,
         expires_at: secret.expires_at,
@@ -359,6 +389,7 @@ pub fn sign_in(
         resource: found.resource.clone().unwrap_or_default(),
     };
     check_lengths(&tokens)?;
+    tokens.bind();
     Ok(tokens)
 }
 
@@ -400,15 +431,18 @@ pub fn renew(tokens: &mut DavTokens) -> Result<bool> {
     if !tokens.resource.is_empty() {
         fields.push(("resource", tokens.resource.as_str()));
     }
+    let dpop = dpop::DpopKey::from_text(&tokens.dpop_key);
     let client = TokenClient {
         id: &tokens.client_id,
         secret: "",
         auth: ClientAuth::Basic,
+        dpop: dpop.as_ref(),
     };
     let (next, _) = exchange(&tokens.token_endpoint, &fields, &client)?;
     let mut renewed = DavTokens {
         access_token: next.access_token,
         expires_at: next.expires_at,
+        dpop: next.dpop,
         ..tokens.clone()
     };
     // RFC 6749 §6: a new refresh token replaces the old; else it stays.
@@ -416,6 +450,7 @@ pub fn renew(tokens: &mut DavTokens) -> Result<bool> {
         renewed.refresh_token = next.refresh_token;
     }
     check_lengths(&renewed)?;
+    renewed.bind();
     *tokens = renewed;
     Ok(true)
 }

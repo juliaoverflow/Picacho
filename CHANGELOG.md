@@ -13,6 +13,28 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Sign in on another device.** Microsoft accounts, JMAP servers and
+  organizations' sign-ins that offer it show an address and a code to
+  enter on a phone or another computer, for computers without a browser.
+  **Sign in on another device** is under the sign-in button and on **Sign
+  in again**; where no browser opens, the code shows by itself.
+- **DNS over HTTPS.** Settings → Network → DNS over HTTPS sends Picacho's
+  name lookups to Cloudflare, Google, Quad9 or a service you name, so the
+  network can't see which servers Picacho connects to. It covers mail,
+  calendar and web servers, images in mail, and the DKIM, SPF, DMARC and
+  DANE checks.
+- **Google Workspace service accounts.** An administrator can sign a
+  Workspace mailbox in with a service account's key file instead of the
+  browser: **Choose key file…** on Gmail's sign-in, then the address it
+  acts for.
+- **Client keys for organizations' sign-in.** Where an administrator
+  registered Picacho with a key or certificate instead of a client secret,
+  **Choose key file…** under the client id takes it.
+- **Tokens bound to this device.** JMAP, CalDAV and CardDAV servers that
+  support DPoP get tokens tied to a key that stays on this device, and
+  sign-in requests go to identity providers that take them before the
+  browser opens, so they can't be read or changed on the way.
+
 - **Arrange the inbox's tabs.** Drag a tab onto another to move it
   there, All Mail's too, or right-click it for Move Earlier, Move Later
   and Hide Tab; Settings → Rules & Layout has arrows beside each one. Any

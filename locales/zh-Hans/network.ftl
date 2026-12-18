@@ -133,3 +133,19 @@ sync-proxy-proton-push-not-through-tor = Proton Mail 的推送通知无法透过
 sync-proxy-webview-cannot-follow = Proton 想确认是你本人，但在这里无法用这些网络设置显示它的验证：它的窗口不能使用要求密码的代理服务器，在这个系统上也不能使用任何代理服务器。请在设置 → 网络中选择其他设置来登录，然后再改回这个设置。
 network-set-by-organization = Picacho 的连接方式由你的组织设定，因此无法在此变更这些设置。
 network-organization-default = 你的组织建议了这些设置；保存你自己的设置会取代它们。
+
+network-doh = 基于 HTTPS 的 DNS
+
+network-doh-explained = 通过加密服务查询服务器名称，让你的网络看不到 Picacho 连接了哪些服务器。
+
+network-doh-service = 服务
+
+network-doh-off = 关闭（系统 DNS）
+
+network-doh-custom = 自定义
+
+network-doh-address = 地址
+
+network-doh-address-caption = 服务的 https 地址，例如 https://dns.example/dns-query。
+
+network-doh-tor = 开启 Tor 时，由 Tor 查询名称。

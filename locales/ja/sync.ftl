@@ -2577,3 +2577,31 @@ sync-caldav-proxy-not-your-own-delegate = 自分自身を代理人にはでき�
 sync-caldav-proxy-the-server-didnt-change-it = サーバーが代理人を変更しませんでした。
 
 sync-dav-edit-that-collection-has-it-already = すでにそこにあります。
+
+sync-dns-address-invalid = DNS over HTTPS のアドレスではありません。
+
+sync-dns-address-not-https = アドレスは https:// で始めてください。
+
+sync-dns-service-unavailable = DNS over HTTPS サービスを使えません。
+
+sync-dns-timed-out = DNS over HTTPS サービスが時間内に応答しませんでした。
+
+sync-dns-not-found = 名前が見つかりませんでした。
+
+sync-oauth-key-unsupported = Picacho が使えるのは 2048 ビット以上の RSA 鍵か P-256 鍵です。
+
+sync-oauth-key-unreadable = ファイルに Picacho が読める秘密鍵がありません。パスフレーズ付きの鍵には対応していません。
+
+sync-oauth-pushed-request-refused = サインインサービスがサインインの要求を受け付けませんでした。
+
+sync-oauth-service-account-unreadable = サービスアカウントの鍵ファイルではありません。
+
+sync-oauth-service-account-google-only = サービスアカウントの鍵は Google アカウントでのみ使えます。
+
+sync-oauth-service-account-needs-address = サービスアカウントが代理で使うアドレスを入力してください。
+
+sync-oauth-device-unreadable = サインインサービスが Picacho で使えないコードを送ってきました。
+
+sync-oauth-device-expired = コードの有効期限が切れました。もう一度お試しください。
+
+sync-oauth-device-not-offered = このアカウントは別のデバイスでサインインできません。

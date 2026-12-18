@@ -215,3 +215,19 @@ sync-proxy-webview-cannot-follow = Proton хочет убедиться, что 
 network-set-by-organization = Ваша организация задаёт, как Picacho подключается, поэтому эти настройки здесь изменить нельзя.
 
 network-organization-default = Ваша организация предлагает эти настройки; ваши собственные при сохранении их заменят.
+
+network-doh = DNS через HTTPS
+
+network-doh-explained = Искать имена серверов через зашифрованную службу, чтобы ваша сеть не видела, к каким серверам подключается Picacho.
+
+network-doh-service = Служба
+
+network-doh-off = Выкл. (DNS системы)
+
+network-doh-custom = Свой
+
+network-doh-address = Адрес
+
+network-doh-address-caption = https-адрес службы, например https://dns.example/dns-query.
+
+network-doh-tor = Когда включён Tor, имена ищет Tor.

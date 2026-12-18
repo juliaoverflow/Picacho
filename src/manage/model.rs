@@ -2432,6 +2432,14 @@ pub struct Secret {
     /// key is noticed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tuta_trust: String,
+    /// The key this sign-in's tokens are bound to with DPoP (RFC 9449;
+    /// `oauth::dpop::DpopKey::to_text`): every token request is signed with
+    /// it, and so is every request the access token goes with where `dpop`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dpop_key: String,
+    /// The access token is DPoP-bound (`token_type` DPoP), not a bearer token.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dpop: bool,
 }
 /// Says which secrets are there, never what they are: one printed for
 /// debugging (`{:?}`, an error's details) would otherwise put passwords
@@ -2453,10 +2461,18 @@ impl std::fmt::Debug for Secret {
             .field("za_identity", &self.za_identity)
             .field("tuta_user", &self.tuta_user)
             .field("tuta_key", &kept(&self.tuta_key))
+            .field("dpop_key", &kept(&self.dpop_key))
+            .field("dpop", &self.dpop)
             .finish()
     }
 }
 impl Secret {
+    /// The key a DPoP-bound access token goes with, where it is one.
+    pub(crate) fn dpop_key(&self) -> Option<crate::sync::oauth::dpop::DpopKey> {
+        self.dpop
+            .then(|| crate::sync::oauth::dpop::DpopKey::from_text(&self.dpop_key))
+            .flatten()
+    }
     pub(crate) fn proton(&self) -> crate::sync::proton::Saved {
         crate::sync::proton::Saved {
             uid: self.proton_uid.clone(),

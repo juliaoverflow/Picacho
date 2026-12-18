@@ -115,3 +115,19 @@ sync-proxy-proton-push-not-through-tor = لا يمكن أن تمر إشعارا�
 sync-proxy-webview-cannot-follow = تريد Proton التحقق من أنك أنت، لكن لا يمكن عرض التحقق بإعدادات الشبكة هذه هنا: لا تستطيع نافذته استخدام وكيل يطلب كلمة مرور، ولا أي وكيل على هذا النظام. اختر إعدادًا آخر في الإعدادات ← الشبكة لتسجيل الدخول، ثم اختر هذا الإعداد مجددًا.
 network-set-by-organization = تحدد مؤسستك كيفية اتصال Picacho، لذا لا يمكن تغيير هذه الإعدادات هنا.
 network-organization-default = تقترح مؤسستك هذه الإعدادات؛ وحفظ إعداداتك يستبدلها.
+
+network-doh = DNS عبر HTTPS
+
+network-doh-explained = ابحث عن أسماء الخوادم عبر خدمة مشفّرة، فلا ترى شبكتك الخوادم التي يتصل بها Picacho.
+
+network-doh-service = الخدمة
+
+network-doh-off = إيقاف (DNS النظام)
+
+network-doh-custom = مخصص
+
+network-doh-address = العنوان
+
+network-doh-address-caption = عنوان https للخدمة، مثل https://dns.example/dns-query.
+
+network-doh-tor = عند تشغيل Tor، يبحث Tor عن الأسماء بدلًا من ذلك.

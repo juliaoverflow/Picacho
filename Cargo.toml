@@ -143,8 +143,10 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "h
 # Checks DKIM, SPF and DMARC. Pure-Rust crypto, without aws-lc's C build.
 mail-auth = { version = "0.17", default-features = false, features = ["rust-crypto", "dns-hickory", "arc"] }
 # mail-auth's resolver, with DNSSEC validation (ring, already linked) for the
-# separate resolver that checks TLSA, OPENPGPKEY and SMIMEA (sync/auth.rs).
-hickory-resolver = { version = "=0.26.4", features = ["dnssec-ring"] }
+# separate resolver that checks TLSA, OPENPGPKEY and SMIMEA (sync/auth.rs),
+# and DNS over HTTPS (RFC 8484, sync/dns.rs) verified against Mozilla's
+# roots, which every public DoH service's certificate chains to.
+hickory-resolver = { version = "=0.26.4", features = ["dnssec-ring", "https-ring", "webpki-roots"] }
 # 0.17 and later limit MIME nesting; deeply nested parts used to overflow the stack.
 mailparse = "0.19"
 markdown = "1.0.0"

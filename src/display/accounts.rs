@@ -78,6 +78,17 @@ impl MailApp {
         self.sign_in_step = SignInStep::Browser;
         self.start_reconnect(id, cx, move |b, cancel| b.reconnect(&a, password, cancel));
     }
+    /// Signs the account in again with a code entered on another device.
+    pub(super) fn reconnect_on_device(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.connecting {
+            return;
+        }
+        let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        self.sign_in_step = SignInStep::Browser;
+        self.start_reconnect(id, cx, move |b, cancel| b.reconnect_on_device(&a, cancel));
+    }
     /// Repeats a sign-in-again that failed after the browser.
     pub(super) fn retry_reconnect(&mut self, id: String, cx: &mut Context<Self>) {
         if self.connecting || !self.accounts.iter().any(|a| a.id == id) {
@@ -267,12 +278,24 @@ impl MailApp {
                 |d, why| d.child(notice_box(why, self.colors())),
             )
             .children(self.sign_in_code_note().filter(|_| browser))
+            .children(self.device_note(cx).filter(|_| browser))
             .when(!browser, |d| {
                 d.child(self.field(a.service.password_label(), PASSWORD))
             })
             .when_some(
                 a.service.password_help().filter(|_| !browser),
                 |d, (help, _)| d.child(div().text_size(self.ts(12.)).child(help)),
+            )
+            .when(
+                browser && !self.connecting && crate::sync::oauth::device::offered(a),
+                |d| {
+                    d.child(div().flex().child(self.link(
+                        "reconnect-on-device",
+                        t!("sign-in-device-instead"),
+                        Action::ReconnectOnDevice(a.id.clone()),
+                        cx,
+                    )))
+                },
             )
             .when_some(switchable, |d, what| {
                 d.child(div().flex().child(if browser {

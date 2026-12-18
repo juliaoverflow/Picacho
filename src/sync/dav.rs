@@ -484,6 +484,8 @@ pub struct Client {
     /// The server's Digest challenge (RFC 7616), once it has asked for
     /// Digest rather than Basic, and how many requests it has signed.
     digest: std::sync::Mutex<Option<(Digest, u32)>>,
+    /// The key a DPoP-bound token goes with (RFC 9449).
+    dpop: Option<std::sync::Arc<crate::sync::oauth::dpop::DpopKey>>,
 }
 
 /// What a `Client`'s secret is.
@@ -926,6 +928,7 @@ impl Client {
             password: password.to_owned(),
             scheme: Scheme::Password,
             digest: Default::default(),
+            dpop: None,
         })
     }
     /// A client signing in with an OAuth access token (RFC 6750 §2.1): a
@@ -933,6 +936,8 @@ impl Client {
     pub fn with_token(user: &str, token: &str, tls: crate::sync::trust::Tls) -> Result<Self> {
         Ok(Self {
             scheme: Scheme::Bearer,
+            // A token bound to a key goes with its proof (RFC 9449 §7).
+            dpop: crate::sync::oauth::dpop::key_for(token).map(std::sync::Arc::new),
             ..Self::new(user, token, tls)?
         })
     }
@@ -945,7 +950,10 @@ impl Client {
         url: &url::Url,
     ) -> reqwest::blocking::RequestBuilder {
         if self.scheme == Scheme::Bearer {
-            return request.bearer_auth(&self.password);
+            return match &self.dpop {
+                Some(key) => crate::sync::oauth::dpop::authorize(request, key, &self.password),
+                None => request.bearer_auth(&self.password),
+            };
         }
         let mut digest = self.digest.lock().unwrap_or_else(|e| e.into_inner());
         match digest.as_mut() {
@@ -976,6 +984,11 @@ impl Client {
     /// then used. False where trying again wouldn't help.
     fn take_challenge(&self, response: &reqwest::blocking::Response) -> bool {
         if self.scheme == Scheme::Bearer {
+            // RFC 9449 §9: a proof with the server's nonce, once.
+            if self.dpop.is_some() {
+                crate::sync::oauth::dpop::note(response.url(), response.headers());
+                return crate::sync::oauth::dpop::wants_nonce(response);
+            }
             return false;
         }
         let Some(challenge) = Digest::choose(
@@ -3569,3 +3582,7 @@ mod tests {
 #[cfg(test)]
 #[path = "dav/description_tests.rs"]
 mod description_tests;
+
+#[cfg(test)]
+#[path = "dav/dpop_tests.rs"]
+mod dpop_tests;

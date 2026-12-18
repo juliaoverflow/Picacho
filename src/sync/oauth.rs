@@ -86,6 +86,15 @@ pub struct Metadata {
     /// Where the browser's session with the issuer is ended (OpenID
     /// Connect RP-Initiated Logout 1.0 §2.1), where it has that.
     pub end_session: Option<String>,
+    /// Where a device without a browser asks for a code to show, for the
+    /// sign-in to finish on another device (RFC 8628 §4).
+    pub device_authorization: Option<String>,
+    /// Where an authorization request is pushed before the browser opens
+    /// (RFC 9126 §5), and whether the server takes no other kind.
+    pub par: Option<String>,
+    pub require_par: bool,
+    /// The algorithms DPoP proofs may be signed with (RFC 9449 §5.1).
+    pub dpop_algs: Vec<String>,
 }
 /// How a client with a secret authenticates at the token endpoint
 /// (RFC 6749 §2.3.1, RFC 8414 §2 `token_endpoint_auth_methods_supported`).
@@ -147,6 +156,16 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
         registration: https("registration_endpoint"),
         revocation: https("revocation_endpoint"),
         end_session: https("end_session_endpoint"),
+        device_authorization: https("device_authorization_endpoint"),
+        par: https("pushed_authorization_request_endpoint"),
+        require_par: v["require_pushed_authorization_requests"].as_bool() == Some(true),
+        dpop_algs: v["dpop_signing_alg_values_supported"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .take(16)
+            .collect(),
         issuer: v["issuer"].as_str().map(str::to_owned),
         scopes: v["scopes_supported"]
             .as_array()
@@ -580,18 +599,16 @@ pub fn revoke(endpoint: &str, client_id: &str, secret: &Secret) -> Result<()> {
     if token.is_empty() {
         return Ok(());
     }
-    let mut fields = vec![("token", token), ("token_type_hint", hint)];
-    if !client_id.is_empty() {
-        fields.push(("client_id", client_id));
-    }
-    if !secret.client_secret.is_empty() {
-        fields.push(("client_secret", &secret.client_secret));
-    }
+    let fields = [("token", token), ("token_type_hint", hint)];
+    let client = TokenClient {
+        id: client_id,
+        secret: &secret.client_secret,
+        auth: ClientAuth::Post,
+        dpop: None,
+    };
     // §2.2: 200 whether or not the token was still good; §2.2.1's
     // `unsupported_token_type` and the like are errors.
-    http()?
-        .post(endpoint)
-        .form(&fields)
+    token_request(&http()?, endpoint, &fields, &client)?
         .timeout(Duration::from_secs(10))
         .send()?
         .error_for_status()?;
@@ -799,6 +816,17 @@ pub fn opened(urls: Vec<String>) {
     let extra = opened.len().saturating_sub(KEPT);
     opened.drain(..extra);
 }
+/// No browser could be opened here (a server, a remote session): the
+/// sign-in may go on on another device instead (`device`).
+#[derive(Debug)]
+pub struct NoBrowser(String);
+impl std::fmt::Display for NoBrowser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NoBrowser {}
+
 /// Running from Picacho.app, where macOS routes `picacho://` to this process.
 fn bundled() -> bool {
     cfg!(target_os = "macos")
@@ -882,8 +910,10 @@ impl Browser {
             let _ = visitor.join();
             return code;
         }
-        open::that(url.as_str())
-            .with_context(|| t!("sync-oauth-could-not-open-the-system-browser"))?;
+        open::that(url.as_str()).map_err(|e| {
+            anyhow::Error::new(NoBrowser(e.to_string()))
+                .context(t!("sync-oauth-could-not-open-the-system-browser"))
+        })?;
         self.wait(cancel)
     }
     /// On Android, in a Custom Tab over Picacho (or the browser), with the
@@ -1215,6 +1245,15 @@ pub struct Grant {
     client_auth: ClientAuth,
     /// The scopes asked for, to compare with those granted.
     scope: String,
+    /// The DPoP key (`DpopKey::to_text`) the code is bound to and the
+    /// tokens are asked for with; empty without DPoP.
+    dpop_key: String,
+    /// Tokens already issued, where no code is redeemed: a sign-in on
+    /// another device (RFC 8628), or a service account's (RFC 7523).
+    tokens: Option<Box<(Secret, serde_json::Value)>>,
+    /// Issued for a service account acting as the account's address, which
+    /// no ID token names.
+    asserted: bool,
 }
 impl Grant {
     fn issuer(&self, provider: Provider, own_endpoints: bool) -> Issuer<'_> {
@@ -1337,6 +1376,9 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         issuer: None,
         client_auth: ClientAuth::Post,
         scope: scope.to_owned(),
+        dpop_key: String::new(),
+        tokens: None,
+        asserted: false,
     })
 }
 
@@ -1417,23 +1459,36 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
             host = account.incoming_host
         ));
     };
-    let mut url = url::Url::parse(&metadata.authorization)?;
     let scope = jmap_scopes(&metadata.scopes);
-    url.query_pairs_mut().extend_pairs([
-        ("client_id", client_id.as_str()),
-        ("redirect_uri", &browser.redirect),
+    let dpop = dpop_for(account, &metadata)?;
+    let jkt = dpop.as_ref().map(|k| k.thumbprint()).transpose()?;
+    let mut params = vec![
+        ("redirect_uri", browser.redirect.as_str()),
         ("response_type", "code"),
         ("state", &browser.state),
         ("code_challenge", &browser.challenge),
         ("code_challenge_method", "S256"),
-    ]);
+    ];
     if !scope.is_empty() {
-        url.query_pairs_mut().append_pair("scope", &scope);
+        params.push(("scope", &scope));
     }
     if !account.email.is_empty() {
-        url.query_pairs_mut()
-            .append_pair("login_hint", &account.email);
+        params.push(("login_hint", &account.email));
     }
+    // RFC 9449 §10: the code is good only with this key's proof.
+    if let Some(jkt) = &jkt {
+        params.push(("dpop_jkt", jkt));
+    }
+    let url = authorization_url(
+        &metadata,
+        &params,
+        &TokenClient {
+            id: &client_id,
+            secret: &account.client_secret,
+            auth: metadata.client_auth,
+            dpop: dpop.as_ref(),
+        },
+    )?;
     let code = browser.code(&url, &cancel)?;
     Ok(Grant {
         code,
@@ -1444,7 +1499,19 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
         issuer: metadata.issuer,
         client_auth: metadata.client_auth,
         scope,
+        dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
+        tokens: None,
+        asserted: false,
     })
+}
+
+/// A new DPoP key for `account`'s sign-in where its tokens go only over
+/// HTTP (JMAP) and the server takes proofs Picacho signs (RFC 9449).
+fn dpop_for(account: &Account, metadata: &Metadata) -> Result<Option<dpop::DpopKey>> {
+    if account.provider != Provider::Jmap || !dpop::offered(&metadata.dpop_algs) {
+        return Ok(None);
+    }
+    Ok(Some(dpop::DpopKey::generate()?))
 }
 
 /// Signs in with an organization's identity provider in the browser: the
@@ -1484,20 +1551,32 @@ fn authorize_sso(
     } else {
         bail!(t!("sync-oauth-your-organizations-sign-in-doesnt-let"));
     };
-    let mut url = url::Url::parse(&metadata.authorization)?;
-    url.query_pairs_mut().extend_pairs([
-        ("client_id", client_id.as_str()),
-        ("redirect_uri", &browser.redirect),
+    let dpop = dpop_for(account, &metadata)?;
+    let jkt = dpop.as_ref().map(|k| k.thumbprint()).transpose()?;
+    let mut params = vec![
+        ("redirect_uri", browser.redirect.as_str()),
         ("response_type", "code"),
         ("scope", &scope),
         ("state", &browser.state),
         ("code_challenge", &browser.challenge),
         ("code_challenge_method", "S256"),
-    ]);
+    ];
     if !account.email.is_empty() {
-        url.query_pairs_mut()
-            .append_pair("login_hint", &account.email);
+        params.push(("login_hint", &account.email));
     }
+    if let Some(jkt) = &jkt {
+        params.push(("dpop_jkt", jkt));
+    }
+    let url = authorization_url(
+        &metadata,
+        &params,
+        &TokenClient {
+            id: &client_id,
+            secret: if given { &account.client_secret } else { "" },
+            auth: metadata.client_auth,
+            dpop: dpop.as_ref(),
+        },
+    )?;
     let code = browser.code(&url, &cancel)?;
     Ok(Grant {
         code,
@@ -1508,6 +1587,9 @@ fn authorize_sso(
         issuer: metadata.issuer,
         client_auth: metadata.client_auth,
         scope,
+        dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
+        tokens: None,
+        asserted: false,
     })
 }
 
@@ -1578,6 +1660,7 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
         ("grant_type", "authorization_code"),
         ("code_verifier", &grant.verifier),
     ];
+    let dpop = dpop::DpopKey::from_text(&grant.dpop_key);
     let client = TokenClient {
         id: client_id,
         secret: &account.client_secret,
@@ -1587,9 +1670,25 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
         } else {
             ClientAuth::Post
         },
+        dpop: dpop.as_ref(),
     };
-    let (mut secret, value) = exchange(token, &fields, &client)?;
+    let (mut secret, value) = match grant.tokens.as_deref() {
+        Some((secret, value)) => (secret.clone(), value.clone()),
+        None => exchange(token, &fields, &client)?,
+    };
     secret.client_secret = account.client_secret.clone();
+    secret.dpop_key = grant.dpop_key.clone();
+    if grant.asserted {
+        // Renewed by signing again, for the same scopes.
+        secret.extra_scopes = extra_asked(&grant.scope);
+        return Ok((
+            secret,
+            Identity {
+                email: account.email.clone(),
+                name: String::new(),
+            },
+        ));
+    }
     let extra = EXTRA_SCOPES;
     // Microsoft renews only the scopes it is asked for: the extra ones
     // asked now are asked again with each renewal.
@@ -1824,6 +1923,7 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<PinalSignedIn> {
             id: &client_id,
             secret: "",
             auth: ClientAuth::Basic,
+            dpop: None,
         },
     )?;
     let (mut who, mut subject) = checked_identity(
@@ -1965,83 +2065,143 @@ pub(crate) fn pinal_driven(
 }
 
 /// Who asks the token endpoint: the client's id, its secret (empty for
-/// a public client) and how a secret is given.
+/// a public client; a private key's PEM for one that signs assertions
+/// instead, RFC 7523 §2.2), how a secret is given, and the key token
+/// requests are signed with for DPoP (RFC 9449), where they are.
+#[derive(Clone, Copy)]
 struct TokenClient<'a> {
     id: &'a str,
     secret: &'a str,
     auth: ClientAuth,
+    dpop: Option<&'a dpop::DpopKey>,
 }
 /// A token request: `fields` and the client, which a public client names
 /// in the body (RFC 6749 §3.2.1) and a confidential one authenticates as
 /// its server asks (§2.3.1): with HTTP Basic, the id and secret each
-/// form-encoded first, or both in the body.
+/// form-encoded first, or both in the body; or with a JWT it signs for
+/// this endpoint (RFC 7523 §2.2). A service account's key file is never
+/// sent: it signs grants (`assertion::ServiceAccount`), not requests.
 fn token_request(
     http: &reqwest::blocking::Client,
     endpoint: &str,
     fields: &[(&str, &str)],
     client: &TokenClient<'_>,
-) -> reqwest::blocking::RequestBuilder {
+) -> Result<reqwest::blocking::RequestBuilder> {
     let mut fields = fields.to_vec();
-    let request = http.post(endpoint);
-    let request = if client.secret.is_empty() {
-        if !client.id.is_empty() {
-            fields.push(("client_id", client.id));
+    let mut request = http.post(endpoint);
+    let assertion;
+    match assertion::Credential::of(client.secret) {
+        assertion::Credential::None | assertion::Credential::ServiceAccount => {
+            if !client.id.is_empty() {
+                fields.push(("client_id", client.id));
+            }
         }
-        request
-    } else if client.auth == ClientAuth::Basic {
-        let encode =
-            |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
-        request.basic_auth(encode(client.id), Some(encode(client.secret)))
+        assertion::Credential::Key => {
+            let key = assertion::ClientKey::parse(client.secret)?;
+            assertion = key.assertion(client.id, endpoint)?;
+            fields.push(("client_id", client.id));
+            fields.push(("client_assertion_type", assertion::CLIENT_ASSERTION_TYPE));
+            fields.push(("client_assertion", &assertion));
+        }
+        assertion::Credential::Secret if client.auth == ClientAuth::Basic => {
+            let encode =
+                |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+            request = request.basic_auth(encode(client.id), Some(encode(client.secret)));
+        }
+        assertion::Credential::Secret => {
+            fields.push(("client_id", client.id));
+            fields.push(("client_secret", client.secret));
+        }
+    }
+    if let Some(key) = client.dpop {
+        request = request.header(
+            "DPoP",
+            key.proof("POST", &url::Url::parse(endpoint)?, None)?,
+        );
+    }
+    Ok(request.form(&fields))
+}
+/// What a token endpoint (or a pushed authorization request's) answered.
+struct TokenAnswer {
+    status: reqwest::StatusCode,
+    value: serde_json::Value,
+}
+/// Asks `endpoint`, once more with the nonce a server wants in DPoP
+/// proofs where it asks for one (RFC 9449 §8).
+fn ask_token(
+    endpoint: &str,
+    fields: &[(&str, &str)],
+    client: &TokenClient<'_>,
+) -> Result<TokenAnswer> {
+    let http = http()?;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let response = token_request(&http, endpoint, fields, client)?.send()?;
+        dpop::note(response.url(), response.headers());
+        let status = response.status();
+        let value: serde_json::Value = bounded_json(response)?;
+        if client.dpop.is_some()
+            && status == reqwest::StatusCode::BAD_REQUEST
+            && value["error"].as_str() == Some("use_dpop_nonce")
+            && tries < 2
+        {
+            continue;
+        }
+        return Ok(TokenAnswer { status, value });
+    }
+}
+/// The error a token endpoint's refusal is shown as. Not the whole
+/// answer: it can contain credentials or codes. The error code and
+/// Microsoft's AADSTS number are safe to show.
+fn refusal(answer: &TokenAnswer) -> anyhow::Error {
+    let value = &answer.value;
+    let code = value["error"].as_str().unwrap_or("unknown");
+    let aadsts = value["error_codes"][0]
+        .as_i64()
+        .map(|n| format!(", AADSTS{n}"))
+        .unwrap_or_default();
+    let error = anyhow::anyhow!(t!(
+        "sync-oauth-sign-in-failed-at-the-token",
+        status = answer.status,
+        code = code,
+        aadsts = aadsts
+    ));
+    if matches!(
+        value["error"].as_str(),
+        Some("invalid_grant" | "invalid_client" | "unauthorized_client" | "invalid_dpop_proof")
+    ) {
+        error.context(crate::manage::status::AccessFailure::Authentication)
     } else {
-        fields.push(("client_id", client.id));
-        fields.push(("client_secret", client.secret));
-        request
-    };
-    request.form(&fields)
+        error
+    }
 }
 fn exchange(
     endpoint: &str,
     fields: &[(&str, &str)],
     client: &TokenClient<'_>,
 ) -> Result<(Secret, serde_json::Value)> {
-    let response = token_request(&http()?, endpoint, fields, client).send()?;
-    let status = response.status();
-    let value: serde_json::Value = bounded_json(response)?;
-    // Do not include the whole provider response: it can contain credentials
-    // or codes. The error code and Microsoft's AADSTS number are safe to show.
-    if !status.is_success() {
-        let code = value["error"].as_str().unwrap_or("unknown");
-        let aadsts = value["error_codes"][0]
-            .as_i64()
-            .map(|n| format!(", AADSTS{n}"))
-            .unwrap_or_default();
-        let error = anyhow::anyhow!(t!(
-            "sync-oauth-sign-in-failed-at-the-token",
-            status = status,
-            code = code,
-            aadsts = aadsts
-        ));
-        return Err(
-            if matches!(
-                value["error"].as_str(),
-                Some("invalid_grant" | "invalid_client" | "unauthorized_client")
-            ) {
-                error.context(crate::manage::status::AccessFailure::Authentication)
-            } else {
-                error
-            },
-        );
+    let answer = ask_token(endpoint, fields, client)?;
+    if !answer.status.is_success() {
+        return Err(refusal(&answer));
     }
+    issued(answer.value, client.dpop.is_some())
+}
+/// The tokens a successful answer issued. RFC 6749 §5.1 and §7.1: the
+/// token's type is required. A bearer token (RFC 6750 §4, compared
+/// without case) goes as it is; a DPoP-bound one (RFC 9449 §5) only
+/// where the request was signed with a key for it (`dpop_sent`), which
+/// every request it goes with is then signed with. Another kind (MAC)
+/// would be sent wrongly.
+fn issued(value: serde_json::Value, dpop_sent: bool) -> Result<(Secret, serde_json::Value)> {
     let access_token = value["access_token"]
         .as_str()
         .with_context(|| t!("sync-oauth-provider-did-not-return-an-access"))?
         .to_string();
-    // RFC 6749 §5.1 and §7.1: the token's type is required, and only a
-    // bearer token (RFC 6750 §4, compared without case) is what the mail
-    // protocols take; another kind (DPoP, MAC) would be sent wrongly.
     let kind = value["token_type"].as_str().unwrap_or_default();
+    let bound = dpop_sent && kind.eq_ignore_ascii_case("dpop");
     ensure!(
-        kind.eq_ignore_ascii_case("bearer"),
+        bound || kind.eq_ignore_ascii_case("bearer"),
         t!(
             "sync-oauth-the-sign-in-issued-a-token",
             kind = if kind.is_empty() { "untyped" } else { kind }
@@ -2051,9 +2211,57 @@ fn exchange(
         access_token,
         refresh_token: value["refresh_token"].as_str().unwrap_or_default().into(),
         expires_at: chrono::Utc::now().timestamp() + value["expires_in"].as_i64().unwrap_or(3600),
+        dpop: bound,
         ..Default::default()
     };
     Ok((secret, value))
+}
+/// The address the browser opens for an authorization request of
+/// `params` (without `client_id`): pushed to the server first where it
+/// takes that (RFC 9126), so the browser carries only a reference to it
+/// (§4) and nothing of the request can be read or changed on the way;
+/// else the parameters themselves. A server that requires pushed requests
+/// (§5) gets no other kind.
+fn authorization_url(
+    metadata: &Metadata,
+    params: &[(&str, &str)],
+    client: &TokenClient<'_>,
+) -> Result<url::Url> {
+    let mut url = url::Url::parse(&metadata.authorization)?;
+    if let Some(endpoint) = &metadata.par {
+        match pushed(endpoint, params, client) {
+            Ok(reference) => {
+                url.query_pairs_mut()
+                    .append_pair("client_id", client.id)
+                    .append_pair("request_uri", &reference);
+                return Ok(url);
+            }
+            Err(e) if metadata.require_par => return Err(e),
+            Err(_) => {}
+        }
+    }
+    url.query_pairs_mut()
+        .append_pair("client_id", client.id)
+        .extend_pairs(params);
+    Ok(url)
+}
+/// The longest `request_uri` taken from a pushed request's answer.
+const MAX_REQUEST_URI: usize = 2048;
+/// Pushes an authorization request (RFC 9126 §2.1), authenticated as a
+/// token request is; returns its `request_uri` (§2.2).
+fn pushed(endpoint: &str, params: &[(&str, &str)], client: &TokenClient<'_>) -> Result<String> {
+    let answer = ask_token(endpoint, params, client)?;
+    if !answer.status.is_success() {
+        return Err(refusal(&answer));
+    }
+    let reference = answer.value["request_uri"].as_str().unwrap_or_default();
+    ensure!(
+        !reference.is_empty()
+            && reference.len() <= MAX_REQUEST_URI
+            && reference.bytes().all(|b| b.is_ascii_graphic()),
+        t!("sync-oauth-pushed-request-refused")
+    );
+    Ok(reference.to_owned())
 }
 /// Scopes asked for on top of the mail ones, only when chosen: calendars,
 /// contacts, tasks, and storage for large attachments.
@@ -2089,6 +2297,15 @@ fn renewal_scope(scope: &str, extra: &str) -> String {
 pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
     if !account.oauth || secret.expires_at > chrono::Utc::now().timestamp() + 120 {
         return Ok(false);
+    }
+    // A service account has no refresh token: it signs another assertion.
+    if secret.refresh_token.is_empty()
+        && assertion::Credential::of(&secret.client_secret) == assertion::Credential::ServiceAccount
+    {
+        let (next, _) = assertion::grant(account, &secret.client_secret, &secret.extra_scopes)?;
+        secret.access_token = next.access_token;
+        secret.expires_at = next.expires_at;
+        return Ok(true);
     }
     if secret.refresh_token.is_empty() {
         return Err(
@@ -2130,21 +2347,34 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
     if !ews_scope.is_empty() {
         fields.push(("scope", &ews_scope));
     }
+    // RFC 9449 §5: a refresh token issued with DPoP is renewed only with
+    // a proof of the same key.
+    let dpop = dpop::DpopKey::from_text(&secret.dpop_key);
     let client = TokenClient {
         id: &account.client_id,
         secret: &secret.client_secret,
         auth,
+        dpop: dpop.as_ref(),
     };
     let (next, _) = exchange(token, &fields, &client)?;
     secret.access_token = next.access_token;
     secret.expires_at = next.expires_at;
+    secret.dpop = next.dpop;
     if !next.refresh_token.is_empty() {
         secret.refresh_token = next.refresh_token;
     }
     Ok(true)
 }
 
+pub(crate) mod assertion;
 pub mod dav;
+pub mod device;
+pub mod dpop;
+pub(crate) mod jose;
+#[cfg(test)]
+mod rfc_tests;
+#[cfg(test)]
+pub(crate) mod test_server;
 
 #[cfg(test)]
 mod tests {
@@ -2459,6 +2689,7 @@ mod tests {
         let fields = [("grant_type", "refresh_token"), ("refresh_token", "rt")];
         let build = |client: TokenClient<'_>| {
             let r = token_request(&http, "https://id.example/token", &fields, &client)
+                .unwrap()
                 .build()
                 .unwrap();
             let auth = r
@@ -2472,6 +2703,7 @@ mod tests {
             id: "app:1",
             secret: "sécret/+",
             auth: ClientAuth::Basic,
+            dpop: None,
         });
         let expected = format!(
             "Basic {}",
@@ -2483,6 +2715,7 @@ mod tests {
             id: "app",
             secret: "s",
             auth: ClientAuth::Post,
+            dpop: None,
         });
         assert_eq!(auth, None);
         assert_eq!(
@@ -2493,6 +2726,7 @@ mod tests {
             id: "app",
             secret: "",
             auth: ClientAuth::Basic,
+            dpop: None,
         });
         assert_eq!(auth, None);
         assert_eq!(
@@ -2538,6 +2772,7 @@ mod tests {
             id: "app",
             secret: "",
             auth: ClientAuth::Basic,
+            dpop: None,
         };
         assert!(exchange(&format!("{origin}/t"), &[], &client).is_ok());
         server.join().unwrap();
@@ -2887,6 +3122,9 @@ mod tests {
                 issuer: Some(issuer.into()),
                 client_auth: ClientAuth::Basic,
                 scope: String::new(),
+                dpop_key: String::new(),
+                tokens: None,
+                asserted: false,
             };
             assert!(matches!(grant.issuer(Provider::Jmap, true), Issuer::Exact(i) if i == issuer));
             let grant = Grant {

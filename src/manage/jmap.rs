@@ -606,6 +606,7 @@ impl Backend {
                 Session::open_token(
                     start,
                     &secret.access_token,
+                    secret.dpop_key(),
                     &a.jmap_account,
                     self.account_tls(a)?,
                 )

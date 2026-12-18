@@ -520,6 +520,8 @@ pub struct Session {
     auth: Auth,
     login: String,
     password: String,
+    /// The key a DPoP-bound access token (RFC 9449) is sent with.
+    dpop: Option<std::sync::Arc<crate::sync::oauth::dpop::DpopKey>>,
     api_url: String,
     /// Where requests go one method at a time where the server has no
     /// `apiUrl` (draft-ietf-jmap-rest's `apiUrlRest`, a template).
@@ -993,13 +995,15 @@ impl Session {
         } else {
             [Auth::Basic, Auth::Bearer]
         };
-        Self::open_with(start, login, password, account, &order, tls)
+        Self::open_with(start, login, password, None, account, &order, tls)
     }
     /// Signs in with an OAuth access token, from the session resource at
-    /// `start` (`session_url`, or an earlier session's `resource_url`).
+    /// `start` (`session_url`, or an earlier session's `resource_url`);
+    /// with `dpop`, the token is bound to that key (RFC 9449).
     pub fn open_token(
         start: &str,
         token: &str,
+        dpop: Option<crate::sync::oauth::dpop::DpopKey>,
         account: &str,
         tls: crate::sync::trust::Tls,
     ) -> Result<Self> {
@@ -1007,12 +1011,14 @@ impl Session {
             !token.is_empty(),
             t!("sync-jmap-your-sign-in-expired-reconnect-the")
         );
-        Self::open_with(start, "", token, account, &[Auth::Bearer], tls)
+        let dpop = dpop.map(std::sync::Arc::new);
+        Self::open_with(start, "", token, dpop, account, &[Auth::Bearer], tls)
     }
     fn open_with(
         start: &str,
         login: &str,
         password: &str,
+        dpop: Option<std::sync::Arc<crate::sync::oauth::dpop::DpopKey>>,
         account: &str,
         order: &[Auth],
         tls: crate::sync::trust::Tls,
@@ -1030,11 +1036,17 @@ impl Session {
             if auth == Auth::Bearer && password.chars().any(char::is_whitespace) {
                 break;
             }
-            match Self::fetch_session(&http, start, auth, login, password) {
+            let key = dpop.as_deref();
+            match Self::fetch_session(&http, start, auth, login, password, key) {
                 Ok((resource, at, version)) => {
                     let mut session = Self::from_resource(
                         http, tls, auth, login, password, account, &resource, &at,
                     )?;
+                    // A WebSocket's handshake has no place for a proof.
+                    if dpop.is_some() {
+                        session.socket_url.clear();
+                    }
+                    session.dpop = dpop.clone();
                     // A WebSocket on the server the session came from over
                     // HTTP/1.1 can't be an HTTP/2 stream: not tried, which
                     // would cost a connection to find out.
@@ -1062,6 +1074,7 @@ impl Session {
         auth: Auth,
         login: &str,
         password: &str,
+        dpop: Option<&crate::sync::oauth::dpop::DpopKey>,
     ) -> Result<(Value, String, reqwest::Version)> {
         let mut url = url::Url::parse(start)?;
         let host = url.host_str().unwrap_or_default().to_owned();
@@ -1070,8 +1083,7 @@ impl Session {
         // hops are followed.
         for _ in 0..=5 {
             let request = http.get(url.clone()).header("Accept", "application/json");
-            let response = Self::authorize(request, auth, login, password)
-                .send()
+            let response = Self::send_signed(request, auth, login, password, dpop)
                 .map_err(|e| transport(e, "sign-in"))?;
             let status = response.status();
             let version = response.version();
@@ -1260,6 +1272,7 @@ impl Session {
             auth,
             login: login.to_owned(),
             password: password.to_owned(),
+            dpop: None,
             api_url,
             rest_url,
             download_url: optional("downloadUrl")?,
@@ -1422,14 +1435,36 @@ impl Session {
         auth: Auth,
         login: &str,
         password: &str,
+        dpop: Option<&crate::sync::oauth::dpop::DpopKey>,
     ) -> reqwest::blocking::RequestBuilder {
-        match auth {
-            Auth::Basic => r.basic_auth(login, Some(password)),
-            Auth::Bearer => r.bearer_auth(password),
+        match (auth, dpop) {
+            (Auth::Basic, _) => r.basic_auth(login, Some(password)),
+            (Auth::Bearer, Some(key)) => crate::sync::oauth::dpop::authorize(r, key, password),
+            (Auth::Bearer, None) => r.bearer_auth(password),
+        }
+    }
+    /// Sends `r` signed in; with DPoP, once more with the nonce a server
+    /// asks for (RFC 9449 §9).
+    fn send_signed(
+        r: reqwest::blocking::RequestBuilder,
+        auth: Auth,
+        login: &str,
+        password: &str,
+        dpop: Option<&crate::sync::oauth::dpop::DpopKey>,
+    ) -> reqwest::Result<reqwest::blocking::Response> {
+        match (auth, dpop) {
+            (Auth::Bearer, Some(key)) => crate::sync::oauth::dpop::send(r, key, password),
+            _ => Self::authorize(r, auth, login, password, dpop).send(),
         }
     }
     fn signed(&self, r: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
-        Self::authorize(r, self.auth, &self.login, &self.password)
+        Self::authorize(
+            r,
+            self.auth,
+            &self.login,
+            &self.password,
+            self.dpop.as_deref(),
+        )
     }
 
     /// Where the session resource was read, after any redirects: kept, so
@@ -1898,13 +1933,20 @@ impl Session {
                 max_request = self.max_request
             )
         );
-        let response = self
-            .signed(self.http.post(url))
+        let request = self
+            .http
+            .post(url)
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
-            .body(body)
-            .send()
-            .map_err(|e| transport(e, "request"))?;
+            .body(body);
+        let response = Self::send_signed(
+            request,
+            self.auth,
+            &self.login,
+            &self.password,
+            self.dpop.as_deref(),
+        )
+        .map_err(|e| transport(e, "request"))?;
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(anyhow::Error::new(AccessFailure::Authentication)
@@ -6510,6 +6552,8 @@ impl std::fmt::Display for MethodError {
 }
 impl std::error::Error for MethodError {}
 
+#[cfg(test)]
+mod dpop_tests;
 #[cfg(test)]
 mod h2_tests;
 

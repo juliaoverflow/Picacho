@@ -790,19 +790,18 @@ impl Proxies {
         if self.fixed.is_none() && !crate::sync::proxy::local_dns_allowed_for(&self.route) {
             return false;
         }
-        use std::net::ToSocketAddrs as _;
-        match (name, 0).to_socket_addrs() {
+        match crate::sync::dns::lookup(name, 0) {
             // Every address: with a public one and a private one, the
             // proxy may well connect to the private one.
-            Ok(mut found) => found.all(|a| allowed_ip(a.ip())),
+            Ok(found) => found.iter().all(|a| allowed_ip(a.ip())),
             // Only the proxy can look it up; it refuses what's inside.
             Err(_) => true,
         }
     }
 }
 
-/// Looks names up as the system does, keeping only addresses on the
-/// internet (`allowed_ip`): a name of the sender's that leads to this
+/// Looks names up as Settings → Network says (`dns::lookup`), keeping only
+/// addresses on the internet (`allowed_ip`): a name of the sender's that leads to this
 /// computer or its network fails as if it didn't exist. The proxies' own
 /// names (`Proxies::hosts`) are looked up as they are.
 struct PublicOnly(Arc<Proxies>);
@@ -811,13 +810,8 @@ impl reqwest::dns::Resolve for PublicOnly {
         let host = name.as_str().to_owned();
         let proxy = self.0.is_proxy(&host);
         Box::pin(async move {
-            use std::net::ToSocketAddrs as _;
-            let found = tokio::task::spawn_blocking(move || {
-                (host.as_str(), 0)
-                    .to_socket_addrs()
-                    .map(Iterator::collect::<Vec<_>>)
-            })
-            .await??;
+            let found =
+                tokio::task::spawn_blocking(move || crate::sync::dns::lookup(&host, 0)).await??;
             let public: Vec<std::net::SocketAddr> = found
                 .into_iter()
                 .filter(|a| proxy || allowed_ip(a.ip()))

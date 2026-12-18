@@ -14,3 +14,31 @@ accounts-update-the-password-for-this-mailbox = Aktualisieren Sie das Passwort f
 accounts-use-an-instead = Stattdessen { $what } verwenden
 
 accounts-sign-in-with-the-browser-instead = Stattdessen im Browser anmelden
+
+sign-in-device-instead = Auf einem anderen Gerät anmelden
+
+sign-in-device-go-to = Öffnen Sie auf einem beliebigen Gerät { $uri } und geben Sie diesen Code ein:
+
+sign-in-device-copy = Code kopieren
+
+sign-in-device-open-here = Hier öffnen
+
+sign-in-key-service-account = Google-Workspace-Dienstkonto (optional)
+
+sign-in-key-client = Client-Schlüssel oder -Zertifikat, falls Ihre Administration eines bereitgestellt hat
+
+sign-in-key-choose = Schlüsseldatei auswählen…
+
+sign-in-key-change = Andere auswählen…
+
+sign-in-key-clear = Nicht verwenden
+
+sign-in-key-acts-as = Adresse, für die es handelt
+
+sign-in-key-unreadable = Wählen Sie einen privaten Schlüssel im PEM-Format oder die JSON-Schlüsseldatei eines Dienstkontos.
+
+sign-in-device-continue = Schließen Sie die Anmeldung auf Ihrem anderen Gerät ab.
+
+sign-in-device-waiting = Warten auf Ihr anderes Gerät…
+
+sign-in-key-service-account-instead = Stattdessen einen Dienstkontoschlüssel verwenden

@@ -6297,12 +6297,16 @@ checksum = "ea9b43710d47761c90da994eeec7e1bee50095f2b4bcdfd42acd67ca5f814e47"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
+ "bytes",
  "cfg-if",
  "data-encoding",
+ "form_urlencoded",
  "futures-channel",
  "futures-io",
  "futures-util",
+ "h2 0.4.21",
  "hickory-proto",
+ "http 1.6.0",
  "idna",
  "ipnet",
  "jni 0.22.5",
@@ -6310,13 +6314,16 @@ dependencies = [
  "parking_lot",
  "rand 0.10.5",
  "ring",
+ "rustls",
  "rustls-pki-types",
  "thiserror 2.0.21",
  "time",
  "tinyvec",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -6361,11 +6368,14 @@ dependencies = [
  "parking_lot",
  "rand 0.10.5",
  "resolv-conf",
+ "rustls",
  "smallvec",
  "system-configuration 0.8.0",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -15520,6 +15530,15 @@ name = "webpki-root-certs"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]

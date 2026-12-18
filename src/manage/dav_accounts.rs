@@ -99,6 +99,7 @@ impl Backend {
         // A token still good is used without waiting for another renewal.
         let tokens = read()?;
         if !tokens.expiring(chrono::Utc::now().timestamp()) {
+            tokens.bind();
             return Ok(tokens.access_token);
         }
         let _one = RENEWING.lock().unwrap_or_else(|e| e.into_inner());
@@ -107,6 +108,7 @@ impl Backend {
         if crate::sync::oauth::dav::renew(&mut tokens)? {
             store::write_secret_text(entry, &tokens.to_text()?)?;
         }
+        tokens.bind();
         Ok(tokens.access_token)
     }
 

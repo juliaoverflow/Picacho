@@ -7,7 +7,8 @@
 //! signing key since retired can't verify an old signature, so for older
 //! mail that is reported as "couldn't verify", not as a failure.
 //!
-//! Lookups go through the system's DNS resolver, and only when the person
+//! Lookups go through the system's DNS resolver, or the DNS over HTTPS
+//! service Settings → Network names (`dns::config`), and only when the person
 //! asks for them (Check sender in a message's details, or unsubscribing).
 //! The sender's own DNS servers see each lookup for its domain, at the
 //! time it is made: a sender that gives every recipient their own DKIM
@@ -24,7 +25,7 @@ use std::{
     collections::HashMap,
     hash::Hash,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -137,35 +138,43 @@ pub(crate) fn system_conf() -> Option<(
         .clone()
 }
 
-/// The resolver and its runtime; None when the system's DNS settings can't
-/// be read, or names mustn't be looked up here (Tor: each lookup would tell
-/// the network which senders and servers are involved;
+/// The resolver and its runtime; None when DNS settings can't be read, or
+/// names mustn't be looked up here (Tor: each lookup would tell the
+/// network which senders and servers are involved;
 /// `proxy::local_dns_allowed`). Every DNS check here goes through this.
-fn checker() -> Option<&'static Checker> {
+/// Built again when Settings → Network's DNS over HTTPS changes
+/// (`dns::generation`).
+fn checker() -> Option<Arc<Checker>> {
     if !crate::sync::proxy::local_dns_allowed() {
         return None;
     }
-    static CHECKER: OnceLock<Option<Checker>> = OnceLock::new();
-    CHECKER
-        .get_or_init(|| {
-            // Each check blocks its own caller's thread; the workers drive
-            // DNS, so several messages' checks run at once rather than
-            // queueing behind one another's timeouts.
-            let runtime = crate::sync::shared_runtime()?;
-            let authenticator = runtime.block_on(async {
-                let (config, mut options) = system_conf()?;
-                // A slow server delays only the details panel, briefly.
-                options.timeout = Duration::from_secs(4);
-                options.attempts = 2;
-                MessageAuthenticator::new(config, options).ok()
-            })?;
-            Some(Checker {
-                runtime,
-                authenticator,
-                cache: Cache::default(),
-            })
-        })
-        .as_ref()
+    static CHECKER: Mutex<Option<(u64, Option<Arc<Checker>>)>> = Mutex::new(None);
+    let generation = crate::sync::dns::generation();
+    let mut slot = CHECKER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((built, checker)) = slot.as_ref()
+        && *built == generation
+    {
+        return checker.clone();
+    }
+    // Each check blocks its own caller's thread; the workers drive DNS, so
+    // several messages' checks run at once rather than queueing behind one
+    // another's timeouts.
+    let checker = crate::sync::shared_runtime().and_then(|runtime| {
+        let authenticator = runtime.block_on(async {
+            let (config, mut options) = crate::sync::dns::config()?;
+            // A slow server delays only the details panel, briefly.
+            options.timeout = Duration::from_secs(4);
+            options.attempts = 2;
+            MessageAuthenticator::new(config, options).ok()
+        })?;
+        Some(Arc::new(Checker {
+            runtime,
+            authenticator,
+            cache: Cache::default(),
+        }))
+    });
+    *slot = Some((generation, checker.clone()));
+    checker
 }
 
 /// RFC 8601's name for a DKIM result.
@@ -488,21 +497,35 @@ impl Validation {
 /// (or the network) can't vouch for it. Separate from `checker`'s, which
 /// mail-auth's DKIM, SPF, DMARC and ARC checks keep using unchanged. On the
 /// same runtime.
-fn validating() -> Option<&'static mail_auth::hickory_resolver::TokioResolver> {
-    static RESOLVER: OnceLock<Option<mail_auth::hickory_resolver::TokioResolver>> = OnceLock::new();
-    RESOLVER.get_or_init(|| resolver(true)).as_ref()
+fn validating() -> Option<mail_auth::hickory_resolver::TokioResolver> {
+    static RESOLVER: Kept = Mutex::new(None);
+    kept(&RESOLVER, true)
 }
 /// `validating`'s twin without DNSSEC, asked whether a bogus answer had
 /// any records to it (`validated_lookup`).
-fn unvalidated() -> Option<&'static mail_auth::hickory_resolver::TokioResolver> {
-    static RESOLVER: OnceLock<Option<mail_auth::hickory_resolver::TokioResolver>> = OnceLock::new();
-    RESOLVER.get_or_init(|| resolver(false)).as_ref()
+fn unvalidated() -> Option<mail_auth::hickory_resolver::TokioResolver> {
+    static RESOLVER: Kept = Mutex::new(None);
+    kept(&RESOLVER, false)
+}
+type Kept = Mutex<Option<(u64, Option<mail_auth::hickory_resolver::TokioResolver>)>>;
+/// The resolver kept in `slot`, built again once the DNS settings change.
+fn kept(slot: &Kept, validate: bool) -> Option<mail_auth::hickory_resolver::TokioResolver> {
+    let generation = crate::sync::dns::generation();
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((built, resolver)) = slot.as_ref()
+        && *built == generation
+    {
+        return resolver.clone();
+    }
+    let resolver = resolver(validate);
+    *slot = Some((generation, resolver.clone()));
+    resolver
 }
 fn resolver(validate: bool) -> Option<mail_auth::hickory_resolver::TokioResolver> {
     use mail_auth::hickory_resolver::{TokioResolver, net::runtime::TokioRuntimeProvider};
     let checker = checker()?;
     let _entered = checker.runtime.enter();
-    let (config, mut options) = system_conf()?;
+    let (config, mut options) = crate::sync::dns::config()?;
     options.timeout = Duration::from_secs(4);
     options.attempts = 2;
     options.validate = validate;
@@ -939,7 +962,7 @@ pub(crate) fn txt(name: &str) -> anyhow::Result<Vec<String>> {
     use anyhow::Context as _;
     let checker = checker().with_context(|| t!("sync-auth-dns-isnt-available"))?;
     checker.runtime.block_on(async {
-        tokio::time::timeout(TIMEOUT, txt_lookup(checker, name, " "))
+        tokio::time::timeout(TIMEOUT, txt_lookup(&checker, name, " "))
             .await
             .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
     })
@@ -957,6 +980,7 @@ pub(crate) fn txt_many(names: &[String]) -> Vec<anyhow::Result<Vec<String>>> {
             .map(|_| Err(anyhow::anyhow!(t!("sync-auth-dns-isnt-available"))))
             .collect();
     };
+    let checker = &*checker;
     checker.runtime.block_on(async {
         futures::future::join_all(names.iter().map(|name| async move {
             tokio::time::timeout(TIMEOUT, txt_lookup(checker, name, ""))

@@ -1743,3 +1743,31 @@ sync-caldav-proxy-not-your-own-delegate = אי אפשר להיות נציג של
 sync-caldav-proxy-the-server-didnt-change-it = השרת לא שינה את הנציגים שלכם.
 
 sync-dav-edit-that-collection-has-it-already = זה כבר שם.
+
+sync-dns-address-invalid = זו לא כתובת של DNS דרך HTTPS.
+
+sync-dns-address-not-https = הכתובת חייבת להתחיל ב-https://.
+
+sync-dns-service-unavailable = אי אפשר להשתמש בשירות ה-DNS דרך HTTPS.
+
+sync-dns-timed-out = שירות ה-DNS דרך HTTPS לא ענה בזמן.
+
+sync-dns-not-found = השם לא נמצא.
+
+sync-oauth-key-unsupported = Picacho מקבל מפתחות RSA של 2048 סיביות ומעלה, או מפתחות P-256.
+
+sync-oauth-key-unreadable = בקובץ אין מפתח פרטי ש-Picacho יכול לקרוא. מפתחות המוגנים בביטוי סיסמה אינם נתמכים.
+
+sync-oauth-pushed-request-refused = שירות הכניסה לא קיבל את בקשת הכניסה.
+
+sync-oauth-service-account-unreadable = זה לא קובץ מפתח של חשבון שירות.
+
+sync-oauth-service-account-google-only = מפתחות של חשבון שירות עובדים רק עם חשבונות Google.
+
+sync-oauth-service-account-needs-address = הזן את הכתובת שחשבון השירות פועל בשמה.
+
+sync-oauth-device-unreadable = שירות הכניסה שלח קוד ש-Picacho לא יכול להשתמש בו.
+
+sync-oauth-device-expired = תוקף הקוד פג. נסה שוב.
+
+sync-oauth-device-not-offered = החשבון הזה לא יכול להיכנס במכשיר אחר.

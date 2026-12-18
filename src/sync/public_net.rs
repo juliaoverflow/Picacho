@@ -165,12 +165,9 @@ pub(crate) fn proxied_reaches_inside_for(
     if !dns_allowed {
         return true;
     }
-    use std::net::ToSocketAddrs as _;
     // Every address: with a public one and a private one, the proxy may
     // well connect to the private one.
-    (name, 0)
-        .to_socket_addrs()
-        .is_ok_and(|mut found| found.any(|a| !public_ip(a.ip())))
+    crate::sync::dns::lookup(name, 0).is_ok_and(|found| found.iter().any(|a| !public_ip(a.ip())))
 }
 
 /// Whether a request to `url` may reach this computer or its network: its
@@ -243,7 +240,7 @@ pub(crate) fn public_redirects(max: usize) -> reqwest::redirect::Policy {
     })
 }
 
-/// Looks names up as the system does, keeping only addresses on the
+/// Looks names up as Settings → Network says (`dns::lookup`), keeping only addresses on the
 /// internet (`public_ip`; any address in tests, whose servers are on this
 /// computer): a name that leads to this computer or its network fails as if
 /// it didn't exist. Checked as reqwest connects, so a name can't answer
@@ -257,13 +254,8 @@ impl reqwest::dns::Resolve for PublicOnly {
         let host = name.as_str().to_owned();
         let proxy = crate::sync::proxy::is_proxy_host(&host);
         Box::pin(async move {
-            use std::net::ToSocketAddrs as _;
-            let found = tokio::task::spawn_blocking(move || {
-                (host.as_str(), 0)
-                    .to_socket_addrs()
-                    .map(Iterator::collect::<Vec<_>>)
-            })
-            .await??;
+            let found =
+                tokio::task::spawn_blocking(move || crate::sync::dns::lookup(&host, 0)).await??;
             let public: Vec<std::net::SocketAddr> = found
                 .into_iter()
                 .filter(|a| cfg!(test) || proxy || public_ip(a.ip()))

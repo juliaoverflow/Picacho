@@ -94,6 +94,8 @@ pub mod local_folders;
 /// Meeting polls answered by mail, and the invitation sent once settled.
 #[path = "meeting_polls.rs"]
 pub mod meeting_polls;
+#[path = "oauth_sign_in.rs"]
+mod oauth_sign_in;
 /// Company pages and keep-in-touch reminders.
 #[path = "relationships.rs"]
 pub mod relationships;
@@ -703,6 +705,9 @@ pub struct Backend {
     /// sign-in's key grant (`sync::za::grant::SignInKey::code`), shown here
     /// while the browser is open so the person can match the two.
     sign_in_code: Mutex<Option<String>>,
+    /// The code to enter on another device for the running sign-in
+    /// (RFC 8628), while it waits for it; see `oauth_sign_in.rs`.
+    sign_in_device: Mutex<Option<crate::sync::oauth::device::Prompt>>,
     /// Messages being opened that wait for their account's connection, by
     /// account. Background downloads give way to them.
     waiting: Mutex<HashMap<String, usize>>,
@@ -820,6 +825,7 @@ impl Backend {
             pending: Mutex::new(None),
             sign_in_step: Mutex::new(SignInStep::Browser),
             sign_in_code: Mutex::new(None),
+            sign_in_device: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
             watchers: Mutex::new(HashMap::new()),
             folder_watchers: Mutex::new(HashMap::new()),
@@ -1060,22 +1066,7 @@ impl Backend {
             }
             Ok(saved)
         } else if account.oauth {
-            // Signing in again, an Outlook account keeps the extra access it
-            // was given (OneDrive, for large attachments), asked for again:
-            // Microsoft's new sign-in covers only what it names. (Google
-            // keeps what was granted, `include_granted_scopes`.)
-            let kept = if account.provider == Provider::Outlook
-                && account.graph()
-                && !account.id.is_empty()
-            {
-                store::read_secret(&account.id)
-                    .map(|s| s.extra_scopes)
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let more: Vec<&str> = kept.split_whitespace().collect();
-            let grant = crate::sync::oauth::authorize_with(&account, &more, cancel.clone())?;
+            let grant = self.oauth_grant(&account, &cancel, false)?;
             self.redeem(account, grant, taken, &cancel)
         } else {
             // Kerberos uses the system's ticket; there is no password.
@@ -1722,6 +1713,12 @@ impl Backend {
         cancel: Arc<AtomicBool>,
     ) -> Result<Account> {
         let _route = crate::sync::proxy::scope(&account.id);
+        let next = self.signing_in_again(account)?;
+        self.connect(&next, password, &[], cancel)
+    }
+    /// `account` as it signs in again: the app's registration, or the
+    /// secret or key kept in the keychain, which the database never has.
+    fn signing_in_again(&self, account: &Account) -> Result<Account> {
         if !account.credentials_of.is_empty() {
             let owner = self
                 .store
@@ -1736,6 +1733,9 @@ impl Backend {
             ));
         }
         let mut next = account.clone();
+        if next.oauth && next.client_secret.is_empty() {
+            next.client_secret = self.kept_signing_key(&next);
+        }
         if next.oauth && next.client_secret.is_empty() {
             let registration = if next.provider == Provider::Jmap {
                 crate::sync::oauth::jmap_client(&next)
@@ -1752,7 +1752,7 @@ impl Backend {
                 next.client_secret = self.saved_credentials(&next.id)?.client_secret;
             }
         }
-        self.connect(&next, password, &[], cancel)
+        Ok(next)
     }
     /// Switches a Gmail or Outlook account between IMAP and SMTP and its
     /// provider's API (the Gmail API, Microsoft Graph): signs in again in

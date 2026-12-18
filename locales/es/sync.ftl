@@ -2680,3 +2680,31 @@ sync-caldav-proxy-not-your-own-delegate = No puedes ser tu propio delegado.
 sync-caldav-proxy-the-server-didnt-change-it = El servidor no cambió tus delegados.
 
 sync-dav-edit-that-collection-has-it-already = Ya está en esa.
+
+sync-dns-address-invalid = Esa no es una dirección de DNS sobre HTTPS.
+
+sync-dns-address-not-https = La dirección debe empezar por https://.
+
+sync-dns-service-unavailable = No se puede usar el servicio de DNS sobre HTTPS.
+
+sync-dns-timed-out = El servicio de DNS sobre HTTPS no respondió a tiempo.
+
+sync-dns-not-found = No se encontró el nombre.
+
+sync-oauth-key-unsupported = Picacho acepta claves RSA de 2048 bits o más, o claves P-256.
+
+sync-oauth-key-unreadable = El archivo no tiene una clave privada que Picacho pueda leer. No se admiten claves protegidas con frase de contraseña.
+
+sync-oauth-pushed-request-refused = El servicio de inicio de sesión no aceptó la solicitud.
+
+sync-oauth-service-account-unreadable = Ese no es un archivo de clave de cuenta de servicio.
+
+sync-oauth-service-account-google-only = Las claves de cuenta de servicio solo funcionan con cuentas de Google.
+
+sync-oauth-service-account-needs-address = Escribe la dirección en cuyo nombre actúa la cuenta de servicio.
+
+sync-oauth-device-unreadable = El servicio de inicio de sesión envió un código que Picacho no puede usar.
+
+sync-oauth-device-expired = El código caducó. Inténtalo de nuevo.
+
+sync-oauth-device-not-offered = Esta cuenta no puede iniciar sesión en otro dispositivo.

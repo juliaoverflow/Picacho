@@ -1671,3 +1671,31 @@ sync-caldav-proxy-not-your-own-delegate = لا يمكنك أن تكون مفوَ
 sync-caldav-proxy-the-server-didnt-change-it = لم يغيّر الخادم مفوَّضيك.
 
 sync-dav-edit-that-collection-has-it-already = موجود فيها بالفعل.
+
+sync-dns-address-invalid = هذا ليس عنوان DNS عبر HTTPS.
+
+sync-dns-address-not-https = يجب أن يبدأ العنوان بـ https://.
+
+sync-dns-service-unavailable = لا يمكن استخدام خدمة DNS عبر HTTPS.
+
+sync-dns-timed-out = لم تُجب خدمة DNS عبر HTTPS في الوقت المحدد.
+
+sync-dns-not-found = لم يُعثر على الاسم.
+
+sync-oauth-key-unsupported = يقبل Picacho مفاتيح RSA بطول 2048 بت أو أكثر، أو مفاتيح P-256.
+
+sync-oauth-key-unreadable = لا يحتوي الملف على مفتاح خاص يستطيع Picacho قراءته. المفاتيح المحمية بعبارة مرور غير مدعومة.
+
+sync-oauth-pushed-request-refused = لم تقبل خدمة تسجيل الدخول الطلب.
+
+sync-oauth-service-account-unreadable = هذا ليس ملف مفتاح حساب خدمة.
+
+sync-oauth-service-account-google-only = تعمل مفاتيح حسابات الخدمة مع حسابات Google فقط.
+
+sync-oauth-service-account-needs-address = أدخل العنوان الذي يعمل حساب الخدمة نيابةً عنه.
+
+sync-oauth-device-unreadable = أرسلت خدمة تسجيل الدخول رمزًا لا يستطيع Picacho استخدامه.
+
+sync-oauth-device-expired = انتهت صلاحية الرمز. حاول مرة أخرى.
+
+sync-oauth-device-not-offered = لا يمكن لهذا الحساب تسجيل الدخول على جهاز آخر.

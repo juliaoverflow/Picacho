@@ -59,7 +59,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::marker::PhantomData;
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -1480,6 +1480,8 @@ fn refresh(store: &crate::manage::store::Store, fresh: Option<Fresh>) {
 /// the profile's, accounts' own, and the servers accounts use.
 pub fn load(store: &crate::manage::store::Store) {
     refresh(store, None);
+    // DNS over HTTPS is chosen on the same page, and read when these are.
+    crate::sync::dns::load(store);
 }
 
 /// What happens to the saved password.
@@ -1777,6 +1779,7 @@ pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder 
     crate::sync::trust::add_web_roots(
         reqwest::blocking::Client::builder()
             .proxy(reqwest_proxy_for(route))
+            .dns_resolver(Arc::new(crate::sync::dns::Resolver))
             .user_agent(crate::sync::USER_AGENT),
     )
 }
@@ -2106,10 +2109,8 @@ fn direct(
     each: Duration,
     public_only: bool,
 ) -> Result<TcpStream, Failure> {
-    let addrs: Vec<SocketAddr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| Failure::Unresolved)?
-        .collect();
+    let addrs: Vec<SocketAddr> =
+        crate::sync::dns::lookup(host, port).map_err(|_| Failure::Unresolved)?;
     if addrs.is_empty() {
         return Err(Failure::Unresolved);
     }
@@ -2204,10 +2205,9 @@ fn through(
                 Some(ip) => tunnel::Dest::Ip(ip),
                 None if remote_dns => tunnel::Dest::Name(host),
                 // Looked up here, as the proxy is set to be given addresses.
-                None => match (host, port)
-                    .to_socket_addrs()
+                None => match crate::sync::dns::lookup(host, port)
                     .ok()
-                    .and_then(|mut a| a.next())
+                    .and_then(|a| a.into_iter().next())
                 {
                     Some(addr) => tunnel::Dest::Ip(addr.ip()),
                     None => return Err(Failure::Unresolved),

@@ -2629,3 +2629,31 @@ sync-caldav-proxy-not-your-own-delegate = Sie können nicht Ihr eigener Stellver
 sync-caldav-proxy-the-server-didnt-change-it = Der Server hat Ihre Stellvertreter nicht geändert.
 
 sync-dav-edit-that-collection-has-it-already = Es ist dort bereits vorhanden.
+
+sync-dns-address-invalid = Das ist keine Adresse für DNS über HTTPS.
+
+sync-dns-address-not-https = Die Adresse muss mit https:// beginnen.
+
+sync-dns-service-unavailable = Der Dienst für DNS über HTTPS kann nicht verwendet werden.
+
+sync-dns-timed-out = Der Dienst für DNS über HTTPS hat nicht rechtzeitig geantwortet.
+
+sync-dns-not-found = Der Name wurde nicht gefunden.
+
+sync-oauth-key-unsupported = Picacho nimmt RSA-Schlüssel ab 2048 Bit oder P-256-Schlüssel.
+
+sync-oauth-key-unreadable = Die Datei enthält keinen privaten Schlüssel, den Picacho lesen kann. Mit Passphrase geschützte Schlüssel werden nicht unterstützt.
+
+sync-oauth-pushed-request-refused = Der Anmeldedienst hat die Anmeldeanfrage nicht angenommen.
+
+sync-oauth-service-account-unreadable = Das ist keine Schlüsseldatei eines Dienstkontos.
+
+sync-oauth-service-account-google-only = Dienstkontoschlüssel funktionieren nur mit Google-Konten.
+
+sync-oauth-service-account-needs-address = Geben Sie die Adresse ein, für die das Dienstkonto handelt.
+
+sync-oauth-device-unreadable = Der Anmeldedienst hat einen Code gesendet, den Picacho nicht verwenden kann.
+
+sync-oauth-device-expired = Der Code ist abgelaufen. Versuchen Sie es erneut.
+
+sync-oauth-device-not-offered = Dieses Konto kann sich nicht auf einem anderen Gerät anmelden.

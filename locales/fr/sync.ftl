@@ -2658,3 +2658,31 @@ sync-caldav-proxy-not-your-own-delegate = Vous ne pouvez pas être votre propre 
 sync-caldav-proxy-the-server-didnt-change-it = Le serveur n'a pas modifié vos délégués.
 
 sync-dav-edit-that-collection-has-it-already = Il s'y trouve déjà.
+
+sync-dns-address-invalid = Ce n'est pas une adresse DNS sur HTTPS.
+
+sync-dns-address-not-https = L'adresse doit commencer par https://.
+
+sync-dns-service-unavailable = Le service DNS sur HTTPS est inutilisable.
+
+sync-dns-timed-out = Le service DNS sur HTTPS n'a pas répondu à temps.
+
+sync-dns-not-found = Nom introuvable.
+
+sync-oauth-key-unsupported = Picacho accepte les clés RSA de 2048 bits ou plus, ou les clés P-256.
+
+sync-oauth-key-unreadable = Le fichier ne contient aucune clé privée lisible par Picacho. Les clés protégées par une phrase secrète ne sont pas prises en charge.
+
+sync-oauth-pushed-request-refused = Le service de connexion n'a pas accepté la demande.
+
+sync-oauth-service-account-unreadable = Ce n'est pas un fichier de clé de compte de service.
+
+sync-oauth-service-account-google-only = Les clés de compte de service ne fonctionnent qu'avec les comptes Google.
+
+sync-oauth-service-account-needs-address = Saisissez l'adresse pour laquelle agit le compte de service.
+
+sync-oauth-device-unreadable = Le service de connexion a envoyé un code inutilisable par Picacho.
+
+sync-oauth-device-expired = Le code a expiré. Réessayez.
+
+sync-oauth-device-not-offered = Ce compte ne peut pas se connecter sur un autre appareil.

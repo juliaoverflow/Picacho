@@ -2590,3 +2590,31 @@ sync-tuta-new-key-removed = The key wasn't kept, as it couldn't sign in: { $why 
 # $why: what went wrong checking the key
 sync-tuta-new-key-not-removed = The key couldn't sign in, and couldn't be removed again. Remove it under Two-step sign-in. { $why }
 sync-dav-out-of-time = There wasn't time to finish reading the server.
+
+sync-dns-address-invalid = That isn't a DNS over HTTPS address.
+
+sync-dns-address-not-https = The address must start with https://.
+
+sync-dns-service-unavailable = The DNS over HTTPS service can't be used.
+
+sync-dns-timed-out = The DNS over HTTPS service didn't answer in time.
+
+sync-dns-not-found = The name wasn't found.
+
+sync-oauth-key-unsupported = Picacho takes RSA keys of 2048 bits or more, or P-256 keys.
+
+sync-oauth-key-unreadable = The file has no private key Picacho can read. Keys protected with a passphrase aren't supported.
+
+sync-oauth-pushed-request-refused = The sign-in service didn't accept the sign-in request.
+
+sync-oauth-service-account-unreadable = That isn't a service account key file.
+
+sync-oauth-service-account-google-only = Service account keys work with Google accounts only.
+
+sync-oauth-service-account-needs-address = Enter the address the service account acts for.
+
+sync-oauth-device-unreadable = The sign-in service sent a code Picacho can't use.
+
+sync-oauth-device-expired = The code expired. Try again.
+
+sync-oauth-device-not-offered = This account can't sign in on another device.

@@ -208,6 +208,8 @@ mod rich_editor;
 mod server_extras;
 #[path = "sharing.rs"]
 mod sharing;
+#[path = "sign_in_ways.rs"]
+mod sign_in_ways;
 #[path = "team.rs"]
 mod team;
 #[cfg(test)]
@@ -1763,6 +1765,13 @@ enum Action {
     SetAppearance(Appearance),
     /// Signs in to the JMAP server in the form in the browser (OAuth).
     JmapBrowser,
+    /// Signs in with a code entered on another device (RFC 8628): a new
+    /// account, or one signing in again.
+    ConnectOnDevice,
+    ReconnectOnDevice(String),
+    /// Chooses a key file for the sign-in (RFC 7523), or drops it.
+    ChooseSigningKey,
+    ClearSigningKey,
     SetAccent(Accent),
     /// Settings' theme controls and the theme editor.
     CustomTheme(theme_editor::ThemeAction),
@@ -2654,6 +2663,11 @@ pub struct MailApp {
     /// The confirmation code of the running Pinal sign-in's key grant,
     /// followed from the backend while the browser is open.
     sign_in_code: Option<String>,
+    /// The code to enter on another device, followed from the backend
+    /// while the sign-in waits for it.
+    sign_in_device: Option<crate::sync::oauth::device::Prompt>,
+    /// A key file chosen to sign in with (`sign_in_ways`).
+    setup_signing_key: Option<sign_in_ways::SigningKey>,
     /// Whether this build offers Proton without Bridge (Direct): it needs
     /// Proton's app token or version. Without it, Proton Mail is Bridge.
     proton_direct: bool,
@@ -4944,6 +4958,8 @@ impl MailApp {
             sign_in_retry: false,
             sign_in_step: SignInStep::Browser,
             sign_in_code: None,
+            sign_in_device: None,
+            setup_signing_key: None,
             proton_direct: crate::sync::proton::available(),
             proton_stage: None,
             key_method: None,
@@ -11009,9 +11025,14 @@ impl MailApp {
             email
         };
         a.name = a.email.clone();
+        self.apply_signing_key(&mut a);
         a
     }
     fn connect(&mut self, cx: &mut Context<Self>) {
+        self.connect_with(cx, false)
+    }
+    /// `connect`; `on_device`: signed in on another device (RFC 8628).
+    fn connect_with(&mut self, cx: &mut Context<Self>, on_device: bool) {
         if self.connecting {
             return;
         }
@@ -11051,6 +11072,10 @@ impl MailApp {
             return;
         }
         self.sign_in_step = SignInStep::Browser;
+        if on_device {
+            self.start_connect(cx, move |b, cancel| b.connect_on_device(&a, &taken, cancel));
+            return;
+        }
         self.start_connect(cx, move |b, cancel| b.connect(&a, password, &taken, cancel));
     }
     /// Follows the backend's progress on this sign-in until it ends or is
@@ -11074,6 +11099,11 @@ impl MailApp {
                     let code = this.backend.sign_in_code();
                     if code != this.sign_in_code {
                         this.sign_in_code = code;
+                        cx.notify();
+                    }
+                    let device = this.backend.sign_in_device();
+                    if device != this.sign_in_device {
+                        this.sign_in_device = device;
                         cx.notify();
                     }
                     if this.key_method.is_some() {
@@ -13513,6 +13543,28 @@ impl MailApp {
                     self.set_protocol(p, w, cx)
                 }
             }
+            Action::ConnectOnDevice => {
+                if self.step == Step::Credentials
+                    && (!self.connecting || self.waiting_for_browser())
+                {
+                    // The browser's sign-in, if one waits, gives way.
+                    self.cancel.store(true, Ordering::Relaxed);
+                    self.connecting = false;
+                    self.connect_with(cx, true);
+                }
+            }
+            Action::ReconnectOnDevice(id) => self.reconnect_on_device(id, cx),
+            Action::ChooseSigningKey => {
+                if self.waiting_for_browser() {
+                    // A key instead: the browser's sign-in gives way.
+                    self.cancel.store(true, Ordering::Relaxed);
+                    self.connecting = false;
+                }
+                if !self.connecting {
+                    self.choose_signing_key(cx);
+                }
+            }
+            Action::ClearSigningKey => self.setup_signing_key = None,
             Action::JmapBrowser => {
                 if !self.connecting && self.provider == Provider::Jmap {
                     // For this sign-in only: the form keeps its password.
@@ -16893,6 +16945,7 @@ impl MailApp {
                                     t!("ui-client-id-if-your-administrator-gave"),
                                     SSO_CLIENT,
                                 ))
+                                .child(self.signing_key_row(false, cx))
                         })
                     },
                 )
@@ -16947,6 +17000,7 @@ impl MailApp {
                         .child(
                             self.field(t!("ui-client-id-if-your-administrator-gave"), SSO_CLIENT),
                         )
+                        .child(self.signing_key_row(false, cx))
                 });
             if !cfg!(any(target_os = "android", target_os = "ios")) {
                 content = content.child(self.switch_setting(
@@ -17156,6 +17210,8 @@ impl MailApp {
                 t!("ui-sign-in-to", label = label),
                 if self.connecting && self.sign_in_step != SignInStep::Browser {
                     t!("ui-picacho-has-your-sign-in-and").into()
+                } else if self.connecting && self.sign_in_device.is_some() {
+                    t!("sign-in-device-continue").into()
                 } else if self.connecting {
                     t!("ui-continue-in-the-browser-window-that").into()
                 } else {
@@ -17301,7 +17357,22 @@ impl MailApp {
                     self.setup_api,
                     Action::ToggleSetupApi,
                     cx,
-                )))
+                )));
+                // A Google Workspace service account acting for the address.
+                if self.service == Service::Gmail {
+                    let service_account = self.signs_in_with_service_account();
+                    card = card.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(self.signing_key_row(true, cx))
+                            .when(service_account, |d| {
+                                d.child(self.field(t!("sign-in-key-acts-as"), EMAIL))
+                            }),
+                    );
+                }
             }
             Step::Credentials if self.connecting => {
                 card = card
@@ -17313,9 +17384,18 @@ impl MailApp {
                             .text_size(c.ts(13.))
                             .text_color(rgb(c.muted))
                             .child(spinner(16., c.accent))
-                            .child(self.sign_in_step.label()),
+                            .child(
+                                if self.sign_in_device.is_some()
+                                    && self.sign_in_step == SignInStep::Browser
+                                {
+                                    t!("sign-in-device-waiting")
+                                } else {
+                                    self.sign_in_step.label()
+                                },
+                            ),
                     )
-                    .children(self.sign_in_code_note());
+                    .children(self.sign_in_code_note())
+                    .children(self.device_note(cx));
             }
             _ => {}
         }
@@ -17437,6 +17517,31 @@ impl MailApp {
                     cx,
                 )
             });
+        }
+        // No browser here, or the phone's: a code entered on another device.
+        if self.step == Step::Credentials
+            && (!self.connecting || self.waiting_for_browser())
+            && !self.setup_token
+            && self.device_sign_in_offered(cx)
+        {
+            actions = actions.child(self.link(
+                "setup-on-device",
+                t!("sign-in-device-instead"),
+                Action::ConnectOnDevice,
+                cx,
+            ));
+        }
+        // Google Workspace: a service account's key instead of the browser.
+        if self.step == Step::Credentials
+            && self.service == Service::Gmail
+            && self.waiting_for_browser()
+        {
+            actions = actions.child(self.link(
+                "setup-service-account",
+                t!("sign-in-key-service-account-instead"),
+                Action::ChooseSigningKey,
+                cx,
+            ));
         }
         if let Some(back) = back {
             actions = actions.child(self.link("onboard-back", back, Action::SetupBack, cx));
@@ -17895,7 +18000,7 @@ impl MailApp {
                     t!("ui-waiting-for-protons-check")
                 } else if self.connecting {
                     t!("ui-connecting")
-                } else if !self.sign_in().typed() {
+                } else if !self.sign_in().typed() && !self.signs_in_with_service_account() {
                     t!("ui-open-browser-again")
                 } else {
                     t!("ui-connect")

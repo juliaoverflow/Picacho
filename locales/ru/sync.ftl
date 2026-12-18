@@ -2635,3 +2635,31 @@ sync-caldav-proxy-not-your-own-delegate = Нельзя быть собствен
 sync-caldav-proxy-the-server-didnt-change-it = Сервер не изменил ваших делегатов.
 
 sync-dav-edit-that-collection-has-it-already = Он уже там.
+
+sync-dns-address-invalid = Это не адрес DNS через HTTPS.
+
+sync-dns-address-not-https = Адрес должен начинаться с https://.
+
+sync-dns-service-unavailable = Службу DNS через HTTPS нельзя использовать.
+
+sync-dns-timed-out = Служба DNS через HTTPS не ответила вовремя.
+
+sync-dns-not-found = Имя не найдено.
+
+sync-oauth-key-unsupported = Picacho принимает ключи RSA от 2048 бит или ключи P-256.
+
+sync-oauth-key-unreadable = В файле нет закрытого ключа, который Picacho может прочитать. Ключи с парольной фразой не поддерживаются.
+
+sync-oauth-pushed-request-refused = Служба входа не приняла запрос на вход.
+
+sync-oauth-service-account-unreadable = Это не файл ключа сервисного аккаунта.
+
+sync-oauth-service-account-google-only = Ключи сервисных аккаунтов работают только с аккаунтами Google.
+
+sync-oauth-service-account-needs-address = Введите адрес, от имени которого действует сервисный аккаунт.
+
+sync-oauth-device-unreadable = Служба входа прислала код, который Picacho не может использовать.
+
+sync-oauth-device-expired = Срок действия кода истёк. Попробуйте ещё раз.
+
+sync-oauth-device-not-offered = Этот аккаунт не может войти на другом устройстве.

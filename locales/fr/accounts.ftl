@@ -15,3 +15,31 @@ accounts-update-the-password-for-this-mailbox = Mettez à jour le mot de passe d
 accounts-use-an-instead = Utiliser plutôt : { $what }
 
 accounts-sign-in-with-the-browser-instead = Se connecter plutôt avec le navigateur
+
+sign-in-device-instead = Se connecter sur un autre appareil
+
+sign-in-device-go-to = Sur n'importe quel appareil, ouvrez { $uri } et saisissez ce code :
+
+sign-in-device-copy = Copier le code
+
+sign-in-device-open-here = Ouvrir ici
+
+sign-in-key-service-account = Compte de service Google Workspace (facultatif)
+
+sign-in-key-client = Clé ou certificat client, si votre administrateur vous en a fourni un
+
+sign-in-key-choose = Choisir un fichier de clé…
+
+sign-in-key-change = En choisir un autre…
+
+sign-in-key-clear = Ne pas l'utiliser
+
+sign-in-key-acts-as = Adresse pour laquelle il agit
+
+sign-in-key-unreadable = Choisissez une clé privée au format PEM ou le fichier de clé JSON d'un compte de service.
+
+sign-in-device-continue = Terminez la connexion sur votre autre appareil.
+
+sign-in-device-waiting = En attente de votre autre appareil…
+
+sign-in-key-service-account-instead = Utiliser plutôt une clé de compte de service

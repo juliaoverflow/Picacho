@@ -127,6 +127,8 @@ pub mod dav;
 pub mod dav_server;
 pub mod discover;
 pub(crate) mod dmarc_report;
+/// Name lookups: the system's, or DNS over HTTPS (RFC 8484).
+pub mod dns;
 pub(crate) mod domain_audit;
 pub(crate) mod dsn;
 pub(crate) mod ews;
