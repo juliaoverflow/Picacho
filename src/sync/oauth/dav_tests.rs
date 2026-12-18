@@ -217,3 +217,73 @@ fn bearer_challenges_are_told_from_other_schemes() {
     assert!(crate::sync::dav::bearer_challenges("Basic realm=\"bearer\"").is_empty());
     assert_eq!(crate::sync::dav::bearer_challenges("Bearer").len(), 1);
 }
+
+/// A sign-in service that registers no apps: refused without a client
+/// id, saying to enter one; with the one its administrator gave, signed
+/// in as it.
+#[test]
+fn a_given_client_id_is_used_where_apps_cant_register() -> Result<()> {
+    let origin: Arc<Mutex<String>> = Arc::default();
+    let named = origin.clone();
+    let (base, srv) = server(6, move |method, path, _| {
+        let o = named.lock().unwrap().clone();
+        match (method, path) {
+            ("PROPFIND", "/dav/") => (
+                401,
+                format!(
+                    "WWW-Authenticate: Bearer resource_metadata=\"{o}/.well-known/oauth-protected-resource/dav\"\r\n"
+                ),
+                String::new(),
+            ),
+            ("GET", "/.well-known/oauth-protected-resource/dav") => (
+                200,
+                String::new(),
+                format!(
+                    r#"{{"resource":"{o}/dav","authorization_servers":["{o}/closed"],"scopes_supported":["calendars"]}}"#
+                ),
+            ),
+            ("GET", "/closed/.well-known/openid-configuration") => (
+                200,
+                String::new(),
+                format!(
+                    r#"{{"issuer":"{o}/closed","authorization_endpoint":"{o}/closed/auth","token_endpoint":"{o}/closed/token","scopes_supported":["offline_access"]}}"#
+                ),
+            ),
+            ("POST", "/closed/token") => (
+                200,
+                String::new(),
+                r#"{"access_token":"at","refresh_token":"rt","token_type":"Bearer","expires_in":3600}"#.into(),
+            ),
+            _ => (404, String::new(), "{}".into()),
+        }
+    });
+    *origin.lock().unwrap() = base.clone();
+    let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
+    let cancel = || Arc::new(AtomicBool::new(false));
+    let _turn = BROWSER_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    *TEST_BROWSER.lock().unwrap() = Some(approve);
+    let refused = sign_in(
+        &format!("{base}/dav/"),
+        "caldav",
+        tls(),
+        "",
+        "ana",
+        cancel(),
+    );
+    let given = sign_in(
+        &format!("{base}/dav/"),
+        "caldav",
+        tls(),
+        " dav-client ",
+        "ana",
+        cancel(),
+    );
+    *TEST_BROWSER.lock().unwrap() = None;
+    let err = refused.unwrap_err();
+    assert!(format!("{err:#}").contains("client ID"), "{err:#}");
+    let tokens = given?;
+    assert_eq!(tokens.client_id, "dav-client");
+    assert_eq!(tokens.access_token, "at");
+    srv.join().unwrap();
+    Ok(())
+}

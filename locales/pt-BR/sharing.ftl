@@ -88,8 +88,30 @@ public-links-copy = Copiar link
 
 public-links-delete = Excluir
 
+public-links-label = Usar rótulo
+
 public-links-delete-title = Excluir este link?
 
 public-links-delete-body = Os apps que o usam deixam de receber esta agenda.
 
 public-links-unreadable = Este link não pode ser aberto aqui.
+
+public-links-shared-with-you = Agendas compartilhadas com você
+
+public-links-shared-calendar = Agenda compartilhada
+
+public-links-shared-from = De { $from } para { $to } · { $access }
+
+public-links-shared-reads = ver eventos
+
+public-links-shared-writes = ver e alterar eventos
+
+public-links-accept = Aceitar
+
+public-links-decline = Recusar
+
+public-links-declined = Agenda recusada.
+
+public-links-accepted-verified = Agenda adicionada. A assinatura de quem compartilhou confere com a chave fixada dessa pessoa.
+
+public-links-accepted-unverified = Agenda adicionada. Não há chave fixada para quem compartilhou, então a assinatura não pôde ser verificada.

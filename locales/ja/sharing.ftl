@@ -87,8 +87,30 @@ public-links-copy = リンクをコピー
 
 public-links-delete = 削除
 
+public-links-label = ラベルを使用
+
 public-links-delete-title = このリンクを削除しますか？
 
 public-links-delete-body = このリンクを使っているアプリには、カレンダーが届かなくなります。
 
 public-links-unreadable = このリンクはここでは開けません。
+
+public-links-shared-with-you = あなたと共有されたカレンダー
+
+public-links-shared-calendar = 共有カレンダー
+
+public-links-shared-from = { $from } から { $to } へ · { $access }
+
+public-links-shared-reads = 予定を表示
+
+public-links-shared-writes = 予定を表示・変更
+
+public-links-accept = 承諾
+
+public-links-decline = 辞退
+
+public-links-declined = カレンダーを辞退しました。
+
+public-links-accepted-verified = カレンダーを追加しました。共有者の署名は、固定された鍵と一致しています。
+
+public-links-accepted-unverified = カレンダーを追加しました。共有者の鍵が固定されていないため、署名を確認できませんでした。

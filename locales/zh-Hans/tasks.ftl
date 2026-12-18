@@ -14,7 +14,9 @@ manage-tasks-exchange-tasks = Exchange 工作（{ $email }）
 manage-tasks-only-tasks-go-in-a-task-list = 工作列表中只能放工作。
 manage-tasks-give-the-list-a-name = 请为列表命名。
 manage-tasks-that-list-name-cant-be-used = 列表名称为单行，最多 255 个字符。
-manage-tasks-this-list-doesnt-repeat-tasks = 此列表中的工作无法重复。Exchange 的工作列表才能重复工作。
+manage-tasks-this-list-doesnt-repeat-tasks = 此列表中的工作无法重复。
+
+manage-tasks-repeat-needs-due = 请为工作设置到期日，才能让它重复。
 manage-tasks-this-account-cant-make-task-lists = 你的工作服务都不允许 Picacho 创建工作列表。Exchange、保存工作的 JMAP 服务器、Microsoft To Do 和 Google Tasks 则允许。
 manage-tasks-this-list-cant-be-changed = 无法在这里重命名或删除此列表：它是服务自己的列表，或服务不允许 Picacho 变更其列表。
 manage-tasks-the-service-didnt-say-which-list = 工作服务没有说明它创建了哪个列表。

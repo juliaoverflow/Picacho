@@ -59,8 +59,30 @@ public-links-copy = העתקת הקישור
 
 public-links-delete = מחיקה
 
+public-links-label = שימוש בתווית
+
 public-links-delete-title = למחוק את הקישור הזה?
 
 public-links-delete-body = אפליקציות שמשתמשות בו יפסיקו לקבל את היומן הזה.
 
 public-links-unreadable = אי אפשר לפתוח את הקישור הזה כאן.
+
+public-links-shared-with-you = יומנים ששותפו איתכם
+
+public-links-shared-calendar = יומן משותף
+
+public-links-shared-from = מ-{ $from } אל { $to } · { $access }
+
+public-links-shared-reads = צפייה באירועים
+
+public-links-shared-writes = צפייה באירועים ושינוי שלהם
+
+public-links-accept = קבלה
+
+public-links-decline = דחייה
+
+public-links-declined = היומן נדחה.
+
+public-links-accepted-verified = היומן נוסף. החתימה של מי ששיתף תואמת למפתח המוצמד שלו.
+
+public-links-accepted-unverified = היומן נוסף. אין מפתח מוצמד עבור מי ששיתף, ולכן לא ניתן היה לבדוק את החתימה שלו.

@@ -125,6 +125,8 @@ calendar-views-show-zone = عرض
 calendar-views-remove-zone = إزالة
 calendar-views-zone-changes = يتغير فرق التوقيت في { $day }؛ الساعات المعروضة بجانبه هي ساعات { $shown }.
 
+calendar-views-travel = { $minutes } دقيقة للوصول
+
 calendar-views-calendar-system = التقويم
 
 calendar-views-calendar-name = { $calendar ->

@@ -14,8 +14,8 @@ fn header<'a>(r: &'a Response, name: &str) -> Option<&'a str> {
 #[test]
 fn accept_picks_the_form_by_quality_and_how_specific_it_is() {
     use Form::*;
-    let cal = |a: &str| accepted(Some(a), Kind::Calendar);
-    assert_eq!(accepted(None, Kind::Calendar), Text);
+    let cal = |a: &str| accepted(Some(a), Kind::Calendar).form;
+    assert_eq!(accepted(None, Kind::Calendar), Wanted::TEXT);
     assert_eq!(cal(""), Text);
     assert_eq!(cal("application/calendar+json"), Json);
     assert_eq!(cal("application/calendar+xml, text/calendar;q=0.5"), Xml);
@@ -32,7 +32,7 @@ fn accept_picks_the_form_by_quality_and_how_specific_it_is() {
     assert_eq!(cal("text/calendar;q=0, */*;q=0.5"), Json);
     assert_eq!(cal("image/png"), Text);
     assert_eq!(cal("application/calendar+json;q=nonsense"), Text);
-    let card = |a: &str| accepted(Some(a), Kind::AddressBook);
+    let card = |a: &str| accepted(Some(a), Kind::AddressBook).form;
     assert_eq!(card("application/vcard+json"), Json);
     assert_eq!(card("application/vcard+xml;q=1, text/vcard;q=0.1"), Xml);
     // Another kind's type isn't this kind's.
@@ -43,6 +43,28 @@ fn accept_picks_the_form_by_quality_and_how_specific_it_is() {
         Some(Text)
     );
     assert_eq!(Form::of("text/vcard", Kind::Calendar), None);
+    // vCard text in the version asked for, the better of two.
+    let version = |a: &str| accepted(Some(a), Kind::AddressBook).version;
+    assert_eq!(version("text/vcard; version=3.0"), Some("3.0"));
+    assert_eq!(
+        version("text/vcard;version=3.0;q=0.4, text/vcard;version=4.0"),
+        Some("4.0")
+    );
+    assert_eq!(version("text/vcard"), None);
+    assert_eq!(version("*/*"), None);
+    // A version not offered isn't that form.
+    assert_eq!(
+        card("text/vcard; version=2.1, application/vcard+json;q=0.5"),
+        Json
+    );
+    assert_eq!(
+        Wanted {
+            form: Text,
+            version: Some("4.0")
+        }
+        .content_type(Kind::AddressBook),
+        "text/vcard; charset=utf-8; version=4.0"
+    );
     // Bounded: ranges past the most read are ignored.
     let many = format!(
         "{}application/calendar+json",
@@ -148,6 +170,35 @@ fn items_are_given_and_taken_as_json_and_xml() {
     );
     assert_eq!(r.status, 400);
     assert!(body(&r).contains("valid-calendar-data"));
+
+    // A card in the vCard version asked for.
+    let r = get("/dav/addressbooks/book1/c1.vcf", "text/vcard; version=3.0");
+    assert!(
+        body(&r).contains("VERSION:3.0") && body(&r).contains("N:;;;;"),
+        "{}",
+        body(&r)
+    );
+    assert_eq!(
+        header(&r, "Content-Type"),
+        Some("text/vcard; charset=utf-8; version=3.0")
+    );
+    let report = r#"<card:addressbook-multiget xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><card:address-data content-type="text/vcard" version="3.0"/></d:prop><d:href>/dav/addressbooks/book1/c1.vcf</d:href></card:addressbook-multiget>"#;
+    let b = body(&ask(
+        &repo,
+        "REPORT",
+        "/dav/addressbooks/book1/",
+        Some(1),
+        report,
+    ));
+    assert!(b.contains("VERSION:3.0"), "{b}");
+    let b = body(&ask(
+        &repo,
+        "REPORT",
+        "/dav/addressbooks/book1/",
+        Some(1),
+        &report.replace("3.0", "4.0"),
+    ));
+    assert!(b.contains("VERSION:4.0"));
 
     // A report's data in the form it asks for.
     let multiget = r#"<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data content-type="application/calendar+json" version="2.0"/></d:prop><d:href>/dav/calendars/cal1/e1.ics</d:href></c:calendar-multiget>"#;
@@ -328,6 +379,13 @@ fn collections_say_what_they_are_for_their_zone_and_room() {
     ));
     assert!(!b.contains("<c:calendar-timezone>") && !b.contains("<card:addressbook-description>"));
     assert!(b.contains("<d:quota-used-bytes>0</d:quota-used-bytes>"));
+    // A home's: its collections' together.
+    let b = body(&ask(&repo, "PROPFIND", "/dav/calendars/", Some(0), asked));
+    assert!(b.contains(&format!(
+        "<d:quota-used-bytes>{}</d:quota-used-bytes>",
+        EVENT.len()
+    )));
+    assert!(b.contains("<d:quota-available-bytes>1000000</d:quota-available-bytes>"));
 
     // A time zone set must be one; an app's description is kept.
     let set = |prop: &str| {

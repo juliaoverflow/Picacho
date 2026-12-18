@@ -67,6 +67,8 @@ ui-sign-in-to-proton-pass = Proton Pass にサインイン
 
 ui-user-name = ユーザー名
 
+ui-client-id-optional = ブラウザでのサインイン用。サーバーが必要とする場合のみ
+
 ui-password-or-app-password = パスワードまたはアプリパスワード
 
 ui-title = タイトル
@@ -588,7 +590,7 @@ ui-messages-2 = { $count } 件のメッセージ
 
 ui-recommended = おすすめ
 
-ui-private-email-designed-for-picacho-sign = Picacho 向けに設計されたプライベートなメール。一度サインインするだけで、パスワードをコピーする必要はありません。
+ui-private-email-designed-for-picacho-sign = Picacho 向けに設計されたプライベートなメール。
 
 ui-use-another-provider = 別のプロバイダーを使う
 

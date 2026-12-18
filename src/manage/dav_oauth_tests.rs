@@ -72,6 +72,7 @@ fn a_caldav_server_is_signed_in_to_in_the_browser() -> Result<()> {
     let connected = b.connect_calendar_in_browser(
         &format!("{base}/dav/"),
         "ana",
+        "",
         Arc::new(AtomicBool::new(false)),
     );
     *crate::sync::oauth::TEST_BROWSER.lock().unwrap() = None;

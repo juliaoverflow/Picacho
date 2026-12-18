@@ -396,3 +396,47 @@ fn request_details_are_read_carefully() {
         vec!["a".to_owned()]
     );
 }
+
+#[test]
+fn your_availability_is_said_and_counted_in_your_free_busy() {
+    const WEEKDAYS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VAVAILABILITY\r\nUID:a1\r\nDTSTAMP:20261101T000000Z\r\nBEGIN:AVAILABLE\r\nUID:a2\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261130T090000Z\r\nDTEND:20261130T170000Z\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR\r\nEND:AVAILABLE\r\nEND:VAVAILABILITY\r\nEND:VCALENDAR\r\n";
+    let repo = Repo::with(&[]);
+    {
+        let mut m = repo.0.lock().unwrap();
+        m.addresses = vec!["ana@example.org".into()];
+        m.busy.insert(
+            "ana@example.org".into(),
+            vec![(1_796_115_600, 1_796_119_200)],
+        );
+        m.availability = Some(WEEKDAYS.into());
+    }
+    let props = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-availability/></d:prop></d:propfind>"#;
+    let b = body(&ask(&repo, "PROPFIND", "/dav/inbox/", Some(0), props));
+    assert!(
+        b.contains("<c:calendar-availability>BEGIN:VCALENDAR"),
+        "{b}"
+    );
+    assert!(b.contains("BEGIN:VAVAILABILITY"));
+    // Not on the outbox, and it can't be set.
+    let b = body(&ask(&repo, "PROPFIND", "/dav/outbox/", Some(0), props));
+    assert!(b.contains("404 Not Found"));
+
+    let r = post(
+        &repo,
+        "/dav/outbox/",
+        "",
+        &[("Content-Type", "text/calendar")],
+        FREE_BUSY.as_bytes(),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let b = crate::sync::ical::unfold(&body(&r).replace("&#13;", "")).join("\n");
+    let ana = b.split("<c:response>").nth(1).unwrap();
+    assert!(
+        ana.contains("FREEBUSY;FBTYPE=BUSY-UNAVAILABLE:20261201T000000Z/20261201T090000Z,20261201T170000Z/20261202T000000Z"),
+        "{ana}"
+    );
+    assert!(ana.contains("FREEBUSY;FBTYPE=BUSY:20261201T090000Z/20261201T100000Z"));
+    // Someone else's isn't yours.
+    let stranger = b.split("<c:response>").nth(2).unwrap();
+    assert!(!stranger.contains("BUSY-UNAVAILABLE"));
+}

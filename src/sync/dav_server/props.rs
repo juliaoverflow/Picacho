@@ -184,6 +184,7 @@ pub(super) fn protected(p: &Prop) -> bool {
         "max-attachment-size",
         "max-attachments-per-resource",
         "schedule-tag",
+        "calendar-availability",
     ];
     const CARDDAV_LIVE: &[&str] = &[
         "addressbook-home-set",
@@ -197,7 +198,11 @@ pub(super) fn protected(p: &Prop) -> bool {
         DAV => among(DAV_LIVE),
         CALDAV => among(CALDAV_LIVE),
         CARDDAV => among(CARDDAV_LIVE),
-        CS => p.name == "getctag",
+        CS => matches!(
+            p.name.as_str(),
+            "getctag" | "invite" | "allowed-sharing-modes"
+        ),
+        acl::OC => p.name == "invite",
         _ => false,
     }
 }

@@ -325,6 +325,8 @@ reader-keep-on-server = Guardar en el servidor
 
 reader-tuta-sender-verified = Tuta verificó la clave del remitente.
 
+reader-tuta-sender-verified-by-you = Tuta verificó la clave del remitente, que tú verificaste.
+
 reader-tuta-sender-failed = Tuta no pudo verificar la clave del remitente.
 
 reader-tuta-sender-downgraded = Cifrado más antiguo: el remitente no está verificado.
@@ -359,6 +361,20 @@ proton-extras-eo-password = Contraseña
 
 proton-extras-eo-open = Abrir
 
+proton-extras-eo-reply = Responder
+
+proton-extras-eo-send-reply = Enviar respuesta
+
+proton-extras-eo-attach = Adjuntar archivos…
+
+proton-extras-eo-remove-file = Quitar { $name }
+
+proton-extras-eo-replied = Respuesta enviada a través de Proton.
+
+proton-extras-eo-replied-tuta = Respuesta enviada a través de Tuta.
+
+proton-extras-eo-password-first = Escribe primero la contraseña del mensaje.
+
 tuta-report-spam = Marcar como spam
 
 tuta-report-phishing = Denunciar phishing
@@ -366,3 +382,12 @@ tuta-report-phishing = Denunciar phishing
 tuta-reported-spam = Se avisó a Tuta de que es spam.
 
 tuta-reported-phishing = Se avisó a Tuta de que es phishing.
+
+tuta-report-asked-title = { $count ->
+        [one] ¿Denunciar este mensaje a Tuta como spam?
+       *[other] ¿Denunciar { $count } mensajes a Tuta como spam?
+    }
+
+tuta-report-asked-body = Así Tuta puede leer estos mensajes, y ningún otro, para mejorar su filtro de spam.
+
+tuta-report-asked-report = Denunciar

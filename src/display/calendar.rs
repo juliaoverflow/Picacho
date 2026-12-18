@@ -1212,15 +1212,16 @@ impl MailApp {
                     return;
                 }
                 let user = self.calendar_user.read(cx).value().trim().to_owned();
+                let client = self.calendar_client_id.read(cx).value().trim().to_owned();
                 let another = self.backend.primary_calendar_server().is_some();
                 self.calendar_run(cx, move |b| {
                     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let n = if another {
                         b.add_calendar_source(|| {
-                            b.connect_calendar_in_browser(&url, &user, cancel)
+                            b.connect_calendar_in_browser(&url, &user, &client, cancel)
                         })?
                     } else {
-                        b.connect_calendar_in_browser(&url, &user, cancel)?
+                        b.connect_calendar_in_browser(&url, &user, &client, cancel)?
                     };
                     Ok(t!("calendar-read-events", n = n))
                 });
@@ -1743,6 +1744,12 @@ impl MailApp {
                 self.calendar_run(cx, move |b| {
                     b.remove_calendar_source(&id)?;
                     Ok(t!("calendar-calendar-removed").into())
+                });
+            }
+            Action::MoveCalendar(href, up) => {
+                self.calendar_run(cx, move |b| {
+                    b.move_calendar(&href, up)?;
+                    Ok(t!("calendar-moved").into())
                 });
             }
             Action::RenameCalendar(href) => {
@@ -2371,6 +2378,11 @@ impl MailApp {
                         t!("calendar-password"),
                         "calendar-password",
                         &self.calendar_password,
+                    ))
+                    .child(labelled(
+                        t!("calendar-client-id"),
+                        "calendar-client-id",
+                        self.calendar_client_id.shown(cx),
                     ))
                     .child(
                         div()
@@ -3583,6 +3595,11 @@ impl MailApp {
                             "calendar-password",
                             &self.calendar_password,
                         ))
+                        .child(labelled(
+                            t!("calendar-client-id"),
+                            "calendar-client-id",
+                            self.calendar_client_id.shown(cx),
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -3833,7 +3850,13 @@ impl MailApp {
         let all = self.backend.calendars();
         if !all.is_empty() {
             let mut list = div().id("calendar-list").flex().flex_col().gap_2();
-            for cal in all.iter().filter(|c| c.writable) {
+            let writable: Vec<&crate::sync::caldav::Calendar> =
+                all.iter().filter(|c| c.writable).collect();
+            for (place, cal) in writable.iter().enumerate() {
+                // Up and down where the server keeps an order (CalDAV).
+                let ordered = self.backend.orders_calendar(&cal.href);
+                let first = place == 0;
+                let last = place + 1 == writable.len();
                 list = list.child(
                     div()
                         .flex()
@@ -3907,6 +3930,26 @@ impl MailApp {
                                     cal.href.clone(),
                                     cal.name.clone(),
                                 )),
+                                false,
+                                cx,
+                            ))
+                        })
+                        .when(ordered && !first, |d| {
+                            d.child(self.button(
+                                format!("calendar-move-up-{}", cal.href),
+                                t!("calendar-move-up"),
+                                "",
+                                Action::MoveCalendar(cal.href.clone(), true),
+                                false,
+                                cx,
+                            ))
+                        })
+                        .when(ordered && !last, |d| {
+                            d.child(self.button(
+                                format!("calendar-move-down-{}", cal.href),
+                                t!("calendar-move-down"),
+                                "",
+                                Action::MoveCalendar(cal.href.clone(), false),
                                 false,
                                 cx,
                             ))
@@ -4008,13 +4051,13 @@ impl MailApp {
             ));
         }
         // Open tasks.
-        // The workspace's calendars' tasks.
-        let tasks: Vec<_> = self
-            .backend
-            .calendar_tasks()
-            .into_iter()
-            .filter(|t| self.shows_calendar(&t.calendar))
-            .collect();
+        // The workspace's calendars' tasks, one shown in several once.
+        let tasks: Vec<_> = crate::manage::backend::calendar::tasks::listed_once(
+            self.backend
+                .calendar_tasks()
+                .into_iter()
+                .filter(|t| self.shows_calendar(&t.calendar)),
+        );
         let mut task_section = None;
         if !tasks.is_empty() {
             let count = tasks.len();

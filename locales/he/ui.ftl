@@ -33,6 +33,8 @@ ui-api-key = מפתח API
 ui-proton-pass-extra-password = סיסמה נוספת (לא חובה)
 ui-sign-in-to-proton-pass = כניסה ל-Proton Pass
 ui-user-name = שם משתמש
+
+ui-client-id-optional = לכניסה דרך הדפדפן, אם השרת דורש מזהה
 ui-password-or-app-password = סיסמה או סיסמת אפליקציה
 ui-title = כותרת
 ui-where-optional = מקום (לא חובה)
@@ -370,7 +372,7 @@ ui-messages-2 =
        *[other] { $count } הודעות
     }
 ui-recommended = מומלץ
-ui-private-email-designed-for-picacho-sign = דואר פרטי שתוכנן עבור Picacho. היכנסו פעם אחת, בלי סיסמאות להעתיק.
+ui-private-email-designed-for-picacho-sign = דואר פרטי שתוכנן עבור Picacho.
 ui-use-another-provider = שימוש בספק אחר
 ui-email-address = כתובת דואר אלקטרוני
 ui-change = שינוי

@@ -753,6 +753,8 @@ tuta-settings-automatic-contacts = הוספת נמענים לאנשי הקשר
 
 tuta-settings-apps-caption = באפליקציות של Tuta.
 
+tuta-settings-plaintext-caption = הודעות חדשות מתחילות כטקסט פשוט, כאן ובאפליקציות של Tuta.
+
 tuta-settings-domains-caption = הוסיפו לדומיין שלכם את רשומת ה-TXT שמוצגת, ואז הוסיפו כאן את הדומיין.
 
 tuta-settings-verify-record = TXT: { $record }
@@ -791,7 +793,7 @@ tuta-settings-report-moved = דואר שהועבר לספאם
 
 tuta-settings-report-moved-caption = האם לשלוח ל-Tuta דואר שאתם מעבירים לספאם, כדי לשפר את מסנן הספאם שלה.
 
-tuta-settings-report-ask = רק בדיווח
+tuta-settings-report-ask = לשאול בכל פעם
 
 tuta-settings-report-always = דיווח תמיד
 
@@ -809,11 +811,29 @@ tuta-security-factor-name = שם
 
 tuta-security-confirm = אישור עם הסיסמה שלכם
 
-tuta-security-confirm-caption = נדרשת כדי להציג את קוד השחזור או להסיר שלב כניסה. נעשה בה שימוש פעם אחת והיא לא נשמרת.
+tuta-security-confirm-caption = נדרשת כדי להציג את קוד השחזור, להוסיף מפתח אבטחה או להסיר שלב כניסה. משתמשים בה פעם אחת והיא לא נשמרת.
 
 tuta-security-factors = כניסה דו-שלבית
 
 tuta-security-factors-caption = אפליקציות אימות ומפתחות אבטחה שנדרשים בכניסה.
+
+tuta-security-add-security-key = הוספת מפתח אבטחה
+
+tuta-security-add-phone = הוספת passkey בטלפון שלכם
+
+tuta-security-add-other-device = הוספת passkey במכשיר אחר
+
+tuta-security-add-windows-hello = הוספה עם Windows Hello
+
+tuta-security-key-caption = קודם הקלידו את הסיסמה שלכם למעלה. אפשר לתת לו שם בשדה.
+
+tuta-security-key-pin = קוד PIN של המפתח
+
+tuta-security-key-twice = השתמשו במפתח פעמיים: פעם כדי להוסיף אותו, ופעם כדי לבדוק ש-Tuta מקבלת אותו.
+
+tuta-security-key-added = מפתח האבטחה נוסף.
+
+tuta-security-type-password = קודם הקלידו את סיסמת ה-Tuta שלכם.
 
 tuta-security-no-factors = לא הוגדרו.
 
@@ -908,6 +928,12 @@ tuta-keys-hide-qr = הסתרת קוד QR
 
 tuta-keys-qr-caption = סרקו באפליקציית Tuta כדי לאמת את { $address }.
 
+tuta-keys-shared = מפתחות של תיבות דואר משותפות
+
+tuta-keys-shared-caption = אחרים משווים אותם כשהם כותבים לתיבת דואר משותפת.
+
+tuta-keys-no-shared-key = לתיבת הדואר הזו עדיין אין מפתח זהות. המנהלים שלה יכולים ליצור אחד באפליקציה של Tuta.
+
 tuta-keys-contacts = מפתחות של אנשי קשר
 
 tuta-keys-contacts-caption = מפתחות של אנשים שכתבתם להם: מהימנים בפעם הראשונה, או שאימתתם בעצמכם.
@@ -974,7 +1000,19 @@ tuta-keys-forgotten = המפתח נשכח.
 
 tuta-keys-scan = אימות עם קוד QR
 
-tuta-keys-scan-caption = סרקו את קוד המפתח של איש קשר בכל קורא QR, ואז הדביקו כאן את הטקסט שלו.
+tuta-keys-scan-caption = השתמשו בתמונה של קוד המפתח של איש קשר, או בטקסט שקורא QR קרא ממנו.
+
+tuta-keys-from-picture = מתמונה…
+
+tuta-keys-paste-picture = הדבקת תמונה
+
+tuta-keys-choose-picture = בחירת תמונה של קוד המפתח
+
+tuta-keys-no-picture-copied = לא הועתקה תמונה.
+
+tuta-keys-no-code-in-picture = לא נמצא קוד QR בתמונה הזו.
+
+tuta-keys-picture-too-large = התמונה הזו גדולה מדי.
 
 tuta-keys-scanned = הטקסט מקוד ה-QR
 
@@ -1047,6 +1085,18 @@ tuta-templates-group-removed = קבוצת התבניות הוסרה.
 tuta-templates-saved = נשמר ב-Tuta.
 
 tuta-templates-removed = הוסר מ-Tuta.
+
+tuta-templates-invitations = הזמנות לקבוצות תבניות
+
+tuta-templates-invitations-caption = קבוצות תבניות שמשתמשי Tuta אחרים שיתפו איתכם. קבלת אחת מוסיפה אותה לשלכם.
+
+tuta-templates-accepted = קבוצת התבניות נוספה.
+
+tuta-templates-invitee = כתובת ה-Tuta שלהם
+
+tuta-templates-invite-caption = הזמנת משתמש Tuta עם הגישה שנבחרה.
+
+tuta-templates-type-an-address = קודם הקלידו כתובת Tuta.
 
 proton-security-group = אבטחת Proton
 

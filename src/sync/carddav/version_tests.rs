@@ -63,7 +63,7 @@ fn the_vcard_version_asked_for_is_one_the_book_lists() {
 fn a_server_refusing_the_version_is_asked_without_it() -> Result<()> {
     let refusing = Arc::new(Mutex::new(false));
     let r = refusing.clone();
-    let (port, handle) = dav::test_server(5, move |method, path, body| {
+    let (port, handle) = dav::test_server(9, move |method, path, body| {
         match (method, path) {
         ("PROPFIND", "/.well-known/carddav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/ab/own/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype><r:supported-address-data><r:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><r:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></r:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
         ("REPORT", "/ab/own/") if body.contains("version=\"4.0\"") => {
@@ -95,6 +95,68 @@ fn a_server_refusing_the_version_is_asked_without_it() -> Result<()> {
     *refusing.lock().unwrap() = true;
     let fetched = fetch_changes(&srv, "secret", tls(), &[])?;
     assert!(fetched.cards.is_empty());
-    assert_eq!(handle.join().unwrap().len(), 5);
+    // Each read: discovery, its directory lookup (2) and the book.
+    assert_eq!(handle.join().unwrap().len(), 9);
+    Ok(())
+}
+
+/// RFC 6350 §10.1: a 4.0 card is PUT as `text/vcard; version=4.0`; a
+/// server refusing that is sent it again without the version. A 3.0
+/// card goes as plain `text/vcard`.
+#[test]
+fn a_vcard4_card_is_put_with_its_version() -> Result<()> {
+    assert_eq!(
+        text_content_type("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nEND:VCARD\r\n"),
+        "text/vcard; charset=utf-8; version=4.0"
+    );
+    assert_eq!(
+        text_content_type("BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:VERSION:4.0\r\nEND:VCARD\r\n"),
+        PLAIN_VCARD
+    );
+    let (port, handle) = dav::test_server(3, |method, path, body| {
+        assert_eq!(method, "PUT");
+        let versioned = body
+            .to_ascii_lowercase()
+            .starts_with("content-type: text/vcard; charset=utf-8; version=4.0");
+        match path {
+            "/ab/strict/a.vcf" if versioned => ("415 Unsupported Media Type", String::new()),
+            "/ab/strict/a.vcf" | "/ab/own/a.vcf" => {
+                assert!(body.contains("VERSION:4.0"), "{body}");
+                assert_eq!(versioned, path == "/ab/own/a.vcf", "{body}");
+                ("201 Created", String::new())
+            }
+            _ => ("404 Not Found", String::new()),
+        }
+    });
+    let base = format!("http://127.0.0.1:{port}");
+    let four = BookLimits {
+        vcard4: true,
+        ..Default::default()
+    };
+    let srv = Server {
+        url: base.clone(),
+        user: "ana".into(),
+        books: [
+            (format!("{base}/ab/own/"), four.clone()),
+            (format!("{base}/ab/strict/"), four),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
+    let card = Card {
+        uid: "a".into(),
+        name: "Ana".into(),
+        ..Default::default()
+    };
+    for book in ["own", "strict"] {
+        let srv = Server {
+            book: format!("{base}/ab/{book}/"),
+            ..srv.clone()
+        };
+        let saved = save(&srv, "secret", tls(), &card)?;
+        assert!(saved.vcard.contains("VERSION:4.0"));
+    }
+    assert_eq!(handle.join().unwrap().len(), 3);
     Ok(())
 }

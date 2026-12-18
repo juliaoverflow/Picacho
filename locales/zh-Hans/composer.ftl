@@ -354,3 +354,11 @@ composer-tuta-password = 面向 Tuta 以外收件人的密码
 composer-tuta-password-caption = 没有 Tuta 的收件人需用此密码在 Tuta 网站上阅读。请通过其他方式告诉他们密码。
 
 composer-tuta-summary-password = 面向 Tuta 以外的收件人设有密码
+
+composer-server-files-title = 从服务器文件添加附件
+
+composer-server-files-reading = 正在读取服务器的文件…
+
+composer-server-files-none = 服务器上还没有文件。
+
+composer-server-files-attach = 附加 { $name }

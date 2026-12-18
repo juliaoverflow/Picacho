@@ -180,6 +180,8 @@ calendar-views-show-zone = Mostrar
 calendar-views-remove-zone = Remover
 calendar-views-zone-changes = A diferença de horário muda em { $day }; as horas mostradas são as de { $shown }.
 
+calendar-views-travel = { $minutes } min de deslocamento
+
 calendar-views-calendar-system = Calendário
 
 calendar-views-calendar-name = { $calendar ->

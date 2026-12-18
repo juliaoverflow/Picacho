@@ -14,7 +14,9 @@ manage-tasks-exchange-tasks = مهام Exchange ({ $email })
 manage-tasks-only-tasks-go-in-a-task-list = لا يوضع في قائمة المهام إلا المهام.
 manage-tasks-give-the-list-a-name = أعطِ القائمة اسمًا.
 manage-tasks-that-list-name-cant-be-used = اسم القائمة سطر واحد من 255 حرفًا على الأكثر.
-manage-tasks-this-list-doesnt-repeat-tasks = لا يمكن تكرار المهام في هذه القائمة. قوائم مهام Exchange تكرر المهام.
+manage-tasks-this-list-doesnt-repeat-tasks = لا يمكن تكرار المهام في هذه القائمة.
+
+manage-tasks-repeat-needs-due = أعطِ المهمة موعد استحقاق لتكرارها.
 manage-tasks-this-account-cant-make-task-lists = لا تتيح أي من خدمات المهام لديك لـ Picacho إنشاء قوائم مهام. أما Exchange وخوادم JMAP التي تحتفظ بالمهام وMicrosoft To Do وGoogle Tasks فتتيح ذلك.
 manage-tasks-this-list-cant-be-changed = لا يمكن إعادة تسمية هذه القائمة أو حذفها هنا: فهي قائمة الخدمة نفسها، أو لا تسمح الخدمة لـ Picacho بتغيير قوائمها.
 manage-tasks-the-service-didnt-say-which-list = لم تحدد خدمة المهام أي قائمة أنشأتها.

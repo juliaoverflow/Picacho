@@ -93,6 +93,69 @@ impl Form {
     }
 }
 
+/// A form and, for vCard text, the version asked for (`3.0`, `4.0`;
+/// None: as kept). jCard and xCard are always 4.0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub form: Form,
+    pub version: Option<&'static str>,
+}
+
+impl Wanted {
+    pub const TEXT: Wanted = Wanted {
+        form: Form::Text,
+        version: None,
+    };
+
+    fn of(form: Form) -> Self {
+        Wanted {
+            form,
+            version: None,
+        }
+    }
+
+    /// Item text `text` of `kind` as wanted.
+    pub fn write(self, kind: Kind, text: &str) -> Result<String> {
+        use crate::sync::carddav::{to_vcard3, to_vcard4};
+        if kind == Kind::Calendar {
+            return self.form.write(kind, text);
+        }
+        match (self.form, self.version) {
+            (Form::Text, None) => Ok(text.to_owned()),
+            (Form::Text, Some("3.0")) => Ok(to_vcard3(text)),
+            (Form::Text, Some(_)) => Ok(to_vcard4(text)),
+            (form, _) => form.write(kind, &to_vcard4(text)),
+        }
+    }
+
+    /// The `Content-Type` it's given with.
+    pub fn content_type(self, kind: Kind) -> String {
+        match (self.form, self.version) {
+            (Form::Text, Some(v)) if kind == Kind::AddressBook => {
+                format!("text/vcard; charset=utf-8; version={v}")
+            }
+            (form, _) => form.content_type(kind),
+        }
+    }
+}
+
+/// A vCard version a media range or `address-data` names, of those given.
+fn card_version(v: &str) -> Option<&'static str> {
+    match v.trim().trim_matches('"') {
+        "3.0" => Some("3.0"),
+        "4.0" => Some("4.0"),
+        _ => None,
+    }
+}
+
+/// A media range's `version` parameter.
+fn version_param(range: &str) -> Option<&str> {
+    range.split(';').skip(1).find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        k.trim().eq_ignore_ascii_case("version").then_some(v)
+    })
+}
+
 /// A media type's `type/subtype`, lower case, parameters left out.
 fn essence(media: &str) -> String {
     media
@@ -125,24 +188,36 @@ fn quality(range: &str) -> u16 {
 /// the one of the highest quality, the most specific range saying it;
 /// text where none is said or none it names is offered, as a server that
 /// ignores `Accept` would answer.
-pub fn accepted(accept: Option<&str>, kind: Kind) -> Form {
+///
+/// A vCard text range's `version` (`text/vcard; version=4.0`, RFC 6350
+/// §10.1) says the version it's given in; one not offered isn't that
+/// form.
+pub fn accepted(accept: Option<&str>, kind: Kind) -> Wanted {
     let Some(accept) = accept.filter(|a| !a.trim().is_empty()) else {
-        return Form::Text;
+        return Wanted::TEXT;
     };
-    let ranges: Vec<(String, u16)> = accept
+    let ranges: Vec<(String, u16, Option<&'static str>)> = accept
         .split(',')
         .take(MAX_ACCEPT_RANGES)
-        .map(|r| (essence(r), quality(r)))
-        .filter(|(e, _)| !e.is_empty())
+        .filter_map(|r| {
+            let version = match version_param(r) {
+                None => None,
+                Some(v) if kind == Kind::AddressBook => Some(card_version(v)?),
+                Some(_) => None,
+            };
+            Some((essence(r), quality(r), version))
+        })
+        .filter(|(e, ..)| !e.is_empty())
         .collect();
-    // Each form's quality by the most specific range naming it.
-    let mut best: Option<(Form, u16)> = None;
+    // Each form's quality by the most specific range naming it (the best
+    // of those equally specific).
+    let mut best: Option<(Wanted, u16)> = None;
     for form in Form::ALL {
         let ty = form.essence(kind);
         let major = ty.split('/').next().unwrap_or_default();
         let mut specificity = 0;
-        let mut q = None;
-        for (e, rq) in &ranges {
+        let mut chosen: Option<(u16, Option<&'static str>)> = None;
+        for (e, rq, version) in &ranges {
             let level = if e == ty || (form == Form::Text && Form::of(e, kind) == Some(form)) {
                 3
             } else if e.strip_suffix("/*") == Some(major) {
@@ -152,26 +227,28 @@ pub fn accepted(accept: Option<&str>, kind: Kind) -> Form {
             } else {
                 continue;
             };
-            if level > specificity {
+            let better = level > specificity
+                || (level == specificity && chosen.is_some_and(|(q, _)| *rq > q));
+            if better {
                 specificity = level;
-                q = Some(*rq);
+                chosen = Some((*rq, version.filter(|_| level == 3 && form == Form::Text)));
             }
         }
         // Ties go to the earlier form: text first.
-        if let Some(q) = q.filter(|q| *q > 0)
+        if let Some((q, version)) = chosen.filter(|(q, _)| *q > 0)
             && best.is_none_or(|(_, b)| q > b)
         {
-            best = Some((form, q));
+            best = Some((Wanted { form, version }, q));
         }
     }
-    best.map_or(Form::Text, |(f, _)| f)
+    best.map_or(Wanted::TEXT, |(w, _)| w)
 }
 
 /// The form a `calendar-data` or `address-data` element asks for (its
 /// `content-type` and `version`); Err: the 403 answering one not offered.
-pub fn asked_form(element: Option<roxmltree::Node>, kind: Kind) -> Result<Form, Response> {
+pub fn asked_form(element: Option<roxmltree::Node>, kind: Kind) -> Result<Wanted, Response> {
     let Some(element) = element else {
-        return Ok(Form::Text);
+        return Ok(Wanted::TEXT);
     };
     let refusal = || match kind {
         Kind::Calendar => refused(403, "<c:supported-calendar-data/>"),
@@ -182,8 +259,13 @@ pub fn asked_form(element: Option<roxmltree::Node>, kind: Kind) -> Result<Form, 
         Some(t) => Form::of(t, kind).ok_or_else(refusal)?,
     };
     match element.attribute("version").map(str::trim) {
-        None => Ok(form),
-        Some(v) if form.versions(kind).contains(&v) => Ok(form),
+        None => Ok(Wanted::of(form)),
+        Some(v) if form.versions(kind).contains(&v) => Ok(Wanted {
+            form,
+            version: (kind == Kind::AddressBook && form == Form::Text)
+                .then(|| card_version(v))
+                .flatten(),
+        }),
         Some(_) => Err(refusal()),
     }
 }

@@ -25,6 +25,7 @@ use base64::Engine as _;
 use roxmltree::Node;
 use std::time::Duration;
 
+pub mod activesync;
 pub mod ntlm;
 pub mod share;
 pub mod tasks;
@@ -960,15 +961,49 @@ fn send_kept(
     timeout: Option<Duration>,
     kept: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<reqwest::blocking::Response> {
+    send_as(
+        reqwest::Method::POST,
+        http,
+        url,
+        auth,
+        content_type,
+        &[],
+        body,
+        binding,
+        reach,
+        timeout,
+        kept,
+    )
+}
+
+/// `send_kept` with another method and headers of its own (ActiveSync's).
+#[allow(clippy::too_many_arguments)]
+fn send_as(
+    method: reqwest::Method,
+    http: &reqwest::blocking::Client,
+    url: &str,
+    auth: &Auth,
+    content_type: &str,
+    headers: &[(&str, String)],
+    body: impl Into<bytes::Bytes>,
+    binding: &Binding,
+    reach: Reach,
+    timeout: Option<Duration>,
+    kept: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<reqwest::blocking::Response> {
     use std::sync::atomic::Ordering;
     // Shared, not copied, by each request that carries it (NTLM's may
     // send it twice).
     let body: bytes::Bytes = body.into();
     let request =
         |authorization: Option<String>, with_body: bool| -> Result<reqwest::blocking::Response> {
-            let mut b = http
-                .post(url)
-                .header(reqwest::header::CONTENT_TYPE, content_type);
+            let mut b = http.request(method.clone(), url);
+            if !content_type.is_empty() {
+                b = b.header(reqwest::header::CONTENT_TYPE, content_type);
+            }
+            for (name, value) in headers {
+                b = b.header(*name, value);
+            }
             if let Some(timeout) = timeout {
                 b = b.timeout(timeout);
             }

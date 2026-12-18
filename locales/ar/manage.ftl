@@ -153,6 +153,8 @@ manage-calendar-tasks = المهام
 manage-calendar-add-someone-to-see-when-theyre = أضف شخصًا لترى متى يكون متاحًا.
 manage-calendar-attach-files-to-events-on-a = أرفق ملفات بالأحداث في تقويم CalDAV.
 manage-calendar-this-event-is-no-longer-in = لم يعد هذا الحدث في تقويمك. اقرأه مرة أخرى.
+
+manage-calendar-reminders-unreadable = تعذّرت قراءة التذكيرات التي شاركتها أجهزتك الأخرى.
 manage-calendar-attachments-are-kept-on-caldav-calendars = تُحفظ المرفقات في تقويمات CalDAV.
 manage-calendar-give-the-event-a-title = أعطِ الحدث عنوانًا.
 manage-calendar-the-event-ends-before-it-starts = ينتهي الحدث قبل أن يبدأ.
@@ -340,11 +342,11 @@ manage-jmap-these-accounts-dont-share-a-sign = لا تتشارك هذه الحس
 manage-jmap-the-account-to-copy-from-isnt = الحساب المراد النسخ منه غير معروف.
 manage-jmap-attachment-not-found = المرفق غير موجود
 manage-jmap-enter-a-folder-name-without = أدخل اسم مجلد دون «/».
-manage-jmap-only-jmap-folders-are-moved-this = مجلدات JMAP وحدها تُنقل بهذه الطريقة.
+manage-jmap-only-jmap-folders-are-moved-this = مجلدات JMAP وTuta وحدها تُنقل بهذه الطريقة.
 manage-jmap-a-folder-cant-go-inside-itself = لا يمكن لمجلد أن يوضع داخل نفسه.
 manage-jmap-you-may-not-make-folders-inside = لا يُسمح لك بإنشاء مجلدات داخل «{ $folder }».
-manage-jmap-only-jmap-folders-are-subscribed-to = مجلدات JMAP وحدها يُشترك فيها بهذه الطريقة.
-manage-jmap-only-jmap-folders-are-listed-this = مجلدات JMAP وحدها تُسرد بهذه الطريقة.
+manage-jmap-only-jmap-folders-are-subscribed-to = مجلدات IMAP وJMAP وحدها يُشترك فيها بهذه الطريقة.
+manage-jmap-only-jmap-folders-are-listed-this = مجلدات IMAP وJMAP وحدها تُسرد بهذه الطريقة.
 manage-jmap-this-jmap-server-has-no-server = ليس لدى خادم JMAP هذا عوامل تصفية خادم، بل رد غياب فقط.
 manage-jmap-this-jmap-server-doesnt-offer-server = لا يتيح خادم JMAP هذا عوامل تصفية الخادم (JMAP for Sieve Scripts).
 manage-large-invalid-download-folder = مجلد التنزيل غير صالح
@@ -695,7 +697,7 @@ manage-calendar-not-a-proton-calendar = ذلك ليس أحد تقويمات Prot
 manage-calendar-only-google-accounts = حسابات Google المسجّل الدخول إليها عبر Google وحدها تحتفظ بالتقويمات وجهات الاتصال هنا بهذه الطريقة.
 manage-calendar-only-proton-accounts = حسابات Proton المسجّل الدخول إليها دون Bridge وحدها تحتفظ بالتقويمات وجهات الاتصال هنا بهذه الطريقة.
 manage-calendar-proton-calendar-doesnt-send-invitations = لا ترسل خوادم Proton الدعوات: يرسلها Picacho بالبريد من عنوان التقويم، كما تفعل تطبيقات Proton نفسها.
-manage-calendar-proton-keeps-the-series-answer = يحتفظ تقويم Proton برد واحد لهذا الحدث المتكرر، لذا يعرض رد السلسلة لهذا التكرار؛ وعند المنظِّم الرد الذي أرسلته.
+manage-calendar-proton-keeps-the-series-answer = لا يحتوي تقويم Proton الخاص بك على هذا التكرار؛ وعند المنظِّم الرد الذي أرسلته.
 manage-calendar-subscribed-calendars-are-read-only = التقويم المشترَك فيه للقراءة فقط: أحداثه ملك ناشره.
 manage-calendar-this-calendar-cant-say-when-people = لا يستطيع هذا التقويم تحديد متى يكون الأشخاص مشغولين.
 manage-calendar-this-calendar-is-no-longer-on = لم يعد هذا التقويم موجودًا؛ اقرأ تقويماتك مرة أخرى.
@@ -942,6 +944,8 @@ manage-compose-assist-strayed = كتب { $service } شيئًا غير ما طُ�
 manage-delegation-copy-not-allowed = نسخة هذه الرسالة موجودة في المرسلة الخاصة بك: لم تسمح Microsoft بعد لـ Picacho بحفظ نسخ في المرسلة الخاصة بـ { $mailbox }. احفظ ذلك العنوان مرة أخرى في الإعدادات للسماح بذلك.
 
 manage-delegation-copy-unreachable = نسخة هذه الرسالة موجودة في المرسلة الخاصة بك: لا يستطيع حسابك فتح المرسلة الخاصة بـ { $mailbox }. يمكن لمسؤوله منحك حق الوصول إلى ذلك الصندوق.
+manage-activesync-not-offered = لا يستطيع Exchange ActiveSync فعل ذلك.
+manage-activesync-cant-hold = لا يستطيع Exchange ActiveSync الاحتفاظ برسالة لإرسالها لاحقًا.
 
 manage-delegation-copy-access-declined = لم تمنح Microsoft تطبيق Picacho حق الإرسال من الصناديق المشتركة، لذلك لا يمكن حفظ نسخها في المرسلة الخاصة بها.
 
@@ -984,6 +988,8 @@ manage-tuta-the-folder-no-longer-exists-at = لم يعد المجلد «{ $name 
 manage-tuta-enter-your-tuta-password = أدخل كلمة مرور Tuta.
 manage-tuta-that-tuta-account-doesnt-have = ليس في حساب Tuta ذاك { $email }. سجّل الدخول إلى الحساب الذي ينتمي إليه.
 manage-tuta-this-message-isnt-from-tuta = هذه الرسالة ليست من Tuta.
+
+manage-reply-file-unreadable = تعذّرت قراءة { $name }.
 manage-tuta-tuta-doesnt-move-mail-to = لا تنقل Tuta البريد إلى { $label }.
 manage-tuta-a-draft-at-tuta-is-too = مسودة عند Tuta أكبر من أن تُفتح هنا.
 
@@ -1078,6 +1084,8 @@ manage-extras-relayed-mail-waits = { $count ->
 
 manage-cloud-tuta-link-password-missing = تحتاج روابط Tuta Drive إلى كلمة مرور، لكن لا توجد كلمة محفوظة. عيّنها من جديد في الإعدادات ← الكتابة ← المرفقات الكبيرة.
 
+manage-cloud-tuta-links-not-tuta-drive = لا تُشارَك المرفقات الكبيرة من Tuta Drive.
+
 manage-calendar-drive-tasks-only = المهام في Drive مخصصة لتقاويم حساب Proton أو Tuta.
 
 manage-calendar-tuta-tasks-waiting = لم تصل تغييرات المهام التي أجريتها هنا إلى Tuta Drive بعد. حاول مرة أخرى عندما يمكن الوصول إليه.
@@ -1088,7 +1096,7 @@ manage-calendar-tuta-task-too-large = المهمة كبيرة جدًا بحيث 
 
 manage-dav-server-full = لا يحتفظ Picacho بالمزيد من هذه للتطبيقات. أزل بعضها أولًا.
 
-manage-dav-server-no-color = التقاويم وحدها لها لون.
+manage-dav-server-no-color = ليس لدفاتر العناوين لون.
 
 manage-dav-server-no-calendars = لا يرى هذا التطبيق أي تقويم.
 
@@ -1157,6 +1165,10 @@ manage-calendar-delegates-are-a-caldav-servers = يُعيَّن المفوَّض
 manage-calendar-too-many-delegators = اعرض تقاويم عدد أقل من الأشخاص أولًا.
 
 manage-calendar-delegated-calendar-isnt-yours = ينتمي هذا التقويم إلى شخص جعلك مفوَّضًا عنه. هو وحده يستطيع تغييره.
+
+manage-calendar-only-caldav-calendars-are-ordered = يمكن نقل تقويمات CalDAV وحدها.
+
+manage-calendar-this-calendar-isnt-there-anymore = لم يعد هذا التقويم موجودًا.
 
 manage-calendar-dav-shared-with-you = شارك { $who } «{ $name }» معك. اقبله في الإعدادات ← التقويم.
 

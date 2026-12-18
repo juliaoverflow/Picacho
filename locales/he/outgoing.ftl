@@ -57,3 +57,5 @@ outgoing-free-busy-answer = מתי { $who } עסוק/ה, כפי שהתבקש.
 outgoing-poll-votes = הצבעות: { $poll }
 
 outgoing-voted-in-poll = { $name } הצביע/ה בסקר { $poll }.
+
+outgoing-poll-decided = הסקר { $poll } הוכרע: { $when }.

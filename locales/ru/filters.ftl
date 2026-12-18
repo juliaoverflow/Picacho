@@ -33,7 +33,7 @@ filters-from-the-server = С сервера: { $t }
 
 filters-server-administrator = Администратор сервера: { $t }
 
-filters-this-server-also-offers-this-mailbox = Этот сервер также предоставляет этот почтовый ящик по JMAP ({ $host }): так синхронизация быстрее, а изменения приходят сразу. Чтобы им пользоваться, добавьте ящик снова, выбрав JMAP.
+filters-this-server-also-offers-this-mailbox = Этот сервер также предоставляет этот почтовый ящик по JMAP ({ $host }): так синхронизация быстрее, а изменения приходят сразу.
 
 filters-made-while-offline-will-reach-the = Изменения, сделанные без подключения ({ $shown }), попадут на сервер при следующем подключении.
 
@@ -280,4 +280,8 @@ filters-server-reply-edit-here = Изменить здесь
 
 filters-server-reply-turn-off = Выключить
 
-filters-vacation-formatted-kept = Сервер также хранит версию с форматированием. Она следует за текстом, когда вы его меняете.
+filters-vacation-formatted = Версия с оформлением
+
+filters-vacation-formatted-caption = Отправляется вместо текста почтовыми приложениями, которые показывают оформление. Если изменить только текст, эта версия создаётся из него заново; очистите её, чтобы отправлять только текст.
+
+filters-vacation-html-placeholder = <p>Меня не будет до понедельника.</p>

@@ -13,7 +13,9 @@ manage-tasks-exchange-tasks = Exchange のタスク（{ $email }）
 manage-tasks-only-tasks-go-in-a-task-list = タスクリストに入れられるのはタスクだけです。
 manage-tasks-give-the-list-a-name = リストに名前を付けてください。
 manage-tasks-that-list-name-cant-be-used = リストの名前は 255 文字以内の 1 行にしてください。
-manage-tasks-this-list-doesnt-repeat-tasks = このリストのタスクは繰り返せません。Exchange のタスクリストではタスクを繰り返せます。
+manage-tasks-this-list-doesnt-repeat-tasks = このリストのタスクは繰り返せません。
+
+manage-tasks-repeat-needs-due = 繰り返すには、タスクに期限を設定してください。
 manage-tasks-this-account-cant-make-task-lists = Picacho にタスクリストの作成を許可しているタスクサービスがありません。Exchange、タスクを保持する JMAP サーバー、Microsoft To Do、Google ToDo リストでは作成できます。
 manage-tasks-this-list-cant-be-changed = このリストはここでは名前の変更や削除ができません。サービス独自のリストであるか、サービスが Picacho によるリストの変更を許可していません。
 manage-tasks-the-service-didnt-say-which-list = タスクサービスは作成したリストを示しませんでした。

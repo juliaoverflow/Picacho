@@ -30,6 +30,8 @@ sync-caldav-this-calendar-server-cant-show-one-event = لا يستطيع خاد�
 sync-caldav-this-file-is-too-large-to-mb = هذا الملف أكبر من أن يُرفق بهذا الحدث ({ $megabytes } ميغابايت على الأكثر).
 sync-caldav-this-file-is-too-large-to-kb = هذا الملف أكبر من أن يُرفق بهذا الحدث ({ $kilobytes } كيلوبايت على الأكثر).
 sync-carddav-write-something-to-look-for = اكتب شيئًا للبحث عنه.
+
+sync-carddav-no-resource-name = ليس لجهة الاتصال هذه اسم على الخادم يمكن نقلها به.
 sync-carddav-give-the-address-book-a-name = أعطِ دفتر العناوين اسمًا.
 sync-carddav-no-address-book-on-the-server = لا يستطيع أي دفتر عناوين على الخادم قبول جهات اتصال جديدة.
 sync-carddav-this-contact-is-too-large-for = جهة الاتصال هذه أكبر من أن تتسع في دفتر العناوين ({ $kilobytes } كيلوبايت على الأكثر). استخدم صورة أصغر.
@@ -404,7 +406,10 @@ sync-jmap-this-shared-mail-account-is-no = لم يعد حساب البريد ا�
 sync-jmap-the-jmap-session-has-no = ليس في جلسة JMAP { $key }.
 sync-jmap-the-jmap-sessions-isnt-an-address = { $key } في جلسة JMAP ليس عنوانًا.
 sync-jmap-the-jmap-servers-doesnt-use-https = لا يستخدم { $key } في خادم JMAP البروتوكول https://.
-sync-jmap-this-jmap-server-takes-only-method = يقبل خادم JMAP هذا { $max_calls } استدعاءات أساليب فقط في المرة الواحدة.
+sync-jmap-this-jmap-server-takes-only-method = { $max_calls ->
+        [one] يقبل خادم JMAP هذا استدعاء أسلوب واحدًا فقط في المرة الواحدة.
+       *[other] يقبل خادم JMAP هذا { $max_calls } استدعاءات أساليب فقط في المرة الواحدة.
+    }
 sync-jmap-this-request-is-larger-than-the = هذا الطلب أكبر مما يقبله خادم JMAP ({ $max_request } بايتًا على الأكثر).
 sync-jmap-the-jmap-server-no-longer-accepts = لم يعد خادم JMAP يقبل تسجيل الدخول.
 sync-jmap-couldnt-read-the-jmap-servers-reply = تعذّرت قراءة رد خادم JMAP.
@@ -519,10 +524,10 @@ sync-jmap-this-account-is-shared-with-you = هذا الحساب مشترك مع�
 sync-jmap-the-jmap-server-cant-say-what = لا يستطيع خادم JMAP تحديد ما تغيّر ({ $method })، لذا يُقرأ كل شيء مرة أخرى.
 sync-jscal-this-jmap-server-has-no-calendars = ليس لخادم JMAP هذا تقويمات.
 sync-jscal-this-jmap-server-doesnt-keep-those = لا يحتفظ خادم JMAP هذا بتلك.
-sync-jscal-only-calendars-and-address-books-are = التقويمات ودفاتر العناوين وحدها تُشارَك بهذه الطريقة.
+sync-jscal-only-calendars-and-address-books-are = التقويمات وقوائم المهام ودفاتر العناوين وحدها تُشارَك بهذه الطريقة.
 sync-jscal-the-server-didnt-share-it = لم يشاركه الخادم: { $error }
 sync-jscal-this-jmap-server-has-no-directory = ليس لخادم JMAP هذا دليل للأشخاص.
-sync-jscal-this-jmap-server-doesnt-share = لا يشارك خادم JMAP هذا التقويمات أو دفاتر العناوين: فليس له دليل للأشخاص.
+sync-jscal-this-jmap-server-doesnt-share = لا يشارك خادم JMAP هذا التقويمات ولا قوائم المهام ولا دفاتر العناوين: ليس لديه دليل للأشخاص.
 sync-jscal-not-an-id-the-server-gave = ذلك ليس معرّفًا أعطاه هذا الخادم.
 sync-jscal-address-books-have-no-free-busy = تُشارَك دفاتر العناوين للقراءة، أو للقراءة والكتابة؛ أما متاح/مشغول فللتقويم.
 sync-jscal-the-server-no-longer-has-it = لم يعد الخادم يملكه. اقرأ تقويماتك أو دفاتر عناوينك مرة أخرى.
@@ -720,7 +725,7 @@ sync-pop-the-pop3-server-cant-handle-utf-8 = لا يستطيع خادم POP3 ا�
 sync-pop-pop3-server-rejected-the-request = رفض خادم POP3 الطلب
 sync-proton-proton-ended-this-session-sign-in = أنهى Proton هذه الجلسة. سجّل الدخول مرة أخرى لمواصلة استخدام هذا الحساب.
 sync-proton-this-build-has-no-pass-registration = بُنيت هذه النسخة من Picacho دون تسجيل Proton Pass (PICACHO_PROTON_PASS_APP_TOKEN).
-sync-proton-proton-wants-to-check-that-its = يريد Proton التحقق من أنك أنت. سجّل الدخول مرة أخرى إلى هذا الحساب لاجتياز تحققه.
+sync-proton-proton-wants-to-check-that-its = يريد Proton التحقق من أنك أنت، ولم يُجتز تحققه. حاول مرة أخرى لتراه.
 sync-proton-proton-didnt-accept-this-app-proton = لم يقبل Proton هذا التطبيق ({ $message }). ولا يزال Proton Mail Bridge يعمل مع هذا الحساب.
 sync-proton-proton-refused-this-sign-in-start = رفض Proton تسجيل الدخول هذا { $step } ({ $error }). ابدأ من جديد بكلمة مرورك.
 sync-proton-protons-check-was-closed-before-it = أُغلق تحقق Proton قبل أن ينتهي. سجّل الدخول مرة أخرى لتجربته ثانية.
@@ -845,6 +850,10 @@ sync-sieve-the-filter-server-refused-to-save = رفض خادم عوامل الت
 sync-sieve-from = من
 sync-sieve-to = إلى
 sync-sieve-to-or-cc = إلى أو نسخة
+
+sync-sieve-cc = نسخة (Cc)
+
+sync-sieve-bcc = نسخة مخفية (Bcc)
 sync-sieve-subject = الموضوع
 sync-sieve-mailing-list = القائمة البريدية
 sync-sieve-text = النص
@@ -1001,6 +1010,13 @@ sync-ews-this-server-accepts-only-basic-sign-in = يقبل خادم Exchange ه�
 sync-ews-basic-sign-in-is-only-sent-over-https = يرسل تسجيل الدخول الأساسي كلمة مرورك نفسها، لذا يستخدمه Picacho فقط مع خادم Exchange الخاص بالحساب عبر HTTPS.
 sync-ews-exchange-wont-hold-the-stream-open = يُنهي Exchange (أو شيء في الطريق إليه) انتظار البريد الجديد فورًا؛ لذا يُفحص الوارد كل نصف دقيقة بدلًا من ذلك.
 sync-ews-exchange-answered = ردّ Exchange بالرمز { $status }: { $message }
+sync-activesync-folders-changed = تغيّرت المجلدات على الخادم. حاول مرة أخرى.
+sync-activesync-device-not-allowed = لم يسمح Exchange لـ Picacho بمزامنة هذا الصندوق. قد تحتاج مؤسستك إلى السماح بهذا الجهاز.
+sync-activesync-wipe-requested = طلبت مؤسستك مسح هذا الجهاز. لم يفعل Picacho ذلك، وأوقف مزامنة هذا الحساب.
+sync-activesync-policy-refused = تشترط مؤسستك كلمة مرور للجهاز أو تشفيرًا لا يفرضهما Picacho.
+# $status: a number the server answered with
+sync-activesync-answered = ردّ Exchange ActiveSync بالحالة { $status }.
+sync-activesync-not-offered = لا يوفّر هذا الخادم Exchange ActiveSync.
 sync-feed-isnt-a-calendar-address = { $url } ليس عنوان تقويم: عناوين التقويم تبدأ بـ webcal:// أو https:// أو http://.
 sync-feed-couldnt-reach = تعذّر الوصول إلى { $host }
 sync-feed-answered = ردّ { $host } بالرمز { $status }
@@ -1267,6 +1283,8 @@ sync-jmap-the-server-didnt-keep-the-file = لم يحتفظ الخادم بالم
 
 sync-jmap-the-server-has-no-place-for-files = ليس لدى الخادم مجلد يمكن لـ Picacho وضع الملفات فيه.
 
+sync-jmap-the-file-is-too-large-to-attach = الملف أكبر من أن يُرفق.
+
 sync-jmap-this-jmap-server-doesnt-snooze = لا يؤجّل خادم JMAP هذا البريد بنفسه.
 
 sync-jmap-the-server-didnt-snooze = لم يؤجّل الخادم الرسالة: { $error }
@@ -1295,7 +1313,7 @@ sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = لا يقبل ال�
 
 sync-oauth-dav-doesnt-offer-browser-sign-in = لا يوفّر { $host } تسجيل الدخول عبر المتصفح. استخدم كلمة مرور بدلًا من ذلك.
 
-sync-oauth-dav-doesnt-let-apps-register = لا يسمح تسجيل الدخول في الخادم بتسجيل التطبيقات. استخدم كلمة مرور بدلًا من ذلك.
+sync-oauth-dav-doesnt-let-apps-register = لا يسمح تسجيل الدخول في الخادم بتسجيل التطبيقات. أدخل معرّف العميل الذي أعطاه مسؤوله لـ Picacho، أو استخدم كلمة مرور.
 
 sync-oauth-dav-sign-in-to-the-server-again = انتهت صلاحية تسجيل دخولك. سجّل الدخول إلى الخادم مرة أخرى.
 
@@ -1325,6 +1343,14 @@ sync-proton-share-too-many = يمكن مشاركة تقويم Proton مع { $mos
 sync-proton-share-not-a-proton-user = { $address } ليس مستخدم Proton. تقاويم Proton تُشارك مع مستخدمي Proton فقط.
 
 sync-proton-share-too-many-links = يمكن أن يكون لتقويم Proton { $most } روابط كحد أقصى.
+
+sync-proton-share-invitation-gone = لم تعد هذه الدعوة موجودة.
+
+sync-proton-share-not-your-address = شورك هذا التقويم مع عنوان ليس لهذا الحساب.
+
+sync-proton-share-not-verified = لا يطابق توقيع الدعوة المفتاح المثبّت لـ { $from }، لذا لم تُقبل.
+
+sync-proton-meet-not-made = لم ينشئ Proton Meet الاجتماع.
 
 sync-proton-busy-bad-range = الفترة المطلوبة تنتهي قبل أن تبدأ.
 
@@ -1406,6 +1432,8 @@ sync-tuta-template-group-gone = لم تعد مجموعة القوالب هذه �
 
 sync-tuta-template-read-only = شورِكت معك مجموعة القوالب هذه للقراءة فقط.
 
+sync-tuta-template-not-yours-to-share = لا يستطيع مشاركة مجموعة القوالب هذه إلا مالكها، أو من يسمح له بذلك.
+
 sync-proton-address-invalid = هذا ليس عنوانًا صالحًا.
 
 sync-proton-already-sent = أرسل Proton هذه الرسالة بالفعل.
@@ -1439,6 +1467,12 @@ sync-proton-signature-too-long = التوقيع طويل جدًا.
 sync-proton-undo-too-late = فات أوان التراجع: أُرسلت الرسالة.
 
 sync-proton-wrong-password = كلمة المرور خاطئة.
+
+sync-proton-eo-reply-empty = اكتب ردًا أولًا.
+
+sync-proton-eo-reply-too-long = هذا الرد طويل جدًا.
+
+sync-proton-eo-too-many-replies = لم يعد Proton يقبل ردودًا أخرى على هذه الرسالة.
 
 sync-proton-sieve-problem = السطر { $line }، العمود { $column }: { $message }
 
@@ -1594,11 +1628,21 @@ sync-tuta-link-outdated = هذا الرابط قديم. افتح أحدث راب
 
 sync-tuta-not-a-protected-link = هذا ليس رابطًا إلى رسالة Tuta محمية بكلمة مرور.
 
+sync-tuta-reply-empty = اكتب ردًا أولًا.
+
+sync-tuta-reply-too-long = هذا الرد طويل جدًا.
+
+sync-reply-too-many-files = يحمل الرد { $most } ملفات على الأكثر.
+
+sync-reply-files-too-large = مجموع ملفات الرد { $most } ميغابايت على الأكثر.
+
+sync-tuta-cant-reply-from-here = لا يمكن الرد على هذه الرسالة من صندوق بريد Tuta الخاص بها.
+
 sync-tuta-drive-none = ليس لحساب Tuta هذا Tuta Drive.
 
 sync-tuta-drive-unreadable = تعذّر فك تشفير مجلدات Tuta Drive.
 
-sync-tuta-drive-too-large = يستطيع Picacho رفع ملفات حتى 256 ميغابايت إلى Tuta Drive.
+sync-tuta-drive-link-gone = لم يعد ذلك الملف مشارَكًا من Tuta Drive.
 
 sync-tuta-drive-link-password-empty = اكتب كلمة مرور للروابط.
 
@@ -1671,6 +1715,20 @@ sync-caldav-proxy-not-your-own-delegate = لا يمكنك أن تكون مفوَ
 sync-caldav-proxy-the-server-didnt-change-it = لم يغيّر الخادم مفوَّضيك.
 
 sync-dav-edit-that-collection-has-it-already = موجود فيها بالفعل.
+
+sync-fido-the-key-made-an-odd-credential = تعذّرت قراءة رد المفتاح. جرّب مفتاحًا آخر.
+
+sync-fido-the-key-made-a-credential-for-another-site = ردّ المفتاح لموقع آخر.
+
+sync-fido-the-key-cant-make-the-kind-of = يحتاج Tuta إلى مفتاح P-256، وهذا المفتاح أنشأ نوعًا آخر.
+
+sync-tuta-new-key-not-asked-for = لم يطلب Tuta المفتاح الجديد.
+
+sync-tuta-new-key-removed = لم يُحتفظ بالمفتاح لأنه تعذّر عليه تسجيل الدخول: { $why }
+
+sync-tuta-new-key-not-removed = تعذّر على المفتاح تسجيل الدخول، وتعذّرت إزالته مجددًا. أزله من تسجيل الدخول بخطوتين. { $why }
+
+sync-dav-out-of-time = لم يكفِ الوقت لإنهاء قراءة الخادم.
 
 sync-dns-address-invalid = هذا ليس عنوان DNS عبر HTTPS.
 

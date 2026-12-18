@@ -686,3 +686,11 @@ composer-tuta-password = Пароль для получателей вне Tuta
 composer-tuta-password-caption = Получатели без Tuta читают письмо на сайте Tuta с этим паролем. Сообщите им пароль другим способом.
 
 composer-tuta-summary-password = Защищено паролем для получателей вне Tuta
+
+composer-server-files-title = Вложить из файлов сервера
+
+composer-server-files-reading = Чтение файлов сервера…
+
+composer-server-files-none = На сервере пока нет файлов.
+
+composer-server-files-attach = Вложить { $name }

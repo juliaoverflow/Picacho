@@ -25,7 +25,9 @@ manage-tasks-give-the-list-a-name = Дайте списку название.
 
 manage-tasks-that-list-name-cant-be-used = Название списка — одна строка не длиннее 255 символов.
 
-manage-tasks-this-list-doesnt-repeat-tasks = Задачи в этом списке не могут повторяться. Повторяющиеся задачи поддерживают списки задач Exchange.
+manage-tasks-this-list-doesnt-repeat-tasks = Задачи в этом списке не могут повторяться.
+
+manage-tasks-repeat-needs-due = Чтобы задача повторялась, задайте ей срок.
 
 manage-tasks-this-account-cant-make-task-lists = Ни одна из ваших служб задач не позволяет Picacho создавать списки задач. Это умеют Exchange, серверы JMAP, хранящие задачи, Microsoft To Do и Google Tasks.
 

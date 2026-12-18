@@ -1,7 +1,7 @@
 # Picacho の日本語訳（locales/en から翻訳。各メッセージのコメントは
 # そちらを参照してください）。
 
-cloud-settings-explained = 送信サーバーには大きすぎる添付ファイルはここにアップロードされ、代わりにリンクとして送信されます。アップロード先は Nextcloud、WebDAV フォルダー、メールアカウントの Google ドライブ・OneDrive・Proton Drive、Dropbox、S3 互換バケット、iCloud Drive です。暗号化されたメッセージがこの方法で共有されることはありません。
+cloud-settings-explained = 送信サーバーには大きすぎる添付ファイルはここにアップロードされ、代わりにリンクとして送信されます。アップロード先は Nextcloud、WebDAV フォルダー、メールアカウントの Google ドライブ・OneDrive・Proton Drive・Tuta Drive、Dropbox、S3 互換バケット、iCloud Drive です。暗号化されたメッセージがこの方法で共有されることはありません。
 
 cloud-settings-kind = ストレージ
 
@@ -120,3 +120,51 @@ cloud-settings-link-password-on-caption = パスワードは別の方法で受�
 cloud-settings-link-password = リンクのパスワード
 
 cloud-settings-needs-link-password = リンクのパスワードを入力してください。
+
+cloud-settings-links = 送信したリンク
+
+cloud-settings-links-caption = Tuta Drive から送信したファイルへのリンクをコピー、変更、終了できます。
+
+cloud-settings-links-show = 表示
+
+cloud-settings-links-refresh = 更新
+
+cloud-settings-links-loading = 読み込み中…
+
+cloud-settings-links-none = 送信したリンクはまだありません。
+
+cloud-settings-links-more = 古いリンク { $count } 件は表示されていません。
+
+cloud-settings-link-sent = { $date } に送信
+
+cloud-settings-link-ends = { $date } に終了
+
+cloud-settings-link-no-end = 終了しない
+
+cloud-settings-link-protected = パスワードが必要
+
+cloud-settings-link-copy = リンクをコピー
+
+cloud-settings-link-copied = リンクをコピーしました
+
+cloud-settings-link-new-end = 無効になるまで
+
+cloud-settings-link-add-password = パスワードを追加
+
+cloud-settings-link-remove-password = パスワードを削除
+
+cloud-settings-link-password-title = リンクを変更しますか？
+
+cloud-settings-link-password-body = { $name } に新しいリンクが作られ、古いリンクは使えなくなります。送信できるよう、Picacho が新しいリンクをコピーします。
+
+cloud-settings-link-new-copied = 新しいリンクをコピーしました。古いリンクは使えなくなりました。
+
+cloud-settings-link-changed = リンクを変更しました
+
+cloud-settings-link-stop = 共有を停止
+
+cloud-settings-link-stop-title = { $name } の共有を停止しますか？
+
+cloud-settings-link-stop-body = リンクは使えなくなります。ファイルは Tuta Drive に残ります。
+
+cloud-settings-link-stopped = リンクを終了しました

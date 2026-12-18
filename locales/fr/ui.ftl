@@ -68,6 +68,8 @@ ui-sign-in-to-proton-pass = Se connecter à Proton Pass
 
 ui-user-name = Nom d'utilisateur
 
+ui-client-id-optional = Pour la connexion par navigateur, si le serveur en demande un
+
 ui-password-or-app-password = Mot de passe ou mot de passe d'application
 
 ui-title = Titre
@@ -647,7 +649,7 @@ ui-messages-2 =
 
 ui-recommended = Recommandé
 
-ui-private-email-designed-for-picacho-sign = Une messagerie privée conçue pour Picacho. Connectez-vous une fois, sans mot de passe à copier.
+ui-private-email-designed-for-picacho-sign = Une messagerie privée conçue pour Picacho.
 
 ui-use-another-provider = Utiliser un autre fournisseur
 

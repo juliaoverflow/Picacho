@@ -201,6 +201,8 @@ fn parse_pop(raw: &[u8], a: &Account, id: &str, folder: Folder, number: u32) -> 
     }
     Ok(m)
 }
+#[path = "activesync.rs"]
+mod activesync;
 /// WebDAV Push for CalDAV and CardDAV sources, through the same distributor.
 #[path = "dav_push.rs"]
 pub mod dav_push;
@@ -321,6 +323,9 @@ fn pop_secret<'a>(a: &Account, s: &'a Secret) -> &'a str {
 pub(crate) fn protocol_tests_tls() -> Result<(Vec<u8>, native_tls::TlsAcceptor)> {
     protocol_tests::tls_fixture()
 }
+#[cfg(test)]
+#[path = "activesync_tests.rs"]
+mod activesync_tests;
 #[cfg(test)]
 #[path = "carddav_directory_tests.rs"]
 mod carddav_directory_tests;
@@ -755,6 +760,9 @@ pub struct Backend {
     /// Exchange Web Services sessions by account; see `ews.rs`.
     /// Exchange sessions, each with when its sign-in expires.
     ews: Mutex<HashMap<String, (Arc<crate::sync::ews::Session>, i64)>>,
+    /// Exchange ActiveSync sessions by account, each with when its sign-in
+    /// expires; see `activesync.rs`.
+    eas: Mutex<HashMap<String, (Arc<crate::sync::ews::activesync::Session>, i64)>>,
     /// Scheduled drafts being sent now, by id, by the window or the
     /// background monitor; see `send_scheduled`.
     scheduled_sending: Mutex<HashSet<String>>,
@@ -844,6 +852,7 @@ impl Backend {
             gmail: Mutex::new(HashMap::new()),
             graph: Mutex::new(HashMap::new()),
             ews: Mutex::new(HashMap::new()),
+            eas: Mutex::new(HashMap::new()),
             scheduled_sending: Mutex::new(HashSet::new()),
             #[cfg(test)]
             test_certificate: None,
@@ -962,6 +971,7 @@ impl Backend {
         let mut ids: HashSet<String> = self.connections.lock().unwrap().keys().cloned().collect();
         ids.extend(self.jmap.lock().unwrap().keys().cloned());
         ids.extend(self.ews.lock().unwrap().keys().cloned());
+        ids.extend(self.eas.lock().unwrap().keys().cloned());
         for id in ids {
             self.disconnect(&id);
         }
@@ -1527,6 +1537,7 @@ impl Backend {
         self.gmail.lock().unwrap().remove(id);
         self.graph.lock().unwrap().remove(id);
         self.ews.lock().unwrap().remove(id);
+        self.eas.lock().unwrap().remove(id);
         self.acl_offers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1608,6 +1619,7 @@ impl Backend {
         next.kerberos = on;
         next.validate()?;
         self.ews.lock().unwrap().remove(&next.id);
+        self.eas.lock().unwrap().remove(&next.id);
         let lock = self.account_lock(&next.id);
         let _operation = lock.lock().unwrap();
         if on {
@@ -1694,6 +1706,7 @@ impl Backend {
         next.ews_basic = on;
         next.validate()?;
         self.ews.lock().unwrap().remove(&next.id);
+        self.eas.lock().unwrap().remove(&next.id);
         let lock = self.account_lock(&next.id);
         let _operation = lock.lock().unwrap();
         if on {
@@ -7282,7 +7295,14 @@ impl Backend {
         let tuta_copy = a.tuta() && own_server.is_some();
         let gmail_copy = a.gmail_api() && own_server.is_some();
         let graph_copy = a.graph() && own_server.is_some();
-        let ews_copy = a.ews() && own_server.is_some();
+        let ews_copy = a.ews() && !a.activesync() && own_server.is_some();
+        // ActiveSync can't add a message to a folder.
+        if a.activesync() && own_server.is_some() && !filed_already {
+            notes.push(t!(
+                "manage-backend-a-copy-wasnt-saved-in-sent",
+                error = t!("manage-activesync-not-offered")
+            ));
+        }
         // Pinal Mail can't file what it sends for a zero-access account
         // (it can't seal a readable copy): Picacho seals and files it.
         let za_copy = a.zero_access();

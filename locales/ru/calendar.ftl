@@ -197,6 +197,8 @@ calendar-user-name = Имя пользователя
 
 calendar-password = Пароль
 
+calendar-client-id = ID клиента
+
 calendar-connecting = Подключение…
 
 calendar-connect = Подключить
@@ -231,6 +233,12 @@ calendar-make-calendar = Создать календарь
 calendar-add-task = Добавить задачу
 
 calendar-rename = Переименовать
+
+calendar-move-up = Выше
+
+calendar-move-down = Ниже
+
+calendar-moved = Календарь перемещён.
 
 calendar-delete = Удалить
 
@@ -759,8 +767,22 @@ dav-calendars-no-delegators = Никто не сделал вас своим д�
 
 calendar-all-day-reminders = События на весь день:
 
+calendar-task-reminders = Задачи со сроком ко времени:
+
+calendar-task-day-reminders = Задачи со сроком на день:
+
+calendar-task-when-due = В срок
+
 calendar-all-day-on-the-day = В тот же день в 9:00
 
 calendar-all-day-the-day-before = За день в 9:00
 
 calendar-all-day-a-week-before = За неделю в 9:00
+
+calendar-proton-meet = Добавить ссылку Proton Meet
+
+calendar-proton-meet-caption = Proton создаёт видеовстречу для этого события. Гости получают ссылку на неё.
+
+calendar-poll-share-busy = Отправить мою занятость
+
+calendar-poll-keep-busy = Не отправлять

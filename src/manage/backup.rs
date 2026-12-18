@@ -82,6 +82,7 @@ const NOT_BACKED_UP: &[&str] = &[
     "traffic:",
     "jmap_submissions:",
     "jmap_state:",
+    "activesync:",
     "jmap_push_installation",
     // Each account's push subscription (its endpoint, server id, token) and
     // iOS's APNs token and relay endpoints: this device's.

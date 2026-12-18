@@ -60,3 +60,5 @@ outgoing-free-busy-answer = 按你的请求，{ $who } 忙碌的时间。
 outgoing-poll-votes = 投票：{ $poll }
 
 outgoing-voted-in-poll = { $name } 在投票“{ $poll }”中投了票。
+
+outgoing-poll-decided = 投票“{ $poll }”已确定：{ $when }。

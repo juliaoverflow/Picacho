@@ -28,11 +28,13 @@ contacts-read-and-edit-your-address-books = Fastmail أو iCloud أو Nextcloud 
 contacts-server = الخادم
 contacts-user-name = اسم المستخدم
 contacts-password = كلمة المرور
+
+contacts-client-id = معرّف العميل
 contacts-connecting = جارٍ الاتصال…
 contacts-connect = اتصال
 contacts-files = الملفات
 contacts-vcard-files = ملفات vCard وCSV وLDIF
-contacts-files-hint = يقرأ الاستيراد ملفات vCard وCSV (من Google أو Outlook أو Thunderbird) وLDIF.
+contacts-files-hint = يقرأ الاستيراد ملفات vCard (2.1 و3.0 و4.0) وCSV (من Google أو Outlook أو Thunderbird) وLDIF.
 contacts-import = استيراد…
 contacts-export = تصدير…
 contacts-export-csv = تصدير CSV…
@@ -350,6 +352,18 @@ contacts-pgp-inline = مضمّن
 contacts-pgp-pinned = هناك مفتاح عام مثبّت لهم.
 
 contacts-pgp-pins = يؤدي التشفير إلى تثبيت المفتاح العام الذي لدى Picacho لهم.
+
+contacts-pgp-for = الإعدادات لـ
+
+contacts-pgp-all = كل العناوين
+
+contacts-pgp-mime-type = الإرسال بتنسيق
+
+contacts-pgp-mime-type-caption = يُستخدم حين لا يكون البريد المرسل إليهم موقّعًا ولا مشفّرًا.
+
+contacts-pgp-plain = نص عادي
+
+contacts-pgp-html = HTML
 
 contacts-tuta-shares-lists = يشارك Tuta قوائم جهات الاتصال مع مستخدمي Tuta الآخرين، لا جهات اتصالك.
 

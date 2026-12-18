@@ -334,6 +334,8 @@ reader-keep-on-server = Garder sur le serveur
 
 reader-tuta-sender-verified = Tuta a vérifié la clé de l'expéditeur.
 
+reader-tuta-sender-verified-by-you = Tuta a vérifié la clé de l’expéditeur, que vous avez vérifiée.
+
 reader-tuta-sender-failed = Tuta n'a pas pu vérifier la clé de l'expéditeur.
 
 reader-tuta-sender-downgraded = Chiffrement plus ancien : l'expéditeur n'est pas vérifié.
@@ -368,6 +370,20 @@ proton-extras-eo-password = Mot de passe
 
 proton-extras-eo-open = Ouvrir
 
+proton-extras-eo-reply = Répondre
+
+proton-extras-eo-send-reply = Envoyer la réponse
+
+proton-extras-eo-attach = Joindre des fichiers…
+
+proton-extras-eo-remove-file = Retirer { $name }
+
+proton-extras-eo-replied = Réponse envoyée via Proton.
+
+proton-extras-eo-replied-tuta = Réponse envoyée via Tuta.
+
+proton-extras-eo-password-first = Saisissez d’abord le mot de passe du message.
+
 tuta-report-spam = Signaler comme spam
 
 tuta-report-phishing = Signaler comme hameçonnage
@@ -375,3 +391,12 @@ tuta-report-phishing = Signaler comme hameçonnage
 tuta-reported-spam = Signalé à Tuta comme spam.
 
 tuta-reported-phishing = Signalé à Tuta comme hameçonnage.
+
+tuta-report-asked-title = { $count ->
+        [one] Signaler ce message à Tuta comme spam ?
+       *[other] Signaler { $count } messages à Tuta comme spam ?
+    }
+
+tuta-report-asked-body = Tuta pourra alors lire ces messages, et aucun autre, pour améliorer son filtre anti-spam.
+
+tuta-report-asked-report = Signaler

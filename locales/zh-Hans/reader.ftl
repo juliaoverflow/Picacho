@@ -189,6 +189,8 @@ reader-keep-on-server = 保存到服务器
 
 reader-tuta-sender-verified = Tuta 已验证发件人的密钥。
 
+reader-tuta-sender-verified-by-you = Tuta 已验证发件人的密钥，你也验证过这个密钥。
+
 reader-tuta-sender-failed = Tuta 无法验证发件人的密钥。
 
 reader-tuta-sender-downgraded = 使用较旧的加密：发件人未经验证。
@@ -223,6 +225,20 @@ proton-extras-eo-password = 密码
 
 proton-extras-eo-open = 打开
 
+proton-extras-eo-reply = 回复
+
+proton-extras-eo-send-reply = 发送回复
+
+proton-extras-eo-attach = 添加附件…
+
+proton-extras-eo-remove-file = 移除 { $name }
+
+proton-extras-eo-replied = 已通过 Proton 发送回复。
+
+proton-extras-eo-replied-tuta = 已通过 Tuta 发送回复。
+
+proton-extras-eo-password-first = 请先输入邮件的密码。
+
 tuta-report-spam = 举报垃圾邮件
 
 tuta-report-phishing = 举报钓鱼邮件
@@ -230,3 +246,12 @@ tuta-report-phishing = 举报钓鱼邮件
 tuta-reported-spam = 已向 Tuta 举报为垃圾邮件。
 
 tuta-reported-phishing = 已向 Tuta 举报为钓鱼邮件。
+
+tuta-report-asked-title = { $count ->
+        [one] 要向 Tuta 举报这封邮件为垃圾邮件吗？
+       *[other] 要向 Tuta 举报这 { $count } 封邮件为垃圾邮件吗？
+    }
+
+tuta-report-asked-body = 这样 Tuta 就能读取这些邮件（且仅限这些邮件），以改进其垃圾邮件过滤器。
+
+tuta-report-asked-report = 举报

@@ -36,6 +36,9 @@ contacts-user-name = User name
 
 contacts-password = Password
 
+# Optional field: only for Sign In with Browser on servers whose sign-in service doesn't let apps register.
+contacts-client-id = Client ID
+
 contacts-connecting = Connecting…
 
 contacts-connect = Connect

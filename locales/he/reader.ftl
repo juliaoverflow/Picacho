@@ -211,6 +211,8 @@ reader-keep-on-server = שמירה בשרת
 
 reader-tuta-sender-verified = Tuta אימתה את המפתח של השולח.
 
+reader-tuta-sender-verified-by-you = Tuta אימתה את המפתח של השולח, שגם אתם אימתתם.
+
 reader-tuta-sender-failed = Tuta לא הצליחה לאמת את המפתח של השולח.
 
 reader-tuta-sender-downgraded = הצפנה ישנה יותר: השולח לא אומת.
@@ -245,6 +247,20 @@ proton-extras-eo-password = סיסמה
 
 proton-extras-eo-open = פתיחה
 
+proton-extras-eo-reply = תשובה
+
+proton-extras-eo-send-reply = שליחת התשובה
+
+proton-extras-eo-attach = צירוף קבצים…
+
+proton-extras-eo-remove-file = הסרת { $name }
+
+proton-extras-eo-replied = התשובה נשלחה דרך Proton.
+
+proton-extras-eo-replied-tuta = התשובה נשלחה דרך Tuta.
+
+proton-extras-eo-password-first = קודם הקלידו את הסיסמה של ההודעה.
+
 tuta-report-spam = דיווח על ספאם
 
 tuta-report-phishing = דיווח על פישינג
@@ -252,3 +268,13 @@ tuta-report-phishing = דיווח על פישינג
 tuta-reported-spam = דווח ל-Tuta כספאם.
 
 tuta-reported-phishing = דווח ל-Tuta כפישינג.
+
+tuta-report-asked-title = { $count ->
+        [one] לדווח ל-Tuta שההודעה הזו היא ספאם?
+        [two] לדווח ל-Tuta ששתי הודעות הן ספאם?
+       *[other] לדווח ל-Tuta ש-{ $count } הודעות הן ספאם?
+    }
+
+tuta-report-asked-body = כך Tuta תוכל לקרוא את ההודעות האלה, ולא אחרות, כדי לשפר את מסנן הספאם שלה.
+
+tuta-report-asked-report = דיווח

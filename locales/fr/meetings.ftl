@@ -139,6 +139,18 @@ meetings-booking-no-hours = Vos heures de travail ne laissent aucun créneau pou
 
 meetings-booking-edit = Modifier
 
+meetings-booking-notes = Notes
+
+meetings-booking-notes-hint = L’objet de la réunion
+
+meetings-booking-place = Lieu
+
+meetings-booking-place-hint = Où vous vous retrouvez
+
+meetings-booking-calendar = Les réservations vont dans
+
+meetings-booking-calendar-caption = L’agenda où sont ajoutées les nouvelles réservations.
+
 meetings-booking-save = Enregistrer la page
 
 meetings-booking-changed = Page modifiée.
@@ -188,3 +200,5 @@ meetings-poll-was-cancelled = Ce sondage a été annulé.
 meetings-poll-is-closed = Le vote de ce sondage est terminé.
 
 meetings-vote-first = Choisissez d'abord oui, peut-être ou non pour un horaire.
+
+meetings-poll-other-mode = Ce sondage demande un type de vote que Picacho ne peut pas envoyer.

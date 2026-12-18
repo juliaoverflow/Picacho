@@ -64,3 +64,5 @@ jmap-extras-delivered = تم التسليم
 jmap-extras-read = مقروء
 
 jmap-extras-kept-in-server-files = محفوظ على الخادم باسم { $name }، في Mail Attachments.
+
+jmap-extras-kept-in-server-files-link = محفوظ على الخادم باسم { $name }، في Mail Attachments. نُسخ رابطه.

@@ -139,6 +139,18 @@ meetings-booking-no-hours = Seu expediente não deixa horário para esta página
 
 meetings-booking-edit = Editar
 
+meetings-booking-notes = Notas
+
+meetings-booking-notes-hint = Sobre o que é a reunião
+
+meetings-booking-place = Local
+
+meetings-booking-place-hint = Onde vocês se encontram
+
+meetings-booking-calendar = Os agendamentos vão para
+
+meetings-booking-calendar-caption = A agenda onde os novos agendamentos são adicionados.
+
 meetings-booking-save = Salvar página
 
 meetings-booking-changed = Página alterada.
@@ -188,3 +200,5 @@ meetings-poll-was-cancelled = Esta enquete foi cancelada.
 meetings-poll-is-closed = A votação desta enquete terminou.
 
 meetings-vote-first = Escolha primeiro sim, talvez ou não para um horário.
+
+meetings-poll-other-mode = Esta enquete pede um tipo de voto que o Picacho não consegue enviar.

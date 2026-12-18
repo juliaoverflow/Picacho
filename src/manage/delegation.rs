@@ -40,7 +40,7 @@ pub fn of<'a>(a: &'a Account, d: &Draft) -> Option<&'a Identity> {
 /// account (not an outgoing server of its own, which Picacho files the
 /// copy of in the account's Sent).
 pub fn can_copy_to_mailbox(a: &Account, i: &Identity) -> bool {
-    i.delegated() && i.smtp.is_none() && (a.graph() || a.ews())
+    i.delegated() && i.smtp.is_none() && (a.graph() || (a.ews() && !a.activesync()))
 }
 
 /// The mailbox whose own Sent Items is to keep the copy of `d`, where its

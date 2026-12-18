@@ -341,6 +341,25 @@ pub fn calendars(
     Ok(cals)
 }
 
+/// Sets where a calendar is listed (Apple's `calendar-order`, PROPPATCH).
+pub fn set_calendar_order(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    order: i64,
+) -> Result<()> {
+    client(server, password, tls)?.set_property_text(
+        &url::Url::parse(href)?,
+        "calendar-order",
+        APPLE_ICAL,
+        Some(&order.to_string()),
+    )
+}
+
+/// Apple's iCal namespace (`calendar-order`, `calendar-color`).
+const APPLE_ICAL: &str = "http://apple.com/ns/ical/";
+
 /// Calendars in the order the account's apps list them (Apple's
 /// `calendar-order`, lowest first), those without one after them as the
 /// server listed them.
@@ -1029,15 +1048,11 @@ pub fn sync(
             .filter(|s| read.kept.contains(&s.href))
             .cloned()
             .collect();
-        let mut fetched: Vec<Stored> = read
-            .fetched
-            .into_iter()
-            .filter_map(|r| stored(&cal.href, zones.prepare(&cal, r)))
-            .collect();
-        if limited.get() {
-            expansion::mark_limited(&mut fetched, limit);
-        }
-        events.extend(fetched);
+        events.extend(
+            read.fetched
+                .into_iter()
+                .filter_map(|r| stored(&cal.href, zones.prepare(&cal, r))),
+        );
         // Series no expander here reads, expanded by the server.
         if !cal.no_expand
             && !expansion::expand_series(&c, &zones, &cal, &mut events, (q_from, q_to))
@@ -1090,7 +1105,7 @@ pub fn create_calendar(
         let _ = c.set_property_text(
             &href,
             "calendar-order",
-            "http://apple.com/ns/ical/",
+            APPLE_ICAL,
             Some(&order.to_string()),
         );
     }

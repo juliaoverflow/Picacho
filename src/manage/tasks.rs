@@ -444,6 +444,26 @@ pub fn board(
         .collect()
 }
 
+/// `tasks` with each listed once: a task shown in several lists (bound
+/// there, RFC 5842, `calendar_edits`) is in `calendar_tasks` once per list,
+/// and is listed at the first, as the agenda lists a bound event. Separate
+/// copies with the same UID that differ stay apart.
+pub fn listed_once(tasks: impl IntoIterator<Item = Stored>) -> Vec<Stored> {
+    let mut seen = std::collections::HashSet::new();
+    tasks
+        .into_iter()
+        .filter(|t| {
+            t.event.uid.is_empty()
+                || seen.insert((
+                    t.event.uid.clone(),
+                    t.event.start,
+                    t.event.end,
+                    t.event.recurrence.clone(),
+                ))
+        })
+        .collect()
+}
+
 /// Tasks in the order the Tasks view lists them: soonest due first, then
 /// the most important, then by name; each task's subtasks right after it.
 /// Returns each with how deep it is (0, or 1 for a subtask).

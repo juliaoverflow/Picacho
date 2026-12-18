@@ -60,3 +60,5 @@ outgoing-free-busy-answer = الأوقات التي يكون فيها { $who } �
 outgoing-poll-votes = الأصوات: { $poll }
 
 outgoing-voted-in-poll = صوّت { $name } في الاستطلاع { $poll }.
+
+outgoing-poll-decided = حُسم الاستطلاع { $poll }: { $when }.

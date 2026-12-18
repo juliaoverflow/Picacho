@@ -117,6 +117,13 @@ fn run(
                 this.handle(Action::Select(id), w, cx);
             }
         }
+        // The open message's right-click menu, at x y.
+        Some("menu") => {
+            if let Some(id) = this.selected.clone() {
+                let entries = this.mail_entries(&id);
+                this.open_menu(point(px(number(1)), px(number(2))), entries, cx);
+            }
+        }
         Some("scroll") => this
             .list_scroll
             .scroll_to_item(number(1) as usize, ScrollStrategy::Top),

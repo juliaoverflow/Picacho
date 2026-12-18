@@ -974,6 +974,8 @@ tuta-settings-automatic-contacts = Adicionar destinatários aos contatos
 
 tuta-settings-apps-caption = Nos apps do Tuta.
 
+tuta-settings-plaintext-caption = Novas mensagens começam como texto simples, aqui e nos apps do Tuta.
+
 tuta-settings-domains-caption = Adicione ao seu domínio o registro TXT mostrado e depois adicione o domínio aqui.
 
 tuta-settings-verify-record = TXT: { $record }
@@ -1012,7 +1014,7 @@ tuta-settings-report-moved = E-mails movidos para Spam
 
 tuta-settings-report-moved-caption = Se o Tuta recebe os e-mails que você move para Spam, para melhorar o filtro de spam dele.
 
-tuta-settings-report-ask = Só quando denunciado
+tuta-settings-report-ask = Perguntar sempre
 
 tuta-settings-report-always = Sempre denunciar
 
@@ -1030,11 +1032,29 @@ tuta-security-factor-name = Nome
 
 tuta-security-confirm = Confirmar com sua senha
 
-tuta-security-confirm-caption = Necessária para mostrar o código de recuperação ou remover uma etapa do login. É usada uma vez e não é guardada.
+tuta-security-confirm-caption = Necessária para mostrar o código de recuperação, adicionar uma chave de segurança ou remover uma etapa de login. É usada uma vez e não é guardada.
 
 tuta-security-factors = Login em duas etapas
 
 tuta-security-factors-caption = Apps autenticadores e chaves de segurança pedidos ao entrar.
+
+tuta-security-add-security-key = Adicionar chave de segurança
+
+tuta-security-add-phone = Adicionar chave de acesso no seu telefone
+
+tuta-security-add-other-device = Adicionar chave de acesso em outro dispositivo
+
+tuta-security-add-windows-hello = Adicionar com o Windows Hello
+
+tuta-security-key-caption = Digite primeiro sua senha acima. Dê um nome à chave no campo, se quiser.
+
+tuta-security-key-pin = PIN da chave
+
+tuta-security-key-twice = Use sua chave duas vezes: uma para adicioná-la e outra para verificar que o Tuta a aceita.
+
+tuta-security-key-added = Chave de segurança adicionada.
+
+tuta-security-type-password = Digite primeiro sua senha do Tuta.
 
 tuta-security-no-factors = Nenhum configurado.
 
@@ -1127,6 +1147,12 @@ tuta-keys-hide-qr = Ocultar código QR
 
 tuta-keys-qr-caption = Escaneie com o app do Tuta para verificar { $address }.
 
+tuta-keys-shared = Chaves das caixas compartilhadas
+
+tuta-keys-shared-caption = Outras pessoas as comparam quando escrevem para uma caixa compartilhada.
+
+tuta-keys-no-shared-key = Esta caixa ainda não tem chave de identidade. Os administradores dela podem criar uma no app do Tuta.
+
 tuta-keys-contacts = Chaves dos contatos
 
 tuta-keys-contacts-caption = Chaves de pessoas para quem você escreveu: confiadas na primeira vez ou verificadas por você.
@@ -1191,7 +1217,19 @@ tuta-keys-forgotten = Chave esquecida.
 
 tuta-keys-scan = Verificar com um código QR
 
-tuta-keys-scan-caption = Escaneie o código de chave de um contato com qualquer leitor de QR e cole o texto dele aqui.
+tuta-keys-scan-caption = Use uma imagem do código de chave de um contato, ou o texto que um leitor de QR leu dele.
+
+tuta-keys-from-picture = De uma imagem…
+
+tuta-keys-paste-picture = Colar imagem
+
+tuta-keys-choose-picture = Escolha uma imagem do código de chave
+
+tuta-keys-no-picture-copied = Nenhuma imagem foi copiada.
+
+tuta-keys-no-code-in-picture = Nenhum código QR foi encontrado nessa imagem.
+
+tuta-keys-picture-too-large = Essa imagem é grande demais.
 
 tuta-keys-scanned = Texto do código QR
 
@@ -1264,6 +1302,18 @@ tuta-templates-group-removed = Grupo de modelos removido.
 tuta-templates-saved = Salvo no Tuta.
 
 tuta-templates-removed = Removido no Tuta.
+
+tuta-templates-invitations = Convites para grupos de modelos
+
+tuta-templates-invitations-caption = Grupos de modelos que outros usuários do Tuta compartilharam com você. Aceitar um o adiciona aos seus.
+
+tuta-templates-accepted = Grupo de modelos adicionado.
+
+tuta-templates-invitee = Endereço do Tuta da pessoa
+
+tuta-templates-invite-caption = Convide um usuário do Tuta com o acesso escolhido.
+
+tuta-templates-type-an-address = Digite primeiro um endereço do Tuta.
 
 proton-security-group = Segurança do Proton
 

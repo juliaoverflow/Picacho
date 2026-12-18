@@ -212,6 +212,8 @@ calendar-user-name = Benutzername
 
 calendar-password = Passwort
 
+calendar-client-id = Client-ID
+
 calendar-connecting = Verbindung wird hergestellt …
 
 calendar-connect = Verbinden
@@ -246,6 +248,12 @@ calendar-make-calendar = Kalender erstellen
 calendar-add-task = Aufgabe hinzufügen
 
 calendar-rename = Umbenennen
+
+calendar-move-up = Nach oben
+
+calendar-move-down = Nach unten
+
+calendar-moved = Kalender verschoben.
 
 calendar-delete = Löschen
 
@@ -780,8 +788,22 @@ dav-calendars-no-delegators = Niemand hat Sie als Stellvertreter eingesetzt.
 
 calendar-all-day-reminders = Ganztägige Termine:
 
+calendar-task-reminders = Aufgaben mit Fälligkeitszeit:
+
+calendar-task-day-reminders = Aufgaben mit Fälligkeitstag:
+
+calendar-task-when-due = Bei Fälligkeit
+
 calendar-all-day-on-the-day = Am Tag selbst um 9:00
 
 calendar-all-day-the-day-before = Am Vortag um 9:00
 
 calendar-all-day-a-week-before = Eine Woche vorher um 9:00
+
+calendar-proton-meet = Proton-Meet-Link hinzufügen
+
+calendar-proton-meet-caption = Proton erstellt eine Videokonferenz für diesen Termin. Gäste erhalten ihren Link.
+
+calendar-poll-share-busy = Meine belegten Zeiten senden
+
+calendar-poll-keep-busy = Nicht senden

@@ -475,3 +475,50 @@ fn a_tab_shows_the_view_open_in_place_of_the_mail(cx: &mut TestAppContext) {
         assert_eq!(this.app_view, Some(AppView::LocalFolders));
     });
 }
+
+#[gpui::test]
+fn a_message_opens_in_a_new_tab(cx: &mut TestAppContext) {
+    let (view, cx, _store) = two_accounts(cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let work = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    act(
+        &view,
+        Action::OpenMailbox(work.clone(), Folder::Inbox.into()),
+        cx,
+    );
+    cx.run_until_parked();
+    let (first, second) = view.read_with(cx, |this, _| {
+        (this.messages[0].id.clone(), this.messages[1].id.clone())
+    });
+    act(&view, Action::Select(first.clone()), cx);
+
+    // Its menu offers it, beside Open in New Window.
+    let labels: Vec<String> = view.read_with(cx, |this, _| {
+        this.mail_entries(&second)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect()
+    });
+    assert!(labels.iter().any(|l| l == t!("tabs-open-in-new-tab")));
+    assert!(labels.iter().any(|l| l == t!("ui-open-in-new-window")));
+
+    act(&view, tab(TabAction::Message(second.clone())), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.tabs.list.len(), 2);
+        assert_eq!(this.tabs.active, 1);
+        assert_eq!(this.account.as_ref(), Some(&work));
+        assert_eq!(this.folder, Folder::Inbox);
+        assert_eq!(this.selected.as_ref(), Some(&second));
+    });
+
+    // The first tab keeps its own message.
+    act(&view, tab(TabAction::Switch(0)), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.selected.as_ref(), Some(&first))
+    });
+}

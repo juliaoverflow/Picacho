@@ -10,7 +10,7 @@ use crate::sync::ical::fold;
 pub const MAX_BUSY_TIMES: usize = 10_000;
 
 /// Overlapping and touching periods put together, in order.
-fn merged(mut periods: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+pub(super) fn merged(mut periods: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     periods.sort_unstable();
     let mut out: Vec<(i64, i64)> = Vec::with_capacity(periods.len());
     for (a, b) in periods {
@@ -34,7 +34,9 @@ pub(super) fn free_busy_query(
     r: &Request,
     root: roxmltree::Node,
     id: &str,
+    zone: &str,
 ) -> Result<Response> {
+    let clock = filter::Clock::of_calendar(zone);
     let ranges: Vec<roxmltree::Node> = root
         .children()
         .filter(|n| n.has_tag_name((CALDAV, "time-range")))
@@ -58,7 +60,7 @@ pub(super) fn free_busy_query(
         if room == 0 {
             break;
         }
-        times.extend(filter::busy(&text, from, to, room));
+        times.extend(filter::busy(&text, from, to, room, &clock));
     }
     let mut lines = vec![
         "BEGIN:VCALENDAR".to_owned(),
@@ -84,7 +86,7 @@ pub(super) fn free_busy_query(
     let form = negotiate::accepted(r.accept.as_deref(), Kind::Calendar);
     let (form, body) = match form.write(Kind::Calendar, &text) {
         Ok(b) => (form, b),
-        Err(_) => (negotiate::Form::Text, text),
+        Err(_) => (negotiate::Wanted::TEXT, text),
     };
     Ok(Response {
         status: 200,

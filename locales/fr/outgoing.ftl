@@ -60,3 +60,5 @@ outgoing-free-busy-answer = Les moments où { $who } est occupé(e), comme deman
 outgoing-poll-votes = Votes : { $poll }
 
 outgoing-voted-in-poll = { $name } a voté dans le sondage { $poll }.
+
+outgoing-poll-decided = Le sondage { $poll } est tranché : { $when }.

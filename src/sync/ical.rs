@@ -188,10 +188,8 @@ pub struct Event {
     /// rule itself; they cover `served_within` alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub served_starts: Option<Vec<i64>>,
-    /// The range a series' server answered for (`served_starts`, or RFC
-    /// 4791 §9.6.6 `limit-recurrence-set`, which leaves out the changed
-    /// occurrences outside it): occurrences outside it aren't known, so
-    /// aren't given.
+    /// The range the server expanded `served_starts` over: outside it, the
+    /// series shows at its first time alone, as when nothing expands it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub served_within: Option<(i64, i64)>,
     /// Reminders (VALARM), as seconds before the start (negative: after).
@@ -3659,13 +3657,6 @@ fn dates(rule: &Rule, start: NaiveDate, to: NaiveDate, limit: usize) -> Vec<Naiv
 /// matched by RECURRENCE-ID) are shown changed. An event that doesn't
 /// repeat is itself, if it falls in the range.
 pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> Vec<Event> {
-    let (from, to) = match series.served_within {
-        Some((a, b)) => (from.max(a), to.min(b)),
-        None => (from, to),
-    };
-    if from >= to {
-        return Vec::new();
-    }
     let length = series.end - series.start;
     // RDATE periods last their own time, so one begun before `from` by
     // more than the series' length may still be on.
@@ -3688,12 +3679,19 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
     // A rule no expander here reads: the server's expansion, where it
     // gave one (before reading a calendar system not known here as
     // Gregorian), else the first time alone.
+    // Outside the range the server expanded, only the first time is known.
     let served = || {
         series.served_starts.as_ref().map(|s| {
-            s.iter()
+            let (a, b) = series.served_within.unwrap_or((i64::MIN, i64::MAX));
+            let mut starts: Vec<i64> = s
+                .iter()
                 .copied()
                 .filter(|t| *t >= from.saturating_sub(reach) && *t < to)
-                .collect()
+                .collect();
+            if !(a..b).contains(&series.start) && !starts.contains(&series.start) {
+                starts.insert(0, series.start);
+            }
+            starts
         })
     };
     let starts = scaled

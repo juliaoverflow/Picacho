@@ -121,7 +121,7 @@ pub(super) fn remote_folders(folders: &[MailFolder]) -> Vec<RemoteFolder> {
 /// The account's sign-in for EWS: the organization's (an access token),
 /// Kerberos, Basic where the account chose it (`Account::ews_basic`), or
 /// NTLM with its name and password.
-fn auth(a: &Account, secret: &Secret) -> Auth {
+pub(super) fn auth(a: &Account, secret: &Secret) -> Auth {
     if a.sso.is_some() {
         Auth::Bearer(secret.access_token.clone())
     } else if a.kerberos {
@@ -147,6 +147,8 @@ fn autodiscover_auth(a: &Account, secret: &Secret) -> Auth {
 impl Backend {
     fn ews_session(&self, a: &Account) -> Result<Arc<Session>> {
         let _route = crate::sync::proxy::scope(&a.id);
+        // What only EWS does isn't offered through ActiveSync.
+        ensure!(!a.activesync(), t!("manage-activesync-not-offered"));
         let now = chrono::Utc::now().timestamp();
         if let Some((s, expires)) = self.ews.lock().unwrap().get(&a.id)
             && *expires > now + 120
@@ -193,6 +195,9 @@ impl Backend {
     /// EWS address was given, Autodiscover finds it (kept in the account).
     pub(super) fn check_ews(&self, a: &mut Account, secret: &Secret) -> Result<()> {
         let _route = crate::sync::proxy::scope(&a.id);
+        if a.activesync() {
+            return self.check_eas(a, secret);
+        }
         if a.ews_url.is_empty()
             && let Ok(Some(found)) = ews::autodiscover(
                 &a.email,
@@ -215,8 +220,42 @@ impl Backend {
             auth(a, secret),
             self.account_tls(a)?,
         )?;
-        s.reload_folders()?;
-        Ok(())
+        let Err(e) = s.reload_folders() else {
+            return Ok(());
+        };
+        // No EWS here (or none for this mailbox): ActiveSync, where the
+        // server has it. Not where the server couldn't be reached, nor where
+        // EWS only wants Basic sign-in allowed, nor for an account whose
+        // mail is here already (its rows are EWS's).
+        let unreachable = e
+            .chain()
+            .any(|c| c.downcast_ref::<reqwest::Error>().is_some());
+        let has_mail = self
+            .store
+            .count_messages(&a.id, Mailbox::Standard(Folder::Inbox))
+            .unwrap_or(0)
+            > 0;
+        if unreachable || has_mail || e.downcast_ref::<ews::BasicOnly>().is_some() {
+            return Err(e);
+        }
+        let Some(url) = ews::activesync::url_beside(&a.ews_endpoint()) else {
+            return Err(e);
+        };
+        let mut trying = a.clone();
+        trying.ews_url = url;
+        match self.check_eas(&trying, secret) {
+            Ok(()) => {
+                *a = trying;
+                Ok(())
+            }
+            Err(other) if other.downcast_ref::<ews::BasicOnly>().is_some() => Err(other),
+            Err(_) => {
+                let _ = self
+                    .store
+                    .remove_preference(&format!("activesync:{}", a.id));
+                Err(e)
+            }
+        }
     }
     pub(super) fn ews_folders(
         &self,
@@ -310,6 +349,9 @@ impl Backend {
         mailbox: &Mailbox,
         limit: usize,
     ) -> Result<Vec<Mail>> {
+        if a.activesync() {
+            return self.sync_eas(a, mailbox, limit);
+        }
         if mailbox.folder() == Folder::Drafts {
             return Ok(vec![]);
         }
@@ -402,6 +444,9 @@ impl Backend {
         mailbox: &Mailbox,
         batch: usize,
     ) -> Result<Catalog> {
+        if a.activesync() {
+            return self.catalog_eas(a, mailbox, batch);
+        }
         self.with_ews(a, |s| {
             let folders = self.ews_folders(a, s, false)?;
             let folder = listing(&folders, mailbox)?;
@@ -455,6 +500,9 @@ impl Backend {
     }
 
     pub(super) fn download_ews(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        if a.activesync() {
+            return self.download_eas(a, m);
+        }
         let id =
             ews_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
         let raw = self.with_ews(a, |s| s.mime(id))?;
@@ -473,6 +521,9 @@ impl Backend {
         max: usize,
         plan: &crate::manage::offline_policy::Plan,
     ) -> Result<usize> {
+        if a.activesync() {
+            return self.download_batch_eas(a, max, plan);
+        }
         let missing = self
             .store
             .missing_planned(&a.id, MAX_MESSAGE, max.min(20), plan)?;
@@ -519,7 +570,7 @@ impl Backend {
     }
 
     /// The old ids of messages moved lately, by their new row ids.
-    fn ews_moved_key(a: &Account) -> String {
+    pub(super) fn ews_moved_key(a: &Account) -> String {
         format!("ews_moved:{}", a.id)
     }
     /// A row as it is now, where it moved since (its id changed).
@@ -554,6 +605,10 @@ impl Backend {
         m: &Mail,
         most: usize,
     ) -> Result<std::collections::HashSet<String>> {
+        // ActiveSync has no pins: they stay on this device.
+        if a.activesync() {
+            return Ok(Default::default());
+        }
         self.with_ews(a, |s| {
             let folders = self.ews_folders(a, s, false)?;
             let folder = match m.mailbox() {
@@ -575,6 +630,9 @@ impl Backend {
         current: &[Mail],
         change: &Change,
     ) -> Result<bool> {
+        if a.activesync() {
+            return self.change_eas(a, current, change);
+        }
         let all = ids(a, current);
         if all.is_empty() {
             return Ok(false);
@@ -696,6 +754,9 @@ impl Backend {
     }
 
     pub(super) fn delete_ews(&self, a: &Account, mails: &[Mail]) -> Result<()> {
+        if a.activesync() {
+            return self.delete_eas(a, mails);
+        }
         let ids = ids(a, mails);
         if !ids.is_empty() {
             self.with_ews(a, |s| s.delete(&ids))?;
@@ -703,6 +764,9 @@ impl Backend {
         self.store.commit_changes(mails, true)
     }
     pub(super) fn empty_ews(&self, a: &Account, folder: Folder) -> Result<usize> {
+        if a.activesync() {
+            return self.empty_eas(a, folder);
+        }
         let mailbox = Mailbox::Standard(folder);
         let count = self.with_ews(a, |s| {
             let folders = s.folders()?;
@@ -831,6 +895,9 @@ impl Backend {
         })
     }
     pub(super) fn mark_all_read_ews(&self, a: &Account, mailbox: &Mailbox) -> Result<()> {
+        if a.activesync() {
+            return self.mark_all_read_eas(a, mailbox);
+        }
         self.with_ews(a, |s| {
             let folders = s.folders()?;
             let folder = listing(&folders, mailbox)?;
@@ -855,6 +922,9 @@ impl Backend {
         raw: &[u8],
         hold_until: Option<i64>,
     ) -> Result<Option<String>> {
+        if a.activesync() {
+            return self.send_eas(a, d, raw, hold_until);
+        }
         let raw = crate::sync::smtp::with_bcc(raw.to_vec(), d)?;
         let mailbox = crate::manage::delegation::copy_to(a, d);
         let saved_there = self.with_ews(a, |s| s.send_saving(&raw, hold_until, mailbox))?;
@@ -897,6 +967,10 @@ impl Backend {
     }
 
     pub(super) fn sync_drafts_ews(&self, a: &Account) -> Result<usize> {
+        // Drafts stay on this device: ActiveSync before 16.0 keeps none.
+        if a.activesync() {
+            return Ok(0);
+        }
         let _ = self.file_queued_sent_copies_with(a, |raw| self.file_sent_copy_ews(a, raw));
         self.with_ews(a, |s| {
             let pending = self.draft_removals(&a.id);
@@ -995,6 +1069,9 @@ impl Backend {
         parent: Option<&str>,
         leaf: &str,
     ) -> Result<FolderChange> {
+        if a.activesync() {
+            return self.create_folder_eas(a, parent, leaf);
+        }
         self.with_ews(a, |s| {
             let folders = s.folders()?;
             let parent = match parent {
@@ -1016,6 +1093,9 @@ impl Backend {
         name: &str,
         leaf: &str,
     ) -> Result<FolderChange> {
+        if a.activesync() {
+            return self.rename_folder_eas(a, name, leaf);
+        }
         let change = self.with_ews(a, |s| {
             let before = s.folders()?;
             s.rename_folder(&folder_id(&before, name)?, leaf)?;
@@ -1036,6 +1116,9 @@ impl Backend {
         Ok(change)
     }
     pub(super) fn delete_folder_ews(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
+        if a.activesync() {
+            return self.delete_folder_eas(a, name);
+        }
         let folders = self.with_ews(a, |s| {
             s.delete_folder(&folder_id(&s.folders()?, name)?)?;
             Ok(remote_folders(&s.folders()?))
@@ -1566,6 +1649,9 @@ impl Backend {
     }
     /// The messages of an Exchange conversation, as rows (not saved).
     pub(super) fn ews_conversation(&self, a: &Account, conversation: &str) -> Result<Vec<Mail>> {
+        if a.activesync() {
+            return Ok(Vec::new());
+        }
         self.with_ews(a, |s| {
             let folders = s.folders()?;
             s.conversation(conversation)?

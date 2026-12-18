@@ -67,6 +67,8 @@ ui-sign-in-to-proton-pass = Войти в Proton Pass
 
 ui-user-name = Имя пользователя
 
+ui-client-id-optional = Для входа через браузер, если серверу он нужен
+
 ui-password-or-app-password = Пароль или пароль приложения
 
 ui-title = Название
@@ -603,7 +605,7 @@ ui-messages-2 = { $count ->
 
 ui-recommended = Рекомендуется
 
-ui-private-email-designed-for-picacho-sign = Частная почта, созданная для Picacho. Войдите один раз, без паролей, которые нужно копировать.
+ui-private-email-designed-for-picacho-sign = Частная почта, созданная для Picacho.
 
 ui-use-another-provider = Использовать другого провайдера
 

@@ -29,6 +29,8 @@ sync-caldav-this-file-is-too-large-to-mb = הקובץ הזה גדול מדי ל�
 sync-caldav-this-file-is-too-large-to-kb = הקובץ הזה גדול מדי לצירוף לאירוע הזה ({ $kilobytes } KB לכל היותר).
 
 sync-carddav-write-something-to-look-for = כתבו משהו לחיפוש.
+
+sync-carddav-no-resource-name = לאיש הקשר הזה אין שם בשרת שלפיו אפשר להעביר אותו.
 sync-carddav-give-the-address-book-a-name = תנו שם לפנקס הכתובות.
 sync-carddav-no-address-book-on-the-server = אף פנקס כתובות בשרת אינו יכול לקבל אנשי קשר חדשים.
 sync-carddav-this-contact-is-too-large-for = איש הקשר הזה גדול מדי עבור פנקס הכתובות ({ $kilobytes } KB לכל היותר). השתמשו בתמונה קטנה יותר.
@@ -424,7 +426,10 @@ sync-jmap-this-shared-mail-account-is-no = חשבון הדואר המשותף ה
 sync-jmap-the-jmap-session-has-no = במפגש ה-JMAP אין { $key }.
 sync-jmap-the-jmap-sessions-isnt-an-address = ה-{ $key } של מפגש ה-JMAP אינו כתובת.
 sync-jmap-the-jmap-servers-doesnt-use-https = ה-{ $key } של שרת ה-JMAP אינו משתמש ב-https://.
-sync-jmap-this-jmap-server-takes-only-method = שרת ה-JMAP הזה מקבל רק { $max_calls } קריאות שיטה בכל פעם.
+sync-jmap-this-jmap-server-takes-only-method = { $max_calls ->
+        [one] שרת ה-JMAP הזה מקבל רק קריאת שיטה אחת בכל פעם.
+       *[other] שרת ה-JMAP הזה מקבל רק { $max_calls } קריאות שיטה בכל פעם.
+    }
 sync-jmap-this-request-is-larger-than-the = הבקשה הזו גדולה ממה ששרת ה-JMAP מקבל ({ $max_request } בייטים לכל היותר).
 sync-jmap-the-jmap-server-no-longer-accepts = שרת ה-JMAP כבר אינו מקבל את הכניסה.
 sync-jmap-couldnt-read-the-jmap-servers-reply = לא ניתן היה לקרוא את התשובה של שרת ה-JMAP.
@@ -536,10 +541,10 @@ sync-jmap-the-jmap-server-cant-say-what = שרת ה-JMAP אינו יכול לו�
 
 sync-jscal-this-jmap-server-has-no-calendars = בשרת ה-JMAP הזה אין יומנים.
 sync-jscal-this-jmap-server-doesnt-keep-those = שרת ה-JMAP הזה אינו שומר אותם.
-sync-jscal-only-calendars-and-address-books-are = רק יומנים ופנקסי כתובות משותפים בדרך הזו.
+sync-jscal-only-calendars-and-address-books-are = רק יומנים, רשימות משימות ופנקסי כתובות משותפים בדרך הזו.
 sync-jscal-the-server-didnt-share-it = השרת לא שיתף אותו: { $error }
 sync-jscal-this-jmap-server-has-no-directory = לשרת ה-JMAP הזה אין ספריית אנשים.
-sync-jscal-this-jmap-server-doesnt-share = שרת ה-JMAP הזה אינו משתף יומנים או פנקסי כתובות: אין לו ספריית אנשים.
+sync-jscal-this-jmap-server-doesnt-share = שרת ה-JMAP הזה לא משתף יומנים, רשימות משימות או פנקסי כתובות: אין לו ספריית אנשים.
 sync-jscal-not-an-id-the-server-gave = זה אינו מזהה שהשרת הזה נתן.
 sync-jscal-address-books-have-no-free-busy = פנקסי כתובות משותפים לקריאה, או לקריאה וכתיבה; פנוי/עסוק שייך ליומן.
 sync-jscal-the-server-no-longer-has-it = השרת כבר אינו מחזיק בו. קראו שוב את היומנים או פנקסי הכתובות שלכם.
@@ -748,7 +753,7 @@ sync-pop-pop3-server-rejected-the-request = שרת POP3 דחה את הבקשה
 
 sync-proton-proton-ended-this-session-sign-in = Proton סיים את המפגש הזה. היכנסו שוב כדי להמשיך להשתמש בחשבון הזה.
 sync-proton-this-build-has-no-pass-registration = העותק הזה של Picacho נבנה בלי רישום ל-Proton Pass (PICACHO_PROTON_PASS_APP_TOKEN).
-sync-proton-proton-wants-to-check-that-its = Proton רוצה לוודא שזה אתם. היכנסו שוב לחשבון הזה כדי לעבור את הבדיקה שלו.
+sync-proton-proton-wants-to-check-that-its = Proton רוצה לוודא שזה אתם, והבדיקה שלה לא עברה. נסו שוב כדי לראות אותה.
 sync-proton-proton-didnt-accept-this-app-proton = Proton לא קיבל את האפליקציה הזו ({ $message }). Proton Mail Bridge עדיין עובד עם החשבון הזה.
 sync-proton-proton-refused-this-sign-in-start = Proton סירב לכניסה הזו { $step } ({ $error }). התחילו שוב עם הסיסמה שלכם.
 sync-proton-protons-check-was-closed-before-it = הבדיקה של Proton נסגרה לפני שהסתיימה. היכנסו שוב כדי לנסות אותה שוב.
@@ -878,6 +883,10 @@ sync-sieve-the-filter-server-refused-to-save = שרת המסננים סירב ל
 sync-sieve-from = מאת
 sync-sieve-to = אל
 sync-sieve-to-or-cc = אל או עותק
+
+sync-sieve-cc = עותק
+
+sync-sieve-bcc = עותק מוסתר
 sync-sieve-subject = נושא
 sync-sieve-mailing-list = רשימת תפוצה
 sync-sieve-text = טקסט
@@ -1044,6 +1053,13 @@ sync-ews-this-server-accepts-only-basic-sign-in = שרת Exchange הזה מקב�
 sync-ews-basic-sign-in-is-only-sent-over-https = כניסת Basic שולחת את הסיסמה עצמה, ולכן Picacho משתמש בה רק עם שרת ה-Exchange של החשבון עצמו דרך HTTPS.
 sync-ews-exchange-wont-hold-the-stream-open = Exchange (או משהו בדרך אליו) מסיים שוב ושוב מיד את ההמתנה לדואר חדש; במקום זאת הדואר הנכנס נבדק כל חצי דקה.
 sync-ews-exchange-answered = Exchange השיב { $status }: { $message }
+sync-activesync-folders-changed = התיקיות בשרת השתנו. נסו שוב.
+sync-activesync-device-not-allowed = Exchange לא איפשר ל-Picacho לסנכרן את התיבה הזו. ייתכן שהארגון צריך לאשר את המכשיר הזה.
+sync-activesync-wipe-requested = הארגון ביקש למחוק את המכשיר הזה. Picacho לא מחק, והפסיק לסנכרן את החשבון הזה.
+sync-activesync-policy-refused = הארגון דורש סיסמת מכשיר או הצפנה ש-Picacho לא אוכף.
+# $status: a number the server answered with
+sync-activesync-answered = Exchange ActiveSync השיב בסטטוס { $status }.
+sync-activesync-not-offered = השרת הזה לא מציע Exchange ActiveSync.
 sync-feed-isnt-a-calendar-address = { $url } אינה כתובת של יומן: היא מתחילה ב-webcal://, https:// או http://.
 sync-feed-couldnt-reach = לא ניתן להגיע אל { $host }
 sync-feed-answered = { $host } השיב { $status }
@@ -1339,6 +1355,8 @@ sync-jmap-the-server-didnt-keep-the-file = השרת לא שמר את הקובץ:
 
 sync-jmap-the-server-has-no-place-for-files = בשרת אין תיקייה ש-Picacho רשאית לשים בה קבצים.
 
+sync-jmap-the-file-is-too-large-to-attach = הקובץ גדול מכדי לצרף אותו.
+
 sync-jmap-this-jmap-server-doesnt-snooze = שרת ה-JMAP הזה לא מנדנד דואר בעצמו.
 
 sync-jmap-the-server-didnt-snooze = השרת לא נדנד את ההודעה: { $error }
@@ -1367,7 +1385,7 @@ sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = השרת לא מק�
 
 sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } לא מציע כניסה דרך הדפדפן. השתמשו בסיסמה במקום.
 
-sync-oauth-dav-doesnt-let-apps-register = הכניסה של השרת לא מאפשרת רישום אפליקציות. השתמשו בסיסמה במקום.
+sync-oauth-dav-doesnt-let-apps-register = הכניסה של השרת לא מאפשרת לאפליקציות להירשם. הזינו את מזהה הלקוח שהמנהל שלו נתן עבור Picacho, או השתמשו בסיסמה.
 
 sync-oauth-dav-sign-in-to-the-server-again = הכניסה שלכם פגה. היכנסו לשרת שוב.
 
@@ -1397,6 +1415,14 @@ sync-proton-share-too-many = אפשר לשתף יומן Proton עם עד { $most
 sync-proton-share-not-a-proton-user = { $address } אינו משתמש Proton. יומני Proton משותפים רק עם משתמשי Proton.
 
 sync-proton-share-too-many-links = ליומן Proton יכולים להיות עד { $most } קישורים.
+
+sync-proton-share-invitation-gone = ההזמנה הזו כבר לא קיימת.
+
+sync-proton-share-not-your-address = היומן הזה שותף עם כתובת שאינה של החשבון הזה.
+
+sync-proton-share-not-verified = החתימה של ההזמנה לא תואמת למפתח המוצמד עבור { $from }, ולכן היא לא התקבלה.
+
+sync-proton-meet-not-made = Proton Meet לא יצרה את הפגישה.
 
 sync-proton-busy-bad-range = פרק הזמן שנשאל עליו מסתיים לפני שהוא מתחיל.
 
@@ -1478,6 +1504,8 @@ sync-tuta-template-group-gone = קבוצת התבניות הזו כבר לא ק�
 
 sync-tuta-template-read-only = קבוצת התבניות הזו שותפה איתכם לקריאה בלבד.
 
+sync-tuta-template-not-yours-to-share = רק הבעלים של קבוצת התבניות הזו, או מי שהם מרשים לו, יכולים לשתף אותה.
+
 sync-proton-address-invalid = זו לא כתובת תקינה.
 
 sync-proton-already-sent = Proton כבר שלחה את ההודעה הזו.
@@ -1511,6 +1539,12 @@ sync-proton-signature-too-long = החתימה ארוכה מדי.
 sync-proton-undo-too-late = מאוחר מדי לביטול: ההודעה נשלחה.
 
 sync-proton-wrong-password = סיסמה שגויה.
+
+sync-proton-eo-reply-empty = קודם כתבו תשובה.
+
+sync-proton-eo-reply-too-long = התשובה הזו ארוכה מדי.
+
+sync-proton-eo-too-many-replies = Proton לא מקבלת עוד תשובות להודעה הזו.
 
 sync-proton-sieve-problem = שורה { $line }, עמודה { $column }: { $message }
 
@@ -1666,11 +1700,21 @@ sync-tuta-link-outdated = הקישור הזה לא עדכני. פתחו את ה�
 
 sync-tuta-not-a-protected-link = זה לא קישור להודעת Tuta מוגנת בסיסמה.
 
+sync-tuta-reply-empty = קודם כתבו תשובה.
+
+sync-tuta-reply-too-long = התשובה הזו ארוכה מדי.
+
+sync-reply-too-many-files = תשובה נושאת לכל היותר { $most } קבצים.
+
+sync-reply-files-too-large = הקבצים של תשובה מסתכמים לכל היותר ב-{ $most } MB.
+
+sync-tuta-cant-reply-from-here = אי אפשר לענות להודעה הזו מתיבת ה-Tuta שלה.
+
 sync-tuta-drive-none = לחשבון Tuta הזה אין Tuta Drive.
 
 sync-tuta-drive-unreadable = לא ניתן היה לפענח את התיקיות של Tuta Drive.
 
-sync-tuta-drive-too-large = Picacho יכולה להעלות ל-Tuta Drive קבצים של עד 256 MB.
+sync-tuta-drive-link-gone = הקובץ הזה כבר לא משותף מ-Tuta Drive.
 
 sync-tuta-drive-link-password-empty = הקלידו סיסמה לקישורים.
 
@@ -1743,6 +1787,20 @@ sync-caldav-proxy-not-your-own-delegate = אי אפשר להיות נציג של
 sync-caldav-proxy-the-server-didnt-change-it = השרת לא שינה את הנציגים שלכם.
 
 sync-dav-edit-that-collection-has-it-already = זה כבר שם.
+
+sync-fido-the-key-made-an-odd-credential = לא ניתן היה לקרוא את התשובה של המפתח. נסו מפתח אחר.
+
+sync-fido-the-key-made-a-credential-for-another-site = המפתח ענה עבור אתר אחר.
+
+sync-fido-the-key-cant-make-the-kind-of = Tuta צריכה מפתח P-256, והמפתח הזה יצר סוג אחר.
+
+sync-tuta-new-key-not-asked-for = Tuta לא ביקשה את המפתח החדש.
+
+sync-tuta-new-key-removed = המפתח לא נשמר, כי הוא לא הצליח להיכנס: { $why }
+
+sync-tuta-new-key-not-removed = המפתח לא הצליח להיכנס, וגם לא ניתן היה להסיר אותו. הסירו אותו תחת כניסה דו-שלבית. { $why }
+
+sync-dav-out-of-time = לא היה מספיק זמן לסיים לקרוא את השרת.
 
 sync-dns-address-invalid = זו לא כתובת של DNS דרך HTTPS.
 

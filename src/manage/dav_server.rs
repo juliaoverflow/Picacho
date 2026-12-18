@@ -1647,12 +1647,27 @@ impl AppRepo {
             .insert(shown.to_owned(), items.clone());
         Ok(items)
     }
+    /// Each item's name and ETag, from what's listed, without copying
+    /// their texts: a token or a listing is asked for on every sync, and
+    /// on every part of one cut short by its limit.
+    fn names(&self, shown: &str) -> Result<Vec<(String, String)>> {
+        if !self.items.borrow().contains_key(shown) {
+            self.listed(shown)?;
+        }
+        Ok(self
+            .items
+            .borrow()
+            .get(shown)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|i| (i.name.clone(), i.etag.clone()))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
     fn log(&self, shown: &str) -> Result<SyncLog> {
-        let now: BTreeMap<String, String> = self
-            .listed(shown)?
-            .into_iter()
-            .map(|i| (i.name, i.etag))
-            .collect();
+        let now: BTreeMap<String, String> = self.names(shown)?.into_iter().collect();
         let id = self.find(shown)?.id.clone();
         record(&self.backend.store, &id, &now)
     }
@@ -1776,12 +1791,9 @@ impl Repository for AppRepo {
     }
     fn items(&self, collection: &str) -> Result<Vec<Listed>> {
         Ok(self
-            .listed(collection)?
+            .names(collection)?
             .into_iter()
-            .map(|i| Listed {
-                name: i.name,
-                etag: i.etag,
-            })
+            .map(|(name, etag)| Listed { name, etag })
             .collect())
     }
     fn read(&self, collection: &str, name: &str) -> Result<Option<(String, String)>> {
@@ -1996,32 +2008,66 @@ impl Repository for AppRepo {
     fn retitle(&self, collection: &str, name: Option<&str>, color: Option<&str>) -> Result<()> {
         let o = self.find(collection)?.clone();
         ensure!(self.may_write(&o), Self::read_only());
+        ensure!(
+            color.is_none() || o.holds != Holds::Contacts,
+            Forbidden(t!("manage-dav-server-no-color").to_owned())
+        );
         let refused = |e: anyhow::Error| match e.downcast::<Forbidden>() {
             Ok(f) => anyhow::Error::new(f),
             Err(e) => anyhow::Error::new(Forbidden(format!("{e:#}"))),
         };
         let b = &self.backend;
-        let renamed = match o.holds {
-            Holds::Calendar => b.in_calendar_source(&o.source, || {
-                b.rename_calendar(&o.href, name.unwrap_or(&o.name), color.unwrap_or(""))
-            }),
-            _ if color.is_some() => {
-                Err(Forbidden(t!("manage-dav-server-no-color").to_owned()).into())
+        // A task list that's a CalDAV calendar takes both, as one does.
+        let a_calendar = o.holds == Holds::Calendar
+            || o.holds == Holds::Tasks
+                && b.in_calendar_source(&o.source, || {
+                    b.calendars().iter().any(|c| c.href == o.href)
+                });
+        let mut color_kept = color.is_none();
+        let renamed = (|| -> Result<()> {
+            if a_calendar {
+                color_kept = true;
+                return b.in_calendar_source(&o.source, || {
+                    b.rename_calendar(&o.href, name.unwrap_or(&o.name), color.unwrap_or(""))
+                });
             }
-            Holds::Tasks => match name {
-                Some(n) => b.in_calendar_source(&o.source, || b.rename_task_list(&o.href, n)),
-                None => Ok(()),
-            },
-            Holds::Notes => match name {
-                Some(n) => b.rename_notebook(&o.href, n),
-                None => Ok(()),
-            },
-            Holds::Contacts => match name {
-                Some(n) => b.in_contacts_source(&o.source, || b.rename_address_book(&o.href, n)),
-                None => Ok(()),
-            },
-        };
-        renamed.map_err(refused)
+            match (o.holds, name) {
+                (Holds::Tasks, Some(n)) => {
+                    b.in_calendar_source(&o.source, || b.rename_task_list(&o.href, n))?
+                }
+                (Holds::Notes, Some(n)) => b.rename_notebook(&o.href, n)?,
+                (Holds::Contacts, Some(n)) => {
+                    b.in_contacts_source(&o.source, || b.rename_address_book(&o.href, n))?
+                }
+                _ => {}
+            }
+            if let Some(c) = color
+                && o.holds == Holds::Notes
+            {
+                color_kept = b.recolor_notebook(&o.href, c)?;
+            }
+            Ok(())
+        })();
+        renamed.map_err(refused)?;
+        // Its account keeps no colour (Google's, Microsoft's and
+        // Exchange's task lists, Proton Drive's notebooks): kept here, and
+        // served to apps in place of the account's.
+        if let Some(c) = color.filter(|_| !color_kept) {
+            let mut kept: Vec<DeadProp> = self
+                .dead_of(&o.id)
+                .remove("")
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| !(d.ns == dav::ICAL && d.name == "calendar-color"))
+                .collect();
+            kept.push(DeadProp {
+                ns: dav::ICAL.to_owned(),
+                name: "calendar-color".to_owned(),
+                value: dav::escape(c),
+            });
+            self.save_dead(&o.id, "", kept)?;
+        }
+        Ok(())
     }
     fn dead_props(&self, collection: &str, name: Option<&str>) -> Result<Vec<DeadProp>> {
         // Most collections keep none: their items aren't each looked for.
@@ -2143,9 +2189,24 @@ impl Repository for AppRepo {
             !self.listed(collection)?.iter().any(|i| i.uid == item.uid),
             uid_elsewhere()
         );
-        let moved = if src.source == dst.source {
-            // Its account keeps one item a UID: out of one collection, then
-            // into the other, back where it was if that fails.
+        let b = &self.backend;
+        let on_server = src.source == dst.source
+            && match item.what {
+                What::Event | What::Task(false) => b.in_calendar_source(&src.source, || {
+                    b.move_within_source(&item.uid, &src.href, &dst.href, item.what != What::Event)
+                })?,
+                What::Card => {
+                    b.in_contacts_source(&src.source, || b.move_card_to_book(&item.uid, &dst.href))?
+                }
+                What::Note => b.move_note_on_server(&src.href, &dst.href, &item.uid)?,
+                What::Task(true) => false,
+            };
+        let moved = if on_server {
+            item.uid.clone()
+        } else if src.source == dst.source {
+            // Its account keeps one item a UID and can't move it whole:
+            // out of one collection, then into the other, back where it
+            // was if that fails.
             self.backend.dav_remove(&src, &item)?;
             match self.backend.dav_write(&dst, &item.text) {
                 Ok(uid) => uid,
@@ -2341,6 +2402,10 @@ impl Repository for AppRepo {
     fn schedules(&self) -> bool {
         !self.app.read_only
     }
+    fn availability(&self) -> Option<String> {
+        let kept = self.backend.working_hours_kept();
+        (!kept.is_empty()).then(|| ical::write_availability(&kept))
+    }
     fn deliver(&self, collection: &str, message: &dav::Outgoing) -> Result<Vec<(String, String)>> {
         let o = self.find(collection)?.clone();
         ensure!(
@@ -2517,11 +2582,33 @@ pub struct Doors {
     locks: Arc<dav::locks::Locks>,
 }
 
+/// The locks apps hold, kept between runs (and between the window and the
+/// background process, whichever serves).
+const LOCKS: &str = "dav_server_locks";
+
 impl Doors {
     pub fn new(backend: Arc<Backend>) -> Self {
+        let held: Vec<dav::locks::Lock> = backend
+            .store
+            .preference(LOCKS)
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default();
+        let store = backend.store.clone();
+        let keeper: dav::locks::Keeper = Box::new(move |held| {
+            let kept = if held.is_empty() {
+                store.remove_preference(LOCKS)
+            } else {
+                serde_json::to_string(held)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|j| store.set_preference(LOCKS, &j))
+            };
+            if let Err(e) = kept {
+                eprintln!("Picacho: apps' locks weren't kept: {e:#}");
+            }
+        });
         Self {
             backend,
-            locks: Default::default(),
+            locks: Arc::new(dav::locks::Locks::kept(held, keeper)),
         }
     }
 }
@@ -2596,7 +2683,6 @@ pub fn start(backend: Arc<Backend>) {
 }
 
 fn watch(backend: Arc<Backend>) {
-    let doors: Arc<dyn dav::http::Gate> = Arc::new(Doors::new(backend.clone()));
     let mut running: Option<dav::http::Server> = None;
     loop {
         let s = Settings::load(&backend.store);
@@ -2609,7 +2695,10 @@ fn watch(backend: Arc<Backend>) {
             running = None;
             let mut status = Status::default();
             if let Some(port) = wanted {
-                match dav::http::serve(port, doors.clone()) {
+                // Made as it starts: the locks kept are read again, as
+                // another process may have served since.
+                let doors: Arc<dyn dav::http::Gate> = Arc::new(Doors::new(backend.clone()));
+                match dav::http::serve(port, doors) {
                     Ok(server) => {
                         status.port = Some(server.port());
                         running = Some(server);

@@ -259,6 +259,8 @@ manage-calendar-attach-files-to-events-on-a = Adjunta archivos a eventos de un c
 
 manage-calendar-this-event-is-no-longer-in = Este evento ya no está en tu calendario. Vuelve a leerlo.
 
+manage-calendar-reminders-unreadable = No se pudieron leer los recordatorios que comparten tus otros dispositivos.
+
 manage-calendar-attachments-are-kept-on-caldav-calendars = Los adjuntos se guardan en los calendarios CalDAV.
 
 manage-calendar-give-the-event-a-title = Ponle un título al evento.
@@ -666,15 +668,15 @@ manage-jmap-attachment-not-found = No se encontró el adjunto
 
 manage-jmap-enter-a-folder-name-without = Introduce un nombre de carpeta sin «/».
 
-manage-jmap-only-jmap-folders-are-moved-this = Solo las carpetas JMAP se mueven de esta forma.
+manage-jmap-only-jmap-folders-are-moved-this = Solo las carpetas JMAP y de Tuta se mueven de esta forma.
 
 manage-jmap-a-folder-cant-go-inside-itself = Una carpeta no puede ir dentro de sí misma.
 
 manage-jmap-you-may-not-make-folders-inside = No puedes crear carpetas dentro de «{ $folder }».
 
-manage-jmap-only-jmap-folders-are-subscribed-to = Solo a las carpetas JMAP se suscribe uno de esta forma.
+manage-jmap-only-jmap-folders-are-subscribed-to = Solo las carpetas IMAP y JMAP se suscriben de esta forma.
 
-manage-jmap-only-jmap-folders-are-listed-this = Solo las carpetas JMAP se listan de esta forma.
+manage-jmap-only-jmap-folders-are-listed-this = Solo las carpetas IMAP y JMAP se listan de esta forma.
 
 manage-jmap-this-jmap-server-has-no-server = Este servidor JMAP no tiene filtros de servidor, solo una respuesta de ausencia.
 
@@ -1405,7 +1407,7 @@ manage-calendar-only-proton-accounts = Aquí solo las cuentas de Proton con sesi
 
 manage-calendar-proton-calendar-doesnt-send-invitations = Los servidores de Proton no envían invitaciones: Picacho las envía por correo desde la dirección del calendario, como hacen las propias aplicaciones de Proton.
 
-manage-calendar-proton-keeps-the-series-answer = Proton Calendar guarda una sola respuesta para este evento repetido, así que muestra la respuesta de la serie para esta repetición; el organizador tiene la respuesta que enviaste.
+manage-calendar-proton-keeps-the-series-answer = Tu calendario de Proton no tiene esta repetición; el organizador tiene la respuesta que enviaste.
 
 manage-calendar-subscribed-calendars-are-read-only = Un calendario suscrito es de solo lectura: sus eventos son de quien lo publica.
 
@@ -1757,6 +1759,8 @@ manage-compose-assist-strayed = { $service } escribió algo distinto de lo que s
 manage-delegation-copy-not-allowed = La copia de este mensaje está en tus propios Enviados: Microsoft aún no ha permitido que Picacho guarde copias en los de { $mailbox }. Guarda esa dirección de nuevo en Ajustes para permitirlo.
 
 manage-delegation-copy-unreachable = La copia de este mensaje está en tus propios Enviados: tu cuenta no puede abrir los Enviados de { $mailbox }. Su administrador puede darte acceso a ese buzón.
+manage-activesync-not-offered = Exchange ActiveSync no puede hacer esto.
+manage-activesync-cant-hold = Exchange ActiveSync no puede retener un mensaje para enviarlo más tarde.
 
 manage-delegation-copy-access-declined = Microsoft no dio a Picacho acceso para enviar desde buzones compartidos, así que las copias no pueden guardarse en sus propios Enviados.
 
@@ -1799,6 +1803,8 @@ manage-tuta-the-folder-no-longer-exists-at = La carpeta «{ $name }» ya no exis
 manage-tuta-enter-your-tuta-password = Introduce tu contraseña de Tuta.
 manage-tuta-that-tuta-account-doesnt-have = Esa cuenta de Tuta no tiene { $email }. Inicia sesión en la cuenta a la que pertenece.
 manage-tuta-this-message-isnt-from-tuta = Este mensaje no es de Tuta.
+
+manage-reply-file-unreadable = No se pudo leer { $name }.
 manage-tuta-tuta-doesnt-move-mail-to = Tuta no mueve correo a { $label }.
 manage-tuta-a-draft-at-tuta-is-too = Un borrador de Tuta es demasiado grande para abrirlo aquí.
 
@@ -1889,6 +1895,8 @@ manage-extras-relayed-mail-waits = { $count ->
 
 manage-cloud-tuta-link-password-missing = Los enlaces de Tuta Drive necesitan contraseña, pero no hay ninguna guardada. Vuelve a definirla en Ajustes → Redacción → Adjuntos grandes.
 
+manage-cloud-tuta-links-not-tuta-drive = Los adjuntos grandes no se comparten desde Tuta Drive.
+
 manage-calendar-drive-tasks-only = Las tareas en Drive son para los calendarios de una cuenta de Proton o Tuta.
 
 manage-calendar-tuta-tasks-waiting = Los cambios de tareas hechos aquí aún no han llegado a Tuta Drive. Inténtalo de nuevo cuando se pueda acceder.
@@ -1899,7 +1907,7 @@ manage-calendar-tuta-task-too-large = La tarea es demasiado grande para guardarl
 
 manage-dav-server-full = Picacho no guarda más de estos para apps. Quita algunos primero.
 
-manage-dav-server-no-color = Solo los calendarios tienen color.
+manage-dav-server-no-color = Las libretas de direcciones no tienen color.
 
 manage-dav-server-no-calendars = Esta app no ve ningún calendario.
 
@@ -1968,6 +1976,10 @@ manage-calendar-delegates-are-a-caldav-servers = Los delegados se definen en un 
 manage-calendar-too-many-delegators = Muestra primero los calendarios de menos personas.
 
 manage-calendar-delegated-calendar-isnt-yours = Este calendario pertenece a alguien que te nombró su delegado. Solo esa persona puede cambiarlo.
+
+manage-calendar-only-caldav-calendars-are-ordered = Solo se pueden mover los calendarios CalDAV.
+
+manage-calendar-this-calendar-isnt-there-anymore = Este calendario ya no está.
 
 manage-calendar-dav-shared-with-you = { $who } compartió «{ $name }» contigo. Acéptalo en Ajustes → Calendario.
 

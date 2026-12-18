@@ -119,7 +119,15 @@ impl Backend {
             }
             return;
         }
-        // Exchange Server: a streaming subscription, Exchange's own push.
+        // Exchange Server: a streaming subscription, Exchange's own push;
+        // through ActiveSync, a Ping.
+        if a.activesync() {
+            self.stop_watching(&a.id);
+            if let Some(w) = self.spawn_eas_watch(a, Arc::new(changed)) {
+                self.keep_watcher(&self.watchers, &a.id, w);
+            }
+            return;
+        }
         if a.ews() {
             self.stop_watching(&a.id);
             if let Some(w) = self.spawn_ews_watch(a, Arc::new(changed)) {
@@ -504,6 +512,79 @@ impl Backend {
             });
         spawned.ok().map(|handle| watcher.on(handle.thread()))
     }
+    /// Watches an ActiveSync account's inbox with Ping, ActiveSync's push:
+    /// each request held until the inbox changes or `HEARTBEAT` passes, then
+    /// asked again. Where Ping keeps failing at once, the inbox is asked
+    /// about every half minute instead. Stopping takes effect when the Ping
+    /// held answers, when the thread ends without telling.
+    fn spawn_eas_watch(self: &Arc<Self>, a: &Account, changed: Changed) -> Option<Watcher> {
+        #[cfg(not(test))]
+        const POLL: Duration = Duration::from_secs(30);
+        #[cfg(test)]
+        const POLL: Duration = Duration::from_millis(50);
+        #[cfg(not(test))]
+        const FIRST_RETRY: Duration = Duration::from_secs(5);
+        #[cfg(test)]
+        const FIRST_RETRY: Duration = Duration::from_millis(20);
+        let watcher = Watcher {
+            stop: Arc::new(AtomicBool::new(false)),
+            socket: Arc::new(Mutex::new(None)),
+            mailbox: Mailbox::Standard(Folder::Inbox),
+            notifying: Arc::new(AtomicBool::new(false)),
+            thread: None,
+        };
+        let stop = watcher.stop.clone();
+        let backend = self.clone();
+        let a = a.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("eas-watch-{}", a.id))
+            .spawn(move || {
+                let _route = crate::sync::proxy::scope(&a.id);
+                let mut quick_failures = 0;
+                let mut retry = FIRST_RETRY;
+                while !stop.load(Ordering::Acquire) {
+                    let started = std::time::Instant::now();
+                    let pinged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.eas_ping(&a, &stop)
+                    }))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("the ping couldn't be read")));
+                    let quick = started.elapsed() < Duration::from_secs(10);
+                    match pinged {
+                        Ok(news) => {
+                            retry = FIRST_RETRY;
+                            if news && !stop.load(Ordering::Acquire) {
+                                changed(Mailbox::Standard(Folder::Inbox));
+                            }
+                            // Answered at once with no news: a server that
+                            // won't hold a Ping open.
+                            quick_failures = if !news && quick {
+                                quick_failures + 1
+                            } else {
+                                0
+                            };
+                        }
+                        Err(e) => {
+                            let signed_out = e.downcast_ref::<AccessFailure>().is_some();
+                            quick_failures = if !signed_out && quick {
+                                quick_failures + 1
+                            } else {
+                                0
+                            };
+                            let wait = if signed_out { LONGEST_RETRY } else { retry };
+                            retry = (retry * 2).min(LONGEST_RETRY);
+                            if quick_failures < 3 && pause(&stop, wait) {
+                                return;
+                            }
+                        }
+                    }
+                    if quick_failures >= 3 {
+                        backend.poll_signature(&a, &stop, &changed, POLL);
+                        return;
+                    }
+                }
+            });
+        spawned.ok().map(|handle| watcher.on(handle.thread()))
+    }
     /// Tuta: its event channel stands in for IDLE. One watcher per account
     /// hears about every mailbox. A channel that keeps failing at once (a
     /// proxy that won't hold it open) gives way to asking for the inbox's
@@ -630,6 +711,8 @@ impl Backend {
             self.za_signature(a)
         } else if a.gmail_api() {
             self.with_gmail(a, |s| Ok(s.profile()?.history_id))
+        } else if a.activesync() {
+            self.eas_signature(a)
         } else if a.ews() {
             self.with_ews(a, |s| s.inbox_signature())
         } else if a.tuta() {

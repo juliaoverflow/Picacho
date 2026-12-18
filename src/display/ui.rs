@@ -1569,6 +1569,8 @@ enum Action {
     CreateCalendar,
     /// Renames a calendar (its href) as in the form, or deletes it.
     RenameCalendar(String),
+    /// Moves a calendar up (true) or down among its source's.
+    MoveCalendar(String, bool),
     DeleteCalendar(String),
     /// Adds an iCalendar file's events to a calendar (its href; `None`
     /// for where new events go).
@@ -3435,6 +3437,8 @@ pub struct MailApp {
     /// Contacts settings' CardDAV form, and whether its work is running.
     contacts_url: LazyInput,
     contacts_user: LazyInput,
+    /// As `calendar_client_id`, for the CardDAV server.
+    contacts_client_id: LazyInput,
     /// A directory set up in Contacts settings signs in with Kerberos.
     contacts_kerberos: bool,
     contacts_password: Entity<InputState>,
@@ -3567,6 +3571,9 @@ pub struct MailApp {
     /// edited; empty for a new event), and its work.
     calendar_url: LazyInput,
     calendar_user: LazyInput,
+    /// The client id a CalDAV server's sign-in service gave for Picacho,
+    /// for Sign In with Browser where it registers no apps; empty to register.
+    calendar_client_id: LazyInput,
     calendar_password: Entity<InputState>,
     /// A calendar feed to subscribe to (`webcal://`, `.ics`), and how often
     /// it's to be read again (minutes).
@@ -4211,6 +4218,7 @@ impl MailApp {
         let fwd_pass_password = input(t!("ui-proton-pass-extra-password"), true, window, cx);
         let calendar_url = LazyInput::new(|| ("https://caldav.example.com").to_string(), false);
         let calendar_user = LazyInput::new(|| (t!("ui-user-name")).to_string(), false);
+        let calendar_client_id = LazyInput::new(|| t!("ui-client-id-optional").to_string(), false);
         let calendar_password = input(t!("ui-password-or-app-password"), true, window, cx);
         subscriptions.push(
             cx.subscribe_in(&calendar_password, window, |this, _, event, w, cx| {
@@ -4298,6 +4306,7 @@ impl MailApp {
         }));
         let contacts_url = LazyInput::new(|| ("https://carddav.example.com").to_string(), false);
         let contacts_user = LazyInput::new(|| (t!("ui-user-name")).to_string(), false);
+        let contacts_client_id = LazyInput::new(|| t!("ui-client-id-optional").to_string(), false);
         let contacts_password = input(t!("ui-password-or-app-password"), true, window, cx);
         subscriptions.push(
             cx.subscribe_in(&contacts_password, window, |this, _, event, w, cx| {
@@ -5236,6 +5245,7 @@ impl MailApp {
             fwd_error: None,
             contacts_url,
             contacts_user,
+            contacts_client_id,
             contacts_kerberos: false,
             contacts_password,
             contacts_busy: false,
@@ -5355,6 +5365,7 @@ impl MailApp {
             proposing: None,
             calendar_url,
             calendar_user,
+            calendar_client_id,
             calendar_password,
             calendar_feed_url,
             feed_interval: crate::sync::feed::DEFAULT_MINUTES,
@@ -6213,13 +6224,14 @@ impl MailApp {
         drawn
     }
     /// The text fields made when first needed (`LazyInput`).
-    fn lazy_inputs(&self) -> [&LazyInput; 41] {
+    fn lazy_inputs(&self) -> [&LazyInput; 43] {
         [
             &self.dav_ui.app_name,
             &self.dav_ui.port,
             &self.autocrypt_reset,
             &self.calendar_url,
             &self.calendar_user,
+            &self.calendar_client_id,
             &self.client_cert_password,
             &self.collection_name,
             &self.contact_anniversary,
@@ -6234,6 +6246,7 @@ impl MailApp {
             &self.contact_org,
             &self.contacts_url,
             &self.contacts_user,
+            &self.contacts_client_id,
             &self.contact_title,
             &self.event_end,
             &self.event_location,
@@ -7875,6 +7888,15 @@ impl MailApp {
                 "popout",
                 Action::OpenWindow(m.id.clone()),
             ));
+        }
+        if !self.mobile.on && self.folder != Folder::Drafts {
+            entries.push(entry(
+                t!("tabs-open-in-new-tab"),
+                "plus",
+                Action::Tabs(tabs::TabAction::Message(m.id.clone())),
+            ));
+        }
+        if self.has_windows() {
             entries.push(Entry::Separator);
         }
         entries.extend([
@@ -12134,6 +12156,7 @@ impl MailApp {
             | Action::RemoveCalendarSource(_)
             | Action::CreateCalendar
             | Action::RenameCalendar(_)
+            | Action::MoveCalendar(..)
             | Action::DeleteCalendar(_)
             | Action::ImportCalendarFile(_)
             | Action::ExportCalendarFile(_)
@@ -16481,6 +16504,16 @@ impl MailApp {
                 this.open_menu(e.position, entries, cx)
             })
         })
+        // The middle button opens it in a new tab, as in a browser.
+        .on_mouse_up(MouseButton::Middle, {
+            let id = id.clone();
+            cx.listener(move |this, _, w, cx| {
+                if this.folder != Folder::Drafts {
+                    let action = tabs::TabAction::Message(id.clone());
+                    this.handle(Action::Tabs(action), w, cx)
+                }
+            })
+        })
         .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
             let modifiers = e.modifiers();
             if this.folder == Folder::Drafts {
@@ -16498,9 +16531,14 @@ impl MailApp {
                 this.handle(Action::ToggleSelected(id.clone()), w, cx)
             } else {
                 this.handle(Action::Select(id.clone()), w, cx);
-                // Double-clicking opens a collapsed reader.
-                if e.click_count() >= 2 && this.reader_collapsed {
-                    this.set_reader_collapsed(false, cx);
+                // Double-clicking opens a collapsed reader, or else the
+                // message in a window of its own.
+                if e.click_count() == 2 {
+                    if this.reader_collapsed {
+                        this.set_reader_collapsed(false, cx);
+                    } else if !this.mobile.on {
+                        this.handle(Action::OpenWindow(id.clone()), w, cx);
+                    }
                 }
             }
         }))

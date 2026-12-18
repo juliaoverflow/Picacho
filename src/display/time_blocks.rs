@@ -694,11 +694,12 @@ impl MailApp {
             return lists.clone();
         }
         let tasks = crate::manage::backend::calendar::tasks::ordered(
-            self.backend
-                .calendar_tasks()
-                .into_iter()
-                .filter(|t| !t.event.completed && self.shows_calendar(&t.calendar))
-                .collect(),
+            crate::manage::backend::calendar::tasks::listed_once(
+                self.backend
+                    .calendar_tasks()
+                    .into_iter()
+                    .filter(|t| !t.event.completed && self.shows_calendar(&t.calendar)),
+            ),
         )
         .into_iter()
         .filter(|(_, depth)| *depth == 0)

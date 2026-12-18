@@ -82,3 +82,5 @@ jmap-extras-delivered = 配信済み
 jmap-extras-read = 既読
 
 jmap-extras-kept-in-server-files = サーバーの Mail Attachments に { $name } として保存されています。
+
+jmap-extras-kept-in-server-files-link = サーバーの Mail Attachments に { $name } として保存されています。リンクはコピー済みです。

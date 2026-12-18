@@ -151,6 +151,18 @@ meetings-booking-no-hours = لا تترك ساعات عملك وقتًا لهذ�
 
 meetings-booking-edit = تحرير
 
+meetings-booking-notes = ملاحظات
+
+meetings-booking-notes-hint = موضوع الاجتماع
+
+meetings-booking-place = المكان
+
+meetings-booking-place-hint = أين تلتقيان
+
+meetings-booking-calendar = تُضاف الحجوزات إلى
+
+meetings-booking-calendar-caption = التقويم الذي تُضاف إليه الحجوزات الجديدة.
+
 meetings-booking-save = حفظ الصفحة
 
 meetings-booking-changed = تم تغيير الصفحة.
@@ -200,3 +212,5 @@ meetings-poll-was-cancelled = أُلغي هذا الاستطلاع.
 meetings-poll-is-closed = انتهى التصويت في هذا الاستطلاع.
 
 meetings-vote-first = اختر أولًا نعم أو ربما أو لا لوقت ما.
+
+meetings-poll-other-mode = يطلب هذا الاستطلاع نوع تصويت لا يستطيع Picacho إرساله.

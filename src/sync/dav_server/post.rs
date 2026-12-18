@@ -78,10 +78,9 @@ pub(super) fn post(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Res
                 Err(refusal) => return Ok(refusal),
             };
             let root = doc.root_element();
-            if root.has_tag_name((DAV, "share-resource")) {
-                acl::share(repo, r, t, root)
-            } else {
-                Ok(Response::status(415))
+            match acl::Dialect::of(root) {
+                Some(dialect) => acl::share(repo, r, t, root, dialect),
+                None => Ok(Response::status(415)),
             }
         }
         Target::Item(Kind::Calendar, id, name) => match param("action") {
@@ -758,11 +757,38 @@ fn free_busy(repo: &dyn Repository, r: &Request) -> Result<Response> {
         return Ok(refused(403, "<c:valid-scheduling-message/>"));
     }
     attendees.dedup();
-    let answers = match repo.free_busy(&organizer, &attendees, from, to) {
+    let mut answers = match repo.free_busy(&organizer, &attendees, from, to) {
         Ok(a) => Some(a),
         Err(e) if e.downcast_ref::<Forbidden>().is_some() => return Ok(failure(&e)),
         Err(_) => None,
     };
+    // Your availability counts in your own (RFC 7953 §7.2.4): outside it,
+    // away (or busy, by its BUSYTYPE).
+    if let (Some(all), Some(text)) = (answers.as_mut(), repo.availability()) {
+        let mine = repo.addresses();
+        let periods = crate::sync::ical::availability_busy(
+            &crate::sync::ical::parse_availability(&text),
+            from,
+            to,
+        );
+        for b in all.iter_mut().filter(|b| {
+            mine.iter()
+                .any(|m| m.eq_ignore_ascii_case(without_mailto(&b.attendee)))
+        }) {
+            let Some(busy) = b.busy.as_mut() else {
+                continue;
+            };
+            for (s, e, kind) in &periods {
+                if kind == "BUSY-UNAVAILABLE" {
+                    b.away.push((*s, *e));
+                } else {
+                    busy.push((*s, *e));
+                }
+            }
+            *busy = busy::merged(std::mem::take(busy));
+            b.away = busy::merged(std::mem::take(&mut b.away));
+        }
+    }
     let stamp = |t: i64| {
         chrono::DateTime::from_timestamp(t, 0)
             .map(|d| d.format("%Y%m%dT%H%M%SZ").to_string())
@@ -863,6 +889,15 @@ pub(super) fn value(
         }
         Resource::Inbox | Resource::Outbox => {
             let inbox = matches!(resource, Resource::Inbox);
+            if inbox
+                && p.is(CALDAV, "calendar-availability")
+                && let Some(text) = repo.availability()
+            {
+                return Some(format!(
+                    "<c:calendar-availability>{}</c:calendar-availability>",
+                    escape(&text)
+                ));
+            }
             if p.is(DAV, "resourcetype") {
                 return Some(if inbox {
                     "<d:resourcetype><d:collection/><c:schedule-inbox/></d:resourcetype>".into()

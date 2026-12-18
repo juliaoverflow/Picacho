@@ -1836,6 +1836,8 @@ manage-headless-drafts-couldnt-attach = “{ $name }” couldn't be attached to 
 manage-delegation-copy-not-allowed = The copy of this message is in your own Sent Items: Microsoft hasn't yet let Picacho keep copies in { $mailbox }'s. Save that address again in Settings to allow it.
 
 manage-delegation-copy-unreachable = The copy of this message is in your own Sent Items: your account can't open { $mailbox }'s Sent Items. Its administrator can give you access to that mailbox.
+manage-activesync-not-offered = Exchange ActiveSync can't do this.
+manage-activesync-cant-hold = Exchange ActiveSync can't hold a message until later.
 
 manage-delegation-copy-access-declined = Microsoft didn't give Picacho access to send from shared mailboxes, so their copies can't be kept in their own Sent Items.
 
@@ -1867,8 +1869,8 @@ manage-dav-server-port-taken = Apps can't connect: the port couldn't be used ({ 
 manage-dav-server-no-such-app = That app was revoked.
 manage-dav-server-not-made = The new calendar or address book couldn't be found after it was made.
 manage-dav-server-full = Picacho keeps no more of these for apps. Remove some first.
-manage-dav-server-no-color = Only calendars have a color.
 manage-dav-server-no-calendars = This app sees no calendar.
+manage-dav-server-no-color = Address books have no color.
 manage-dav-server-no-such-item = That item is no longer there.
 manage-dav-server-cant-bind = That item can't go in this collection too.
 manage-dav-server-sharing-off = This app may not share collections. Turn on sharing between apps in Settings → Connected Apps.
@@ -1948,6 +1950,8 @@ manage-proton-kt-audit-failed-title = Key Transparency found a problem with your
 manage-calendar-delegates-are-a-caldav-servers = Delegates are set on a CalDAV server.
 manage-calendar-too-many-delegators = Show fewer people's calendars first.
 manage-calendar-delegated-calendar-isnt-yours = This calendar belongs to someone who made you their delegate. Only they can change it.
+manage-calendar-only-caldav-calendars-are-ordered = Only CalDAV calendars can be moved.
+manage-calendar-this-calendar-isnt-there-anymore = This calendar isn't there any more.
 # $who is the person who shared it, $name the calendar.
 manage-calendar-dav-shared-with-you = { $who } shared “{ $name }” with you. Accept it in Settings → Calendar.
 manage-calendar-this-calendar-keeps-no-default-reminders = This calendar's server keeps no default reminders.

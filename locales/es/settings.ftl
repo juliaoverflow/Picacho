@@ -989,6 +989,8 @@ tuta-settings-automatic-contacts = Añadir destinatarios a los contactos
 
 tuta-settings-apps-caption = En las apps de Tuta.
 
+tuta-settings-plaintext-caption = Los mensajes nuevos empiezan como texto sin formato, aquí y en las apps de Tuta.
+
 tuta-settings-domains-caption = Añade a tu dominio el registro TXT que se muestra y luego añade aquí el dominio.
 
 tuta-settings-verify-record = TXT: { $record }
@@ -1027,7 +1029,7 @@ tuta-settings-report-moved = Correo movido a Spam
 
 tuta-settings-report-moved-caption = Si se envía a Tuta el correo que mueves a Spam, para mejorar su filtro de spam.
 
-tuta-settings-report-ask = Solo cuando se denuncia
+tuta-settings-report-ask = Preguntar cada vez
 
 tuta-settings-report-always = Informar siempre
 
@@ -1045,11 +1047,29 @@ tuta-security-factor-name = Nombre
 
 tuta-security-confirm = Confirmar con tu contraseña
 
-tuta-security-confirm-caption = Hace falta para mostrar el código de recuperación o quitar un paso de inicio de sesión. Se usa una vez y no se guarda.
+tuta-security-confirm-caption = Hace falta para mostrar el código de recuperación, añadir una llave de seguridad o quitar un paso de inicio de sesión. Se usa una vez y no se guarda.
 
 tuta-security-factors = Inicio de sesión en dos pasos
 
 tuta-security-factors-caption = Apps de autenticación y llaves de seguridad que se piden al iniciar sesión.
+
+tuta-security-add-security-key = Añadir llave de seguridad
+
+tuta-security-add-phone = Añadir llave de acceso en tu teléfono
+
+tuta-security-add-other-device = Añadir llave de acceso en otro dispositivo
+
+tuta-security-add-windows-hello = Añadir con Windows Hello
+
+tuta-security-key-caption = Primero escribe tu contraseña arriba. Si quieres, ponle un nombre en el campo.
+
+tuta-security-key-pin = PIN de la llave
+
+tuta-security-key-twice = Usa tu llave dos veces: una para añadirla y otra para comprobar que Tuta la acepta.
+
+tuta-security-key-added = Llave de seguridad añadida.
+
+tuta-security-type-password = Escribe primero tu contraseña de Tuta.
 
 tuta-security-no-factors = Ninguno configurado.
 
@@ -1142,6 +1162,12 @@ tuta-keys-hide-qr = Ocultar código QR
 
 tuta-keys-qr-caption = Escanéalo con la app de Tuta para verificar { $address }.
 
+tuta-keys-shared = Claves de los buzones compartidos
+
+tuta-keys-shared-caption = Otras personas las comparan cuando escriben a un buzón compartido.
+
+tuta-keys-no-shared-key = Este buzón aún no tiene clave de identidad. Sus administradores pueden crear una en la app de Tuta.
+
 tuta-keys-contacts = Claves de contactos
 
 tuta-keys-contacts-caption = Claves de personas a quienes has escrito: de confianza la primera vez, o verificadas por ti.
@@ -1206,7 +1232,19 @@ tuta-keys-forgotten = Clave olvidada.
 
 tuta-keys-scan = Verificar con un código QR
 
-tuta-keys-scan-caption = Escanea el código de clave de un contacto con cualquier lector de QR y pega aquí su texto.
+tuta-keys-scan-caption = Usa una imagen del código de clave de un contacto, o el texto que leyó de él un lector de QR.
+
+tuta-keys-from-picture = Desde una imagen…
+
+tuta-keys-paste-picture = Pegar imagen
+
+tuta-keys-choose-picture = Elige una imagen del código de clave
+
+tuta-keys-no-picture-copied = No hay ninguna imagen copiada.
+
+tuta-keys-no-code-in-picture = No se encontró ningún código QR en esa imagen.
+
+tuta-keys-picture-too-large = Esa imagen es demasiado grande.
 
 tuta-keys-scanned = Texto del código QR
 
@@ -1279,6 +1317,18 @@ tuta-templates-group-removed = Grupo de plantillas eliminado.
 tuta-templates-saved = Guardado en Tuta.
 
 tuta-templates-removed = Eliminado en Tuta.
+
+tuta-templates-invitations = Invitaciones a grupos de plantillas
+
+tuta-templates-invitations-caption = Grupos de plantillas que otros usuarios de Tuta compartieron contigo. Al aceptar uno, se añade a los tuyos.
+
+tuta-templates-accepted = Grupo de plantillas añadido.
+
+tuta-templates-invitee = Su dirección de Tuta
+
+tuta-templates-invite-caption = Invita a un usuario de Tuta con el acceso elegido.
+
+tuta-templates-type-an-address = Escribe primero una dirección de Tuta.
 
 proton-security-group = Seguridad de Proton
 

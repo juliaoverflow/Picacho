@@ -13,6 +13,21 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Exchange servers without EWS connect through ActiveSync.** Where an
+  organization's Exchange has EWS turned off but ActiveSync on, adding the
+  account now works: Picacho finds ActiveSync on the same server, or takes
+  its `/Microsoft-Server-ActiveSync` address typed as the server. Mail,
+  folders, flags, categories, moves and sending work, and new mail arrives
+  at once. Picacho appears as a mobile device in the account's device list
+  and never erases anything when asked to wipe. Calendars, contacts, server
+  search, filters and scheduled sending by the server aren't available
+  this way.
+- **Open a message in a new tab.** A message's right-click menu has Open
+  in New Tab, and a middle-click on its row does the same: the new tab
+  shows the same mailbox with that message open.
+- **Double-click a message to open it in its own window.** On Linux,
+  macOS and Windows, double-clicking a row in the list opens the message
+  in a window of its own, as Open in New Window and ⌘O/Ctrl+O do.
 - **Sign in on another device.** Microsoft accounts, JMAP servers and
   organizations' sign-ins that offer it show an address and a code to
   enter on a phone or another computer, for computers without a browser.
@@ -34,7 +49,6 @@ same version in `Cargo.toml`.
   support DPoP get tokens tied to a key that stays on this device, and
   sign-in requests go to identity providers that take them before the
   browser opens, so they can't be read or changed on the way.
-
 - **Arrange the inbox's tabs.** Drag a tab onto another to move it
   there, All Mail's too, or right-click it for Move Earlier, Move Later
   and Hide Tab; Settings → Rules & Layout has arrows beside each one. Any
@@ -71,18 +85,27 @@ same version in `Cargo.toml`.
   move items, show one item in several collections, lock what they edit,
   keep files on events, tasks and notes, and ask when you're free. With
   **Let apps share with each other** on, an app can let other apps see a
-  collection or take it away.
+  collection or take it away, whether it shares the way Apple Calendar,
+  Nextcloud or other DAV servers do. Locks hold while Picacho restarts,
+  task lists and notebooks take colors too, and items moved between
+  collections of one CalDAV or CardDAV account move whole on its server.
 - **Connected apps send invitations through Picacho.** An event or task
   with guests that an app on your device saves in a calendar you organize
   invites them by mail from your account, and changing or deleting it
-  tells them. Accepting or declining an invitation in the app answers the
-  organizer. Apps also see when one calendar is busy, read items as
-  JSON or XML where they ask for that, and see each calendar's
+  tells them (someone taken off one repeat is told of that repeat alone).
+  Accepting or declining an invitation in the app answers the organizer;
+  the rest of an invitation you got can't be changed there. Events from
+  the phone's own apps invite and answer the same way, and your working
+  hours show as away when others ask when you're free. Apps also see when
+  one calendar is busy, read items as JSON or XML and contacts as vCard
+  3.0 or 4.0 where they ask for that, and see each calendar's
   description, time zone and how much room it takes.
 - **Sign in to CalDAV and CardDAV servers in the browser.** Settings →
   Calendar and Settings → Contacts have **Sign In with Browser** beside
   Connect, for servers that sign you in on their own page (OAuth) instead
   of taking a password. The sign-in is kept in the keychain and renewed.
+  Where the server's sign-in doesn't let apps register, enter the client
+  ID its administrator gave for Picacho.
 - **Replace event files, or change one repeat's.** A file the calendar
   server keeps on an event has **Replace** beside Remove, and with one
   repeat of a repeating event opened, attaching, replacing and removing
@@ -91,17 +114,20 @@ same version in `Cargo.toml`.
   As events already were, tasks, notes on a server and CardDAV contacts are
   locked on the server while you edit them, can be shown in more of the
   server's lists, notebooks or address books (**Also In**), and every
-  editor has **Copy To** to copy the item to another of them.
+  editor has **Copy To** to copy the item to another of them. A task in
+  several lists is listed once.
 - **Calendar and address book descriptions.** A description the server
   keeps shows under the calendar's or address book's name in Settings.
 - **Calendars in your order.** CalDAV calendars are listed in the order
   you set in Apple Calendar and other apps that keep it on the server.
+  **Move Up** and **Move Down** in Settings → Calendar change it there.
   Apps on this device reading Picacho's calendars get Picacho's order.
 - **Repeats the server works out.** A repeating event whose rule Picacho
   can't read (an unknown calendar system, for one) shows every time the
   CalDAV server says it happens, instead of its first time alone.
   Calendars you can only read download a long-running meeting's changed
-  occurrences from a month back only, not all of them.
+  occurrences from a month back only, not all of them; earlier, it shows
+  at its usual times.
 - **Company directories on CardDAV.** A CardDAV server's directory of
   people is searched with **Search the server** and asked as you type a
   recipient (Settings → Contacts → **Look up as you type**). It is never
@@ -2734,7 +2760,7 @@ same version in `Cargo.toml`.
   recent extensions get the right type when attached.
 - **vCard 4.0 stays 4.0.** Address books that take vCard 4.0 are read as
   4.0, so a server keeping 4.0 cards no longer hands them over as 3.0 and
-  drops what 3.0 can't hold.
+  drops what 3.0 can't hold, and 4.0 cards are saved labelled as 4.0.
 - **Tuta drafts change in place.** Saving a Tuta draft again changes
   Tuta's copy instead of replacing it with a new one, so a draft open in
   Tuta's apps stays open and keeps its conversation, and its attachments
@@ -2921,6 +2947,9 @@ same version in `Cargo.toml`.
   outside the range, and match by property, parameter and text; contact
   searches keep to their filter and result limit, and syncs to their
   limit. Apps also see that they can make calendars and address books.
+  Times without a time zone and all-day events are read in the zone the
+  app or the calendar names, and repeats after a "this and future"
+  change keep to the changed time.
 - **Sharing address books on contacts-only servers.** Finding people to
   share an address book with no longer asks a CardDAV server about
   calendar addresses: it searches by name and the addresses the server

@@ -2,7 +2,7 @@
 # (see that file for each message's comments). Messages missing here
 # show in English. Translated on Weblate: see docs/TRANSLATING.md.
 
-cloud-settings-explained = 對你的寄件伺服器來說過大的附件會上傳到這裡，並改以連結寄出：可上傳到 Nextcloud、WebDAV 資料夾、郵件帳號的 Google Drive、OneDrive 或 Proton Drive、Dropbox、相容 S3 的儲存貯體，或 iCloud Drive。加密郵件絕不會以這種方式分享。
+cloud-settings-explained = 對你的寄件伺服器來說過大的附件會上傳到這裡，並改以連結寄出：可上傳到 Nextcloud、WebDAV 資料夾、郵件帳號的 Google Drive、OneDrive、Proton Drive 或 Tuta Drive、Dropbox、相容 S3 的儲存貯體，或 iCloud Drive。加密郵件絕不會以這種方式分享。
 cloud-settings-kind = 儲存空間
 cloud-settings-server-address = 伺服器地址
 cloud-settings-folder-address = 資料夾地址
@@ -68,3 +68,51 @@ cloud-settings-link-password-on-caption = 請透過其他方式把密碼告訴�
 cloud-settings-link-password = 連結密碼
 
 cloud-settings-needs-link-password = 請輸入連結的密碼。
+
+cloud-settings-links = 已寄出的連結
+
+cloud-settings-links-caption = 複製、變更或停用你從 Tuta Drive 寄出的檔案連結。
+
+cloud-settings-links-show = 顯示
+
+cloud-settings-links-refresh = 重新整理
+
+cloud-settings-links-loading = 正在載入…
+
+cloud-settings-links-none = 還沒有寄出過連結。
+
+cloud-settings-links-more = 另有 { $count } 個較早的連結未顯示。
+
+cloud-settings-link-sent = 寄出於 { $date }
+
+cloud-settings-link-ends = { $date } 失效
+
+cloud-settings-link-no-end = 永不失效
+
+cloud-settings-link-protected = 需要密碼
+
+cloud-settings-link-copy = 複製連結
+
+cloud-settings-link-copied = 已複製連結
+
+cloud-settings-link-new-end = 失效時間
+
+cloud-settings-link-add-password = 新增密碼
+
+cloud-settings-link-remove-password = 移除密碼
+
+cloud-settings-link-password-title = 要變更連結嗎？
+
+cloud-settings-link-password-body = { $name } 會得到新連結，舊連結將失效。Picacho 會複製新連結，供你寄出。
+
+cloud-settings-link-new-copied = 已複製新連結。舊連結已失效。
+
+cloud-settings-link-changed = 已變更連結
+
+cloud-settings-link-stop = 停止分享
+
+cloud-settings-link-stop-title = 要停止分享 { $name } 嗎？
+
+cloud-settings-link-stop-body = 連結將失效。檔案仍保留在 Tuta Drive 中。
+
+cloud-settings-link-stopped = 已停用連結

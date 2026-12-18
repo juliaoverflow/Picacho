@@ -113,6 +113,8 @@ calendar-views-show-zone = 显示
 calendar-views-remove-zone = 移除
 calendar-views-zone-changes = 时差将在 { $day } 改变；旁边显示的是 { $shown } 的时间。
 
+calendar-views-travel = 路程 { $minutes } 分钟
+
 calendar-views-calendar-system = 历法
 
 calendar-views-calendar-name = { $calendar ->

@@ -33,7 +33,7 @@ filters-from-the-server = サーバーからのメッセージ: { $t }
 
 filters-server-administrator = サーバー管理者: { $t }
 
-filters-this-server-also-offers-this-mailbox = このサーバーはこのメールボックスを JMAP（{ $host }）でも提供しています。JMAP は同期が速く、変更がプッシュされます。使用するには、JMAP を選んでもう一度追加してください。
+filters-this-server-also-offers-this-mailbox = このサーバーはこのメールボックスを JMAP（{ $host }）でも提供しています。JMAP は同期が速く、変更がプッシュされます。
 
 filters-made-while-offline-will-reach-the = オフライン中に行った { $shown } 件の変更は、次回の接続時にサーバーに反映されます。
 
@@ -270,4 +270,8 @@ filters-server-reply-edit-here = ここで編集
 
 filters-server-reply-turn-off = オフにする
 
-filters-vacation-formatted-kept = サーバーには書式付きの版も保存されています。テキストを変更すると、それに合わせて更新されます。
+filters-vacation-formatted = 書式付きの版
+
+filters-vacation-formatted-caption = 書式を表示するメールアプリには、テキストの代わりにこちらが送られます。テキストだけを変更すると、そこから作り直されます。テキストだけを送るには空にしてください。
+
+filters-vacation-html-placeholder = <p>月曜日まで不在です。</p>

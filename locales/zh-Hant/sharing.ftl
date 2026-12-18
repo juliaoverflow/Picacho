@@ -59,8 +59,30 @@ public-links-copy = 複製連結
 
 public-links-delete = 刪除
 
+public-links-label = 使用標籤
+
 public-links-delete-title = 刪除此連結？
 
 public-links-delete-body = 使用該連結的應用程式將不再取得此行事曆。
 
 public-links-unreadable = 此連結無法在這裡開啟。
+
+public-links-shared-with-you = 與你共用的行事曆
+
+public-links-shared-calendar = 共用的行事曆
+
+public-links-shared-from = 從 { $from } 到 { $to } · { $access }
+
+public-links-shared-reads = 檢視活動
+
+public-links-shared-writes = 檢視和變更活動
+
+public-links-accept = 接受
+
+public-links-decline = 拒絕
+
+public-links-declined = 已拒絕行事曆。
+
+public-links-accepted-verified = 已新增行事曆。共用者的簽章與為其固定的金鑰相符。
+
+public-links-accepted-unverified = 已新增行事曆。沒有為共用者固定金鑰，因此無法檢查其簽章。

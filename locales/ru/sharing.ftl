@@ -87,8 +87,30 @@ public-links-copy = Копировать ссылку
 
 public-links-delete = Удалить
 
+public-links-label = Использовать метку
+
 public-links-delete-title = Удалить эту ссылку?
 
 public-links-delete-body = Приложения, которые её используют, перестанут получать этот календарь.
 
 public-links-unreadable = Эту ссылку нельзя открыть здесь.
+
+public-links-shared-with-you = Календари, доступные вам
+
+public-links-shared-calendar = Общий календарь
+
+public-links-shared-from = От { $from } для { $to } · { $access }
+
+public-links-shared-reads = просмотр событий
+
+public-links-shared-writes = просмотр и изменение событий
+
+public-links-accept = Принять
+
+public-links-decline = Отклонить
+
+public-links-declined = Календарь отклонён.
+
+public-links-accepted-verified = Календарь добавлен. Подпись того, кто поделился, совпадает с его закреплённым ключом.
+
+public-links-accepted-unverified = Календарь добавлен. Для того, кто поделился, не закреплён ключ, поэтому его подпись проверить не удалось.

@@ -426,3 +426,11 @@ composer-tuta-password = كلمة مرور للمستلمين خارج Tuta
 composer-tuta-password-caption = يقرأ المستلمون الذين ليس لديهم Tuta الرسالة على موقع Tuta بهذه الكلمة. أبلغهم بكلمة المرور بطريقة أخرى.
 
 composer-tuta-summary-password = محمية بكلمة مرور للمستلمين خارج Tuta
+
+composer-server-files-title = إرفاق من ملفات الخادم
+
+composer-server-files-reading = جارٍ قراءة ملفات الخادم…
+
+composer-server-files-none = لا يحفظ الخادم أي ملفات بعد.
+
+composer-server-files-attach = إرفاق { $name }

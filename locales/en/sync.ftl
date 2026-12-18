@@ -60,6 +60,7 @@ sync-caldav-this-file-is-too-large-to-kb = This file is too large to attach to t
 # src/sync/carddav.rs
 
 sync-carddav-write-something-to-look-for = Write something to look for.
+sync-carddav-no-resource-name = This contact has no name on the server to move it by.
 
 sync-carddav-give-the-address-book-a-name = Give the address book a name.
 
@@ -1315,7 +1316,7 @@ sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = The server doesn't 
 # $host is the calendar or contacts server's name.
 sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } doesn't offer browser sign-in. Use a password instead.
 
-sync-oauth-dav-doesnt-let-apps-register = The server's sign-in doesn't let apps register. Use a password instead.
+sync-oauth-dav-doesnt-let-apps-register = The server's sign-in doesn't let apps register. Enter the client ID its administrator gave for Picacho, or use a password.
 
 sync-oauth-dav-sign-in-to-the-server-again = Your sign-in expired. Sign in to the server again.
 
@@ -1990,6 +1991,13 @@ sync-ews-basic-sign-in-is-only-sent-over-https = Basic sign-in sends your passwo
 sync-ews-exchange-wont-hold-the-stream-open = Exchange (or something on the way to it) keeps ending the wait for new mail at once; the inbox is checked every half minute instead.
 
 sync-ews-exchange-answered = Exchange answered { $status }: { $message }
+sync-activesync-folders-changed = The server's folders changed. Try again.
+sync-activesync-device-not-allowed = Exchange didn't let Picacho sync this mailbox. Your organization may need to allow this device.
+sync-activesync-wipe-requested = Your organization asked to erase this device. Picacho didn't, and stopped syncing this account.
+sync-activesync-policy-refused = Your organization requires a device password or encryption that Picacho doesn't enforce.
+# $status: a number the server answered with
+sync-activesync-answered = Exchange ActiveSync answered with status { $status }.
+sync-activesync-not-offered = This server doesn't offer Exchange ActiveSync.
 
 sync-feed-isnt-a-calendar-address = { $url } isn't a calendar's address: it starts with webcal://, https:// or http://.
 

@@ -60,3 +60,5 @@ outgoing-free-busy-answer = Quando { $who } está ocupado(a), como solicitado.
 outgoing-poll-votes = Votos: { $poll }
 
 outgoing-voted-in-poll = { $name } votou na enquete { $poll }.
+
+outgoing-poll-decided = A enquete { $poll } foi decidida: { $when }.

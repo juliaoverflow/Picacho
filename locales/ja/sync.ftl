@@ -48,6 +48,8 @@ sync-caldav-this-file-is-too-large-to-kb = このファイルは大きすぎて�
 
 sync-carddav-write-something-to-look-for = 検索する内容を入力してください。
 
+sync-carddav-no-resource-name = この連絡先にはサーバー上の名前がないため、移動できません。
+
 sync-carddav-give-the-address-book-a-name = アドレス帳に名前を付けてください。
 
 sync-carddav-no-address-book-on-the-server = サーバー上に新しい連絡先を追加できるアドレス帳がありません。
@@ -835,13 +837,13 @@ sync-jscal-this-jmap-server-has-no-calendars = この JMAP サーバーにはカ
 
 sync-jscal-this-jmap-server-doesnt-keep-those = この JMAP サーバーはそれらを保持しません。
 
-sync-jscal-only-calendars-and-address-books-are = この方法で共有できるのはカレンダーとアドレス帳だけです。
+sync-jscal-only-calendars-and-address-books-are = この方法で共有できるのはカレンダー、タスクリスト、アドレス帳だけです。
 
 sync-jscal-the-server-didnt-share-it = サーバーは共有しませんでした: { $error }
 
 sync-jscal-this-jmap-server-has-no-directory = この JMAP サーバーには人のディレクトリがありません。
 
-sync-jscal-this-jmap-server-doesnt-share = この JMAP サーバーには人のディレクトリがないため、カレンダーやアドレス帳を共有できません。
+sync-jscal-this-jmap-server-doesnt-share = この JMAP サーバーはカレンダー、タスクリスト、アドレス帳を共有しません。ユーザーのディレクトリがないためです。
 
 sync-jscal-not-an-id-the-server-gave = それはこのサーバーが発行した ID ではありません。
 
@@ -1230,7 +1232,7 @@ sync-proton-proton-ended-this-session-sign-in = Proton がこのセッション�
 
 sync-proton-this-build-has-no-pass-registration = この Picacho は Proton Pass の登録（PICACHO_PROTON_PASS_APP_TOKEN）なしでビルドされています。
 
-sync-proton-proton-wants-to-check-that-its = Proton が本人確認を求めています。確認を受けるには、このアカウントにもう一度サインインしてください。
+sync-proton-proton-wants-to-check-that-its = Proton が本人確認を求めていますが、確認に通りませんでした。もう一度試すと確認が表示されます。
 
 sync-proton-proton-didnt-accept-this-app-proton = Proton がこのアプリを受け付けませんでした（{ $message }）。このアカウントでは Proton Mail Bridge は引き続き使えます。
 
@@ -1470,6 +1472,10 @@ sync-sieve-from = 差出人
 sync-sieve-to = 宛先
 
 sync-sieve-to-or-cc = 宛先または Cc
+
+sync-sieve-cc = Cc
+
+sync-sieve-bcc = Bcc
 
 sync-sieve-subject = 件名
 
@@ -1783,6 +1789,13 @@ sync-ews-basic-sign-in-is-only-sent-over-https = 基本認証はパスワード�
 sync-ews-exchange-wont-hold-the-stream-open = Exchange（またはその途中にあるもの）が新着メールの待機をすぐに終了してしまうため、代わりに 30 秒ごとに受信トレイを確認します。
 
 sync-ews-exchange-answered = Exchange の応答: { $status }: { $message }
+sync-activesync-folders-changed = サーバーのフォルダーが変更されました。もう一度お試しください。
+sync-activesync-device-not-allowed = Exchange がこのメールボックスの同期を Picacho に許可しませんでした。組織でこのデバイスを許可する必要があるかもしれません。
+sync-activesync-wipe-requested = 組織がこのデバイスの消去を求めました。Picacho は消去せず、このアカウントの同期を停止しました。
+sync-activesync-policy-refused = 組織が求めるデバイスのパスワードまたは暗号化を、Picacho は強制しません。
+# $status: a number the server answered with
+sync-activesync-answered = Exchange ActiveSync がステータス { $status } で応答しました。
+sync-activesync-not-offered = このサーバーは Exchange ActiveSync に対応していません。
 
 sync-feed-isnt-a-calendar-address = { $url } はカレンダーのアドレスではありません。webcal://、https://、http:// のいずれかで始まります。
 
@@ -2173,6 +2186,8 @@ sync-jmap-the-server-didnt-keep-the-file = サーバーがファイルを保管�
 
 sync-jmap-the-server-has-no-place-for-files = サーバーに、Picacho がファイルを置けるフォルダーがありません。
 
+sync-jmap-the-file-is-too-large-to-attach = ファイルが大きすぎて添付できません。
+
 sync-jmap-this-jmap-server-doesnt-snooze = この JMAP サーバーには、メールをスヌーズする機能がありません。
 
 sync-jmap-the-server-didnt-snooze = サーバーがメッセージをスヌーズしませんでした: { $error }
@@ -2201,7 +2216,7 @@ sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = サーバーは、P
 
 sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } はブラウザでのサインインに対応していません。代わりにパスワードを使ってください。
 
-sync-oauth-dav-doesnt-let-apps-register = このサーバーのサインインでは、アプリを登録できません。代わりにパスワードを使ってください。
+sync-oauth-dav-doesnt-let-apps-register = サーバーのサインインではアプリを登録できません。管理者が Picacho 用に発行したクライアント ID を入力するか、パスワードを使ってください。
 
 sync-oauth-dav-sign-in-to-the-server-again = サインインの有効期限が切れました。サーバーに再度サインインしてください。
 
@@ -2231,6 +2246,14 @@ sync-proton-share-too-many = Proton カレンダーを共有できるのは最�
 sync-proton-share-not-a-proton-user = { $address } は Proton ユーザーではありません。Proton カレンダーは Proton ユーザーとしか共有できません。
 
 sync-proton-share-too-many-links = Proton カレンダーに作成できるリンクは最大 { $most } 個までです。
+
+sync-proton-share-invitation-gone = この招待はもうありません。
+
+sync-proton-share-not-your-address = このカレンダーは、このアカウントのものではないアドレスと共有されています。
+
+sync-proton-share-not-verified = 招待の署名が { $from } に固定された鍵と一致しないため、承諾しませんでした。
+
+sync-proton-meet-not-made = Proton Meet がミーティングを作成しませんでした。
 
 sync-proton-busy-bad-range = 指定した時間帯の終了が開始より前です。
 
@@ -2312,6 +2335,8 @@ sync-tuta-template-group-gone = そのテンプレートグループはもうあ
 
 sync-tuta-template-read-only = このテンプレートグループは、読み取り専用で共有されています。
 
+sync-tuta-template-not-yours-to-share = このテンプレートグループを共有できるのは、所有者か、所有者が許可した人だけです。
+
 sync-proton-address-invalid = 有効なアドレスではありません。
 
 sync-proton-already-sent = Proton はこのメッセージをすでに送信しました。
@@ -2345,6 +2370,12 @@ sync-proton-signature-too-long = 署名が長すぎます。
 sync-proton-undo-too-late = 取り消すには遅すぎます。メッセージは送信済みです。
 
 sync-proton-wrong-password = パスワードが違います。
+
+sync-proton-eo-reply-empty = まず返信を書いてください。
+
+sync-proton-eo-reply-too-long = 返信が長すぎます。
+
+sync-proton-eo-too-many-replies = Proton はこのメッセージへの返信をこれ以上受け付けません。
 
 sync-proton-sieve-problem = { $line } 行目、{ $column } 列目: { $message }
 
@@ -2500,11 +2531,21 @@ sync-tuta-link-outdated = このリンクは古くなっています。最後に
 
 sync-tuta-not-a-protected-link = これは、パスワードで保護された Tuta メッセージへのリンクではありません。
 
+sync-tuta-reply-empty = まず返信を書いてください。
+
+sync-tuta-reply-too-long = 返信が長すぎます。
+
+sync-reply-too-many-files = 返信に付けられるファイルは { $most } 個までです。
+
+sync-reply-files-too-large = 返信のファイルは合計 { $most } MB までです。
+
+sync-tuta-cant-reply-from-here = このメッセージには、その Tuta メールボックスから返信できません。
+
 sync-tuta-drive-none = この Tuta アカウントには Tuta Drive がありません。
 
 sync-tuta-drive-unreadable = Tuta Drive のフォルダーを復号できませんでした。
 
-sync-tuta-drive-too-large = Picacho が Tuta Drive にアップロードできるファイルは 256 MB までです。
+sync-tuta-drive-link-gone = そのファイルはもう Tuta Drive から共有されていません。
 
 sync-tuta-drive-link-password-empty = リンクのパスワードを入力してください。
 
@@ -2577,6 +2618,20 @@ sync-caldav-proxy-not-your-own-delegate = 自分自身を代理人にはでき�
 sync-caldav-proxy-the-server-didnt-change-it = サーバーが代理人を変更しませんでした。
 
 sync-dav-edit-that-collection-has-it-already = すでにそこにあります。
+
+sync-fido-the-key-made-an-odd-credential = キーの応答を読み取れませんでした。別のキーを試してください。
+
+sync-fido-the-key-made-a-credential-for-another-site = キーが別のサイト向けに応答しました。
+
+sync-fido-the-key-cant-make-the-kind-of = Tuta には P-256 のキーが必要ですが、このキーは別の種類を作成しました。
+
+sync-tuta-new-key-not-asked-for = Tuta は新しいキーを要求していませんでした。
+
+sync-tuta-new-key-removed = キーでサインインできなかったため、キーは保存されませんでした: { $why }
+
+sync-tuta-new-key-not-removed = キーでサインインできず、削除もできませんでした。「2 段階認証」で削除してください。{ $why }
+
+sync-dav-out-of-time = サーバーの読み込みを終える時間がありませんでした。
 
 sync-dns-address-invalid = DNS over HTTPS のアドレスではありません。
 

@@ -135,6 +135,18 @@ meetings-booking-no-hours = Deine Arbeitszeit lässt für diese Seite keine Zeit
 
 meetings-booking-edit = Bearbeiten
 
+meetings-booking-notes = Notizen
+
+meetings-booking-notes-hint = Worum es im Termin geht
+
+meetings-booking-place = Ort
+
+meetings-booking-place-hint = Wo Sie sich treffen
+
+meetings-booking-calendar = Buchungen kommen in
+
+meetings-booking-calendar-caption = Der Kalender, in den neue Buchungen eingetragen werden.
+
 meetings-booking-save = Seite speichern
 
 meetings-booking-changed = Seite geändert.
@@ -184,3 +196,5 @@ meetings-poll-was-cancelled = Diese Umfrage wurde abgesagt.
 meetings-poll-is-closed = Die Abstimmung in dieser Umfrage ist beendet.
 
 meetings-vote-first = Wählen Sie zuerst Ja, Vielleicht oder Nein für einen Termin.
+
+meetings-poll-other-mode = Diese Umfrage verlangt eine Art von Stimme, die Picacho nicht senden kann.

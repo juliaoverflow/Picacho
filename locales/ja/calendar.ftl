@@ -197,6 +197,8 @@ calendar-user-name = ユーザー名
 
 calendar-password = パスワード
 
+calendar-client-id = クライアント ID
+
 calendar-connecting = 接続中…
 
 calendar-connect = 接続
@@ -231,6 +233,12 @@ calendar-make-calendar = カレンダーを作成
 calendar-add-task = タスクを追加
 
 calendar-rename = 名前を変更
+
+calendar-move-up = 上へ移動
+
+calendar-move-down = 下へ移動
+
+calendar-moved = カレンダーを移動しました。
 
 calendar-delete = 削除
 
@@ -735,8 +743,22 @@ dav-calendars-no-delegators = あなたを代理人にした人はいません�
 
 calendar-all-day-reminders = 終日の予定:
 
+calendar-task-reminders = 期限が時刻のタスク:
+
+calendar-task-day-reminders = 期限が日付のタスク:
+
+calendar-task-when-due = 期限の時刻
+
 calendar-all-day-on-the-day = 当日の 9:00
 
 calendar-all-day-the-day-before = 前日の 9:00
 
 calendar-all-day-a-week-before = 1 週間前の 9:00
+
+calendar-proton-meet = Proton Meet のリンクを追加
+
+calendar-proton-meet-caption = Proton がこの予定のビデオ会議を作成します。ゲストにはそのリンクが届きます。
+
+calendar-poll-share-busy = 予定ありの時間を送る
+
+calendar-poll-keep-busy = 送らない

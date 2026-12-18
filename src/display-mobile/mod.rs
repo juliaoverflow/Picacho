@@ -1425,6 +1425,15 @@ impl MailApp {
         if let Some(state) = self.fwd_server.made() {
             add(state, Keys::Url);
         }
+        for state in [
+            self.calendar_client_id.made(),
+            self.contacts_client_id.made(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            add(state, Keys::Text);
+        }
         add(&self.fwd_contact_new, Keys::Email);
         // Masked, so the password keyboard (see `add`): not listed before,
         // they got the platform's plain keyboard.

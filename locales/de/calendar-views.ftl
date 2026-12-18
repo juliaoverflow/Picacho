@@ -187,6 +187,8 @@ calendar-views-show-zone = Anzeigen
 calendar-views-remove-zone = Entfernen
 calendar-views-zone-changes = Der Zeitunterschied ändert sich am { $day }; die angezeigten Stunden gelten für { $shown }.
 
+calendar-views-travel = { $minutes } Min. Anfahrt
+
 calendar-views-calendar-system = Kalender
 
 calendar-views-calendar-name = { $calendar ->

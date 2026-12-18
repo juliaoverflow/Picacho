@@ -25,7 +25,9 @@ manage-tasks-give-the-list-a-name = Geben Sie der Liste einen Namen.
 
 manage-tasks-that-list-name-cant-be-used = Der Name einer Liste ist eine Zeile mit höchstens 255 Zeichen.
 
-manage-tasks-this-list-doesnt-repeat-tasks = Aufgaben in dieser Liste können sich nicht wiederholen. Die Aufgabenlisten von Exchange wiederholen Aufgaben.
+manage-tasks-this-list-doesnt-repeat-tasks = Aufgaben in dieser Liste können sich nicht wiederholen.
+
+manage-tasks-repeat-needs-due = Geben Sie der Aufgabe ein Fälligkeitsdatum, damit sie sich wiederholt.
 
 manage-tasks-this-account-cant-make-task-lists = Keiner Ihrer Aufgabendienste lässt Picacho Aufgabenlisten erstellen. Exchange, JMAP-Server mit Aufgaben, Microsoft To Do und Google Tasks tun das.
 

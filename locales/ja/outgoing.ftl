@@ -59,3 +59,5 @@ outgoing-free-busy-answer = ご依頼のとおり、{ $who } の予定ありの�
 outgoing-poll-votes = 投票: { $poll }
 
 outgoing-voted-in-poll = { $name } が投票「{ $poll }」に投票しました。
+
+outgoing-poll-decided = 投票「{ $poll }」の日程が決まりました: { $when }。

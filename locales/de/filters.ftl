@@ -33,7 +33,7 @@ filters-from-the-server = Vom Server: { $t }
 
 filters-server-administrator = Serveradministrator: { $t }
 
-filters-this-server-also-offers-this-mailbox = Dieser Server bietet dieses Postfach auch über JMAP an ({ $host }), was schneller synchronisiert und Änderungen per Push erhält. Fügen Sie es erneut mit JMAP hinzu, um es zu verwenden.
+filters-this-server-also-offers-this-mailbox = Dieser Server bietet dieses Postfach auch über JMAP an ({ $host }), was schneller synchronisiert und Änderungen per Push erhält.
 
 filters-made-while-offline-will-reach-the = { $count ->
         [one] Eine offline vorgenommene Änderung erreicht
@@ -282,4 +282,8 @@ filters-server-reply-edit-here = Hier bearbeiten
 
 filters-server-reply-turn-off = Ausschalten
 
-filters-vacation-formatted-kept = Der Server speichert außerdem eine formatierte Version. Sie folgt dem Text, wenn Sie ihn ändern.
+filters-vacation-formatted = Formatierte Fassung
+
+filters-vacation-formatted-caption = Wird statt des Textes von Mail-Apps gesendet, die Formatierung anzeigen. Ändern Sie nur den Text, wird diese Fassung daraus neu erstellt; leeren Sie sie, um nur den Text zu senden.
+
+filters-vacation-html-placeholder = <p>Ich bin bis Montag nicht da.</p>

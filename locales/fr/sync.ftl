@@ -53,6 +53,8 @@ sync-caldav-this-file-is-too-large-to-kb = Ce fichier est trop volumineux pour �
 
 sync-carddav-write-something-to-look-for = Écrivez quelque chose à rechercher.
 
+sync-carddav-no-resource-name = Ce contact n’a pas de nom sur le serveur permettant de le déplacer.
+
 sync-carddav-give-the-address-book-a-name = Donnez un nom au carnet d'adresses.
 
 sync-carddav-no-address-book-on-the-server = Aucun carnet d'adresses du serveur ne peut recevoir de nouveaux contacts.
@@ -688,7 +690,10 @@ sync-jmap-the-jmap-sessions-isnt-an-address = Le { $key } de la session JMAP n'e
 
 sync-jmap-the-jmap-servers-doesnt-use-https = Le { $key } du serveur JMAP n'utilise pas https://.
 
-sync-jmap-this-jmap-server-takes-only-method = Ce serveur JMAP n'accepte que { $max_calls } appels de méthode à la fois.
+sync-jmap-this-jmap-server-takes-only-method = { $max_calls ->
+    [one] Ce serveur JMAP n'accepte qu'un appel de méthode à la fois.
+   *[other] Ce serveur JMAP n'accepte que { $max_calls } appels de méthode à la fois.
+    }
 
 sync-jmap-this-request-is-larger-than-the = Cette requête est plus volumineuse que ce que le serveur JMAP accepte ({ $max_request } octets au plus).
 
@@ -888,13 +893,13 @@ sync-jscal-this-jmap-server-has-no-calendars = Ce serveur JMAP n'a pas d'agendas
 
 sync-jscal-this-jmap-server-doesnt-keep-those = Ce serveur JMAP ne les conserve pas.
 
-sync-jscal-only-calendars-and-address-books-are = Seuls les agendas et les carnets d'adresses sont partagés de cette façon.
+sync-jscal-only-calendars-and-address-books-are = Seuls les agendas, les listes de tâches et les carnets d'adresses sont partagés de cette façon.
 
 sync-jscal-the-server-didnt-share-it = Le serveur ne l'a pas partagé : { $error }
 
 sync-jscal-this-jmap-server-has-no-directory = Ce serveur JMAP n'a pas d'annuaire de personnes.
 
-sync-jscal-this-jmap-server-doesnt-share = Ce serveur JMAP ne partage pas les agendas ni les carnets d'adresses : il n'a pas d'annuaire de personnes.
+sync-jscal-this-jmap-server-doesnt-share = Ce serveur JMAP ne partage pas d'agendas, de listes de tâches ni de carnets d'adresses : il n'a pas d'annuaire de personnes.
 
 sync-jscal-not-an-id-the-server-gave = Ce n'est pas un identifiant donné par ce serveur.
 
@@ -1286,7 +1291,7 @@ sync-proton-proton-ended-this-session-sign-in = Proton a mis fin à cette sessio
 
 sync-proton-this-build-has-no-pass-registration = Cette version de Picacho a été compilée sans enregistrement Proton Pass (PICACHO_PROTON_PASS_APP_TOKEN).
 
-sync-proton-proton-wants-to-check-that-its = Proton veut vérifier que c'est bien vous. Reconnectez-vous à ce compte pour passer sa vérification.
+sync-proton-proton-wants-to-check-that-its = Proton veut vérifier que c'est bien vous, et sa vérification n'a pas été réussie. Réessayez pour la voir.
 
 sync-proton-proton-didnt-accept-this-app-proton = Proton n'a pas accepté cette app ({ $message }). Proton Mail Bridge fonctionne toujours avec ce compte.
 
@@ -1527,6 +1532,10 @@ sync-sieve-from = De
 sync-sieve-to = À
 
 sync-sieve-to-or-cc = À ou Cc
+
+sync-sieve-cc = Cc
+
+sync-sieve-bcc = Cci
 
 sync-sieve-subject = Objet
 
@@ -1840,6 +1849,13 @@ sync-ews-basic-sign-in-is-only-sent-over-https = La connexion Basic envoie votre
 sync-ews-exchange-wont-hold-the-stream-open = Exchange (ou quelque chose en chemin) met fin immédiatement à l'attente de nouveau courrier ; la boîte de réception est donc vérifiée toutes les demi-minutes à la place.
 
 sync-ews-exchange-answered = Exchange a répondu { $status } : { $message }
+sync-activesync-folders-changed = Les dossiers du serveur ont changé. Réessayez.
+sync-activesync-device-not-allowed = Exchange n'a pas laissé Picacho synchroniser cette boîte. Votre organisation doit peut-être autoriser cet appareil.
+sync-activesync-wipe-requested = Votre organisation a demandé d'effacer cet appareil. Picacho ne l'a pas fait et a arrêté de synchroniser ce compte.
+sync-activesync-policy-refused = Votre organisation exige un mot de passe d'appareil ou un chiffrement que Picacho n'impose pas.
+# $status: a number the server answered with
+sync-activesync-answered = Exchange ActiveSync a répondu avec le statut { $status }.
+sync-activesync-not-offered = Ce serveur ne propose pas Exchange ActiveSync.
 
 sync-feed-isnt-a-calendar-address = { $url } n'est pas l'adresse d'un agenda : elle commence par webcal://, https:// ou http://.
 
@@ -2254,6 +2270,8 @@ sync-jmap-the-server-didnt-keep-the-file = Le serveur n'a pas conservé le fichi
 
 sync-jmap-the-server-has-no-place-for-files = Le serveur n'a aucun dossier où Picacho puisse déposer des fichiers.
 
+sync-jmap-the-file-is-too-large-to-attach = Le fichier est trop volumineux pour être joint.
+
 sync-jmap-this-jmap-server-doesnt-snooze = Ce serveur JMAP ne met pas lui-même les messages en attente.
 
 sync-jmap-the-server-didnt-snooze = Le serveur n'a pas mis le message en attente : { $error }
@@ -2282,7 +2300,7 @@ sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = Le serveur n'accept
 
 sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } ne propose pas la connexion par navigateur. Utilisez plutôt un mot de passe.
 
-sync-oauth-dav-doesnt-let-apps-register = La connexion du serveur ne permet pas d'enregistrer des applications. Utilisez plutôt un mot de passe.
+sync-oauth-dav-doesnt-let-apps-register = La connexion du serveur ne permet pas aux applications de s'enregistrer. Saisissez l'ID client que son administrateur a fourni pour Picacho, ou utilisez un mot de passe.
 
 sync-oauth-dav-sign-in-to-the-server-again = Votre connexion a expiré. Reconnectez-vous au serveur.
 
@@ -2312,6 +2330,14 @@ sync-proton-share-too-many = Un agenda Proton peut être partagé avec { $most }
 sync-proton-share-not-a-proton-user = { $address } n'est pas un utilisateur de Proton. Les agendas Proton ne se partagent qu'avec des utilisateurs de Proton.
 
 sync-proton-share-too-many-links = Un agenda Proton peut avoir { $most } liens au maximum.
+
+sync-proton-share-invitation-gone = Cette invitation n’existe plus.
+
+sync-proton-share-not-your-address = Cet agenda a été partagé avec une adresse qui n’est pas celle de ce compte.
+
+sync-proton-share-not-verified = La signature de l’invitation ne correspond pas à la clé épinglée pour { $from }, elle n’a donc pas été acceptée.
+
+sync-proton-meet-not-made = Proton Meet n’a pas créé la réunion.
 
 sync-proton-busy-bad-range = La période demandée se termine avant de commencer.
 
@@ -2393,6 +2419,8 @@ sync-tuta-template-group-gone = Ce groupe de modèles n'existe plus.
 
 sync-tuta-template-read-only = Ce groupe de modèles a été partagé avec vous en lecture seule.
 
+sync-tuta-template-not-yours-to-share = Seul son propriétaire, ou une personne qu’il y autorise, peut partager ce groupe de modèles.
+
 sync-proton-address-invalid = Ce n'est pas une adresse valide.
 
 sync-proton-already-sent = Proton a déjà envoyé ce message.
@@ -2426,6 +2454,12 @@ sync-proton-signature-too-long = La signature est trop longue.
 sync-proton-undo-too-late = Trop tard pour annuler : le message a été envoyé.
 
 sync-proton-wrong-password = Mot de passe incorrect.
+
+sync-proton-eo-reply-empty = Écrivez d’abord une réponse.
+
+sync-proton-eo-reply-too-long = Cette réponse est trop longue.
+
+sync-proton-eo-too-many-replies = Proton n’accepte plus de réponses à ce message.
 
 sync-proton-sieve-problem = Ligne { $line }, colonne { $column } : { $message }
 
@@ -2581,11 +2615,21 @@ sync-tuta-link-outdated = Ce lien est périmé. Ouvrez le plus récent que vous 
 
 sync-tuta-not-a-protected-link = Ce n'est pas un lien vers un message Tuta protégé par mot de passe.
 
+sync-tuta-reply-empty = Écrivez d’abord une réponse.
+
+sync-tuta-reply-too-long = Cette réponse est trop longue.
+
+sync-reply-too-many-files = Une réponse contient au plus { $most } fichiers.
+
+sync-reply-files-too-large = Les fichiers d’une réponse font au plus { $most } Mo au total.
+
+sync-tuta-cant-reply-from-here = Impossible de répondre à ce message depuis sa boîte Tuta.
+
 sync-tuta-drive-none = Ce compte Tuta n'a pas de Tuta Drive.
 
 sync-tuta-drive-unreadable = Les dossiers de Tuta Drive n'ont pas pu être déchiffrés.
 
-sync-tuta-drive-too-large = Picacho peut téléverser dans Tuta Drive des fichiers jusqu'à 256 Mo.
+sync-tuta-drive-link-gone = Ce fichier n’est plus partagé depuis Tuta Drive.
 
 sync-tuta-drive-link-password-empty = Saisissez un mot de passe pour les liens.
 
@@ -2658,6 +2702,20 @@ sync-caldav-proxy-not-your-own-delegate = Vous ne pouvez pas être votre propre 
 sync-caldav-proxy-the-server-didnt-change-it = Le serveur n'a pas modifié vos délégués.
 
 sync-dav-edit-that-collection-has-it-already = Il s'y trouve déjà.
+
+sync-fido-the-key-made-an-odd-credential = La réponse de la clé n’a pas pu être lue. Essayez une autre clé.
+
+sync-fido-the-key-made-a-credential-for-another-site = La clé a répondu pour un autre site.
+
+sync-fido-the-key-cant-make-the-kind-of = Tuta a besoin d’une clé P-256, et cette clé en a créé un autre type.
+
+sync-tuta-new-key-not-asked-for = Tuta n’a pas demandé la nouvelle clé.
+
+sync-tuta-new-key-removed = La clé n’a pas été gardée, car elle n’a pas pu se connecter : { $why }
+
+sync-tuta-new-key-not-removed = La clé n’a pas pu se connecter, ni être retirée. Retirez-la sous Connexion en deux étapes. { $why }
+
+sync-dav-out-of-time = Le temps a manqué pour finir de lire le serveur.
 
 sync-dns-address-invalid = Ce n'est pas une adresse DNS sur HTTPS.
 

@@ -2,11 +2,13 @@
 //! (RFC 6352 §10.5), read from a REPORT's body and applied to an item's
 //! text: components, properties and parameters defined or not, text
 //! matched by collation, and time ranges (§9.9) over each instance of a
-//! repeating event, task or note and over alarms' triggers.
+//! repeating event, task or note and over alarms' triggers, floating
+//! times and dates in the query's or the calendar's zone.
 use super::{CALDAV, CARDDAV, NAMESPACES, Response};
 use crate::sync::ical::{
     self, Event, parse_duration, parse_time, split_line, unescape, unfold, with_zones, zone_name,
 };
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone};
 use roxmltree::Node;
 
 /// The most elements a filter is read with, and how deep its components
@@ -27,6 +29,11 @@ pub enum Refusal {
     Filter,
     /// A collation not offered (`supported-collation`).
     Collation,
+    /// A `timezone-id` not known, or both it and `timezone` given
+    /// (RFC 7809 `valid-timezone`).
+    Timezone,
+    /// A `timezone` that isn't a VTIMEZONE (`valid-calendar-data`).
+    TimezoneData,
 }
 
 impl Refusal {
@@ -36,6 +43,8 @@ impl Refusal {
             (Refusal::Filter, false) => "card:supported-filter",
             (Refusal::Collation, true) => "c:supported-collation",
             (Refusal::Collation, false) => "card:supported-collation",
+            (Refusal::Timezone, _) => "c:valid-timezone",
+            (Refusal::TimezoneData, _) => "c:valid-calendar-data",
         };
         Response::xml(
             403,
@@ -394,9 +403,8 @@ impl Component {
     fn prop(&self, name: &str) -> Option<&Prop> {
         self.props.iter().find(|p| p.0 == name)
     }
-    fn time(&self, name: &str) -> Option<(i64, bool)> {
-        self.prop(name)
-            .and_then(|(_, params, v)| parse_time(v, params))
+    fn time(&self, name: &str, k: &Clock) -> Option<(i64, bool)> {
+        self.prop(name).and_then(|(_, params, v)| k.time(v, params))
     }
     fn value(&self, name: &str) -> Option<&str> {
         self.prop(name).map(|p| p.2.trim())
@@ -485,22 +493,19 @@ fn param_matches(f: &ParamFilter, params: &[(String, String)]) -> bool {
     }
 }
 
-fn prop_matches(f: &PropFilter, props: &[Prop]) -> bool {
+fn prop_matches(f: &PropFilter, props: &[Prop], k: &Clock) -> bool {
     let mut found = props.iter().filter(|p| p.0 == f.name).peekable();
     if f.not_defined {
         return found.peek().is_none();
     }
     found.any(|(_, params, value)| {
         let range = f.range.map(|r| {
-            let plain: Vec<(String, String)> = params
-                .iter()
-                .filter(|(k, _)| k != "VALUE")
-                .cloned()
-                .collect();
             value.split(',').any(|v| {
                 let v = v.split('/').next().unwrap_or_default();
-                match parse_time(v, params).or_else(|| parse_time(v, &plain)) {
-                    Some((t, true)) => r.start < t.saturating_add(86_400) && r.end > t,
+                match k.time(v, params) {
+                    Some((t, true)) => {
+                        r.start < k.day_after(v).unwrap_or(t.saturating_add(86_400)) && r.end > t
+                    }
                     Some((t, false)) => r.start <= t && r.end > t,
                     None => false,
                 }
@@ -522,16 +527,202 @@ pub fn card_matches(f: &CardFilter, text: &str) -> bool {
     components(&unfold(text))
         .iter()
         .filter(|c| c.name == "VCARD")
-        .any(|c| combine(f.all, f.props.iter().map(|p| prop_matches(p, &c.props))))
+        .any(|c| {
+            combine(
+                f.all,
+                f.props
+                    .iter()
+                    .map(|p| prop_matches(p, &c.props, &Clock::Local)),
+            )
+        })
 }
 
-/// An item's text matched against a CalDAV filter.
-pub fn calendar_matches(f: &CompFilter, text: &str) -> bool {
+/// An item's text matched against a CalDAV filter, its floating times and
+/// dates read by `k`.
+pub fn calendar_matches(f: &CompFilter, text: &str, k: &Clock) -> bool {
     let lines = unfold(text);
-    with_zones(&lines, || {
+    k.scope(&lines, || {
         let top = components(&lines);
-        comp_matches(f, &top, None)
+        comp_matches(f, &top, None, k)
     })
+}
+
+/// The zone floating times and dates are read in (RFC 4791 §9.9, RFC 7809
+/// §5.2): the query's `timezone` or `timezone-id`, else the calendar's
+/// `calendar-timezone`, else this device's.
+#[derive(Clone, Debug)]
+pub enum Clock {
+    Local,
+    Zone(chrono_tz::Tz),
+    /// A VTIMEZONE the query sent, its TZID made `QUERY_ZONE`.
+    Defined(Vec<String>),
+}
+
+/// The TZID a query's own VTIMEZONE is read under, apart from any an item
+/// defines.
+const QUERY_ZONE: &str = "X-PICACHO-QUERY-ZONE";
+/// The longest `timezone` a query may send, in octets.
+pub const MAX_QUERY_ZONE: usize = 64 * 1024;
+
+/// The zone of a TZID chrono-tz knows (Windows names too).
+fn named(tzid: &str) -> Option<Clock> {
+    let tzid = tzid.trim();
+    if tzid.is_empty() {
+        return None;
+    }
+    zone_name(&[("TZID".to_owned(), tzid.to_owned())])?
+        .parse()
+        .ok()
+        .map(Clock::Zone)
+}
+
+/// `t` in zone `z`; a time a clock change skips is read an hour later.
+fn in_zone<Z: TimeZone>(z: &Z, t: NaiveDateTime) -> Option<i64> {
+    z.from_local_datetime(&t)
+        .earliest()
+        .or_else(|| {
+            z.from_local_datetime(&(t + chrono::Duration::hours(1)))
+                .earliest()
+        })
+        .map(|d| d.timestamp())
+}
+
+/// A DATE or DATE-TIME's wall clock as if UTC, its zone aside.
+fn wall_secs(value: &str) -> Option<i64> {
+    let v = value.trim().trim_end_matches(['Z', 'z']);
+    if v.len() == 8 {
+        let d = NaiveDate::parse_from_str(v, "%Y%m%d").ok()?;
+        return Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp());
+    }
+    Some(
+        NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
+            .ok()?
+            .and_utc()
+            .timestamp(),
+    )
+}
+
+fn stamp(t: NaiveDateTime) -> String {
+    t.format("%Y%m%dT%H%M%S").to_string()
+}
+
+impl Clock {
+    /// A calendar's clock: its zone (an IANA name), else this device's.
+    pub fn of_calendar(zone: &str) -> Clock {
+        named(zone).unwrap_or(Clock::Local)
+    }
+
+    /// The clock a `calendar-query` asks for, else `calendar_zone`'s.
+    pub fn of_query(query: Node, calendar_zone: &str) -> Result<Clock, Refusal> {
+        let find = |name: &str| elements(query, CALDAV).find(|n| n.tag_name().name() == name);
+        let text = |n: Node| -> Result<String, Refusal> {
+            let mut out = String::new();
+            for t in n.descendants().filter(|d| d.is_text()) {
+                out.push_str(t.text().unwrap_or_default());
+                if out.len() > MAX_QUERY_ZONE {
+                    return Err(Refusal::TimezoneData);
+                }
+            }
+            Ok(out)
+        };
+        match (find("timezone"), find("timezone-id")) {
+            (Some(_), Some(_)) => Err(Refusal::Timezone),
+            (Some(n), None) => Self::defined(&text(n)?),
+            (None, Some(n)) => {
+                named(&text(n).map_err(|_| Refusal::Timezone)?).ok_or(Refusal::Timezone)
+            }
+            (None, None) => Ok(Self::of_calendar(calendar_zone)),
+        }
+    }
+
+    /// A query's `timezone`: an iCalendar object with a VTIMEZONE.
+    fn defined(text: &str) -> Result<Clock, Refusal> {
+        let lines = unfold(text);
+        let is = |l: &String, what: &str| l.trim().eq_ignore_ascii_case(what);
+        let start = lines
+            .iter()
+            .position(|l| is(l, "BEGIN:VTIMEZONE"))
+            .ok_or(Refusal::TimezoneData)?;
+        let end = lines[start..]
+            .iter()
+            .position(|l| is(l, "END:VTIMEZONE"))
+            .ok_or(Refusal::TimezoneData)?
+            + start;
+        let block = &lines[start..=end];
+        let tzid = block
+            .iter()
+            .filter_map(|l| split_line(l))
+            .find(|(n, ..)| n == "TZID")
+            .map(|(.., v)| v)
+            .ok_or(Refusal::TimezoneData)?;
+        if let Some(known) = named(&tzid) {
+            return Ok(known);
+        }
+        let offsets = block
+            .iter()
+            .any(|l| split_line(l).is_some_and(|(n, ..)| n == "TZOFFSETTO"));
+        if !offsets {
+            return Err(Refusal::TimezoneData);
+        }
+        Ok(Clock::Defined(
+            block
+                .iter()
+                .map(|l| match split_line(l) {
+                    Some((n, ..)) if n == "TZID" => format!("TZID:{QUERY_ZONE}"),
+                    _ => l.clone(),
+                })
+                .collect(),
+        ))
+    }
+
+    /// Runs `f` with the zones `lines` define, and the query's own, in
+    /// force for reading times.
+    fn scope<T>(&self, lines: &[String], f: impl FnOnce() -> T) -> T {
+        match self {
+            Clock::Defined(zone) => {
+                let all: Vec<String> = lines.iter().chain(zone).cloned().collect();
+                with_zones(&all, f)
+            }
+            _ => with_zones(lines, f),
+        }
+    }
+
+    /// The instant of wall clock `t`.
+    fn wall(&self, t: NaiveDateTime) -> Option<i64> {
+        match self {
+            Clock::Local => in_zone(&chrono::Local, t),
+            Clock::Zone(z) => in_zone(z, t),
+            Clock::Defined(_) => {
+                parse_time(&stamp(t), &[("TZID".to_owned(), QUERY_ZONE.to_owned())]).map(|x| x.0)
+            }
+        }
+    }
+
+    /// A DATE or DATE-TIME value as an instant, and whether it is a date:
+    /// UTC and zoned times as they say, dates and floating times by this
+    /// clock.
+    fn time(&self, value: &str, params: &[(String, String)]) -> Option<(i64, bool)> {
+        let v = value.trim();
+        let date = params
+            .iter()
+            .any(|(k, x)| k == "VALUE" && x.eq_ignore_ascii_case("DATE"))
+            || v.len() == 8;
+        if date {
+            let d = NaiveDate::parse_from_str(v, "%Y%m%d").ok()?;
+            return Some((self.wall(d.and_hms_opt(0, 0, 0)?)?, true));
+        }
+        if v.ends_with(['Z', 'z']) || params.iter().any(|(k, _)| k == "TZID") {
+            return parse_time(v, params);
+        }
+        let t = NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S").ok()?;
+        Some((self.wall(t)?, false))
+    }
+
+    /// When the day after date `value` begins.
+    fn day_after(&self, value: &str) -> Option<i64> {
+        let d = NaiveDate::parse_from_str(value.trim(), "%Y%m%d").ok()?;
+        self.wall(d.succ_opt()?.and_hms_opt(0, 0, 0)?)
+    }
 }
 
 /// The times of one instance of an event, task or note.
@@ -539,6 +730,9 @@ pub fn calendar_matches(f: &CompFilter, text: &str) -> bool {
 struct Times {
     start: Option<i64>,
     date: bool,
+    /// Where `start` is a date: when the next day begins (23 or 25 hours
+    /// on, where clocks change).
+    day_end: Option<i64>,
     end: Option<i64>,
     duration: Option<i64>,
     due: Option<i64>,
@@ -547,22 +741,28 @@ struct Times {
 }
 
 impl Times {
-    fn of(c: &Component) -> Self {
-        let start = c.time("DTSTART");
+    fn of(c: &Component, k: &Clock) -> Self {
+        let dtstart = c.prop("DTSTART");
+        let start = dtstart.and_then(|(_, p, v)| k.time(v, p));
+        let date = start.is_some_and(|s| s.1);
         Times {
             start: start.map(|s| s.0),
-            date: start.is_some_and(|s| s.1),
-            end: c.time("DTEND").map(|t| t.0),
+            date,
+            day_end: dtstart
+                .filter(|_| date)
+                .and_then(|(_, _, v)| k.day_after(v)),
+            end: c.time("DTEND", k).map(|t| t.0),
             duration: c.value("DURATION").and_then(parse_duration),
-            due: c.time("DUE").map(|t| t.0),
-            completed: c.time("COMPLETED").map(|t| t.0),
-            created: c.time("CREATED").map(|t| t.0),
+            due: c.time("DUE", k).map(|t| t.0),
+            completed: c.time("COMPLETED", k).map(|t| t.0),
+            created: c.time("CREATED", k).map(|t| t.0),
         }
     }
     fn shifted(self, by: i64) -> Self {
         let shift = |t: Option<i64>| t.map(|t| t.saturating_add(by));
         Times {
             start: shift(self.start),
+            day_end: shift(self.day_end),
             end: shift(self.end),
             due: shift(self.due),
             ..self
@@ -573,17 +773,25 @@ impl Times {
     fn anchor(&self) -> Option<i64> {
         self.start.or(self.due)
     }
+    /// Where a date's day ends.
+    fn day_end_of(&self, start: i64) -> i64 {
+        self.day_end.unwrap_or(start.saturating_add(86_400))
+    }
     /// How far past its anchor an instance's times reach.
     fn reach(&self) -> i64 {
         let Some(a) = self.anchor() else { return 0 };
-        [self.end, self.due, self.start]
-            .into_iter()
-            .flatten()
-            .map(|t| t.saturating_sub(a).saturating_abs())
-            .chain(self.duration.map(i64::saturating_abs))
-            .chain(self.date.then_some(86_400))
-            .max()
-            .unwrap_or(0)
+        [
+            self.end,
+            self.due,
+            self.start,
+            self.date.then(|| self.day_end_of(a)),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|t| t.saturating_sub(a).saturating_abs())
+        .chain(self.duration.map(i64::saturating_abs))
+        .max()
+        .unwrap_or(0)
     }
     /// RFC 4791 §9.9's table for a VEVENT.
     fn event_in(&self, r: Range) -> bool {
@@ -592,7 +800,7 @@ impl Times {
         match (self.end, self.duration) {
             (Some(end), _) if end > start => r.start < end && r.end > start,
             (None, Some(d)) if d > 0 => r.start < start.saturating_add(d) && r.end > start,
-            (None, None) if self.date => r.start < start.saturating_add(86_400) && r.end > start,
+            (None, None) if self.date => r.start < self.day_end_of(start) && r.end > start,
             _ => r.start <= start && r.end > start,
         }
     }
@@ -618,7 +826,7 @@ impl Times {
     /// RFC 4791 §9.9's table for a VJOURNAL.
     fn journal_in(&self, r: Range) -> bool {
         match self.start {
-            Some(start) if self.date => r.start < start.saturating_add(86_400) && r.end > start,
+            Some(start) if self.date => r.start < self.day_end_of(start) && r.end > start,
             Some(start) => r.start <= start && r.end > start,
             None => false,
         }
@@ -636,53 +844,82 @@ fn uid(c: &Component) -> &str {
     c.value("UID").unwrap_or_default()
 }
 
+/// The furthest a wall clock is from UTC (RFC 5545 allows ±23:59:59).
+const MAX_OFFSET: i64 = 86_400;
+
 /// The instances of `c` whose times may fall in `[from, to)`: itself where
 /// it doesn't repeat (or is one repeat changed); its repeats otherwise,
 /// but those `siblings` (of its UID) change, which are instances of their
-/// own. None where its repeats can't be told.
-fn instances(c: &Component, siblings: &[Component], from: i64, to: i64) -> Option<Vec<Times>> {
-    let times = Times::of(c);
+/// own, and those after a THISANDFUTURE change, which take its times. None
+/// where its repeats can't be told.
+fn instances(
+    c: &Component,
+    siblings: &[Component],
+    from: i64,
+    to: i64,
+    k: &Clock,
+) -> Option<Vec<Times>> {
+    let times = Times::of(c, k);
     let rule = c.value("RRULE").unwrap_or_default();
     let repeats = !rule.is_empty() || c.prop("RDATE").is_some();
     if !repeats || c.prop("RECURRENCE-ID").is_some() {
         return Some(vec![times]);
     }
-    let anchor = times.anchor()?;
     let anchor_prop = if times.start.is_some() {
         "DTSTART"
     } else {
         "DUE"
     };
     let (_, params, value) = c.prop(anchor_prop)?;
+    let tzid = params
+        .iter()
+        .find(|(k, _)| k == "TZID")
+        .map(|(_, v)| v.as_str());
+    let utc = value.trim().ends_with(['Z', 'z']);
+    let known = zone_name(params);
+    // Dates, floating times and zones the calendar defines itself repeat
+    // by the wall clock, which the expanders count in as if UTC; each
+    // repeat is then placed by the query's clock, or that zone.
+    let on_wall = !utc && known.is_none();
+    let place = |frame: i64| -> Option<i64> {
+        if !on_wall {
+            return Some(frame);
+        }
+        let t = DateTime::from_timestamp(frame, 0)?.naive_utc();
+        match tzid {
+            Some(z) => parse_time(&stamp(t), &[("TZID".to_owned(), z.to_owned())]).map(|x| x.0),
+            None => k.wall(t),
+        }
+    };
+    let read = |v: &str, p: &[(String, String)]| -> Option<i64> {
+        if on_wall {
+            wall_secs(v)
+        } else {
+            k.time(v, p).map(|t| t.0)
+        }
+    };
+    let anchor = read(value, params)?;
     let mut probe = Event {
         start: anchor,
         end: anchor,
         all_day: times.date,
-        tzid: zone_name(params).unwrap_or_default(),
-        utc: value.trim().ends_with('Z'),
+        tzid: known.unwrap_or_default(),
+        utc: utc || on_wall,
         recurrence: rule.to_owned(),
         ..Default::default()
     };
-    probe.floating = !probe.all_day && !probe.utc && params.iter().all(|(k, _)| k != "TZID");
     for (name, params, value) in &c.props {
-        let plain: Vec<(String, String)> = params
-            .iter()
-            .filter(|(k, _)| k != "VALUE")
-            .cloned()
-            .collect();
         match name.as_str() {
-            "EXDATE" => probe.exdates.extend(
-                value
-                    .split(',')
-                    .filter_map(|v| parse_time(v, params).map(|t| t.0)),
-            ),
+            "EXDATE" => probe
+                .exdates
+                .extend(value.split(',').filter_map(|v| read(v, params))),
             "RDATE" => {
                 for v in value.split(',').take(10_000) {
                     let (begin, period_end) = match v.split_once('/') {
                         Some((b, e)) => (b, Some(e.trim())),
                         None => (v, None),
                     };
-                    let Some((t, _)) = parse_time(begin, &plain) else {
+                    let Some(t) = read(begin, params) else {
                         continue;
                     };
                     probe.rdates.push(t);
@@ -690,7 +927,7 @@ fn instances(c: &Component, siblings: &[Component], from: i64, to: i64) -> Optio
                         if e.trim_start_matches(['+', '-']).starts_with('P') {
                             parse_duration(e).and_then(|d| t.checked_add(d))
                         } else {
-                            parse_time(e, &plain).map(|x| x.0)
+                            read(e, params)
                         }
                     });
                     if let Some(end) = end.filter(|end| *end >= t) {
@@ -707,10 +944,10 @@ fn instances(c: &Component, siblings: &[Component], from: i64, to: i64) -> Optio
     if !ical::expands_here(&probe) {
         return None;
     }
-    // Repeats changed on their own are matched as themselves; those
-    // changing this and the future move the repeats after them.
+    // Repeats changed on their own are matched as themselves; one changing
+    // this and the future gives its times to the repeats after it.
     let mut changed = std::collections::HashSet::new();
-    let mut futures: Vec<(i64, i64)> = Vec::new();
+    let mut futures: Vec<(i64, Times)> = Vec::new();
     for s in siblings
         .iter()
         .filter(|s| s.name == c.name && uid(s) == uid(c))
@@ -718,46 +955,70 @@ fn instances(c: &Component, siblings: &[Component], from: i64, to: i64) -> Optio
         let Some((_, params, value)) = s.prop("RECURRENCE-ID") else {
             continue;
         };
-        let Some((at, _)) = parse_time(value, params) else {
+        let Some((at, _)) = k.time(value, params) else {
             continue;
         };
         changed.insert(at);
         if params
             .iter()
             .any(|(k, v)| k == "RANGE" && v.eq_ignore_ascii_case("THISANDFUTURE"))
-            && let Some(moved) = Times::of(s).anchor()
         {
-            futures.push((at, moved - at));
+            futures.push((at, Times::of(s, k)));
         }
     }
-    futures.sort_unstable();
+    futures.sort_by_key(|f| f.0);
     let moved = futures
         .iter()
-        .map(|f| f.1.saturating_abs())
+        .filter_map(|(at, t)| Some(t.anchor()?.saturating_sub(*at).saturating_abs()))
         .max()
         .unwrap_or(0);
-    let reach = times.reach().saturating_add(moved).saturating_add(1);
-    let starts = ical::occurrences(
+    let reach = futures
+        .iter()
+        .map(|f| f.1.reach())
+        .fold(times.reach(), i64::max)
+        .saturating_add(moved)
+        .saturating_add(if on_wall { MAX_OFFSET } else { 0 })
+        .saturating_add(1);
+    let frame_of = |name: &str| -> Option<i64> {
+        let (_, p, v) = c.prop(name)?;
+        read(v, p)
+    };
+    let (start_f, end_f, due_f) = (frame_of("DTSTART"), frame_of("DTEND"), frame_of("DUE"));
+    let mut out = Vec::new();
+    for o in ical::occurrences(
         &probe,
         &[],
         from.saturating_sub(reach),
         to.saturating_add(reach),
-    );
-    let mut out = Vec::new();
-    for o in starts {
-        if changed.contains(&o.start) {
+    ) {
+        let Some(at) = place(o.start) else { continue };
+        if changed.contains(&at) {
             continue;
         }
-        let mut t = times.shifted(o.start - anchor);
+        if let Some((since, t)) = futures.iter().rev().find(|(since, _)| *since <= at) {
+            out.push(t.shifted(at - since));
+            continue;
+        }
+        // Each time the series has, as far from the repeat as from its
+        // first, on the same clock.
+        let delta = o.start - anchor;
+        let shift = |t: Option<i64>| t.and_then(|f| place(f.saturating_add(delta)));
+        let mut t = Times {
+            start: shift(start_f),
+            end: shift(end_f),
+            due: shift(due_f),
+            day_end: if times.date {
+                shift(start_f.map(|s| s.saturating_add(86_400)))
+            } else {
+                None
+            },
+            ..times
+        };
         if o.end > o.start {
-            t.end = Some(o.end);
+            t.end = place(o.end);
             t.duration = None;
         }
         out.push(t);
-        // Matched as moved and as not: more, never less.
-        if let Some((_, by)) = futures.iter().rev().find(|(at, _)| *at <= o.start) {
-            out.push(t.shifted(*by));
-        }
     }
     Some(out)
 }
@@ -769,9 +1030,10 @@ pub type BusyTime = (i64, i64, &'static str);
 /// time of its events but transparent or cancelled ones (BUSY-TENTATIVE
 /// where tentative), and its VFREEBUSY periods but FREE ones; at most
 /// `max`. A rule no expander here reads gives its first time alone.
-pub fn busy(text: &str, from: i64, to: i64, max: usize) -> Vec<BusyTime> {
+/// Floating times and dates are read by `k`.
+pub fn busy(text: &str, from: i64, to: i64, max: usize, k: &Clock) -> Vec<BusyTime> {
     let lines = unfold(text);
-    with_zones(&lines, || {
+    k.scope(&lines, || {
         let mut out = Vec::new();
         for cal in components(&lines).iter().filter(|c| c.name == "VCALENDAR") {
             for c in &cal.children {
@@ -779,8 +1041,8 @@ pub fn busy(text: &str, from: i64, to: i64, max: usize) -> Vec<BusyTime> {
                     return out;
                 }
                 match c.name.as_str() {
-                    "VEVENT" => event_busy(c, &cal.children, from, to, max, &mut out),
-                    "VFREEBUSY" => periods_busy(c, from, to, max, &mut out),
+                    "VEVENT" => event_busy(c, &cal.children, (from, to), max, &mut out, k),
+                    "VFREEBUSY" => periods_busy(c, from, to, max, &mut out, k),
                     _ => {}
                 }
             }
@@ -792,10 +1054,10 @@ pub fn busy(text: &str, from: i64, to: i64, max: usize) -> Vec<BusyTime> {
 fn event_busy(
     c: &Component,
     siblings: &[Component],
-    from: i64,
-    to: i64,
+    (from, to): (i64, i64),
     max: usize,
     out: &mut Vec<BusyTime>,
+    k: &Clock,
 ) {
     let said = |name: &str, what: &str| c.value(name).is_some_and(|v| v.eq_ignore_ascii_case(what));
     if said("TRANSP", "TRANSPARENT") || said("STATUS", "CANCELLED") {
@@ -806,7 +1068,7 @@ fn event_busy(
     } else {
         "BUSY"
     };
-    let times = instances(c, siblings, from, to).unwrap_or_else(|| vec![Times::of(c)]);
+    let times = instances(c, siblings, from, to, k).unwrap_or_else(|| vec![Times::of(c, k)]);
     for t in times {
         if out.len() >= max {
             return;
@@ -815,7 +1077,7 @@ fn event_busy(
         let end = match (t.end, t.duration) {
             (Some(end), _) if end > start => end,
             (None, Some(d)) if d > 0 => start.saturating_add(d),
-            (None, None) if t.date => start.saturating_add(86_400),
+            (None, None) if t.date => t.day_end_of(start),
             _ => continue,
         };
         let (a, b) = (start.max(from), end.min(to));
@@ -825,7 +1087,25 @@ fn event_busy(
     }
 }
 
-fn periods_busy(c: &Component, from: i64, to: i64, max: usize, out: &mut Vec<BusyTime>) {
+/// A FREEBUSY property's periods (start/end or start/duration).
+fn periods<'a>(
+    value: &'a str,
+    params: &'a [(String, String)],
+    k: &'a Clock,
+) -> impl Iterator<Item = (i64, i64)> + 'a {
+    value.split(',').filter_map(move |period| {
+        let (a, b) = period.split_once('/')?;
+        let (start, _) = k.time(a, params)?;
+        let end = if b.trim_start_matches(['+', '-']).starts_with('P') {
+            parse_duration(b).and_then(|d| start.checked_add(d))
+        } else {
+            k.time(b, params).map(|t| t.0)
+        }?;
+        Some((start, end))
+    })
+}
+
+fn periods_busy(c: &Component, from: i64, to: i64, max: usize, out: &mut Vec<BusyTime>, k: &Clock) {
     for (_, params, value) in c.props.iter().filter(|p| p.0 == "FREEBUSY") {
         let kind = match params
             .iter()
@@ -840,22 +1120,10 @@ fn periods_busy(c: &Component, from: i64, to: i64, max: usize, out: &mut Vec<Bus
             Some("FREE") => continue,
             Some(_) => "BUSY",
         };
-        for period in value.split(',') {
+        for (start, end) in periods(value, params, k) {
             if out.len() >= max {
                 return;
             }
-            let Some((a, b)) = period.split_once('/') else {
-                continue;
-            };
-            let Some((start, _)) = parse_time(a, params) else {
-                continue;
-            };
-            let end = if b.trim_start_matches(['+', '-']).starts_with('P') {
-                parse_duration(b).and_then(|d| start.checked_add(d))
-            } else {
-                parse_time(b, params).map(|t| t.0)
-            };
-            let Some(end) = end else { continue };
             let (a, b) = (start.max(from), end.min(to));
             if a < b {
                 out.push((a, b, kind));
@@ -876,12 +1144,12 @@ fn absolute(alarm: &Component) -> bool {
 }
 
 /// When an alarm goes off for an instance whose times are `parent`.
-fn triggers(alarm: &Component, kind: &str, parent: &Times) -> Vec<i64> {
+fn triggers(alarm: &Component, kind: &str, parent: &Times, k: &Clock) -> Vec<i64> {
     let Some((_, params, value)) = alarm.prop("TRIGGER") else {
         return Vec::new();
     };
     let first = if absolute(alarm) {
-        parse_time(value, params).map(|t| t.0)
+        k.time(value, params).map(|t| t.0)
     } else {
         let to_end = params
             .iter()
@@ -895,7 +1163,7 @@ fn triggers(alarm: &Component, kind: &str, parent: &Times) -> Vec<i64> {
                     let start = parent.start?;
                     Some(match parent.duration {
                         Some(d) => start.saturating_add(d),
-                        None if parent.date => start.saturating_add(86_400),
+                        None if parent.date => parent.day_end_of(start),
                         None => start,
                     })
                 }),
@@ -952,14 +1220,20 @@ struct Parent<'a> {
     siblings: &'a [Component],
 }
 
-fn in_range(c: &Component, siblings: &[Component], parent: Option<Parent>, r: Range) -> bool {
+fn in_range(
+    c: &Component,
+    siblings: &[Component],
+    parent: Option<Parent>,
+    r: Range,
+    k: &Clock,
+) -> bool {
     match c.name.as_str() {
-        "VEVENT" | "VTODO" | "VJOURNAL" => match instances(c, siblings, r.start, r.end) {
+        "VEVENT" | "VTODO" | "VJOURNAL" => match instances(c, siblings, r.start, r.end, k) {
             Some(list) => list.iter().any(|t| t.within(&c.name, r)),
             None => true,
         },
         "VFREEBUSY" => {
-            let t = Times::of(c);
+            let t = Times::of(c, k);
             if let (Some(start), Some(end)) = (t.start, t.end) {
                 return r.start <= end && r.end > start;
             }
@@ -967,32 +1241,19 @@ fn in_range(c: &Component, siblings: &[Component], parent: Option<Parent>, r: Ra
                 .iter()
                 .filter(|p| p.0 == "FREEBUSY")
                 .any(|(_, params, value)| {
-                    value.split(',').any(|period| {
-                        let Some((a, b)) = period.split_once('/') else {
-                            return false;
-                        };
-                        let Some((start, _)) = parse_time(a, params) else {
-                            return false;
-                        };
-                        let end = if b.trim_start_matches(['+', '-']).starts_with('P') {
-                            parse_duration(b).and_then(|d| start.checked_add(d))
-                        } else {
-                            parse_time(b, params).map(|t| t.0)
-                        };
-                        end.is_some_and(|end| r.start < end && r.end > start)
-                    })
+                    periods(value, params, k).any(|(start, end)| r.start < end && r.end > start)
                 })
         }
         "VALARM" => {
             let Some(p) = parent else { return true };
             let hit = |t: &Times| {
-                triggers(c, &p.comp.name, t)
+                triggers(c, &p.comp.name, t, k)
                     .into_iter()
                     .any(|at| r.start <= at && r.end > at)
             };
             // A trigger at a set time goes off once, whatever repeats.
             if absolute(c) {
-                return hit(&Times::of(p.comp));
+                return hit(&Times::of(p.comp, k));
             }
             let reach = alarm_reach(c);
             match instances(
@@ -1000,6 +1261,7 @@ fn in_range(c: &Component, siblings: &[Component], parent: Option<Parent>, r: Ra
                 p.siblings,
                 r.start.saturating_sub(reach),
                 r.end.saturating_add(reach),
+                k,
             ) {
                 Some(list) => list.iter().any(hit),
                 None => true,
@@ -1011,7 +1273,12 @@ fn in_range(c: &Component, siblings: &[Component], parent: Option<Parent>, r: Ra
 }
 
 /// Whether `f` holds for `candidates` (the components at one level).
-fn comp_matches(f: &CompFilter, candidates: &[Component], parent: Option<Parent>) -> bool {
+fn comp_matches(
+    f: &CompFilter,
+    candidates: &[Component],
+    parent: Option<Parent>,
+    k: &Clock,
+) -> bool {
     let mut named = candidates.iter().filter(|c| c.name == f.name).peekable();
     if f.not_defined {
         return named.peek().is_none();
@@ -1024,13 +1291,13 @@ fn comp_matches(f: &CompFilter, candidates: &[Component], parent: Option<Parent>
         combine(
             f.all,
             f.range
-                .map(|r| in_range(c, candidates, parent, r))
+                .map(|r| in_range(c, candidates, parent, r, k))
                 .into_iter()
-                .chain(f.props.iter().map(|p| prop_matches(p, &c.props)))
+                .chain(f.props.iter().map(|p| prop_matches(p, &c.props, k)))
                 .chain(
                     f.comps
                         .iter()
-                        .map(|sub| comp_matches(sub, &c.children, inner)),
+                        .map(|sub| comp_matches(sub, &c.children, inner, k)),
                 ),
         )
     })

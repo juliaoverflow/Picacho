@@ -668,3 +668,11 @@ composer-tuta-password = Mot de passe pour les destinataires hors de Tuta
 composer-tuta-password-caption = Les destinataires sans Tuta lisent le message chez Tuta avec ce mot de passe. Communiquez-leur le mot de passe par un autre moyen.
 
 composer-tuta-summary-password = Protégé par mot de passe pour les destinataires hors de Tuta
+
+composer-server-files-title = Joindre depuis les fichiers du serveur
+
+composer-server-files-reading = Lecture des fichiers du serveur…
+
+composer-server-files-none = Le serveur ne garde encore aucun fichier.
+
+composer-server-files-attach = Joindre { $name }

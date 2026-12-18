@@ -220,6 +220,9 @@ calendar-user-name = User name
 
 calendar-password = Password
 
+# Optional field: only for Sign In with Browser on servers whose sign-in service doesn't let apps register.
+calendar-client-id = Client ID
+
 calendar-connecting = Connecting…
 
 calendar-connect = Connect
@@ -254,6 +257,13 @@ calendar-make-calendar = Make Calendar
 calendar-add-task = Add Task
 
 calendar-rename = Rename
+
+# Buttons beside a calendar in Settings: where it is listed.
+calendar-move-up = Move Up
+
+calendar-move-down = Move Down
+
+calendar-moved = Calendar moved.
 
 calendar-delete = Delete
 

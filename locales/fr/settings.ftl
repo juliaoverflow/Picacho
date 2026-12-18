@@ -975,6 +975,8 @@ tuta-settings-automatic-contacts = Ajouter les destinataires aux contacts
 
 tuta-settings-apps-caption = Dans les applications de Tuta.
 
+tuta-settings-plaintext-caption = Les nouveaux messages commencent en texte brut, ici et dans les applications de Tuta.
+
 tuta-settings-domains-caption = Ajoutez à votre domaine l'enregistrement TXT indiqué, puis ajoutez le domaine ici.
 
 tuta-settings-verify-record = TXT : { $record }
@@ -1013,7 +1015,7 @@ tuta-settings-report-moved = Messages déplacés dans Spam
 
 tuta-settings-report-moved-caption = Indique si Tuta reçoit les messages que vous déplacez dans Spam, pour améliorer son filtre antispam.
 
-tuta-settings-report-ask = Seulement quand c'est signalé
+tuta-settings-report-ask = Demander à chaque fois
 
 tuta-settings-report-always = Toujours signaler
 
@@ -1031,11 +1033,29 @@ tuta-security-factor-name = Nom
 
 tuta-security-confirm = Confirmer avec votre mot de passe
 
-tuta-security-confirm-caption = Nécessaire pour afficher le code de récupération ou retirer une étape de connexion. Il est utilisé une fois et n'est pas conservé.
+tuta-security-confirm-caption = Nécessaire pour afficher le code de récupération, ajouter une clé de sécurité ou retirer une étape de connexion. Il est utilisé une fois et n'est pas conservé.
 
 tuta-security-factors = Connexion en deux étapes
 
 tuta-security-factors-caption = Applications d'authentification et clés de sécurité demandées à la connexion.
+
+tuta-security-add-security-key = Ajouter une clé de sécurité
+
+tuta-security-add-phone = Ajouter une clé d’accès sur votre téléphone
+
+tuta-security-add-other-device = Ajouter une clé d’accès sur un autre appareil
+
+tuta-security-add-windows-hello = Ajouter avec Windows Hello
+
+tuta-security-key-caption = Saisissez d’abord votre mot de passe ci-dessus. Nommez-la dans le champ, si vous le souhaitez.
+
+tuta-security-key-pin = Code PIN de la clé
+
+tuta-security-key-twice = Utilisez votre clé deux fois : une pour l’ajouter, une pour vérifier que Tuta l’accepte.
+
+tuta-security-key-added = Clé de sécurité ajoutée.
+
+tuta-security-type-password = Saisissez d’abord votre mot de passe Tuta.
 
 tuta-security-no-factors = Aucun configuré.
 
@@ -1128,6 +1148,12 @@ tuta-keys-hide-qr = Masquer le code QR
 
 tuta-keys-qr-caption = Scannez avec l'application Tuta pour vérifier { $address }.
 
+tuta-keys-shared = Clés des boîtes partagées
+
+tuta-keys-shared-caption = Les autres les comparent quand ils écrivent à une boîte partagée.
+
+tuta-keys-no-shared-key = Cette boîte n’a pas encore de clé d’identité. Ses administrateurs peuvent en créer une dans l’application Tuta.
+
 tuta-keys-contacts = Clés des contacts
 
 tuta-keys-contacts-caption = Les clés des personnes à qui vous avez écrit : approuvées à la première utilisation, ou vérifiées par vous.
@@ -1192,7 +1218,19 @@ tuta-keys-forgotten = Clé oubliée.
 
 tuta-keys-scan = Vérifier avec un code QR
 
-tuta-keys-scan-caption = Scannez le code de clé d'un contact avec n'importe quel lecteur de QR, puis collez son texte ici.
+tuta-keys-scan-caption = Utilisez une image du code de clé d’un contact, ou le texte qu’un lecteur de QR y a lu.
+
+tuta-keys-from-picture = Depuis une image…
+
+tuta-keys-paste-picture = Coller l’image
+
+tuta-keys-choose-picture = Choisissez une image du code de clé
+
+tuta-keys-no-picture-copied = Aucune image n’est copiée.
+
+tuta-keys-no-code-in-picture = Aucun code QR trouvé dans cette image.
+
+tuta-keys-picture-too-large = Cette image est trop grande.
 
 tuta-keys-scanned = Texte du code QR
 
@@ -1265,6 +1303,18 @@ tuta-templates-group-removed = Groupe de modèles supprimé.
 tuta-templates-saved = Enregistré chez Tuta.
 
 tuta-templates-removed = Supprimé chez Tuta.
+
+tuta-templates-invitations = Invitations à des groupes de modèles
+
+tuta-templates-invitations-caption = Groupes de modèles que d’autres utilisateurs de Tuta ont partagés avec vous. En accepter un l’ajoute aux vôtres.
+
+tuta-templates-accepted = Groupe de modèles ajouté.
+
+tuta-templates-invitee = Son adresse Tuta
+
+tuta-templates-invite-caption = Invitez un utilisateur de Tuta avec l’accès choisi.
+
+tuta-templates-type-an-address = Saisissez d’abord une adresse Tuta.
 
 proton-security-group = Sécurité Proton
 

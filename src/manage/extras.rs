@@ -281,6 +281,8 @@ impl Backend {
             // The report names its recipients itself; the API sends it there.
             if a.gmail_api() {
                 self.with_gmail(a, |s| s.send(&raw).map(drop))?;
+            } else if a.activesync() {
+                self.with_eas(a, |s| s.send(&raw))?;
             } else if a.ews() {
                 self.with_ews(a, |s| s.send(&raw, None))?;
             } else {
@@ -601,7 +603,7 @@ impl Backend {
         // APIs; Proton's Sieve filters and auto-responder, and Tuta's inbox
         // rules and out-of-office reply, through theirs.
         a.native_api()
-            || a.ews()
+            || (a.ews() && !a.activesync())
             || a.provider == Provider::Jmap
             || a.provider == Provider::Proton
             || a.tuta()

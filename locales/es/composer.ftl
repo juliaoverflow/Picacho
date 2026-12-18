@@ -654,3 +654,11 @@ composer-tuta-password = Contraseña para destinatarios fuera de Tuta
 composer-tuta-password-caption = Los destinatarios sin Tuta lo leen en Tuta con esta contraseña. Dile la contraseña por otro medio.
 
 composer-tuta-summary-password = Protegido con contraseña para destinatarios fuera de Tuta
+
+composer-server-files-title = Adjuntar desde los archivos del servidor
+
+composer-server-files-reading = Leyendo los archivos del servidor…
+
+composer-server-files-none = El servidor aún no guarda archivos.
+
+composer-server-files-attach = Adjuntar { $name }

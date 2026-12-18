@@ -59,3 +59,5 @@ outgoing-free-busy-answer = Когда { $who } занят(а), как вы пр
 outgoing-poll-votes = Голоса: { $poll }
 
 outgoing-voted-in-poll = { $name } проголосовал(а) в опросе «{ $poll }».
+
+outgoing-poll-decided = По опросу { $poll } принято решение: { $when }.

@@ -2191,6 +2191,184 @@ pub fn to_vcard4(text: &str) -> String {
     out
 }
 
+/// vCard 4.0's properties that 3.0 has no name for, given an `X-` one.
+const V4_ONLY: &[&str] = &[
+    "CLIENTPIDMAP",
+    "LANG",
+    "XML",
+    "CALADRURI",
+    "CALURI",
+    "FBURL",
+    "RELATED",
+    "BIRTHPLACE",
+    "DEATHPLACE",
+    "DEATHDATE",
+    "EXPERTISE",
+    "HOBBY",
+    "INTEREST",
+    "ORG-DIRECTORY",
+    "CONTACT-URI",
+    "CREATED",
+    "GRAMGENDER",
+    "LANGUAGE",
+    "PRONOUNS",
+    "SOCIALPROFILE",
+    "GENDER",
+];
+
+/// A content line's head split at semicolons outside quotes.
+fn head_parts(head: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut quoted = false;
+    let mut at = 0;
+    for (i, c) in head.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                out.push(&head[at..i]);
+                at = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&head[at..]);
+    out
+}
+
+/// A vCard 4.0 card (or several) as vCard 3.0 (RFC 2426), for an app
+/// asking for 3.0 (RFC 6352 §10.4 `address-data`'s `version`): what
+/// `to_vcard4` turns into 4.0's forms turned back (KIND and MEMBER as
+/// Apple's, ANNIVERSARY, a year-less BDAY, data URIs as `ENCODING=b`,
+/// `geo:` URIs, PREF as `TYPE=pref`), a `tel:` URI as the number, 4.0's
+/// own properties as `X-` ones, and an empty N where there's none (3.0
+/// requires one). Text that isn't vCard 4.0 is given back as it is.
+pub fn to_vcard3(text: &str) -> String {
+    let lines = unfold(text);
+    if !lines
+        .iter()
+        .any(|l| l.trim().eq_ignore_ascii_case("VERSION:4.0"))
+    {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut has_n = false;
+    for line in lines {
+        let Some((head, value)) = split_content(&line) else {
+            out.push_str(&fold(&line));
+            continue;
+        };
+        let parts = head_parts(head);
+        let full_name = parts[0];
+        let (group, name) = match full_name.rsplit_once('.') {
+            Some((g, n)) => (format!("{g}."), n.to_ascii_uppercase()),
+            None => (String::new(), full_name.to_ascii_uppercase()),
+        };
+        let mut params: Vec<String> = Vec::new();
+        let mut types: Vec<String> = Vec::new();
+        let mut value_uri = false;
+        for p in &parts[1..] {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            match k.trim().to_ascii_uppercase().as_str() {
+                "PREF" => {
+                    if v.trim() == "1" {
+                        types.push("pref".into());
+                    }
+                }
+                "TYPE" => types.extend(
+                    v.trim_matches('"')
+                        .split(',')
+                        .map(|t| t.trim().to_owned())
+                        .filter(|t| !t.is_empty()),
+                ),
+                "VALUE" if v.eq_ignore_ascii_case("uri") => value_uri = true,
+                // 4.0's own: PID and ALTID say nothing to 3.0.
+                "PID" | "ALTID" => {}
+                _ => params.push((*p).to_owned()),
+            }
+        }
+        let mut name = name;
+        let mut value = value.to_owned();
+        match name.as_str() {
+            "BEGIN" | "END" => {}
+            "VERSION" => value = "3.0".into(),
+            "N" => has_n = true,
+            "KIND" => {
+                name = "X-ADDRESSBOOKSERVER-KIND".into();
+            }
+            "MEMBER" => name = "X-ADDRESSBOOKSERVER-MEMBER".into(),
+            "ANNIVERSARY" => name = "X-ANNIVERSARY".into(),
+            "BDAY" => {
+                let digits: String = value.trim().trim_start_matches("--").replace('-', "");
+                if value.trim().starts_with("--")
+                    && digits.len() == 4
+                    && digits.chars().all(|c| c.is_ascii_digit())
+                {
+                    params.push("X-APPLE-OMIT-YEAR=1604".into());
+                    value = format!("1604-{}-{}", &digits[..2], &digits[2..]);
+                }
+            }
+            "TEL" => {
+                if let Some(number) = value.trim().strip_prefix("tel:") {
+                    value = number.to_owned();
+                    value_uri = false;
+                }
+            }
+            "GEO" => {
+                if let Some(line) = fields::geo_line(value.trim()) {
+                    value = line["GEO:".len()..].to_owned();
+                }
+            }
+            "PHOTO" | "LOGO" | "SOUND" | "KEY" => {
+                let data = value
+                    .trim()
+                    .strip_prefix("data:")
+                    .and_then(|d| d.split_once(";base64,"));
+                if let Some((media, data)) = data {
+                    let sub = media
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(media)
+                        .to_ascii_uppercase();
+                    let token = match sub.as_str() {
+                        "PGP-KEYS" => "PGP".to_owned(),
+                        "PKIX-CERT" | "X-X509-CA-CERT" | "X-X509-USER-CERT" => "X509".to_owned(),
+                        _ => sub,
+                    };
+                    params.push("ENCODING=b".into());
+                    types = vec![token];
+                    value = data.trim().to_owned();
+                    value_uri = false;
+                } else {
+                    value_uri = true;
+                }
+            }
+            n if V4_ONLY.contains(&n) => name = format!("X-{n}"),
+            _ => {}
+        }
+        let mut head = format!("{group}{name}");
+        for p in &params {
+            head.push(';');
+            head.push_str(p);
+        }
+        if !types.is_empty() {
+            types.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            head.push_str(";TYPE=");
+            head.push_str(&types.join(","));
+        }
+        if value_uri {
+            head.push_str(";VALUE=uri");
+        }
+        if name == "END" && !has_n {
+            out.push_str(&fold("N:;;;;"));
+        }
+        if name == "END" {
+            has_n = false;
+        }
+        out.push_str(&fold(&format!("{head}:{value}")));
+    }
+    out
+}
+
 const QUERY: &str = "<?xml version=\"1.0\"?><c:addressbook-query xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:carddav\"><d:prop><d:getetag/><c:address-data/></d:prop></c:addressbook-query>";
 
 /// An addressbook-query (RFC 6352 §8.6) for the cards whose `properties`
@@ -2253,7 +2431,7 @@ pub fn search(
         t!("sync-carddav-write-something-to-look-for")
     );
     let client = client(server, password, tls)?;
-    let (books, gateways) = discover_books(&client, server)?;
+    let (books, directories) = discover_books(&client, server, true)?;
     let query = search_query(&["FN", "NICKNAME", "EMAIL"], text.trim(), Some(limit));
     let mut out = Vec::new();
     for book in books.iter().filter(|b| !b.directory) {
@@ -2266,7 +2444,6 @@ pub fn search(
             return Ok(out);
         }
     }
-    let directories = directory::directories(&books, &gateways);
     let left = limit.saturating_sub(out.len() as u32);
     let found = directory::search_all(&client, &directories, text.trim(), left, "contains");
     match found {
@@ -2279,21 +2456,38 @@ pub fn search(
     Ok(out)
 }
 
-/// The account's address books, and the principal's directory gateways
-/// (`directory::directories` takes those and the books marked directory).
+/// The account's address books, and its directories: the principal's
+/// directory gateways and the books marked directory
+/// (`directory::directories`). Where the address given is itself a book
+/// or home, the principal is asked for its gateways only with `look`;
+/// otherwise those found before (`Server::directories`) are kept.
 fn discover_books(
     client: &dav::Client,
     server: &Server,
-) -> Result<(Vec<dav::Collection>, Vec<url::Url>)> {
-    dav::discover_with(
+    look: bool,
+) -> Result<(Vec<dav::Collection>, Vec<String>)> {
+    let (books, gateways) = dav::discover_with(
         client,
         &server.url,
         "carddav",
         "addressbook",
         "addressbook-home-set",
         dav::CARDDAV,
-        Some("directory-gateway"),
-    )
+        Some(dav::Also {
+            property: "directory-gateway",
+            when_given_directly: look,
+        }),
+    )?;
+    let gateways = gateways.unwrap_or_else(|| {
+        server
+            .directories
+            .iter()
+            .filter_map(|d| url::Url::parse(d).ok())
+            .filter(|d| url::Url::parse(&server.url).is_ok_and(|given| dav::same_site(d, &given)))
+            .collect()
+    });
+    let directories = directory::directories(&books, &gateways);
+    Ok((books, directories))
 }
 
 /// Reads every address book the account can see, whole. Returns the
@@ -2336,8 +2530,9 @@ pub fn fetch_changes(
     known: &[Card],
 ) -> Result<Fetched> {
     let client = client(server, password, tls)?;
-    let (all, gateways) = discover_books(&client, server)?;
-    let directories = directory::directories(&all, &gateways);
+    // Asked for where the address given is a book itself only when
+    // reading it the first time: each sync would cost two requests more.
+    let (all, directories) = discover_books(&client, server, known.is_empty())?;
     // A directory is searched, never read whole.
     let books: Vec<dav::Collection> = all.into_iter().filter(|b| !b.directory).collect();
     let mut cards = Vec::new();
@@ -2472,6 +2667,35 @@ pub fn delete_book(
     client(server, password, tls)?.delete_collection(&url::Url::parse(href)?)
 }
 
+/// Moves a card to address book `book` on the same server (MOVE, RFC 4918
+/// §9.9), keeping its name there. Returns it as kept there.
+pub fn move_card(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    card: &Card,
+    book: &str,
+) -> Result<Card> {
+    let from = url::Url::parse(&card.href)?;
+    let name = from
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| anyhow::anyhow!(t!("sync-carddav-no-resource-name").to_owned()))?
+        .to_owned();
+    let mut to = url::Url::parse(book)?;
+    if !to.path().ends_with('/') {
+        to.set_path(&format!("{}/", to.path()));
+    }
+    let to = to.join(&name)?;
+    let etag = client(server, password, tls)?.transfer(&from, &to, &card.etag, false)?;
+    Ok(Card {
+        href: to.to_string(),
+        etag,
+        ..card.clone()
+    })
+}
+
 /// Saves a card on the server: a new one in `book`, or a change to the
 /// one at its href (if it is still the version with its ETag). Returns the
 /// card as saved, with its href and new ETag.
@@ -2508,14 +2732,29 @@ pub fn save(
     // A book taking only jCard or xCard (RFC 7095, RFC 6351) is written
     // in that form.
     let (content_type, body) = if limits.data_type.is_empty() {
-        ("text/vcard; charset=utf-8", text.clone())
+        (text_content_type(&text), text.clone())
     } else {
         (
             limits.data_type.as_str(),
             jcal::from_text(&limits.data_type, &text)?,
         )
     };
-    let written = match client.put_written(&href, content_type, &card.etag, "", body.clone()) {
+    // RFC 6350 §10.1: a 4.0 card says so in its media type. A server
+    // refusing the parameter (400, 415) is sent it again without.
+    let put =
+        |content_type: &str| client.put_written(&href, content_type, &card.etag, "", body.clone());
+    let (content_type, first) = match put(content_type) {
+        Err(e)
+            if content_type != PLAIN_VCARD
+                && limits.data_type.is_empty()
+                && e.downcast_ref::<dav::Answered>()
+                    .is_some_and(|a| matches!(a.status().as_u16(), 400 | 415)) =>
+        {
+            (PLAIN_VCARD, put(PLAIN_VCARD))
+        }
+        other => (content_type, other),
+    };
+    let written = match first {
         // A server that won't take a name chosen here names the card
         // itself (RFC 5995 §3.3).
         Err(e)
@@ -2547,6 +2786,23 @@ pub fn save(
     Ok(saved)
 }
 
+/// vCard text's media type without a version.
+const PLAIN_VCARD: &str = "text/vcard; charset=utf-8";
+
+/// The media type of vCard text: with `version=4.0` for a 4.0 card (RFC
+/// 6350 §10.1), else plain (3.0 is what servers take for vCard text).
+fn text_content_type(text: &str) -> &'static str {
+    let four = unfold(text)
+        .iter()
+        .take_while(|l| !l.to_ascii_uppercase().starts_with("END:VCARD"))
+        .any(|l| l.trim().eq_ignore_ascii_case("VERSION:4.0"));
+    if four {
+        "text/vcard; charset=utf-8; version=4.0"
+    } else {
+        PLAIN_VCARD
+    }
+}
+
 /// Removes a card from the server.
 pub fn delete(
     server: &Server,
@@ -2561,6 +2817,9 @@ pub fn delete(
     client.delete(&url::Url::parse(&card.href)?, &card.etag)
 }
 
+#[cfg(test)]
+#[path = "carddav/vcard3_tests.rs"]
+mod vcard3_tests;
 #[cfg(test)]
 #[path = "carddav/version_tests.rs"]
 mod version_tests;
@@ -2622,7 +2881,9 @@ mod tests {
         assert!(q.contains("<c:filter test=\"anyof\"><c:prop-filter name=\"FN\"><c:text-match collation=\"i;unicode-casemap\" match-type=\"contains\">Ana &amp; &lt;Co&gt;</c:text-match></c:prop-filter><c:prop-filter name=\"EMAIL\">"), "{q}");
         assert!(q.contains("<c:limit><c:nresults>5</c:nresults></c:limit></c:addressbook-query>"));
         assert!(roxmltree::Document::parse(&q).is_ok());
-        let (port, server) = dav::test_server(2, |method, _, body| {
+        // The address given is a book itself: its principal is asked for
+        // directories too (twice, PROPFIND), then the book searched.
+        let (port, server) = dav::test_server(4, |method, _, body| {
             match method {
             "PROPFIND" => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/dir/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             _ => {
@@ -2668,7 +2929,7 @@ mod tests {
     /// from the address book home.
     #[test]
     fn each_book_has_its_own_limits_and_quota_is_read() -> Result<()> {
-        let (port, server) = dav::test_server(6, |method, path, _| {
+        let (port, server) = dav::test_server(8, |method, path, _| {
             match (method, path) {
             ("PROPFIND", "/.well-known/carddav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/ab/big/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/ab/small/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype><r:max-resource-size>200</r:max-resource-size><r:supported-address-data><r:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></r:supported-address-data><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("REPORT", _) => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"/>".into()),
@@ -2718,9 +2979,10 @@ mod tests {
             ..srv
         };
         assert_eq!(quota(&srv, "secret", tls())?, Some((1_048_576, 9_437_184)));
-        // Discovery, two book reads; the principal twice (its principal,
-        // its home set) and the home's quota.
-        assert_eq!(server.join().unwrap().len(), 6);
+        // Discovery and its directory lookup (2), two book reads; the
+        // principal twice (its principal, its home set) and the home's
+        // quota.
+        assert_eq!(server.join().unwrap().len(), 8);
         Ok(())
     }
 

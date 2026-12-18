@@ -342,6 +342,11 @@ impl MailApp {
                         "contacts-password",
                         &self.contacts_password,
                     ))
+                    .child(labelled(
+                        t!("contacts-client-id"),
+                        "contacts-client-id",
+                        self.contacts_client_id.shown(cx),
+                    ))
                     .children(self.contacts_kerberos_switch(cx))
                     .child(
                         div()
@@ -682,6 +687,11 @@ impl MailApp {
                         "contacts-password",
                         &self.contacts_password,
                     ))
+                    .child(labelled(
+                        t!("contacts-client-id"),
+                        "contacts-client-id",
+                        self.contacts_client_id.shown(cx),
+                    ))
                     .children(self.contacts_kerberos_switch(cx))
                     .child(
                         div()
@@ -766,15 +776,16 @@ impl MailApp {
                     return;
                 }
                 let user = self.contacts_user.read(cx).value().trim().to_owned();
+                let client = self.contacts_client_id.read(cx).value().trim().to_owned();
                 let another = self.backend.primary_contacts_server().is_some();
                 self.contacts_run(cx, move |b| {
                     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let n = if another {
                         b.add_contacts_source(|| {
-                            b.connect_contacts_in_browser(&url, &user, cancel)
+                            b.connect_contacts_in_browser(&url, &user, &client, cancel)
                         })?
                     } else {
-                        b.connect_contacts_in_browser(&url, &user, cancel)?
+                        b.connect_contacts_in_browser(&url, &user, &client, cancel)?
                     };
                     Ok(t!("contacts-read-contacts", n = n))
                 });

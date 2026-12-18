@@ -30,7 +30,7 @@ filters-from-the-server = Del servidor: { $t }
 
 filters-server-administrator = Administrador del servidor: { $t }
 
-filters-this-server-also-offers-this-mailbox = Este servidor también ofrece este buzón por JMAP ({ $host }), que sincroniza más rápido y recibe los cambios al instante. Vuelve a añadirlo eligiendo JMAP para usarlo.
+filters-this-server-also-offers-this-mailbox = Este servidor también ofrece este buzón por JMAP ({ $host }), que sincroniza más rápido y recibe los cambios al instante.
 
 filters-made-while-offline-will-reach-the = { $count ->
         [one] Un cambio hecho sin conexión llegará
@@ -279,4 +279,8 @@ filters-server-reply-edit-here = Editar aquí
 
 filters-server-reply-turn-off = Desactivar
 
-filters-vacation-formatted-kept = El servidor también guarda una versión con formato. Sigue al texto cuando lo cambias.
+filters-vacation-formatted = Versión con formato
+
+filters-vacation-formatted-caption = Se envía en lugar del texto en las apps de correo que muestran formato. Si cambias solo el texto, esta versión se vuelve a crear a partir de él; vacíala para enviar solo el texto.
+
+filters-vacation-html-placeholder = <p>Estoy fuera hasta el lunes.</p>

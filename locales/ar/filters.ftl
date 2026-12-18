@@ -18,7 +18,7 @@ filters-name-the-label = سمِّ التصنيف.
 filters-filters-saved-on-the-server = عوامل التصفية المحفوظة على الخادم
 filters-from-the-server = من الخادم: { $t }
 filters-server-administrator = مسؤول الخادم: { $t }
-filters-this-server-also-offers-this-mailbox = يتيح هذا الخادم صندوق البريد هذا أيضًا عبر JMAP ({ $host })، وهو أسرع مزامنة وتُدفَع إليه التغييرات. أضفه مرة أخرى مختارًا JMAP لاستخدامه.
+filters-this-server-also-offers-this-mailbox = يتيح هذا الخادم صندوق البريد هذا أيضًا عبر JMAP ({ $host })، وهو أسرع مزامنة وتُدفَع إليه التغييرات.
 filters-made-while-offline-will-reach-the = { $count ->
         [one] تغيير واحد
         [two] تغييران
@@ -182,4 +182,8 @@ filters-server-reply-edit-here = التحرير هنا
 
 filters-server-reply-turn-off = إيقاف
 
-filters-vacation-formatted-kept = يحتفظ الخادم أيضًا بنسخة منسّقة. وهي تتبع النص عند تغييره.
+filters-vacation-formatted = النسخة المنسّقة
+
+filters-vacation-formatted-caption = تُرسل بدل النص في تطبيقات البريد التي تعرض التنسيق. إن غيّرت النص وحده، تُنشأ هذه النسخة منه من جديد؛ أفرغها لإرسال النص وحده.
+
+filters-vacation-html-placeholder = <p>أنا غائب حتى يوم الاثنين.</p>

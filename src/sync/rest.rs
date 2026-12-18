@@ -377,6 +377,17 @@ pub mod test_server {
         /// The ZA-Proof header (a zero-access folder key's registration),
         /// as sent; empty without one.
         pub za_proof: String,
+        /// Every header, its name in lower case.
+        pub headers: Vec<(String, String)>,
+    }
+    impl Request {
+        /// A header's value ("" without it), by its name in lower case.
+        pub fn header(&self, name: &str) -> &str {
+            self.headers
+                .iter()
+                .find(|(k, _)| k == name)
+                .map_or("", |(_, v)| v.as_str())
+        }
     }
     impl Request {
         pub fn json(&self) -> serde_json::Value {
@@ -466,6 +477,7 @@ pub mod test_server {
                                 (0usize, String::new(), String::new());
                             let mut range = String::new();
                             let mut za_proof = String::new();
+                            let mut headers = Vec::new();
                             loop {
                                 let mut line = String::new();
                                 reader.read_line(&mut line).unwrap();
@@ -474,6 +486,7 @@ pub mod test_server {
                                     break;
                                 }
                                 let (k, v) = line.split_once(':').unwrap();
+                                headers.push((k.to_ascii_lowercase(), v.trim().to_owned()));
                                 match k.to_ascii_lowercase().as_str() {
                                     "content-length" => length = v.trim().parse().unwrap(),
                                     "content-type" => content_type = v.trim().to_owned(),
@@ -493,6 +506,7 @@ pub mod test_server {
                                 authorization,
                                 range,
                                 za_proof,
+                                headers,
                             };
                             seen.lock().unwrap().push(request.clone());
                             let (status, kind, mut reply, headers) = respond(&request);

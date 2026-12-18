@@ -26,6 +26,8 @@ sync-caldav-this-calendar-server-cant-show-one-event = 此行事曆伺服器無�
 sync-caldav-this-file-is-too-large-to-mb = 這個檔案太大，無法附加到此活動（最大 { $megabytes } MB）。
 sync-caldav-this-file-is-too-large-to-kb = 這個檔案太大，無法附加到此活動（最大 { $kilobytes } KB）。
 sync-carddav-write-something-to-look-for = 請輸入要尋找的內容。
+
+sync-carddav-no-resource-name = 這個聯絡人在伺服器上沒有可用於移動的名稱。
 sync-carddav-give-the-address-book-a-name = 請為通訊錄命名。
 sync-carddav-no-address-book-on-the-server = 伺服器上沒有可新增聯絡人的通訊錄。
 sync-carddav-this-contact-is-too-large-for = 這位聯絡人對通訊錄來說太大（最大 { $kilobytes } KB）。請使用較小的相片。
@@ -634,13 +636,13 @@ sync-jscal-this-jmap-server-has-no-calendars = 此 JMAP 伺服器沒有行事曆
 
 sync-jscal-this-jmap-server-doesnt-keep-those = 此 JMAP 伺服器不保存這些內容。
 
-sync-jscal-only-calendars-and-address-books-are = 只有行事曆和通訊錄能以這種方式共用。
+sync-jscal-only-calendars-and-address-books-are = 只有行事曆、工作清單和通訊錄能以這種方式共用。
 
 sync-jscal-the-server-didnt-share-it = 伺服器未共用：{ $error }
 
 sync-jscal-this-jmap-server-has-no-directory = 此 JMAP 伺服器沒有人員目錄。
 
-sync-jscal-this-jmap-server-doesnt-share = 此 JMAP 伺服器不共用行事曆或通訊錄：它沒有人員目錄。
+sync-jscal-this-jmap-server-doesnt-share = 此 JMAP 伺服器不共用行事曆、工作清單或通訊錄：它沒有人員目錄。
 
 sync-jscal-not-an-id-the-server-gave = 這不是此伺服器提供的 ID。
 
@@ -1046,7 +1048,7 @@ sync-proton-proton-ended-this-session-sign-in = Proton 已結束此工作階段�
 
 sync-proton-this-build-has-no-pass-registration = 這份 Picacho 在建置時沒有 Proton Pass 登錄資訊（PICACHO_PROTON_PASS_APP_TOKEN）。
 
-sync-proton-proton-wants-to-check-that-its = Proton 想確認是您本人。請重新登入此帳號以通過驗證。
+sync-proton-proton-wants-to-check-that-its = Proton 想確認是你本人，但驗證未通過。請再試一次以檢視驗證。
 
 sync-proton-proton-didnt-accept-this-app-proton = Proton 不接受這個應用程式（{ $message }）。此帳號仍可使用 Proton Mail Bridge。
 
@@ -1295,6 +1297,10 @@ sync-sieve-to = 收件人
 
 sync-sieve-to-or-cc = 收件人或副本
 
+sync-sieve-cc = 副本
+
+sync-sieve-bcc = 密件副本
+
 sync-sieve-subject = 主旨
 
 sync-sieve-mailing-list = 郵寄清單
@@ -1495,6 +1501,13 @@ sync-ews-this-server-accepts-only-basic-sign-in = 這部 Exchange 伺服器只�
 sync-ews-basic-sign-in-is-only-sent-over-https = 基本登入會直接傳送你的密碼，因此 Picacho 只會透過 HTTPS 用於帳號自己的 Exchange 伺服器。
 sync-ews-exchange-wont-hold-the-stream-open = Exchange（或途中的某個環節）一直立刻結束等待新郵件；因此改為每半分鐘檢查一次收件匣。
 sync-ews-exchange-answered = Exchange 回應 { $status }：{ $message }
+sync-activesync-folders-changed = 伺服器上的資料夾已變更。請再試一次。
+sync-activesync-device-not-allowed = Exchange 不允許 Picacho 同步此信箱。你的組織可能需要允許此裝置。
+sync-activesync-wipe-requested = 你的組織要求清除此裝置。Picacho 沒有這麼做，並已停止同步此帳號。
+sync-activesync-policy-refused = 你的組織要求裝置密碼或加密，而 Picacho 不會強制執行。
+# $status: a number the server answered with
+sync-activesync-answered = Exchange ActiveSync 回應狀態 { $status }。
+sync-activesync-not-offered = 此伺服器不提供 Exchange ActiveSync。
 sync-feed-isnt-a-calendar-address = { $url } 不是行事曆的地址：行事曆地址以 webcal://、https:// 或 http:// 開頭。
 sync-feed-couldnt-reach = 無法連線到 { $host }
 sync-feed-answered = { $host } 回應 { $status }
@@ -1760,6 +1773,8 @@ sync-jmap-the-server-didnt-keep-the-file = 伺服器未保存該檔案：{ $erro
 
 sync-jmap-the-server-has-no-place-for-files = 伺服器上沒有 Picacho 可以存放檔案的資料夾。
 
+sync-jmap-the-file-is-too-large-to-attach = 檔案太大，無法附加。
+
 sync-jmap-this-jmap-server-doesnt-snooze = 此 JMAP 伺服器自身不支援延後郵件。
 
 sync-jmap-the-server-didnt-snooze = 伺服器未延後該郵件：{ $error }
@@ -1788,7 +1803,7 @@ sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = 伺服器不接受 
 
 sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } 不支援透過瀏覽器登入。請改用密碼。
 
-sync-oauth-dav-doesnt-let-apps-register = 伺服器的登入不允許註冊應用程式。請改用密碼。
+sync-oauth-dav-doesnt-let-apps-register = 伺服器的登入服務不允許應用程式註冊。請輸入其管理員為 Picacho 提供的用戶端 ID，或使用密碼。
 
 sync-oauth-dav-sign-in-to-the-server-again = 你的登入已過期。請重新登入伺服器。
 
@@ -1818,6 +1833,14 @@ sync-proton-share-too-many = 一個 Proton 行事曆最多可與 { $most } 人�
 sync-proton-share-not-a-proton-user = { $address } 不是 Proton 使用者。Proton 行事曆只能與 Proton 使用者共用。
 
 sync-proton-share-too-many-links = 一個 Proton 行事曆最多可有 { $most } 個連結。
+
+sync-proton-share-invitation-gone = 這個邀請已不存在。
+
+sync-proton-share-not-your-address = 這個行事曆共用給了不屬於此帳號的地址。
+
+sync-proton-share-not-verified = 邀請的簽章與為 { $from } 固定的金鑰不符，因此未接受。
+
+sync-proton-meet-not-made = Proton Meet 未建立會議。
 
 sync-proton-busy-bad-range = 所查詢的時間段在開始之前就結束了。
 
@@ -1899,6 +1922,8 @@ sync-tuta-template-group-gone = 該範本群組已不存在。
 
 sync-tuta-template-read-only = 此範本群組以唯讀方式與你共用。
 
+sync-tuta-template-not-yours-to-share = 只有擁有者或其允許的人才能共用這個範本群組。
+
 sync-proton-address-invalid = 這不是有效的地址。
 
 sync-proton-already-sent = Proton 已寄出此郵件。
@@ -1932,6 +1957,12 @@ sync-proton-signature-too-long = 簽名太長。
 sync-proton-undo-too-late = 已來不及復原：郵件已寄出。
 
 sync-proton-wrong-password = 密碼錯誤。
+
+sync-proton-eo-reply-empty = 請先撰寫回覆。
+
+sync-proton-eo-reply-too-long = 回覆太長。
+
+sync-proton-eo-too-many-replies = Proton 不再接受對這封郵件的回覆。
 
 sync-proton-sieve-problem = 第 { $line } 行，第 { $column } 欄：{ $message }
 
@@ -2087,11 +2118,21 @@ sync-tuta-link-outdated = 此連結已過期。請開啟你收到的最新連結
 
 sync-tuta-not-a-protected-link = 這不是指向設有密碼的 Tuta 郵件的連結。
 
+sync-tuta-reply-empty = 請先撰寫回覆。
+
+sync-tuta-reply-too-long = 回覆太長。
+
+sync-reply-too-many-files = 一封回覆最多附帶 { $most } 個檔案。
+
+sync-reply-files-too-large = 一封回覆的檔案總共最多 { $most } MB。
+
+sync-tuta-cant-reply-from-here = 無法從這封郵件所在的 Tuta 信箱回覆它。
+
 sync-tuta-drive-none = 此 Tuta 帳號沒有 Tuta Drive。
 
 sync-tuta-drive-unreadable = 無法解密 Tuta Drive 的資料夾。
 
-sync-tuta-drive-too-large = Picacho 最多可向 Tuta Drive 上傳 256 MB 的檔案。
+sync-tuta-drive-link-gone = 那個檔案已不再從 Tuta Drive 分享。
 
 sync-tuta-drive-link-password-empty = 請輸入連結的密碼。
 
@@ -2164,6 +2205,20 @@ sync-caldav-proxy-not-your-own-delegate = 你不能成為自己的代理人。
 sync-caldav-proxy-the-server-didnt-change-it = 伺服器未變更你的代理人。
 
 sync-dav-edit-that-collection-has-it-already = 它已在那裡。
+
+sync-fido-the-key-made-an-odd-credential = 無法讀取金鑰的回應。請換一個金鑰。
+
+sync-fido-the-key-made-a-credential-for-another-site = 金鑰回應的是另一個網站。
+
+sync-fido-the-key-cant-make-the-kind-of = Tuta 需要 P-256 金鑰，但這個金鑰建立的是另一種類型。
+
+sync-tuta-new-key-not-asked-for = Tuta 並未要求新金鑰。
+
+sync-tuta-new-key-removed = 金鑰無法登入，因此未保留：{ $why }
+
+sync-tuta-new-key-not-removed = 金鑰無法登入，也無法再次移除。請在「兩步驟登入」中移除它。{ $why }
+
+sync-dav-out-of-time = 沒有足夠時間讀完伺服器。
 
 sync-dns-address-invalid = 這不是 DNS over HTTPS 位址。
 

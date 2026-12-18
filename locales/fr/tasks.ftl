@@ -26,7 +26,9 @@ manage-tasks-give-the-list-a-name = Donnez un nom à la liste.
 
 manage-tasks-that-list-name-cant-be-used = Le nom d'une liste tient sur une ligne de 255 caractères au plus.
 
-manage-tasks-this-list-doesnt-repeat-tasks = Les tâches de cette liste ne peuvent pas se répéter. Les listes de tâches d'Exchange répètent les tâches.
+manage-tasks-this-list-doesnt-repeat-tasks = Les tâches de cette liste ne peuvent pas se répéter.
+
+manage-tasks-repeat-needs-due = Donnez une échéance à la tâche pour la répéter.
 
 manage-tasks-this-account-cant-make-task-lists = Aucun de vos services de tâches ne permet à Picacho de créer des listes de tâches. Exchange, les serveurs JMAP qui conservent des tâches, Microsoft To Do et Google Tasks le permettent.
 

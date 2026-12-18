@@ -1,7 +1,7 @@
 # Picacho auf Deutsch (übersetzt aus locales/en; dort stehen die Kommentare
 # zu jeder Nachricht).
 
-cloud-settings-explained = Anhänge, die für Ihren Postausgangsserver zu groß sind, werden hierhin hochgeladen und stattdessen als Links gesendet: zu Nextcloud, einem WebDAV-Ordner, Google Drive, OneDrive oder Proton Drive eines E-Mail-Kontos, Dropbox, einem S3-kompatiblen Bucket oder iCloud Drive. Verschlüsselte Nachrichten werden nie auf diese Weise geteilt.
+cloud-settings-explained = Anhänge, die für Ihren Postausgangsserver zu groß sind, werden hierhin hochgeladen und stattdessen als Links gesendet: zu Nextcloud, einem WebDAV-Ordner, Google Drive, OneDrive, Proton Drive oder Tuta Drive eines E-Mail-Kontos, Dropbox, einem S3-kompatiblen Bucket oder iCloud Drive. Verschlüsselte Nachrichten werden nie auf diese Weise geteilt.
 
 cloud-settings-kind = Speicher
 
@@ -120,3 +120,54 @@ cloud-settings-link-password-on-caption = Geben Sie das Passwort den Empfängern
 cloud-settings-link-password = Link-Passwort
 
 cloud-settings-needs-link-password = Geben Sie ein Passwort für die Links ein.
+
+cloud-settings-links = Gesendete Links
+
+cloud-settings-links-caption = Kopieren, ändern oder beenden Sie die Links zu Dateien, die Sie aus Tuta Drive gesendet haben.
+
+cloud-settings-links-show = Anzeigen
+
+cloud-settings-links-refresh = Aktualisieren
+
+cloud-settings-links-loading = Wird geladen …
+
+cloud-settings-links-none = Noch keine Links gesendet.
+
+cloud-settings-links-more = { $count ->
+        [one] { $count } älterer Link wird nicht angezeigt.
+       *[other] { $count } ältere Links werden nicht angezeigt.
+    }
+
+cloud-settings-link-sent = Gesendet am { $date }
+
+cloud-settings-link-ends = Endet am { $date }
+
+cloud-settings-link-no-end = Endet nicht
+
+cloud-settings-link-protected = Braucht das Passwort
+
+cloud-settings-link-copy = Link kopieren
+
+cloud-settings-link-copied = Link kopiert
+
+cloud-settings-link-new-end = Funktioniert nicht mehr nach
+
+cloud-settings-link-add-password = Passwort hinzufügen
+
+cloud-settings-link-remove-password = Passwort entfernen
+
+cloud-settings-link-password-title = Link ändern?
+
+cloud-settings-link-password-body = { $name } erhält einen neuen Link, und der alte funktioniert nicht mehr. Picacho kopiert den neuen Link, damit Sie ihn senden können.
+
+cloud-settings-link-new-copied = Neuer Link kopiert. Der alte funktioniert nicht mehr.
+
+cloud-settings-link-changed = Link geändert
+
+cloud-settings-link-stop = Nicht mehr teilen
+
+cloud-settings-link-stop-title = { $name } nicht mehr teilen?
+
+cloud-settings-link-stop-body = Der Link funktioniert nicht mehr. Die Datei bleibt in Tuta Drive.
+
+cloud-settings-link-stopped = Link beendet

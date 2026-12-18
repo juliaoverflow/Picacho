@@ -2693,11 +2693,22 @@ pub fn discover(
     Ok(discover_with(client, given, service, kind, home_set, namespace, None)?.0)
 }
 
-/// `discover`, also reading the principal's href-valued property `also`
-/// (named in `namespace`) in the same PROPFIND as its home set: CardDAV's
-/// `directory-gateway`. Its hrefs (same site only) come second. Where the
-/// address given is itself a home or a collection, no principal is read,
-/// and there are none: the person chose what is read.
+/// What `discover_with` reads beside the collections: a principal's
+/// href-valued property, and whether to read it where the address given
+/// is itself a home or collection (two more requests, the principal not
+/// being read otherwise).
+#[derive(Clone, Copy)]
+pub struct Also<'a> {
+    pub property: &'a str,
+    pub when_given_directly: bool,
+}
+
+/// `discover`, also reading the principal's href-valued property in
+/// `also` (named in `namespace`): CardDAV's `directory-gateway`. Read in
+/// the same PROPFIND as the home set; where the address given is itself
+/// a home or collection, by its own principal lookup only where
+/// `when_given_directly` (a failure there gives none). Its hrefs (same
+/// site only) come second: `None` where they weren't read.
 pub fn discover_with(
     client: &Client,
     given: &str,
@@ -2705,11 +2716,22 @@ pub fn discover_with(
     kind: &str,
     home_set: &str,
     namespace: &str,
-    also: Option<&str>,
-) -> Result<(Vec<Collection>, Vec<url::Url>)> {
+    also: Option<Also>,
+) -> Result<(Vec<Collection>, Option<Vec<url::Url>>)> {
     let start = start_url(given, service)?;
     let mut found = client.collections(&start, kind).unwrap_or_default();
-    let mut extra = Vec::new();
+    let mut extra = None;
+    if !found.is_empty()
+        && let Some(also) = also.filter(|a| a.when_given_directly)
+    {
+        extra = Some(
+            client
+                .principal(&start)
+                .and_then(|(_, p)| client.find_hrefs(&p, also.property, namespace))
+                .unwrap_or_default(),
+        );
+    }
+    let also = also.map(|a| a.property);
     if found.is_empty() {
         let (_, principal) = client.principal(&start)?;
         // RFC 4791 §6.2.1, RFC 6352 §7.1.1: a home set may list several
@@ -2718,7 +2740,7 @@ pub fn discover_with(
         asked.extend(also);
         let mut lists = client.find_hrefs_of(&principal, &asked, namespace)?;
         let homes = lists.remove(0);
-        extra = lists.pop().filter(|_| also.is_some()).unwrap_or_default();
+        extra = also.and(lists.pop());
         ensure!(
             !homes.is_empty(),
             t!("sync-dav-this-server-doesnt-list-any-for")
@@ -2744,10 +2766,12 @@ pub fn discover_with(
         }
     }
     ensure!(
-        !found.is_empty() || !extra.is_empty(),
+        !found.is_empty() || extra.as_ref().is_some_and(|e| !e.is_empty()),
         t!("sync-dav-nothing-was-found-on-the-server")
     );
-    extra.truncate(MAX_GATEWAYS);
+    if let Some(extra) = &mut extra {
+        extra.truncate(MAX_GATEWAYS);
+    }
     Ok((found, extra))
 }
 
@@ -2889,6 +2913,10 @@ fn test_server_with(
                 ]
                 .iter()
                 .any(|h| line.to_ascii_lowercase().starts_with(h))
+                    // A media type with a version (vCard 4.0's), for the
+                    // tests of it; other requests' bodies are as they were.
+                    || line.to_ascii_lowercase().starts_with("content-type:")
+                        && line.contains("version=")
                 {
                     conditions.push_str(&line);
                 }

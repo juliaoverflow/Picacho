@@ -12,7 +12,9 @@ manage-tasks-exchange-tasks = משימות Exchange ({ $email })
 manage-tasks-only-tasks-go-in-a-task-list = רק משימות נכנסות לרשימת משימות.
 manage-tasks-give-the-list-a-name = תנו שם לרשימה.
 manage-tasks-that-list-name-cant-be-used = שם רשימה הוא שורה אחת של 255 תווים לכל היותר.
-manage-tasks-this-list-doesnt-repeat-tasks = משימות ברשימה הזו אינן יכולות לחזור. רשימות המשימות של Exchange מאפשרות משימות חוזרות.
+manage-tasks-this-list-doesnt-repeat-tasks = משימות ברשימה הזו לא יכולות לחזור.
+
+manage-tasks-repeat-needs-due = תנו למשימה תאריך יעד כדי שתחזור.
 manage-tasks-this-account-cant-make-task-lists = אף אחד משירותי המשימות שלכם אינו מאפשר ל-Picacho ליצור רשימות משימות. Exchange, שרתי JMAP ששומרים משימות, Microsoft To Do ו-Google Tasks מאפשרים.
 manage-tasks-this-list-cant-be-changed = אי אפשר לשנות כאן את שם הרשימה הזו או למחוק אותה: זו רשימה של השירות עצמו, או שהשירות אינו מאפשר ל-Picacho לשנות את הרשימות שלו.
 manage-tasks-the-service-didnt-say-which-list = שירות המשימות לא אמר איזו רשימה יצר.

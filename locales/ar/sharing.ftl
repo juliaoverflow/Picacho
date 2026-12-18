@@ -59,8 +59,30 @@ public-links-copy = نسخ الرابط
 
 public-links-delete = حذف
 
+public-links-label = استخدام التسمية
+
 public-links-delete-title = حذف هذا الرابط؟
 
 public-links-delete-body = ستتوقف التطبيقات التي تستخدمه عن تلقي هذا التقويم.
 
 public-links-unreadable = لا يمكن فتح هذا الرابط هنا.
+
+public-links-shared-with-you = تقويمات مشارَكة معك
+
+public-links-shared-calendar = تقويم مشارَك
+
+public-links-shared-from = من { $from } إلى { $to } · { $access }
+
+public-links-shared-reads = رؤية الأحداث
+
+public-links-shared-writes = رؤية الأحداث وتغييرها
+
+public-links-accept = قبول
+
+public-links-decline = رفض
+
+public-links-declined = رُفض التقويم.
+
+public-links-accepted-verified = أُضيف التقويم. يطابق توقيع من شاركه مفتاحه المثبّت.
+
+public-links-accepted-unverified = أُضيف التقويم. لا يوجد مفتاح مثبّت لمن شاركه، لذا تعذّر التحقق من توقيعه.

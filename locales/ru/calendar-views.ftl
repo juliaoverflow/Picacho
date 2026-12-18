@@ -193,6 +193,8 @@ calendar-views-show-zone = Показать
 calendar-views-remove-zone = Убрать
 calendar-views-zone-changes = Разница во времени меняется { $day }; рядом показаны часы на { $shown }.
 
+calendar-views-travel = { $minutes } мин в пути
+
 calendar-views-calendar-system = Календарь
 
 calendar-views-calendar-name = { $calendar ->

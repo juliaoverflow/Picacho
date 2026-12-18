@@ -174,6 +174,8 @@ calendar-views-show-zone = 表示
 calendar-views-remove-zone = 削除
 calendar-views-zone-changes = { $day } に時差が変わります。横に表示している時刻は { $shown } のものです。
 
+calendar-views-travel = 移動 { $minutes } 分
+
 calendar-views-calendar-system = 暦
 
 calendar-views-calendar-name = { $calendar ->

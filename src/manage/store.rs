@@ -1622,6 +1622,8 @@ impl Store {
             format!("traffic:{id}"),
             format!("folder_order:{id}"),
             format!("jmap_submissions:{id}"),
+            // ActiveSync's device id, policy key and sync keys.
+            format!("activesync:{id}"),
             // Its subscribed JMAP folders and their query state.
             format!("jmap_subscribed:{id}"),
             // Sent mail's tracking secrets (RFC 3885), and the domains
@@ -1735,6 +1737,7 @@ impl Store {
             format!("draft_removals:{id}"),
             format!("folder_order:{id}"),
             format!("gmail_history:{id}"),
+            format!("activesync:{id}"),
         ] {
             tx.execute("DELETE FROM preferences WHERE key=?1", [key])?;
         }

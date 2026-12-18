@@ -1296,3 +1296,28 @@ fn icalendar_task_lists_take_a_repeat_rule() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// A task shown in two lists (bound, RFC 5842) is listed once; separate
+/// copies with the same UID that differ stay apart.
+#[test]
+fn bound_tasks_are_listed_once() {
+    let task = |list: &str, due: i64| Stored {
+        event: Event {
+            uid: "t".into(),
+            summary: "Taxes".into(),
+            start: due,
+            end: due,
+            task: true,
+            ..Default::default()
+        },
+        calendar: format!("https://dav.example/{list}/"),
+        href: format!("https://dav.example/{list}/t.ics"),
+        ..Default::default()
+    };
+    let listed = listed_once([task("home", 10), task("work", 10), task("later", 20)]);
+    let lists: Vec<&str> = listed.iter().map(|t| t.calendar.as_str()).collect();
+    assert_eq!(
+        lists,
+        ["https://dav.example/home/", "https://dav.example/later/"]
+    );
+}

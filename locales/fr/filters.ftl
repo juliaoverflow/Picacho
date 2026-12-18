@@ -34,7 +34,7 @@ filters-from-the-server = Du serveur : { $t }
 
 filters-server-administrator = Administrateur du serveur : { $t }
 
-filters-this-server-also-offers-this-mailbox = Ce serveur propose aussi cette boîte aux lettres via JMAP ({ $host }), qui se synchronise plus vite et reçoit les changements en push. Ajoutez-la de nouveau en choisissant JMAP pour l'utiliser.
+filters-this-server-also-offers-this-mailbox = Ce serveur propose aussi cette boîte aux lettres via JMAP ({ $host }), qui se synchronise plus vite et reçoit les changements en push.
 
 filters-made-while-offline-will-reach-the =
     { $count ->
@@ -292,4 +292,8 @@ filters-server-reply-edit-here = Modifier ici
 
 filters-server-reply-turn-off = Désactiver
 
-filters-vacation-formatted-kept = Le serveur garde aussi une version mise en forme. Elle suit le texte quand vous le modifiez.
+filters-vacation-formatted = Version mise en forme
+
+filters-vacation-formatted-caption = Envoyée à la place du texte par les applications de messagerie qui affichent la mise en forme. Modifiez le texte seul et elle est recréée à partir de lui ; videz-la pour n’envoyer que le texte.
+
+filters-vacation-html-placeholder = <p>Je suis absent jusqu’à lundi.</p>

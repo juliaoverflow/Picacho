@@ -10,7 +10,9 @@ manage-tasks-exchange-tasks = Tareas de Exchange ({ $email })
 manage-tasks-only-tasks-go-in-a-task-list = En una lista de tareas solo van tareas.
 manage-tasks-give-the-list-a-name = Ponle un nombre a la lista.
 manage-tasks-that-list-name-cant-be-used = El nombre de una lista es una línea de 255 caracteres como máximo.
-manage-tasks-this-list-doesnt-repeat-tasks = Las tareas de esta lista no pueden repetirse. Las listas de tareas de Exchange sí repiten tareas.
+manage-tasks-this-list-doesnt-repeat-tasks = Las tareas de esta lista no pueden repetirse.
+
+manage-tasks-repeat-needs-due = Pon una fecha de vencimiento a la tarea para repetirla.
 manage-tasks-this-account-cant-make-task-lists = Ninguno de tus servicios de tareas permite a Picacho crear listas de tareas. Exchange, los servidores JMAP que guardan tareas, Microsoft To Do y Google Tasks sí lo permiten.
 manage-tasks-this-list-cant-be-changed = Esta lista no se puede renombrar ni eliminar aquí: es la lista propia del servicio, o el servicio no permite a Picacho cambiar sus listas.
 manage-tasks-the-service-didnt-say-which-list = El servicio de tareas no indicó qué lista creó.

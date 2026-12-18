@@ -634,3 +634,11 @@ composer-tuta-password = Passwort für Empfänger außerhalb von Tuta
 composer-tuta-password-caption = Empfänger ohne Tuta lesen die Nachricht mit diesem Passwort bei Tuta. Geben Sie ihnen das Passwort auf anderem Weg.
 
 composer-tuta-summary-password = Passwortgeschützt für Empfänger außerhalb von Tuta
+
+composer-server-files-title = Aus Serverdateien anhängen
+
+composer-server-files-reading = Dateien des Servers werden gelesen …
+
+composer-server-files-none = Der Server hat noch keine Dateien.
+
+composer-server-files-attach = { $name } anhängen

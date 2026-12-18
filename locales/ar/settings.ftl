@@ -769,6 +769,8 @@ tuta-settings-automatic-contacts = إضافة المستلمين إلى جهات
 
 tuta-settings-apps-caption = في تطبيقات Tuta.
 
+tuta-settings-plaintext-caption = تبدأ الرسائل الجديدة نصًا عاديًا، هنا وفي تطبيقات Tuta.
+
 tuta-settings-domains-caption = أضف سجل TXT المعروض إلى نطاقك، ثم أضف النطاق هنا.
 
 tuta-settings-verify-record = TXT: { $record }
@@ -807,7 +809,7 @@ tuta-settings-report-moved = البريد المنقول إلى البريد ا�
 
 tuta-settings-report-moved-caption = هل يُرسل إلى Tuta البريد الذي تنقله إلى البريد العشوائي، لتحسين مرشّح البريد العشوائي لديه.
 
-tuta-settings-report-ask = عند الإبلاغ فقط
+tuta-settings-report-ask = السؤال في كل مرة
 
 tuta-settings-report-always = الإبلاغ دائمًا
 
@@ -825,11 +827,29 @@ tuta-security-factor-name = الاسم
 
 tuta-security-confirm = التأكيد بكلمة مرورك
 
-tuta-security-confirm-caption = مطلوبة لعرض رمز الاسترداد أو إزالة خطوة تسجيل دخول. تُستخدم مرة واحدة ولا تُحفظ.
+tuta-security-confirm-caption = مطلوبة لعرض رمز الاسترداد أو إضافة مفتاح أمان أو إزالة خطوة تسجيل دخول. تُستخدم مرة واحدة ولا تُحفظ.
 
 tuta-security-factors = تسجيل الدخول بخطوتين
 
 tuta-security-factors-caption = تطبيقات المصادقة ومفاتيح الأمان المطلوبة عند تسجيل الدخول.
+
+tuta-security-add-security-key = إضافة مفتاح أمان
+
+tuta-security-add-phone = إضافة مفتاح مرور على هاتفك
+
+tuta-security-add-other-device = إضافة مفتاح مرور على جهاز آخر
+
+tuta-security-add-windows-hello = إضافة عبر Windows Hello
+
+tuta-security-key-caption = اكتب كلمة المرور أعلاه أولًا. سمِّه في الحقل إن شئت.
+
+tuta-security-key-pin = رقم PIN للمفتاح
+
+tuta-security-key-twice = استخدم مفتاحك مرتين: مرة لإضافته، ومرة للتحقق من أن Tuta يقبله.
+
+tuta-security-key-added = أُضيف مفتاح الأمان.
+
+tuta-security-type-password = اكتب كلمة مرور Tuta أولًا.
 
 tuta-security-no-factors = لم يُعدّ أي منها.
 
@@ -929,6 +949,12 @@ tuta-keys-hide-qr = إخفاء رمز QR
 
 tuta-keys-qr-caption = امسحه بتطبيق Tuta للتحقق من { $address }.
 
+tuta-keys-shared = مفاتيح صناديق البريد المشتركة
+
+tuta-keys-shared-caption = يقارنها الآخرون حين يكتبون إلى صندوق بريد مشترك.
+
+tuta-keys-no-shared-key = ليس لصندوق البريد هذا مفتاح هوية بعد. يستطيع مسؤولوه إنشاء واحد في تطبيق Tuta.
+
 tuta-keys-contacts = مفاتيح جهات الاتصال
 
 tuta-keys-contacts-caption = مفاتيح من راسلتهم: موثوق بها عند أول استخدام، أو تحققت منها بنفسك.
@@ -1001,7 +1027,19 @@ tuta-keys-forgotten = نُسي المفتاح.
 
 tuta-keys-scan = التحقق برمز QR
 
-tuta-keys-scan-caption = امسح رمز مفتاح جهة اتصال بأي قارئ QR، ثم الصق نصه هنا.
+tuta-keys-scan-caption = استخدم صورة لرمز مفتاح جهة اتصال، أو النص الذي قرأه منه قارئ QR.
+
+tuta-keys-from-picture = من صورة…
+
+tuta-keys-paste-picture = لصق صورة
+
+tuta-keys-choose-picture = اختر صورة لرمز المفتاح
+
+tuta-keys-no-picture-copied = لا توجد صورة منسوخة.
+
+tuta-keys-no-code-in-picture = لم يُعثر على رمز QR في تلك الصورة.
+
+tuta-keys-picture-too-large = تلك الصورة كبيرة جدًا.
 
 tuta-keys-scanned = النص من رمز QR
 
@@ -1074,6 +1112,18 @@ tuta-templates-group-removed = أُزيلت مجموعة القوالب.
 tuta-templates-saved = حُفظ لدى Tuta.
 
 tuta-templates-removed = أُزيل لدى Tuta.
+
+tuta-templates-invitations = دعوات إلى مجموعات قوالب
+
+tuta-templates-invitations-caption = مجموعات قوالب شاركها معك مستخدمو Tuta آخرون. قبول إحداها يضيفها إلى مجموعاتك.
+
+tuta-templates-accepted = أُضيفت مجموعة القوالب.
+
+tuta-templates-invitee = عنوان Tuta الخاص به
+
+tuta-templates-invite-caption = ادعُ مستخدم Tuta بالصلاحية المختارة.
+
+tuta-templates-type-an-address = اكتب عنوان Tuta أولًا.
 
 proton-security-group = أمان Proton
 

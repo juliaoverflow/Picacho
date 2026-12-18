@@ -14,6 +14,8 @@ use crate::sync::ical::{self, Event, PartStat};
 #[path = "calendar_delegation.rs"]
 mod calendar_delegation;
 pub(crate) use calendar_delegation::sent_by;
+#[path = "calendar_order.rs"]
+mod calendar_order;
 #[path = "calendar_series.rs"]
 mod calendar_series;
 #[path = "dav_invitations.rs"]
@@ -653,16 +655,20 @@ impl Backend {
     /// calendars and events as `connect_calendar` does, sending the access
     /// token as Bearer (RFC 6750). `user` is a hint for the sign-in page,
     /// and names the account to the server's other clients (its locks).
-    /// `cancel` stops the browser step.
+    /// `client_id`: the one the sign-in service's administrator gave for
+    /// Picacho, where it registers no apps; empty to register. `cancel`
+    /// stops the browser step.
     pub fn connect_calendar_in_browser(
         &self,
         url: &str,
         user: &str,
+        client_id: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<usize> {
         if let Some(id) = self.route_first() {
-            return self
-                .in_calendar_source(&id, || self.connect_calendar_in_browser(url, user, cancel));
+            return self.in_calendar_source(&id, || {
+                self.connect_calendar_in_browser(url, user, client_id, cancel)
+            });
         }
         let server = caldav::Server {
             url: url.trim().to_owned(),
@@ -674,7 +680,7 @@ impl Backend {
             &server.url,
             "caldav",
             self.calendar_tls(&server)?,
-            "",
+            client_id,
             &server.user,
             cancel,
         )?;
@@ -4100,6 +4106,63 @@ impl Backend {
             let _ = self.sync_calendar();
         }
     }
+    /// Moves event or open task `uid` from calendar `from` to calendar
+    /// `to` of the source worked in, on its server, keeping it whole:
+    /// MOVE (or REBIND) on a CalDAV server, Proton's own move for its
+    /// events. False where it can't be moved so (JMAP, Google, Microsoft,
+    /// Exchange, a done task, a change waiting to go out): the caller
+    /// writes it there instead.
+    pub(super) fn move_within_source(
+        &self,
+        uid: &str,
+        from: &str,
+        to: &str,
+        task: bool,
+    ) -> Result<bool> {
+        let Some(server) = self.calendar_server() else {
+            return Ok(false);
+        };
+        if server.feed || self.waiting_for(&offline::calendar_queue(), uid) {
+            return Ok(false);
+        }
+        let mut kept = if task {
+            self.calendar_tasks()
+        } else {
+            self.calendar_events()
+        };
+        let Some(stored) = kept
+            .iter()
+            .find(|s| s.event.uid == uid && s.calendar == from)
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        if stored.href.is_empty() {
+            return Ok(false);
+        }
+        let proton = stored.href.starts_with("proton:");
+        if task && proton {
+            return Ok(false);
+        }
+        let Some(moved) = self.calendar_move(&server, &stored, to)? else {
+            return Ok(false);
+        };
+        let saved = if proton {
+            // Proton moves it as it's saved there, guests' copies too.
+            self.yield_event_lock(uid, None);
+            self.calendar_save(&server, to, &moved)?
+        } else {
+            moved
+        };
+        kept.retain(|s| !(s.event.uid == uid && s.calendar == from));
+        kept.push(saved);
+        if task {
+            self.keep_tasks(kept)?;
+        } else {
+            self.save_events(kept)?;
+        }
+        Ok(true)
+    }
     /// Moves an event's resource to the calendar `target` on the server
     /// (MOVE, RFC 4918 §9.9), returning it there; on Proton, as it is,
     /// for saving it to move it. `None` where it can't be (JMAP), so it is
@@ -5809,7 +5872,7 @@ fn organizer_may_change(kept: &Event, incoming: &Event, from: &str) -> bool {
 impl Backend {
     /// The working hours as kept here (what `set_working_hours` wrote, or
     /// `refresh_working_hours` read).
-    fn working_hours_kept(&self) -> Vec<ical::Availability> {
+    pub(crate) fn working_hours_kept(&self) -> Vec<ical::Availability> {
         self.cal_pref(AVAILABILITY)
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default()

@@ -119,6 +119,18 @@ meetings-booking-no-hours = 勤務時間内にこのページの時間があり�
 
 meetings-booking-edit = 編集
 
+meetings-booking-notes = メモ
+
+meetings-booking-notes-hint = ミーティングの内容
+
+meetings-booking-place = 場所
+
+meetings-booking-place-hint = 会う場所
+
+meetings-booking-calendar = 予約の追加先
+
+meetings-booking-calendar-caption = 新しい予約を追加するカレンダーです。
+
 meetings-booking-save = ページを保存
 
 meetings-booking-changed = ページを変更しました。
@@ -168,3 +180,5 @@ meetings-poll-was-cancelled = この投票は取り消されました。
 meetings-poll-is-closed = この投票の受付は終了しました。
 
 meetings-vote-first = まず、いずれかの時間に「はい」「たぶん」「いいえ」を選んでください。
+
+meetings-poll-other-mode = この投票は、Picacho が送れない形式の回答を求めています。

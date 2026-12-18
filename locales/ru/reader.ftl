@@ -326,6 +326,8 @@ reader-keep-on-server = Сохранить на сервере
 
 reader-tuta-sender-verified = Tuta проверила ключ отправителя.
 
+reader-tuta-sender-verified-by-you = Tuta проверила ключ отправителя, который проверили и вы.
+
 reader-tuta-sender-failed = Tuta не смогла проверить ключ отправителя.
 
 reader-tuta-sender-downgraded = Старое шифрование: отправитель не проверен.
@@ -360,6 +362,20 @@ proton-extras-eo-password = Пароль
 
 proton-extras-eo-open = Открыть
 
+proton-extras-eo-reply = Ответить
+
+proton-extras-eo-send-reply = Отправить ответ
+
+proton-extras-eo-attach = Вложить файлы…
+
+proton-extras-eo-remove-file = Убрать { $name }
+
+proton-extras-eo-replied = Ответ отправлен через Proton.
+
+proton-extras-eo-replied-tuta = Ответ отправлен через Tuta.
+
+proton-extras-eo-password-first = Сначала введите пароль сообщения.
+
 tuta-report-spam = Пожаловаться на спам
 
 tuta-report-phishing = Пожаловаться на фишинг
@@ -367,3 +383,14 @@ tuta-report-phishing = Пожаловаться на фишинг
 tuta-reported-spam = Сообщено в Tuta как спам.
 
 tuta-reported-phishing = Сообщено в Tuta как фишинг.
+
+tuta-report-asked-title = { $count ->
+        [one] Сообщить Tuta, что { $count } письмо — спам?
+        [few] Сообщить Tuta, что { $count } письма — спам?
+        [many] Сообщить Tuta, что { $count } писем — спам?
+       *[other] Сообщить Tuta, что { $count } письма — спам?
+    }
+
+tuta-report-asked-body = Тогда Tuta сможет прочитать эти письма, и только их, чтобы улучшить свой спам-фильтр.
+
+tuta-report-asked-report = Сообщить

@@ -2558,7 +2558,7 @@ impl MailApp {
                     ))
                 },
             )
-            .when(!a.gmail_api(), |rows| {
+            .when(!a.gmail_api() && !a.activesync(), |rows| {
                 rows.row(self.switch_setting(
                     t!("settings-let-the-server-send-scheduled-messages"),
                     if a.tuta() {
@@ -2848,7 +2848,7 @@ impl MailApp {
         if adding {
             list = list.child(self.identity_form(cx));
         }
-        let shared = a.ews().then(|| self.shared_mailboxes_offer(a, cx));
+        let shared = (a.ews() && !a.activesync()).then(|| self.shared_mailboxes_offer(a, cx));
         div()
             .flex()
             .flex_col()
@@ -3088,7 +3088,7 @@ impl MailApp {
             .accounts
             .iter()
             .find(|a| a.id == edit.account)
-            .is_some_and(|a| a.graph() || a.ews());
+            .is_some_and(|a| a.graph() || (a.ews() && !a.activesync()));
         if edit.delegation != Delegation::Own && !edit.own_server && graph_or_ews {
             form = form.child(self.switch_setting(
                 t!("settings-identity-copy-to-mailbox"),

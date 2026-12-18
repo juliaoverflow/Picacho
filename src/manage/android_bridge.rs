@@ -366,7 +366,8 @@ pub(super) fn put_item(
     let name = name
         .map(str::to_owned)
         .unwrap_or_else(|| super::dav_server::default_name(&uid, kind));
-    let etag = repo.write(&o.id, &name, &text, &when)?;
+    let etag =
+        crate::sync::dav_server::schedule::write_scheduled(repo, &o.id, &name, &text, &when)?;
     Ok(Put {
         name,
         etag,
@@ -389,7 +390,7 @@ pub(super) fn delete_item(
     if etag.is_some_and(|e| e != now) {
         return Ok(true);
     }
-    repo.remove(&o.id, name, Some(&now))?;
+    crate::sync::dav_server::schedule::remove_scheduled(repo, &o.id, name, Some(&now))?;
     Ok(false)
 }
 

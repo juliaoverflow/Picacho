@@ -107,6 +107,10 @@ pub(crate) struct Fake {
     pub ews_url: Option<String>,
     /// Reminders dismissed or snoozed: (item id, Dismiss or Snooze).
     pub reminder_actions: Vec<(String, String)>,
+    /// EWS isn't there (404), as on a server with only ActiveSync.
+    pub ews_off: bool,
+    /// The same mailbox through ActiveSync (`activesync/tests.rs`).
+    pub eas: super::activesync::tests::EasFake,
 }
 
 impl Fake {
@@ -140,6 +144,8 @@ impl Fake {
             alternate: Vec::new(),
             ews_url: None,
             reminder_actions: Vec::new(),
+            ews_off: false,
+            eas: Default::default(),
         };
         f.folders.push(FakeFolder {
             id: "root".into(),
@@ -595,6 +601,12 @@ impl Fake {
             );
         }
         self.signed_in += 1;
+        if r.path.starts_with(super::activesync::PATH) {
+            return self.respond_eas(r);
+        }
+        if self.ews_off && r.path.starts_with("/EWS/") {
+            return (404, "text/html".into(), b"Not Found".to_vec(), Vec::new());
+        }
         let text = String::from_utf8_lossy(&r.body).into_owned();
         let ours = format!("http://127.0.0.1:{}/EWS/Exchange.asmx", self.port());
         let url = self.ews_url.clone().unwrap_or(ours);

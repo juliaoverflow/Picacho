@@ -658,3 +658,11 @@ composer-tuta-password = Senha para destinatários fora do Tuta
 composer-tuta-password-caption = Os destinatários sem Tuta leem no site do Tuta com esta senha. Passe a senha a eles por outro meio.
 
 composer-tuta-summary-password = Protegido por senha para destinatários fora do Tuta
+
+composer-server-files-title = Anexar dos arquivos do servidor
+
+composer-server-files-reading = Lendo os arquivos do servidor…
+
+composer-server-files-none = O servidor ainda não guarda nenhum arquivo.
+
+composer-server-files-attach = Anexar { $name }

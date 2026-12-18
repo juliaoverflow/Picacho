@@ -219,6 +219,8 @@ manage-calendar-attach-files-to-events-on-a = ファイルは CalDAV カレン�
 
 manage-calendar-this-event-is-no-longer-in = この予定はもうカレンダーにありません。再読み込みしてください。
 
+manage-calendar-reminders-unreadable = ほかのデバイスが共有したリマインダーを読み込めませんでした。
+
 manage-calendar-attachments-are-kept-on-caldav-calendars = 添付ファイルは CalDAV カレンダーに保存されます。
 
 manage-calendar-give-the-event-a-title = 予定にタイトルを付けてください。
@@ -582,15 +584,15 @@ manage-jmap-attachment-not-found = 添付ファイルが見つかりません
 
 manage-jmap-enter-a-folder-name-without = 「/」を含まないフォルダー名を入力してください。
 
-manage-jmap-only-jmap-folders-are-moved-this = この方法で移動できるのは JMAP フォルダーだけです。
+manage-jmap-only-jmap-folders-are-moved-this = この方法で移動できるのは JMAP と Tuta のフォルダーだけです。
 
 manage-jmap-a-folder-cant-go-inside-itself = フォルダーをそれ自身の中に入れることはできません。
 
 manage-jmap-you-may-not-make-folders-inside = 「{ $folder }」の中にフォルダーを作成することはできません。
 
-manage-jmap-only-jmap-folders-are-subscribed-to = この方法で購読できるのは JMAP フォルダーだけです。
+manage-jmap-only-jmap-folders-are-subscribed-to = この方法で購読できるのは IMAP と JMAP のフォルダーだけです。
 
-manage-jmap-only-jmap-folders-are-listed-this = この方法で一覧表示できるのは JMAP フォルダーだけです。
+manage-jmap-only-jmap-folders-are-listed-this = この方法で一覧に出せるのは IMAP と JMAP のフォルダーだけです。
 
 manage-jmap-this-jmap-server-has-no-server = この JMAP サーバーにはサーバーフィルターがなく、不在時の返信のみがあります。
 
@@ -1260,7 +1262,7 @@ manage-calendar-only-proton-accounts = この方法でここにカレンダー�
 
 manage-calendar-proton-calendar-doesnt-send-invitations = Proton のサーバーは招待を送信しません。Proton 自身のアプリと同様に、Picacho がカレンダーのアドレスからメールで送信します。
 
-manage-calendar-proton-keeps-the-series-answer = Proton Calendar はこの繰り返し予定の回答を 1 つしか保持しないため、この回にはシリーズの回答が表示されます。主催者には送信した回答が届いています。
+manage-calendar-proton-keeps-the-series-answer = Proton のカレンダーにはこの回がありません。主催者には送信した回答が届いています。
 
 manage-calendar-subscribed-calendars-are-read-only = 購読カレンダーは読み取り専用です。予定は公開元のものです。
 
@@ -1624,6 +1626,8 @@ manage-compose-assist-strayed = { $service } は、依頼とは異なる内容�
 manage-delegation-copy-not-allowed = このメッセージのコピーはご自身の送信済みアイテムにあります。Microsoft が、{ $mailbox } の送信済みアイテムに Picacho がコピーを残すことをまだ許可していません。許可するには、設定でそのアドレスをもう一度保存してください。
 
 manage-delegation-copy-unreachable = このメッセージのコピーはご自身の送信済みアイテムにあります。お使いのアカウントでは { $mailbox } の送信済みアイテムを開けません。管理者がそのメールボックスへのアクセス権を付与できます。
+manage-activesync-not-offered = Exchange ActiveSync ではこれを行えません。
+manage-activesync-cant-hold = Exchange ActiveSync ではメッセージを後で送るために保留できません。
 
 manage-delegation-copy-access-declined = Microsoft が Picacho に共有メールボックスから送信するアクセスを許可しなかったため、そのコピーを各メールボックスの送信済みアイテムに残せません。
 
@@ -1666,6 +1670,8 @@ manage-tuta-the-folder-no-longer-exists-at = フォルダー「{ $name }」は T
 manage-tuta-enter-your-tuta-password = Tuta のパスワードを入力してください。
 manage-tuta-that-tuta-account-doesnt-have = その Tuta アカウントには { $email } がありません。このアドレスが属するアカウントにサインインしてください。
 manage-tuta-this-message-isnt-from-tuta = このメッセージは Tuta のものではありません。
+
+manage-reply-file-unreadable = { $name } を読み込めませんでした。
 manage-tuta-tuta-doesnt-move-mail-to = Tuta はメールを { $label } に移動しません。
 manage-tuta-a-draft-at-tuta-is-too = Tuta 上の下書きが大きすぎて、ここでは開けません。
 
@@ -1755,6 +1761,8 @@ manage-extras-relayed-mail-waits = { $count ->
 
 manage-cloud-tuta-link-password-missing = Tuta Drive のリンクにはパスワードが必要ですが、保存されていません。設定 → 作成 → 大きな添付ファイル で設定し直してください。
 
+manage-cloud-tuta-links-not-tuta-drive = 大きな添付ファイルは Tuta Drive から共有されません。
+
 manage-calendar-drive-tasks-only = Drive のタスクは、Proton または Tuta アカウントのカレンダー用です。
 
 manage-calendar-tuta-tasks-waiting = ここで行ったタスクの変更は、まだ Tuta Drive に届いていません。接続できるようになったら、もう一度お試しください。
@@ -1765,7 +1773,7 @@ manage-calendar-tuta-task-too-large = このタスクは大きすぎて Tuta Dri
 
 manage-dav-server-full = アプリ用にこれ以上は保持できません。先にいくつか削除してください。
 
-manage-dav-server-no-color = 色を持てるのはカレンダーだけです。
+manage-dav-server-no-color = アドレス帳には色がありません。
 
 manage-dav-server-no-calendars = このアプリから見えるカレンダーはありません。
 
@@ -1834,6 +1842,10 @@ manage-calendar-delegates-are-a-caldav-servers = 代理人は CalDAV サーバ�
 manage-calendar-too-many-delegators = 先に、表示する人のカレンダーを減らしてください。
 
 manage-calendar-delegated-calendar-isnt-yours = このカレンダーは、あなたを代理人にした人のものです。変更できるのはその人だけです。
+
+manage-calendar-only-caldav-calendars-are-ordered = 移動できるのは CalDAV カレンダーだけです。
+
+manage-calendar-this-calendar-isnt-there-anymore = このカレンダーはもうありません。
 
 manage-calendar-dav-shared-with-you = { $who } が「{ $name }」をあなたと共有しました。設定 → カレンダー で承諾してください。
 

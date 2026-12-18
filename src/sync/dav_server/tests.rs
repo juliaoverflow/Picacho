@@ -35,6 +35,8 @@ pub(super) struct Memory {
     pub scheduling: bool,
     pub sent: Vec<Outgoing>,
     pub unreachable: Vec<String>,
+    /// The calendar user's availability, as `calendar-availability`.
+    pub availability: Option<String>,
 }
 
 /// A repository in memory: what it holds, the server's locks, and the app
@@ -396,6 +398,9 @@ impl Repository for Repo {
     }
     fn schedules(&self) -> bool {
         self.0.lock().unwrap().scheduling
+    }
+    fn availability(&self) -> Option<String> {
+        self.0.lock().unwrap().availability.clone()
     }
     fn deliver(&self, _collection: &str, message: &Outgoing) -> Result<Vec<(String, String)>> {
         let mut m = self.0.lock().unwrap();
@@ -896,6 +901,14 @@ fn queries_keep_to_the_time_range_asked_never_giving_less() {
     let r = ask(&repo, "REPORT", "/dav/calendars/cal1/", Some(1), &bad);
     assert_eq!(r.status, 403);
     assert!(body(&r).contains("<c:valid-filter/>"));
+    // A zone not known is refused with RFC 7809's precondition.
+    let zoned = query.replace(
+        "<c:filter>",
+        "<c:timezone-id>Mars/Olympus</c:timezone-id><c:filter>",
+    );
+    let r = ask(&repo, "REPORT", "/dav/calendars/cal1/", Some(1), &zoned);
+    assert_eq!(r.status, 403);
+    assert!(body(&r).contains("<c:valid-timezone/>"));
     // Each query in its own kind of collection.
     assert_eq!(
         ask(&repo, "REPORT", "/dav/addressbooks/book1/", Some(1), query).status,

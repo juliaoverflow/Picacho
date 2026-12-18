@@ -18,7 +18,7 @@ filters-name-the-label = 請填寫標籤名稱。
 filters-filters-saved-on-the-server = 儲存在伺服器上的篩選器
 filters-from-the-server = 來自伺服器：{ $t }
 filters-server-administrator = 伺服器管理員：{ $t }
-filters-this-server-also-offers-this-mailbox = 這個伺服器也提供透過 JMAP（{ $host }）存取此信箱，同步更快，而且變更會即時推送。請重新新增，並選擇 JMAP 即可使用。
+filters-this-server-also-offers-this-mailbox = 這個伺服器也提供透過 JMAP（{ $host }）存取此信箱，同步更快，而且變更會即時推送。
 filters-made-while-offline-will-reach-the = { $count ->
         [one] 離線時所做的一項變更
        *[other] 離線時所做的 { $shown } 項變更
@@ -172,4 +172,8 @@ filters-server-reply-edit-here = 在此編輯
 
 filters-server-reply-turn-off = 關閉
 
-filters-vacation-formatted-kept = 伺服器還保存了一份有格式的版本。你修改文字時，它會隨之更新。
+filters-vacation-formatted = 含格式的版本
+
+filters-vacation-formatted-caption = 會顯示格式的郵件應用程式收到的是這個版本，而不是文字。只變更文字時，會根據文字重新產生此版本；清空它則只寄出文字。
+
+filters-vacation-html-placeholder = <p>我週一前不在。</p>

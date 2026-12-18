@@ -2,7 +2,7 @@
 # (see that file for each message's comments). Messages missing here
 # show in English. Translated on Weblate: see docs/TRANSLATING.md.
 
-cloud-settings-explained = Les pièces jointes trop volumineuses pour votre serveur d'envoi sont téléversées ici et envoyées sous forme de liens : vers Nextcloud, un dossier WebDAV, le Google Drive, OneDrive ou Proton Drive d'un compte de messagerie, Dropbox, un bucket compatible S3, ou iCloud Drive. Les messages chiffrés ne sont jamais partagés ainsi.
+cloud-settings-explained = Les pièces jointes trop volumineuses pour votre serveur d'envoi sont téléversées ici et envoyées sous forme de liens : vers Nextcloud, un dossier WebDAV, le Google Drive, OneDrive, Proton Drive ou Tuta Drive d'un compte de messagerie, Dropbox, un bucket compatible S3, ou iCloud Drive. Les messages chiffrés ne sont jamais partagés ainsi.
 
 cloud-settings-kind = Stockage
 
@@ -121,3 +121,54 @@ cloud-settings-link-password-on-caption = Communiquez le mot de passe aux destin
 cloud-settings-link-password = Mot de passe du lien
 
 cloud-settings-needs-link-password = Saisissez un mot de passe pour les liens.
+
+cloud-settings-links = Liens envoyés
+
+cloud-settings-links-caption = Copiez, modifiez ou arrêtez les liens vers les fichiers que vous avez envoyés depuis Tuta Drive.
+
+cloud-settings-links-show = Afficher
+
+cloud-settings-links-refresh = Actualiser
+
+cloud-settings-links-loading = Chargement…
+
+cloud-settings-links-none = Aucun lien envoyé pour l’instant.
+
+cloud-settings-links-more = { $count ->
+        [one] { $count } lien plus ancien n’est pas affiché.
+       *[other] { $count } liens plus anciens ne sont pas affichés.
+    }
+
+cloud-settings-link-sent = Envoyé le { $date }
+
+cloud-settings-link-ends = Expire le { $date }
+
+cloud-settings-link-no-end = N’expire pas
+
+cloud-settings-link-protected = Demande le mot de passe
+
+cloud-settings-link-copy = Copier le lien
+
+cloud-settings-link-copied = Lien copié
+
+cloud-settings-link-new-end = Cesse de fonctionner après
+
+cloud-settings-link-add-password = Ajouter un mot de passe
+
+cloud-settings-link-remove-password = Retirer le mot de passe
+
+cloud-settings-link-password-title = Modifier le lien ?
+
+cloud-settings-link-password-body = { $name } reçoit un nouveau lien et l’ancien cesse de fonctionner. Picacho copie le nouveau lien pour que vous l’envoyiez.
+
+cloud-settings-link-new-copied = Nouveau lien copié. L’ancien ne fonctionne plus.
+
+cloud-settings-link-changed = Lien modifié
+
+cloud-settings-link-stop = Arrêter le partage
+
+cloud-settings-link-stop-title = Arrêter de partager { $name } ?
+
+cloud-settings-link-stop-body = Le lien cesse de fonctionner. Le fichier reste dans Tuta Drive.
+
+cloud-settings-link-stopped = Lien arrêté

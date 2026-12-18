@@ -225,6 +225,8 @@ manage-calendar-attach-files-to-events-on-a = Прикрепляйте файл�
 
 manage-calendar-this-event-is-no-longer-in = Этого события больше нет в вашем календаре. Прочитайте его снова.
 
+manage-calendar-reminders-unreadable = Не удалось прочитать напоминания, которыми поделились ваши другие устройства.
+
 manage-calendar-attachments-are-kept-on-caldav-calendars = Вложения хранятся в календарях CalDAV.
 
 manage-calendar-give-the-event-a-title = Дайте событию название.
@@ -592,15 +594,15 @@ manage-jmap-attachment-not-found = Вложение не найдено
 
 manage-jmap-enter-a-folder-name-without = Введите название папки без «/».
 
-manage-jmap-only-jmap-folders-are-moved-this = Таким способом перемещаются только папки JMAP.
+manage-jmap-only-jmap-folders-are-moved-this = Таким способом перемещаются только папки JMAP и Tuta.
 
 manage-jmap-a-folder-cant-go-inside-itself = Папку нельзя поместить внутрь самой себя.
 
 manage-jmap-you-may-not-make-folders-inside = Вам нельзя создавать папки внутри «{ $folder }».
 
-manage-jmap-only-jmap-folders-are-subscribed-to = Таким способом подписываются только на папки JMAP.
+manage-jmap-only-jmap-folders-are-subscribed-to = Таким способом можно подписаться только на папки IMAP и JMAP.
 
-manage-jmap-only-jmap-folders-are-listed-this = Таким способом перечисляются только папки JMAP.
+manage-jmap-only-jmap-folders-are-listed-this = Таким способом выводятся только папки IMAP и JMAP.
 
 manage-jmap-this-jmap-server-has-no-server = На этом сервере JMAP нет серверных фильтров, только автоответ на время отсутствия.
 
@@ -1280,7 +1282,7 @@ manage-calendar-only-proton-accounts = Календари и контакты т
 
 manage-calendar-proton-calendar-doesnt-send-invitations = Серверы Proton не отправляют приглашения: Picacho рассылает их по почте с адреса календаря, как это делают приложения Proton.
 
-manage-calendar-proton-keeps-the-series-answer = Proton Calendar хранит один ответ для этого повторяющегося события, поэтому показывает для этого повтора ответ на всю серию; у организатора есть ответ, который вы отправили.
+manage-calendar-proton-keeps-the-series-answer = В вашем календаре Proton нет этого повтора; у организатора есть ответ, который вы отправили.
 
 manage-calendar-subscribed-calendars-are-read-only = Календарь по подписке доступен только для чтения: его события принадлежат его издателю.
 
@@ -1670,6 +1672,8 @@ manage-compose-assist-strayed = { $service } написал не то, о чём
 manage-delegation-copy-not-allowed = Копия этого сообщения лежит в ваших собственных «Отправленных»: Microsoft пока не разрешила Picacho хранить копии в «Отправленных» ящика { $mailbox }. Сохраните этот адрес в настройках ещё раз, чтобы разрешить это.
 
 manage-delegation-copy-unreachable = Копия этого сообщения лежит в ваших собственных «Отправленных»: ваша учётная запись не может открыть «Отправленные» ящика { $mailbox }. Его администратор может дать вам доступ к этому ящику.
+manage-activesync-not-offered = Exchange ActiveSync не умеет этого.
+manage-activesync-cant-hold = Exchange ActiveSync не может придержать сообщение для отправки позже.
 
 manage-delegation-copy-access-declined = Microsoft не дала Picacho доступ к отправке из общих ящиков, поэтому их копии нельзя хранить в их собственных «Отправленных».
 
@@ -1712,6 +1716,8 @@ manage-tuta-the-folder-no-longer-exists-at = Папки «{ $name }» больш
 manage-tuta-enter-your-tuta-password = Введите пароль Tuta.
 manage-tuta-that-tuta-account-doesnt-have = В этом аккаунте Tuta нет { $email }. Войдите в аккаунт, которому он принадлежит.
 manage-tuta-this-message-isnt-from-tuta = Это сообщение не из Tuta.
+
+manage-reply-file-unreadable = Не удалось прочитать { $name }.
 manage-tuta-tuta-doesnt-move-mail-to = Tuta не перемещает почту в { $label }.
 manage-tuta-a-draft-at-tuta-is-too = Черновик в Tuta слишком велик, чтобы открыть его здесь.
 
@@ -1804,6 +1810,8 @@ manage-extras-relayed-mail-waits = { $count ->
 
 manage-cloud-tuta-link-password-missing = Для ссылок Tuta Drive нужен пароль, но он не сохранён. Задайте его снова в «Настройки → Создание писем → Большие вложения».
 
+manage-cloud-tuta-links-not-tuta-drive = Большие вложения не передаются из Tuta Drive.
+
 manage-calendar-drive-tasks-only = Задачи в Drive доступны для календарей аккаунтов Proton и Tuta.
 
 manage-calendar-tuta-tasks-waiting = Изменения задач, сделанные здесь, ещё не дошли до Tuta Drive. Повторите, когда он станет доступен.
@@ -1814,7 +1822,7 @@ manage-calendar-tuta-task-too-large = Задача слишком велика, 
 
 manage-dav-server-full = Picacho не хранит больше таких элементов для приложений. Сначала удалите несколько.
 
-manage-dav-server-no-color = Цвет есть только у календарей.
+manage-dav-server-no-color = У адресных книг нет цвета.
 
 manage-dav-server-no-calendars = Это приложение не видит ни одного календаря.
 
@@ -1883,6 +1891,10 @@ manage-calendar-delegates-are-a-caldav-servers = Делегаты задаютс
 manage-calendar-too-many-delegators = Сначала покажите календари меньшего числа людей.
 
 manage-calendar-delegated-calendar-isnt-yours = Этот календарь принадлежит человеку, который сделал вас своим делегатом. Изменить его может только он.
+
+manage-calendar-only-caldav-calendars-are-ordered = Перемещать можно только календари CalDAV.
+
+manage-calendar-this-calendar-isnt-there-anymore = Этого календаря больше нет.
 
 manage-calendar-dav-shared-with-you = { $who } поделился с вами календарём «{ $name }». Примите его в «Настройки → Календарь».
 

@@ -5,7 +5,9 @@
 //! (both protected), and the other apps that may see it, to read or to
 //! read and write. Where Picacho lets apps share (`may_share`), an app
 //! that may write a collection may change the others' access: by ACL
-//! (the whole list) or by POSTing `share-resource` (the apps named). It
+//! (the whole list) or by POSTing a share (the apps named): draft-pot's
+//! `share-resource`, Apple CalendarServer's `share` or Nextcloud's, each
+//! with its own `invite` property. It
 //! can't give more than reading and writing what it sees itself, nor
 //! change its own access. Items inherit their collection's.
 use super::*;
@@ -40,8 +42,50 @@ enum Who {
     App(String),
 }
 
+/// The sharing dialects served, by their POST's root element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dialect {
+    /// draft-pot-webdav-resource-sharing.
+    Resource,
+    /// Apple's CalendarServer (`CS:share`).
+    CalendarServer,
+    /// ownCloud's and Nextcloud's (`OC:share`), principals named
+    /// `principal:principals/<user>`.
+    OwnCloud,
+}
+
+/// ownCloud's and Nextcloud's namespace.
+pub(super) const OC: &str = "http://owncloud.org/ns";
+
+impl Dialect {
+    /// The dialect of a POSTed body's root element, if it shares.
+    pub(super) fn of(root: roxmltree::Node) -> Option<Self> {
+        if root.has_tag_name((DAV, "share-resource")) {
+            Some(Self::Resource)
+        } else if root.has_tag_name((CS, "share")) {
+            Some(Self::CalendarServer)
+        } else if root.has_tag_name((OC, "share")) {
+            Some(Self::OwnCloud)
+        } else {
+            None
+        }
+    }
+    fn ns(self) -> &'static str {
+        match self {
+            Self::Resource => DAV,
+            Self::CalendarServer => CS,
+            Self::OwnCloud => OC,
+        }
+    }
+}
+
 fn who(repo: &dyn Repository, href: &str) -> Option<Who> {
-    match target(&path_of(href)) {
+    // Nextcloud's form, relative to the DAV root.
+    let path = match href.trim().strip_prefix("principal:") {
+        Some(rest) => format!("/dav/{}/", rest.trim_matches('/')),
+        None => path_of(href),
+    };
+    match target(&path) {
         Target::Principal => Some(Who::Me),
         Target::PrincipalOf(OWNER) => Some(Who::Owner),
         Target::PrincipalOf(user) if user == repo.me() => Some(Who::Me),
@@ -162,7 +206,10 @@ pub(super) fn value(
         "invite",
         "share-resource-uri",
     ];
-    if p.ns != DAV || !OURS.contains(&p.name.as_str()) {
+    let other_dialect = (p.ns == CS
+        && matches!(p.name.as_str(), "invite" | "allowed-sharing-modes"))
+        || p.is(OC, "invite");
+    if !other_dialect && (p.ns != DAV || !OURS.contains(&p.name.as_str())) {
         return None;
     }
     if p.is(DAV, "principal-collection-set") {
@@ -318,6 +365,43 @@ pub(super) fn value(
             );
         }
         out.push_str("</d:invite>");
+        return Some(out);
+    }
+    if p.is(CS, "allowed-sharing-modes") {
+        return Some(
+            "<cs:allowed-sharing-modes><cs:can-be-shared/></cs:allowed-sharing-modes>".into(),
+        );
+    }
+    if p.is(CS, "invite") || p.is(OC, "invite") {
+        let cs = p.ns == CS;
+        let names: Vec<Principal> = repo.principals().unwrap_or_default();
+        let mut out = if cs {
+            String::from("<cs:invite>")
+        } else {
+            format!("<oc:invite xmlns:oc=\"{OC}\">")
+        };
+        let prefix = if cs { "cs" } else { "oc" };
+        for g in &shared {
+            let name = names
+                .iter()
+                .find(|n| n.user == g.user)
+                .map_or(g.user.as_str(), |n| n.name.as_str());
+            let access = match g.access {
+                Some(Access::ReadWrite) => "read-write",
+                _ => "read",
+            };
+            let who = if cs {
+                href(&principal_path(&g.user))
+            } else {
+                format!("principal:principals/{}", escape(&g.user))
+            };
+            let _ = write!(
+                out,
+                "<{prefix}:user><d:href>{who}</d:href><{prefix}:common-name>{}</{prefix}:common-name><{prefix}:invite-accepted/><{prefix}:access><{prefix}:{access}/></{prefix}:access></{prefix}:user>",
+                escape(name)
+            );
+        }
+        let _ = write!(out, "</{prefix}:invite>");
         return Some(out);
     }
     if p.is(DAV, "share-resource-uri") {
@@ -490,13 +574,16 @@ pub(super) fn acl(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Resp
     grant_all(repo, id, &grants)
 }
 
-/// POST of `share-resource` (draft-pot-webdav-resource-sharing §4.2): the
-/// sharees named given their access, or none (`no-access`).
+/// A POSTed share: draft-pot's `share-resource` (§4.2: each `sharee` with
+/// its `share-access`, `no-access` for none), CalendarServer's or
+/// Nextcloud's `share` (each `set` with `read-write`, else reading; each
+/// `remove`): the apps named given their access, or none.
 pub(super) fn share(
     repo: &dyn Repository,
     r: &Request,
     t: &Target,
     root: roxmltree::Node,
+    dialect: Dialect,
 ) -> Result<Response> {
     let Target::Collection(kind, id) = *t else {
         return Ok(Response::status(403));
@@ -512,15 +599,19 @@ pub(super) fn share(
         return Ok(refusal);
     }
     let principals = repo.principals()?;
-    let mut grants = Vec::new();
-    for (i, sharee) in root
+    let ns = dialect.ns();
+    let named: Vec<roxmltree::Node> = root
         .children()
-        .filter(|n| n.has_tag_name((DAV, "sharee")))
-        .enumerate()
-    {
-        if i >= MAX_ACES {
-            return Ok(Response::status(400));
-        }
+        .filter(|n| match dialect {
+            Dialect::Resource => n.has_tag_name((DAV, "sharee")),
+            _ => n.has_tag_name((ns, "set")) || n.has_tag_name((ns, "remove")),
+        })
+        .collect();
+    if named.len() > MAX_ACES {
+        return Ok(Response::status(400));
+    }
+    let mut grants = Vec::new();
+    for sharee in named {
         let Some(h) = sharee
             .children()
             .find(|n| n.has_tag_name((DAV, "href")))
@@ -533,14 +624,25 @@ pub(super) fn share(
             Some(Who::Me | Who::Owner) => return Ok(refused(403, "<d:allowed-sharee/>")),
             _ => return Ok(refused(403, "<d:recognized-principal/>")),
         };
-        let access = sharee
-            .children()
-            .find(|n| n.has_tag_name((DAV, "share-access")))
-            .and_then(|a| a.children().find(|n| n.is_element()));
-        let access = match access.map(|a| a.tag_name().name()) {
-            Some("read") => Some(Access::Read),
-            Some("read-write") => Some(Access::ReadWrite),
-            Some("no-access" | "not-shared") => None,
+        let has = |name: &str| sharee.children().any(|n| n.has_tag_name((ns, name)));
+        let access = match dialect {
+            Dialect::Resource => {
+                let access = sharee
+                    .children()
+                    .find(|n| n.has_tag_name((DAV, "share-access")))
+                    .and_then(|a| a.children().find(|n| n.is_element()));
+                match access.map(|a| a.tag_name().name()) {
+                    Some("read") => Some(Access::Read),
+                    Some("read-write") => Some(Access::ReadWrite),
+                    Some("no-access" | "not-shared") => None,
+                    _ => return Ok(Response::status(400)),
+                }
+            }
+            _ if sharee.tag_name().name() == "remove" => None,
+            _ if has("read-write") => Some(Access::ReadWrite),
+            // Nextcloud's `set` alone reads; CalendarServer says `read`.
+            Dialect::OwnCloud => Some(Access::Read),
+            _ if has("read") => Some(Access::Read),
             _ => return Ok(Response::status(400)),
         };
         grants.push(Grant { user, access });

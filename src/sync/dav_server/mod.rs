@@ -409,6 +409,11 @@ pub trait Repository {
     fn addresses(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The calendar user's availability (RFC 7953 VAVAILABILITY), as a
+    /// VCALENDAR: `calendar-availability`, counted in their free/busy.
+    fn availability(&self) -> Option<String> {
+        None
+    }
     /// Whether what apps write is scheduled: invitations, cancellations
     /// and answers sent with `deliver` (RFC 6638 implicit scheduling).
     fn schedules(&self) -> bool {
@@ -666,8 +671,9 @@ const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPOR
 const ALLOW_MADE: &str = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, COPY, MOVE, LOCK, UNLOCK, BIND, UNBIND, REBIND, ACL, POST";
 /// The compliance classes (RFC 4918 §18, RFC 3744 §7.2, RFC 4791 §5.1,
 /// RFC 6352 §6.1, RFC 5689 §3, RFC 5842 §8.1, RFC 8607 §3.1,
-/// draft-pot-webdav-resource-sharing §5.1).
-const DAV_CLASSES: &str = "1, 2, 3, access-control, calendar-access, addressbook, extended-mkcol, bind, calendar-managed-attachments, resource-sharing";
+/// draft-pot-webdav-resource-sharing §5.1, CalendarServer's and
+/// Nextcloud's sharing).
+const DAV_CLASSES: &str = "1, 2, 3, access-control, calendar-access, addressbook, extended-mkcol, bind, calendar-managed-attachments, resource-sharing, calendarserver-sharing, oc-resource-sharing";
 /// Said besides where what apps write is scheduled (RFC 6638 §2).
 const AUTO_SCHEDULE: &str = "calendar-auto-schedule";
 
@@ -832,7 +838,7 @@ fn get(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
     let form = negotiate::accepted(r.accept.as_deref(), kind);
     let (form, body) = match form.write(kind, &text) {
         Ok(b) => (form, b),
-        Err(_) => (negotiate::Form::Text, text),
+        Err(_) => (negotiate::Wanted::TEXT, text),
     };
     let mut response = Response {
         status: 200,
@@ -930,6 +936,15 @@ fn put(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
     if !schedule::tag_matches(repo, r, before_text.as_deref()) {
         return Ok(Response::status(412));
     }
+    if kind == Kind::Calendar
+        && let Some(b) = &before_text
+        && !schedule::attendee_may_write(repo, b, text)
+    {
+        return Ok(refused(
+            403,
+            "<c:allowed-attendee-scheduling-object-change/>",
+        ));
+    }
     let change = if existed {
         locks::Change::Resource(item_path(kind, id, name))
     } else {
@@ -973,12 +988,12 @@ fn put(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
         // the one it was given in.
         let form = match (&r.accept, &r.content_type) {
             (Some(a), _) => negotiate::accepted(Some(a), kind),
-            (None, Some(ct)) => negotiate::Form::of(ct, kind).unwrap_or(negotiate::Form::Text),
-            (None, None) => negotiate::Form::Text,
+            (None, Some(ct)) => negotiate::accepted(Some(ct), kind),
+            (None, None) => negotiate::Wanted::TEXT,
         };
         let (form, body) = match form.write(kind, &stored) {
             Ok(b) => (form, b),
-            Err(_) => (negotiate::Form::Text, stored),
+            Err(_) => (negotiate::Wanted::TEXT, stored),
         };
         response.status = if existed { 200 } else { 201 };
         response.body = body.into_bytes();
@@ -1022,7 +1037,7 @@ fn delete(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
     repo.locks().release_under(&path);
     // Told once it's gone: a removal refused tells no one.
     if scheduled && !bound_elsewhere {
-        schedule::on_delete(repo, r, id, &text)?;
+        schedule::on_delete(repo, Some(r), id, &text)?;
     }
     Ok(Response::status(204))
 }
@@ -1082,16 +1097,16 @@ enum Asked {
 
 /// What a PROPFIND body asks for, and the forms its `calendar-data` and
 /// `address-data` ask items in.
-fn asked(body: &[u8]) -> Result<(Asked, negotiate::Form, negotiate::Form), Response> {
-    use negotiate::Form;
+fn asked(body: &[u8]) -> Result<(Asked, negotiate::Wanted, negotiate::Wanted), Response> {
+    use negotiate::Wanted;
     if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok((Asked::All(Vec::new()), Form::Text, Form::Text));
+        return Ok((Asked::All(Vec::new()), Wanted::TEXT, Wanted::TEXT));
     }
     let text = std::str::from_utf8(body).map_err(|_| Response::status(400))?;
     let doc = roxmltree::Document::parse(text).map_err(|_| Response::status(400))?;
     let root = doc.root_element();
     if root.children().any(|n| n.has_tag_name((DAV, "propname"))) {
-        return Ok((Asked::Names, Form::Text, Form::Text));
+        return Ok((Asked::Names, Wanted::TEXT, Wanted::TEXT));
     }
     if root.children().any(|n| n.has_tag_name((DAV, "allprop"))) {
         let include = root
@@ -1105,7 +1120,7 @@ fn asked(body: &[u8]) -> Result<(Asked, negotiate::Form, negotiate::Form), Respo
                     .collect()
             })
             .unwrap_or_default();
-        return Ok((Asked::All(include), Form::Text, Form::Text));
+        return Ok((Asked::All(include), Wanted::TEXT, Wanted::TEXT));
     }
     let calendar = negotiate::asked_form(
         negotiate::data_element(root, Kind::Calendar),
@@ -1177,6 +1192,7 @@ const KNOWN: &[(&str, &str)] = &[
     (CALDAV, "schedule-outbox-URL"),
     (CALDAV, "schedule-default-calendar-URL"),
     (CALDAV, "schedule-calendar-transp"),
+    (CALDAV, "calendar-availability"),
     (CALDAV, "schedule-tag"),
     (CALDAV, "calendar-user-address-set"),
     (CALDAV, "calendar-user-type"),
@@ -1352,15 +1368,13 @@ fn extra(repo: &dyn Repository, path: &str, resource: &Resource, p: &Prop) -> Op
         .or_else(|| moves::value(repo, path, resource, p))
         .or_else(|| post::value(repo, path, resource, p))
         .or_else(|| schedule::value(repo, path, resource, p))
-        .or_else(|| quota_value(repo, resource, p))
+        .or_else(|| quota_value(repo, path, resource, p))
 }
 
 /// RFC 4331's `quota-used-bytes` and `quota-available-bytes` of a
-/// collection, where the repository knows them.
-fn quota_value(repo: &dyn Repository, resource: &Resource, p: &Prop) -> Option<String> {
-    let Resource::Collection(c, _) = resource else {
-        return None;
-    };
+/// collection, where the repository knows them; of a home, its
+/// collections' put together (the room left is the same device's).
+fn quota_value(repo: &dyn Repository, path: &str, resource: &Resource, p: &Prop) -> Option<String> {
     if p.ns != DAV
         || !matches!(
             p.name.as_str(),
@@ -1369,7 +1383,32 @@ fn quota_value(repo: &dyn Repository, resource: &Resource, p: &Prop) -> Option<S
     {
         return None;
     }
-    let q = repo.quota(&c.id).ok()??;
+    let q = match resource {
+        Resource::Collection(c, _) => repo.quota(&c.id).ok()??,
+        Resource::Home => {
+            let Target::Home(kind) = target(path) else {
+                return None;
+            };
+            let mut total = Quota {
+                used: 0,
+                available: None,
+            };
+            let mut known = false;
+            for c in repo.collections().ok()?.iter().filter(|c| c.kind == kind) {
+                let Ok(Some(q)) = repo.quota(&c.id) else {
+                    continue;
+                };
+                known = true;
+                total.used = total.used.saturating_add(q.used);
+                total.available = total.available.max(q.available);
+            }
+            if !known {
+                return None;
+            }
+            total
+        }
+        _ => return None,
+    };
     let n = if p.name == "quota-used-bytes" {
         q.used
     } else {
@@ -1620,11 +1659,11 @@ fn wants_data(props: &[Prop]) -> bool {
 
 /// Item text `text` of `kind` in `form`, as `calendar-data` or
 /// `address-data` gives it; as kept where it can't be turned into that.
-fn data_in(form: negotiate::Form, kind: Kind, text: String) -> String {
-    match form {
-        negotiate::Form::Text => text,
-        _ => form.write(kind, &text).unwrap_or(text),
+fn data_in(form: negotiate::Wanted, kind: Kind, text: String) -> String {
+    if form == negotiate::Wanted::TEXT {
+        return text;
     }
+    form.write(kind, &text).unwrap_or(text)
 }
 
 fn propfind(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
@@ -1822,11 +1861,11 @@ fn report(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
             ));
         }
     };
-    if collection(repo, kind, id)?.is_none() {
+    let Some(served) = collection(repo, kind, id)? else {
         return Ok(Response::status(404));
-    }
+    };
     if root.has_tag_name((CALDAV, "free-busy-query")) && kind == Kind::Calendar {
-        return busy::free_busy_query(repo, r, root, id);
+        return busy::free_busy_query(repo, r, root, id, &served.timezone);
     }
     let mut props = props_of(root);
     if props.is_empty() {
@@ -1880,11 +1919,15 @@ fn report(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Response> {
                 Ok(f) => f,
                 Err(refusal) => return Ok(refusal.response(true)),
             };
+            let clock = match filter::Clock::of_query(root, &served.timezone) {
+                Ok(c) => c,
+                Err(refusal) => return Ok(refusal.response(true)),
+            };
             let mut answers = Vec::new();
             for (item, text) in repo.contents(id)? {
                 if filter
                     .as_ref()
-                    .is_none_or(|f| filter::calendar_matches(f, &text))
+                    .is_none_or(|f| filter::calendar_matches(f, &text, &clock))
                 {
                     answers.push(properties(
                         &item_path(kind, id, &item.name),

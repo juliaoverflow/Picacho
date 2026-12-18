@@ -434,3 +434,11 @@ composer-tuta-password = סיסמה לנמענים מחוץ ל-Tuta
 composer-tuta-password-caption = נמענים בלי Tuta קוראים את ההודעה ב-Tuta עם הסיסמה הזו. מסרו להם את הסיסמה בדרך אחרת.
 
 composer-tuta-summary-password = מוגנת בסיסמה לנמענים מחוץ ל-Tuta
+
+composer-server-files-title = צירוף מקובצי השרת
+
+composer-server-files-reading = קוראים את קובצי השרת…
+
+composer-server-files-none = עדיין אין קבצים בשרת.
+
+composer-server-files-attach = צירוף { $name }

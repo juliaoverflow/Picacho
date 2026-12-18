@@ -67,6 +67,8 @@ ui-sign-in-to-proton-pass = Bei Proton Pass anmelden
 
 ui-user-name = Benutzername
 
+ui-client-id-optional = Für die Anmeldung per Browser, falls der Server eine braucht
+
 ui-password-or-app-password = Passwort oder App-Passwort
 
 ui-title = Titel
@@ -625,7 +627,7 @@ ui-messages-2 = { $count ->
 
 ui-recommended = Empfohlen
 
-ui-private-email-designed-for-picacho-sign = Private E-Mail, für Picacho gemacht. Einmal anmelden, ohne Passwörter zu kopieren.
+ui-private-email-designed-for-picacho-sign = Private E-Mail, für Picacho gemacht.
 
 ui-use-another-provider = Anderen Anbieter verwenden
 

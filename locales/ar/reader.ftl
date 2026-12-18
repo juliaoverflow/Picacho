@@ -217,6 +217,8 @@ reader-keep-on-server = الاحتفاظ على الخادم
 
 reader-tuta-sender-verified = تحقق Tuta من مفتاح المرسل.
 
+reader-tuta-sender-verified-by-you = تحقق Tuta من مفتاح المرسل، وقد تحققت منه أنت أيضًا.
+
 reader-tuta-sender-failed = تعذّر على Tuta التحقق من مفتاح المرسل.
 
 reader-tuta-sender-downgraded = تشفير أقدم: المرسل غير متحقق منه.
@@ -251,6 +253,20 @@ proton-extras-eo-password = كلمة المرور
 
 proton-extras-eo-open = فتح
 
+proton-extras-eo-reply = رد
+
+proton-extras-eo-send-reply = إرسال الرد
+
+proton-extras-eo-attach = إرفاق ملفات…
+
+proton-extras-eo-remove-file = إزالة { $name }
+
+proton-extras-eo-replied = أُرسل الرد عبر Proton.
+
+proton-extras-eo-replied-tuta = أُرسل الرد عبر Tuta.
+
+proton-extras-eo-password-first = اكتب كلمة مرور الرسالة أولًا.
+
 tuta-report-spam = الإبلاغ عن بريد مزعج
 
 tuta-report-phishing = الإبلاغ عن تصيّد احتيالي
@@ -258,3 +274,15 @@ tuta-report-phishing = الإبلاغ عن تصيّد احتيالي
 tuta-reported-spam = تم الإبلاغ إلى Tuta بأنها بريد مزعج.
 
 tuta-reported-phishing = تم الإبلاغ إلى Tuta بأنها تصيّد احتيالي.
+
+tuta-report-asked-title = { $count ->
+        [one] الإبلاغ عن هذه الرسالة إلى Tuta كبريد مزعج؟
+        [two] الإبلاغ عن رسالتين إلى Tuta كبريد مزعج؟
+        [few] الإبلاغ عن { $count } رسائل إلى Tuta كبريد مزعج؟
+        [many] الإبلاغ عن { $count } رسالة إلى Tuta كبريد مزعج؟
+       *[other] الإبلاغ عن { $count } رسالة إلى Tuta كبريد مزعج؟
+    }
+
+tuta-report-asked-body = عندها يستطيع Tuta قراءة هذه الرسائل، دون غيرها، لتحسين مرشّح البريد المزعج لديه.
+
+tuta-report-asked-report = إبلاغ

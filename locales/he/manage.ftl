@@ -150,6 +150,8 @@ manage-calendar-tasks = משימות
 manage-calendar-add-someone-to-see-when-theyre = הוסיפו מישהו כדי לראות מתי הוא פנוי.
 manage-calendar-attach-files-to-events-on-a = צרפו קבצים לאירועים ביומן CalDAV.
 manage-calendar-this-event-is-no-longer-in = האירוע הזה כבר אינו ביומן שלכם. קראו אותו שוב.
+
+manage-calendar-reminders-unreadable = לא ניתן היה לקרוא את התזכורות שהמכשירים האחרים שלכם שיתפו.
 manage-calendar-attachments-are-kept-on-caldav-calendars = קבצים מצורפים נשמרים ביומני CalDAV.
 manage-calendar-give-the-event-a-title = תנו כותרת לאירוע.
 manage-calendar-the-event-ends-before-it-starts = האירוע מסתיים לפני שהוא מתחיל.
@@ -351,11 +353,11 @@ manage-jmap-these-accounts-dont-share-a-sign = החשבונות האלה אינ�
 manage-jmap-the-account-to-copy-from-isnt = החשבון שמעתיקים ממנו אינו ידוע.
 manage-jmap-attachment-not-found = הקובץ המצורף לא נמצא
 manage-jmap-enter-a-folder-name-without = הזינו שם תיקייה בלי “/”.
-manage-jmap-only-jmap-folders-are-moved-this = רק תיקיות JMAP מועברות בדרך הזו.
+manage-jmap-only-jmap-folders-are-moved-this = רק תיקיות JMAP ו-Tuta מועברות בדרך הזו.
 manage-jmap-a-folder-cant-go-inside-itself = תיקייה אינה יכולה להיכנס לתוך עצמה.
 manage-jmap-you-may-not-make-folders-inside = אסור לכם ליצור תיקיות בתוך “{ $folder }”.
-manage-jmap-only-jmap-folders-are-subscribed-to = רק לתיקיות JMAP מנויים בדרך הזו.
-manage-jmap-only-jmap-folders-are-listed-this = רק תיקיות JMAP מוצגות ברשימה בדרך הזו.
+manage-jmap-only-jmap-folders-are-subscribed-to = רק לתיקיות IMAP ו-JMAP נרשמים בדרך הזו.
+manage-jmap-only-jmap-folders-are-listed-this = רק תיקיות IMAP ו-JMAP מוצגות ברשימה בדרך הזו.
 manage-jmap-this-jmap-server-has-no-server = לשרת ה-JMAP הזה אין מסנני שרת, רק תשובת היעדרות.
 manage-jmap-this-jmap-server-doesnt-offer-server = שרת ה-JMAP הזה אינו מציע מסנני שרת (JMAP for Sieve Scripts).
 
@@ -728,7 +730,7 @@ manage-calendar-not-a-proton-calendar = זה אינו אחד מיומני Proton
 manage-calendar-only-google-accounts = רק חשבונות Google שנכנסו באמצעות Google שומרים כאן יומנים ואנשי קשר בדרך הזו.
 manage-calendar-only-proton-accounts = רק חשבונות Proton שנכנסו בלי Bridge שומרים כאן יומנים ואנשי קשר בדרך הזו.
 manage-calendar-proton-calendar-doesnt-send-invitations = השרתים של Proton אינם שולחים הזמנות: Picacho שולח אותן בדואר מכתובת היומן, כפי שהאפליקציות של Proton עצמה עושות.
-manage-calendar-proton-keeps-the-series-answer = Proton Calendar שומר תשובה אחת לאירוע החוזר הזה, ולכן הוא מציג את תשובת הסדרה עבור החזרה הזו; למארגן יש את התשובה ששלחתם.
+manage-calendar-proton-keeps-the-series-answer = ביומן Proton שלכם אין את החזרה הזו; למארגן יש את התשובה ששלחתם.
 manage-calendar-subscribed-calendars-are-read-only = יומן מנוי הוא לקריאה בלבד: האירועים שלו שייכים למפרסם שלו.
 manage-calendar-this-calendar-cant-say-when-people = היומן הזה אינו יכול לומר מתי אנשים עסוקים.
 manage-calendar-this-calendar-is-no-longer-on = היומן הזה כבר אינו שם; קראו שוב את היומנים שלכם.
@@ -986,6 +988,8 @@ manage-compose-assist-strayed = { $service } כתב משהו שונה ממה ש�
 manage-delegation-copy-not-allowed = העותק של ההודעה הזו נמצא בפריטים שנשלחו שלכם: מיקרוסופט עדיין לא אפשרה ל-Picacho לשמור עותקים בפריטים שנשלחו של { $mailbox }. שמרו את הכתובת הזו שוב בהגדרות כדי לאפשר זאת.
 
 manage-delegation-copy-unreachable = העותק של ההודעה הזו נמצא בפריטים שנשלחו שלכם: החשבון שלכם אינו יכול לפתוח את הפריטים שנשלחו של { $mailbox }. מנהל המערכת שלו יכול לתת לכם גישה לתיבה הזו.
+manage-activesync-not-offered = Exchange ActiveSync לא יכול לעשות את זה.
+manage-activesync-cant-hold = Exchange ActiveSync לא יכול להשהות הודעה לשליחה מאוחרת.
 
 manage-delegation-copy-access-declined = מיקרוסופט לא נתנה ל-Picacho גישה לשליחה מתיבות משותפות, ולכן אי אפשר לשמור את העותקים שלהן בפריטים שנשלחו שלהן.
 
@@ -1028,6 +1032,8 @@ manage-tuta-the-folder-no-longer-exists-at = התיקייה „{ $name }” כב
 manage-tuta-enter-your-tuta-password = יש להזין את סיסמת Tuta.
 manage-tuta-that-tuta-account-doesnt-have = בחשבון Tuta הזה אין את { $email }. יש להתחבר לחשבון שהכתובת שייכת אליו.
 manage-tuta-this-message-isnt-from-tuta = ההודעה הזו אינה מ-Tuta.
+
+manage-reply-file-unreadable = לא ניתן היה לקרוא את { $name }.
 manage-tuta-tuta-doesnt-move-mail-to = Tuta לא מעבירה דואר אל { $label }.
 manage-tuta-a-draft-at-tuta-is-too = טיוטה ב-Tuta גדולה מדי לפתיחה כאן.
 
@@ -1119,6 +1125,8 @@ manage-extras-relayed-mail-waits = { $count ->
 
 manage-cloud-tuta-link-password-missing = קישורי Tuta Drive דורשים סיסמה, אבל אין סיסמה שמורה. הגדירו אותה שוב בהגדרות ← כתיבה ← קבצים מצורפים גדולים.
 
+manage-cloud-tuta-links-not-tuta-drive = קבצים מצורפים גדולים לא משותפים מ-Tuta Drive.
+
 manage-calendar-drive-tasks-only = משימות ב-Drive מיועדות ליומנים של חשבון Proton או Tuta.
 
 manage-calendar-tuta-tasks-waiting = שינויי המשימות שנעשו כאן עדיין לא הגיעו ל-Tuta Drive. נסו שוב כשאפשר יהיה להגיע אליו.
@@ -1129,7 +1137,7 @@ manage-calendar-tuta-task-too-large = המשימה גדולה מדי מכדי ל
 
 manage-dav-server-full = Picacho לא שומרת עוד מאלה עבור אפליקציות. הסירו כמה קודם.
 
-manage-dav-server-no-color = רק ליומנים יש צבע.
+manage-dav-server-no-color = לפנקסי כתובות אין צבע.
 
 manage-dav-server-no-calendars = האפליקציה הזו לא רואה אף יומן.
 
@@ -1198,6 +1206,10 @@ manage-calendar-delegates-are-a-caldav-servers = נציגים מוגדרים ב�
 manage-calendar-too-many-delegators = הציגו קודם יומנים של פחות אנשים.
 
 manage-calendar-delegated-calendar-isnt-yours = היומן הזה שייך למי שמינה אתכם לנציג שלו. רק הוא/היא יכול/ה לשנות אותו.
+
+manage-calendar-only-caldav-calendars-are-ordered = אפשר להזיז רק יומני CalDAV.
+
+manage-calendar-this-calendar-isnt-there-anymore = היומן הזה כבר לא קיים.
 
 manage-calendar-dav-shared-with-you = { $who } שיתף/שיתפה איתכם את „{ $name }”. אשרו זאת בהגדרות ← יומן.
 

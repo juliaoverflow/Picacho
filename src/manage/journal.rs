@@ -843,6 +843,93 @@ impl Backend {
         nb.name = name;
         self.save_notebook(&nb)
     }
+    /// Moves note `uid` from notebook `from` to notebook `to`, both on one
+    /// CalDAV server, there (MOVE, or REBIND where it binds), keeping the
+    /// entry whole. False where it can't be moved so (notebooks on this
+    /// computer or apart, Pinal's and Proton Drive's, a change of it
+    /// waiting to be written): the caller writes it there instead.
+    pub fn move_note_on_server(&self, from: &str, to: &str, uid: &str) -> Result<bool> {
+        let (Some(src), Some(dst)) = (self.notebook(from), self.notebook(to)) else {
+            return Ok(false);
+        };
+        if src.local() || dst.local() || src.source != dst.source || !dst.writable {
+            return Ok(false);
+        }
+        // Not held over the request: the server may be slow, or (in tests)
+        // this same process.
+        let found = {
+            let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+            self.store
+                .journal_note(&src.id, uid)
+                .and_then(|row| note_of(&row))
+        };
+        let Some(note) = found.filter(|n| !n.waiting && !n.href.is_empty()) else {
+            return Ok(false);
+        };
+        let at = caldav::Stored {
+            href: note.href.clone(),
+            etag: note.etag.clone(),
+            calendar: src.id.clone(),
+            ..Default::default()
+        };
+        let moved = self.on_note_server(&src.source, |ns| match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::move_event(server, password, tls.clone(), &at, &dst.id).map(Some)
+            }
+            _ => Ok(None),
+        })?;
+        let Some(moved) = moved else {
+            return Ok(false);
+        };
+        // Changed or deleted here meanwhile: that's kept, and written to
+        // where it is now with the next sync.
+        let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        let (state, mut now) = self
+            .store
+            .journal_note(&src.id, uid)
+            .and_then(|row| note_of(&row).map(|n| (row.state, n)))
+            .unwrap_or((JournalState::Clean, note));
+        now.notebook = dst.id.clone();
+        now.href = moved.href;
+        now.etag = moved.etag;
+        self.store.save_journal_note(
+            &dst.id,
+            uid,
+            now.changed(),
+            state,
+            &serde_json::to_string(&now)?,
+        )?;
+        self.store.remove_journal_note(&src.id, uid)?;
+        Ok(true)
+    }
+    /// Gives notebook `id` colour `color` (`#RRGGBB`): on this computer, or
+    /// on its CalDAV server, where notebooks are calendars. False where its
+    /// account keeps no colour for it.
+    pub fn recolor_notebook(&self, id: &str, color: &str) -> Result<bool> {
+        let mut nb = self
+            .notebook(id)
+            .with_context(|| t!("manage-journal-that-notebook-is-no-longer-there"))?;
+        if nb.local() {
+            nb.changed = share::now_ms().max(nb.changed + 1);
+        } else {
+            let set = self.on_note_server(&nb.source, |ns| match ns {
+                NoteServer::Dav(server, password, tls) => {
+                    caldav::rename_calendar(server, password, tls.clone(), &nb.id, &nb.name, color)
+                        .map(|()| true)
+                }
+                _ => Ok(false),
+            })?;
+            if !set {
+                return Ok(false);
+            }
+            if let Some(cal) = nb.calendar.as_mut() {
+                cal.color = color.to_owned();
+            }
+        }
+        nb.color = color.to_owned();
+        self.save_notebook(&nb)?;
+        Ok(true)
+    }
     /// Deletes notebook `id` with its notes (on its server too). "Notes" on
     /// this computer stays.
     pub fn delete_notebook(&self, id: &str) -> Result<()> {

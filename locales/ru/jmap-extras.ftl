@@ -82,3 +82,5 @@ jmap-extras-delivered = доставлено
 jmap-extras-read = прочитано
 
 jmap-extras-kept-in-server-files = Сохранено на сервере как { $name } в папке Mail Attachments.
+
+jmap-extras-kept-in-server-files-link = Сохранено на сервере как { $name } в папке Mail Attachments. Ссылка скопирована.

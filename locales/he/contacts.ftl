@@ -25,11 +25,13 @@ contacts-read-and-edit-your-address-books = Fastmail, iCloud, Nextcloud, Radical
 contacts-server = שרת
 contacts-user-name = שם משתמש
 contacts-password = סיסמה
+
+contacts-client-id = מזהה לקוח
 contacts-connecting = מתחבר…
 contacts-connect = חיבור
 contacts-files = קבצים
 contacts-vcard-files = קובצי vCard, CSV ו-LDIF
-contacts-files-hint = הייבוא קורא קובצי vCard, CSV (מ-Google, Outlook או Thunderbird) ו-LDIF.
+contacts-files-hint = הייבוא קורא קובצי vCard (2.1, 3.0 ו-4.0), CSV (מ-Google, Outlook או Thunderbird) ו-LDIF.
 contacts-import = ייבוא…
 contacts-export = ייצוא…
 contacts-export-csv = ייצוא CSV…
@@ -334,6 +336,18 @@ contacts-pgp-inline = מוטבע
 contacts-pgp-pinned = מפתח ציבורי מוצמד עבורם.
 
 contacts-pgp-pins = הצפנה מצמידה את המפתח הציבורי ש-Picacho מחזיקה עבורם.
+
+contacts-pgp-for = הגדרות עבור
+
+contacts-pgp-all = כל הכתובות
+
+contacts-pgp-mime-type = שליחה בתור
+
+contacts-pgp-mime-type-caption = משמש כשדואר אליהם לא חתום ולא מוצפן.
+
+contacts-pgp-plain = טקסט פשוט
+
+contacts-pgp-html = HTML
 
 contacts-tuta-shares-lists = Tuta משתפת רשימות אנשי קשר עם משתמשי Tuta אחרים, לא את אנשי הקשר שלכם.
 

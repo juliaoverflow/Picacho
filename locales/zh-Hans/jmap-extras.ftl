@@ -64,3 +64,5 @@ jmap-extras-delivered = 已送达
 jmap-extras-read = 已读
 
 jmap-extras-kept-in-server-files = 已在服务器的 Mail Attachments 中保存为 { $name }。
+
+jmap-extras-kept-in-server-files-link = 已在服务器的 Mail Attachments 中保存为 { $name }。已复制其链接。

@@ -303,3 +303,137 @@ fn apps_are_principals_found_by_name() {
     let b = body(&ask(&repo, "PROPFIND", "/dav/principals/", Some(1), names));
     assert!(!b.contains("principals/bo/"));
 }
+
+#[test]
+fn calendarserver_and_nextcloud_shares_are_taken_as_picachos_client_sends_them() {
+    use crate::sync::dav::Access as Asked;
+    use crate::sync::dav::sharing::{Dialect as Client, parse_invite, share_body};
+    let repo = with_apps(true);
+    let collection = url::Url::parse("http://127.0.0.1:1/dav/calendars/cal1/").unwrap();
+    let share = |body: String| {
+        handle(
+            &repo,
+            &Request {
+                method: "POST".into(),
+                path: "/dav/calendars/cal1/".into(),
+                body: body.into_bytes(),
+                ..Default::default()
+            },
+        )
+    };
+    let invite = |ns: &str, client: Client| {
+        let b = body(&ask(
+            &repo,
+            "PROPFIND",
+            "/dav/calendars/cal1/",
+            Some(0),
+            &format!(
+                r#"<d:propfind xmlns:d="DAV:" xmlns:x="{ns}"><d:prop><x:invite/></d:prop></d:propfind>"#
+            ),
+        ));
+        parse_invite(&b, client, &collection).unwrap()
+    };
+    let options = ask(&repo, "OPTIONS", "/dav/calendars/cal1/", None, "");
+    let classes = options
+        .headers
+        .iter()
+        .find(|(n, _)| *n == "DAV")
+        .unwrap()
+        .1
+        .split(',')
+        .map(|c| c.trim().to_owned())
+        .collect::<Vec<_>>();
+    assert!(classes.iter().any(|c| c == "calendarserver-sharing"));
+    assert!(classes.iter().any(|c| c == "oc-resource-sharing"));
+
+    // CalendarServer: by principal URL, read-write, then removed.
+    let r = share(share_body(
+        Client::CalendarServer,
+        "/dav/principals/cy/",
+        Some(Asked::ReadWrite),
+    ));
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let sharees = invite(CS, Client::CalendarServer);
+    let cy = sharees
+        .iter()
+        .find(|s| s.href == "/dav/principals/cy/")
+        .expect("cy");
+    assert_eq!(cy.access, Asked::ReadWrite);
+    assert_eq!(cy.name, "Cy");
+    assert_eq!(
+        share(share_body(
+            Client::CalendarServer,
+            "/dav/principals/cy/",
+            None
+        ))
+        .status,
+        200
+    );
+    assert!(
+        !repo
+            .0
+            .lock()
+            .unwrap()
+            .shares
+            .contains_key(&("cal1".into(), "cy".into()))
+    );
+
+    // Nextcloud: its `principal:` hrefs, a `set` alone reading.
+    let r = share(share_body(
+        Client::OwnCloud,
+        "principal:principals/cy",
+        Some(Asked::Read),
+    ));
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert_eq!(
+        repo.0
+            .lock()
+            .unwrap()
+            .shares
+            .get(&("cal1".into(), "cy".into())),
+        Some(&Access::Read)
+    );
+    let sharees = invite(acl::OC, Client::OwnCloud);
+    let cy = sharees
+        .iter()
+        .find(|s| s.href == "/dav/principals/cy/")
+        .expect("cy, made a path");
+    assert_eq!(cy.access, Asked::Read);
+    let raw = body(&ask(
+        &repo,
+        "PROPFIND",
+        "/dav/calendars/cal1/",
+        Some(0),
+        r#"<d:propfind xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns"><d:prop><o:invite/></d:prop></d:propfind>"#,
+    ));
+    assert!(
+        raw.contains("<d:href>principal:principals/cy</d:href>"),
+        "{raw}"
+    );
+
+    // Refused as draft-pot's is: an address, itself, no access said.
+    assert!(
+        body(&share(share_body(
+            Client::CalendarServer,
+            "mailto:x@example.org",
+            Some(Asked::Read)
+        )))
+        .contains("recognized-principal")
+    );
+    assert!(
+        body(&share(share_body(
+            Client::OwnCloud,
+            "/dav/principal/",
+            Some(Asked::Read)
+        )))
+        .contains("allowed-sharee")
+    );
+    let bare = r#"<cs:share xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/"><cs:set><d:href>/dav/principals/cy/</d:href></cs:set></cs:share>"#;
+    assert_eq!(share(bare.into()).status, 400);
+    // Protected.
+    let set = r#"<d:propertyupdate xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/"><d:set><d:prop><cs:invite/></d:prop></d:set></d:propertyupdate>"#;
+    assert!(
+        body(&ask(&repo, "PROPPATCH", "/dav/calendars/cal1/", None, set))
+            .contains("cannot-modify-protected-property")
+    );
+}

@@ -2,7 +2,7 @@
 # (see that file for each message's comments). Messages missing here
 # show in English. Translated on Weblate: see docs/TRANSLATING.md.
 
-cloud-settings-explained = تُرفع المرفقات الأكبر مما يقبله خادم الصادر لديك إلى هنا وتُرسل كروابط بدلًا من ذلك: إلى Nextcloud، أو مجلد WebDAV، أو Google Drive أو OneDrive أو Proton Drive الخاص بحساب بريد، أو Dropbox، أو حاوية متوافقة مع S3، أو iCloud Drive. لا تُشارَك الرسائل المشفّرة بهذه الطريقة أبدًا.
+cloud-settings-explained = تُرفع المرفقات الأكبر مما يقبله خادم الصادر لديك إلى هنا وتُرسل كروابط بدلًا من ذلك: إلى Nextcloud، أو مجلد WebDAV، أو Google Drive أو OneDrive أو Proton Drive أو Tuta Drive الخاص بحساب بريد، أو Dropbox، أو حاوية متوافقة مع S3، أو iCloud Drive. لا تُشارَك الرسائل المشفّرة بهذه الطريقة أبدًا.
 cloud-settings-kind = التخزين
 cloud-settings-server-address = عنوان الخادم
 cloud-settings-folder-address = عنوان المجلد
@@ -68,3 +68,58 @@ cloud-settings-link-password-on-caption = أبلغ المستلمين بكلمة
 cloud-settings-link-password = كلمة مرور الرابط
 
 cloud-settings-needs-link-password = اكتب كلمة مرور للروابط.
+
+cloud-settings-links = الروابط المرسلة
+
+cloud-settings-links-caption = انسخ روابط الملفات التي أرسلتها من Tuta Drive أو غيّرها أو أنهِها.
+
+cloud-settings-links-show = عرض
+
+cloud-settings-links-refresh = تحديث
+
+cloud-settings-links-loading = جارٍ التحميل…
+
+cloud-settings-links-none = لم تُرسل أي روابط بعد.
+
+cloud-settings-links-more = { $count ->
+        [zero] لا روابط أقدم مخفية.
+        [one] رابط أقدم واحد غير معروض.
+        [two] رابطان أقدم غير معروضين.
+        [few] { $count } روابط أقدم غير معروضة.
+        [many] { $count } رابطًا أقدم غير معروض.
+       *[other] { $count } رابط أقدم غير معروض.
+    }
+
+cloud-settings-link-sent = أُرسل في { $date }
+
+cloud-settings-link-ends = ينتهي في { $date }
+
+cloud-settings-link-no-end = لا ينتهي
+
+cloud-settings-link-protected = يحتاج إلى كلمة المرور
+
+cloud-settings-link-copy = نسخ الرابط
+
+cloud-settings-link-copied = نُسخ الرابط
+
+cloud-settings-link-new-end = يتوقف عن العمل بعد
+
+cloud-settings-link-add-password = إضافة كلمة مرور
+
+cloud-settings-link-remove-password = إزالة كلمة المرور
+
+cloud-settings-link-password-title = تغيير الرابط؟
+
+cloud-settings-link-password-body = يحصل { $name } على رابط جديد ويتوقف الرابط القديم عن العمل. ينسخ Picacho الرابط الجديد لترسله.
+
+cloud-settings-link-new-copied = نُسخ الرابط الجديد. لم يعد الرابط القديم يعمل.
+
+cloud-settings-link-changed = تغيّر الرابط
+
+cloud-settings-link-stop = إيقاف المشاركة
+
+cloud-settings-link-stop-title = إيقاف مشاركة { $name }؟
+
+cloud-settings-link-stop-body = يتوقف الرابط عن العمل. يبقى الملف في Tuta Drive.
+
+cloud-settings-link-stopped = انتهى الرابط

@@ -1711,7 +1711,7 @@ impl MailApp {
         if let Some(a) = self
             .accounts
             .iter()
-            .find(|a| a.id == account && a.server_send_later)
+            .find(|a| a.id == account && a.server_send_later && !a.activesync())
             .cloned()
         {
             self.scheduled_sending.insert(id.clone());

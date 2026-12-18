@@ -34,6 +34,8 @@ contacts-user-name = Nombre de usuario
 
 contacts-password = Contraseña
 
+contacts-client-id = ID de cliente
+
 contacts-connecting = Conectando…
 
 contacts-connect = Conectar
@@ -42,7 +44,7 @@ contacts-files = Archivos
 
 contacts-vcard-files = Archivos vCard, CSV y LDIF
 
-contacts-files-hint = Importar lee archivos vCard, CSV (de Google, Outlook o Thunderbird) y LDIF.
+contacts-files-hint = Importar lee archivos vCard (2.1, 3.0 y 4.0), CSV (de Google, Outlook o Thunderbird) y LDIF.
 
 contacts-import = Importar…
 
@@ -435,6 +437,18 @@ contacts-pgp-inline = En línea
 contacts-pgp-pinned = Hay una clave pública fijada para esta persona.
 
 contacts-pgp-pins = Al cifrar se fija la clave pública que Picacho tiene de esta persona.
+
+contacts-pgp-for = Ajustes para
+
+contacts-pgp-all = Todas las direcciones
+
+contacts-pgp-mime-type = Enviar como
+
+contacts-pgp-mime-type-caption = Se usa cuando el correo que le envías no va firmado ni cifrado.
+
+contacts-pgp-plain = Texto sin formato
+
+contacts-pgp-html = HTML
 
 contacts-tuta-shares-lists = Tuta comparte listas de contactos con otros usuarios de Tuta, no tus contactos.
 

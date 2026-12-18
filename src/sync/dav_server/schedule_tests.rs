@@ -348,3 +348,140 @@ fn content_lines_are_read_with_their_quotes() {
     assert_ne!(tag(&MEETING.replace("T100000", "T090000")), Some(t));
     assert_eq!(tag(super::super::tests::EVENT), None);
 }
+
+#[test]
+fn someone_taken_off_one_repeat_is_told_of_that_repeat_alone() {
+    let repo = scheduling(&[ME]);
+    assert_eq!(put(&repo, SERIES, &[]).status, 201);
+    sent(&repo);
+    // Bob left out of the 22nd: an override naming Amy alone.
+    let without_bob = SERIES.replace(
+        "END:VCALENDAR\r\n",
+        "BEGIN:VEVENT\r\nUID:s1\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261222T100000\r\nDTSTART;TZID=Europe/Berlin:20261222T100000\r\nSUMMARY:Weekly\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:amy@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    );
+    assert_eq!(put(&repo, &without_bob, &[]).status, 204);
+    let out = sent(&repo);
+    let to_bob: Vec<&Outgoing> = out
+        .iter()
+        .filter(|m| m.to.contains(&"bob@example.org".to_owned()))
+        .collect();
+    assert_eq!(to_bob.len(), 1, "{out:#?}");
+    assert_eq!(to_bob[0].method, "CANCEL");
+    let text = crate::sync::ical::unfold(&to_bob[0].text).join("\n");
+    assert!(
+        text.contains("RECURRENCE-ID;TZID=Europe/Berlin:20261222T100000"),
+        "{text}"
+    );
+    assert!(text.contains("STATUS:CANCELLED") && !text.contains("RRULE"));
+    assert!(
+        !out.iter()
+            .any(|m| m.to.contains(&"carl@example.org".to_owned()))
+    );
+
+    // Back in it: invited again.
+    assert_eq!(put(&repo, SERIES, &[]).status, 204);
+    let out = sent(&repo);
+    assert!(
+        out.iter()
+            .any(|m| m.method == "REQUEST" && m.to.contains(&"bob@example.org".to_owned()))
+    );
+}
+
+const INVITED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:i1\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261201T100000Z\r\nDTEND:20261201T110000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Review\r\nSEQUENCE:2\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:amy@example.org\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:bob@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+#[test]
+fn an_attendee_changes_only_their_own_part() {
+    let repo = scheduling(&["amy@example.org"]);
+    assert_eq!(put(&repo, INVITED, &[]).status, 201);
+    let refused = |text: &str| {
+        let r = put(&repo, text, &[]);
+        assert_eq!(r.status, 403, "{text}");
+        assert!(body(&r).contains("allowed-attendee-scheduling-object-change"));
+    };
+    refused(&INVITED.replace("SUMMARY:Review", "SUMMARY:Mine now"));
+    refused(&INVITED.replace("T100000Z", "T120000Z"));
+    refused(&INVITED.replace("ATTENDEE;PARTSTAT=ACCEPTED:mailto:bob@example.org\r\n", ""));
+    // Their answer, alarms, TRANSP, X- properties, and a delegate.
+    let own = INVITED
+        .replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED;RSVP=FALSE")
+        .replace(
+            "SUMMARY:Review\r\n",
+            "SUMMARY:Review\r\nTRANSP:TRANSPARENT\r\nX-APP-COLOR:red\r\nDTSTAMP:20261105T000000Z\r\n",
+        )
+        .replace(
+            "END:VEVENT",
+            "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT",
+        )
+        .replace(
+            "ORGANIZER:",
+            "ATTENDEE;DELEGATED-FROM=\"mailto:amy@example.org\":mailto:cy@example.org\r\nORGANIZER:",
+        );
+    let r = put(&repo, &own, &[]);
+    assert_eq!(r.status, 204, "{}", body(&r));
+    sent(&repo);
+    // One repeat declined: an override at the master's time.
+    let one = own.replace(
+        "END:VCALENDAR",
+        "BEGIN:VEVENT\r\nUID:i1\r\nRECURRENCE-ID:20261208T100000Z\r\nDTSTART:20261208T100000Z\r\nDTEND:20261208T110000Z\r\nSUMMARY:Review\r\nSEQUENCE:2\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE;PARTSTAT=DECLINED:mailto:amy@example.org\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:bob@example.org\r\nATTENDEE;DELEGATED-FROM=\"mailto:amy@example.org\":mailto:cy@example.org\r\nTRANSP:TRANSPARENT\r\nEND:VEVENT\r\nEND:VCALENDAR",
+    );
+    let r = put(&repo, &one, &[]);
+    assert_eq!(r.status, 204, "{}", body(&r));
+    let out = sent(&repo);
+    assert_eq!(out.len(), 1);
+    assert!(out[0].text.contains("PARTSTAT=DECLINED"));
+    // Moved, it isn't theirs to move.
+    refused(&one.replace("DTSTART:20261208T100000Z", "DTSTART:20261208T150000Z"));
+    // A repeat left out may stay out, not come back.
+    let left_out = one.replace(
+        "RRULE:FREQ=WEEKLY\r\n",
+        "RRULE:FREQ=WEEKLY\r\nEXDATE:20261215T100000Z\r\n",
+    );
+    assert_eq!(put(&repo, &left_out, &[]).status, 204);
+    refused(&one);
+    // An override taken away only with its repeat left out.
+    refused(&own.replace(
+        "RRULE:FREQ=WEEKLY\r\n",
+        "RRULE:FREQ=WEEKLY\r\nEXDATE:20261215T100000Z\r\n",
+    ));
+    let gone = own.replace(
+        "RRULE:FREQ=WEEKLY\r\n",
+        "RRULE:FREQ=WEEKLY\r\nEXDATE:20261215T100000Z,20261208T100000Z\r\n",
+    );
+    assert_eq!(put(&repo, &gone, &[]).status, 204);
+    // The organizer's own copy changes freely.
+    let repo = scheduling(&["boss@example.com"]);
+    assert_eq!(put(&repo, INVITED, &[]).status, 201);
+    assert_eq!(
+        put(
+            &repo,
+            &INVITED.replace("SUMMARY:Review", "SUMMARY:Renamed"),
+            &[]
+        )
+        .status,
+        204
+    );
+}
+
+#[test]
+fn the_phones_apps_writes_are_scheduled_too() {
+    let repo = scheduling(&[ME]);
+    let etag = write_scheduled(&repo, "cal1", "m1.ics", MEETING, &Condition::New).unwrap();
+    let out = sent(&repo);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].method, "REQUEST");
+    assert!(kept(&repo).contains("SCHEDULE-STATUS=1.1"));
+    remove_scheduled(&repo, "cal1", "m1.ics", Some(&etag)).unwrap();
+    let out = sent(&repo);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].method, "CANCEL");
+    // Address books aren't scheduled.
+    write_scheduled(
+        &repo,
+        "book1",
+        "c.vcf",
+        super::super::tests::CARD,
+        &Condition::New,
+    )
+    .unwrap();
+    assert!(sent(&repo).is_empty());
+}

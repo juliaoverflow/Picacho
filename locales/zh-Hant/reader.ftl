@@ -189,6 +189,8 @@ reader-keep-on-server = 儲存到伺服器
 
 reader-tuta-sender-verified = Tuta 已驗證寄件者的金鑰。
 
+reader-tuta-sender-verified-by-you = Tuta 已驗證寄件者的金鑰，你也驗證過這個金鑰。
+
 reader-tuta-sender-failed = Tuta 無法驗證寄件者的金鑰。
 
 reader-tuta-sender-downgraded = 使用較舊的加密：寄件者未經驗證。
@@ -223,6 +225,20 @@ proton-extras-eo-password = 密碼
 
 proton-extras-eo-open = 開啟
 
+proton-extras-eo-reply = 回覆
+
+proton-extras-eo-send-reply = 寄出回覆
+
+proton-extras-eo-attach = 附加檔案…
+
+proton-extras-eo-remove-file = 移除 { $name }
+
+proton-extras-eo-replied = 已透過 Proton 寄出回覆。
+
+proton-extras-eo-replied-tuta = 已透過 Tuta 寄出回覆。
+
+proton-extras-eo-password-first = 請先輸入郵件的密碼。
+
 tuta-report-spam = 檢舉垃圾郵件
 
 tuta-report-phishing = 檢舉釣魚郵件
@@ -230,3 +246,12 @@ tuta-report-phishing = 檢舉釣魚郵件
 tuta-reported-spam = 已向 Tuta 檢舉為垃圾郵件。
 
 tuta-reported-phishing = 已向 Tuta 檢舉為釣魚郵件。
+
+tuta-report-asked-title = { $count ->
+        [one] 要向 Tuta 檢舉這封郵件為垃圾郵件嗎？
+       *[other] 要向 Tuta 檢舉這 { $count } 封郵件為垃圾郵件嗎？
+    }
+
+tuta-report-asked-body = 這樣 Tuta 就能讀取這些郵件（且僅限這些郵件），以改進其垃圾郵件過濾器。
+
+tuta-report-asked-report = 檢舉

@@ -83,3 +83,5 @@ jmap-extras-delivered = distribué
 jmap-extras-read = lu
 
 jmap-extras-kept-in-server-files = Conservé sur le serveur sous le nom { $name }, dans Mail Attachments.
+
+jmap-extras-kept-in-server-files-link = Conservé sur le serveur sous le nom { $name }, dans Mail Attachments. Son lien est copié.

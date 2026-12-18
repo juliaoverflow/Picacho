@@ -84,8 +84,30 @@ public-links-copy = Copiar enlace
 
 public-links-delete = Eliminar
 
+public-links-label = Usar etiqueta
+
 public-links-delete-title = ¿Eliminar este enlace?
 
 public-links-delete-body = Las apps que lo usan dejan de recibir este calendario.
 
 public-links-unreadable = Este enlace no se puede abrir aquí.
+
+public-links-shared-with-you = Calendarios compartidos contigo
+
+public-links-shared-calendar = Calendario compartido
+
+public-links-shared-from = De { $from } a { $to } · { $access }
+
+public-links-shared-reads = ver eventos
+
+public-links-shared-writes = ver y cambiar eventos
+
+public-links-accept = Aceptar
+
+public-links-decline = Rechazar
+
+public-links-declined = Calendario rechazado.
+
+public-links-accepted-verified = Calendario añadido. La firma de quien lo comparte coincide con su clave fijada.
+
+public-links-accepted-unverified = Calendario añadido. No hay ninguna clave fijada para quien lo comparte, así que no se pudo comprobar su firma.

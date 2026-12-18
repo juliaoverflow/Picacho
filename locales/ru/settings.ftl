@@ -988,6 +988,8 @@ tuta-settings-automatic-contacts = Добавлять получателей в 
 
 tuta-settings-apps-caption = В приложениях Tuta.
 
+tuta-settings-plaintext-caption = Новые сообщения начинаются как обычный текст, здесь и в приложениях Tuta.
+
 tuta-settings-domains-caption = Добавьте показанную запись TXT к своему домену, затем добавьте домен здесь.
 
 tuta-settings-verify-record = TXT: { $record }
@@ -1026,7 +1028,7 @@ tuta-settings-report-moved = Письма, перенесённые в «Спа�
 
 tuta-settings-report-moved-caption = Отправлять ли в Tuta письма, которые вы переносите в «Спам», чтобы улучшить её спам-фильтр.
 
-tuta-settings-report-ask = Только при жалобе
+tuta-settings-report-ask = Спрашивать каждый раз
 
 tuta-settings-report-always = Всегда сообщать
 
@@ -1044,11 +1046,29 @@ tuta-security-factor-name = Название
 
 tuta-security-confirm = Подтвердить паролем
 
-tuta-security-confirm-caption = Нужен, чтобы показать код восстановления или убрать шаг входа. Используется один раз и не сохраняется.
+tuta-security-confirm-caption = Нужен, чтобы показать код восстановления, добавить ключ безопасности или убрать шаг входа. Используется один раз и не сохраняется.
 
 tuta-security-factors = Двухэтапный вход
 
 tuta-security-factors-caption = Приложения-аутентификаторы и ключи безопасности, которые запрашиваются при входе.
+
+tuta-security-add-security-key = Добавить ключ безопасности
+
+tuta-security-add-phone = Добавить ключ доступа на телефоне
+
+tuta-security-add-other-device = Добавить ключ доступа на другом устройстве
+
+tuta-security-add-windows-hello = Добавить через Windows Hello
+
+tuta-security-key-caption = Сначала введите пароль выше. Если хотите, дайте ключу имя в поле.
+
+tuta-security-key-pin = PIN-код ключа
+
+tuta-security-key-twice = Используйте ключ дважды: один раз, чтобы добавить его, и ещё раз, чтобы проверить, что Tuta его принимает.
+
+tuta-security-key-added = Ключ безопасности добавлен.
+
+tuta-security-type-password = Сначала введите пароль Tuta.
 
 tuta-security-no-factors = Ничего не настроено.
 
@@ -1145,6 +1165,12 @@ tuta-keys-hide-qr = Скрыть QR-код
 
 tuta-keys-qr-caption = Отсканируйте в приложении Tuta, чтобы проверить { $address }.
 
+tuta-keys-shared = Ключи общих ящиков
+
+tuta-keys-shared-caption = Другие сверяют их, когда пишут в общий ящик.
+
+tuta-keys-no-shared-key = У этого ящика пока нет ключа идентификации. Его администраторы могут создать ключ в приложении Tuta.
+
 tuta-keys-contacts = Ключи контактов
 
 tuta-keys-contacts-caption = Ключи людей, которым вы писали: доверенные при первом использовании или проверенные вами.
@@ -1213,7 +1239,19 @@ tuta-keys-forgotten = Ключ забыт.
 
 tuta-keys-scan = Проверить по QR-коду
 
-tuta-keys-scan-caption = Отсканируйте код ключа контакта любым QR-сканером и вставьте сюда его текст.
+tuta-keys-scan-caption = Используйте изображение кода ключа контакта или текст, который из него прочитал QR-сканер.
+
+tuta-keys-from-picture = Из изображения…
+
+tuta-keys-paste-picture = Вставить изображение
+
+tuta-keys-choose-picture = Выберите изображение кода ключа
+
+tuta-keys-no-picture-copied = Изображение не скопировано.
+
+tuta-keys-no-code-in-picture = На этом изображении не найден QR-код.
+
+tuta-keys-picture-too-large = Это изображение слишком большое.
 
 tuta-keys-scanned = Текст из QR-кода
 
@@ -1286,6 +1324,18 @@ tuta-templates-group-removed = Группа шаблонов удалена.
 tuta-templates-saved = Сохранено в Tuta.
 
 tuta-templates-removed = Удалено в Tuta.
+
+tuta-templates-invitations = Приглашения в группы шаблонов
+
+tuta-templates-invitations-caption = Группы шаблонов, которыми с вами поделились другие пользователи Tuta. Принятая группа добавляется к вашим.
+
+tuta-templates-accepted = Группа шаблонов добавлена.
+
+tuta-templates-invitee = Адрес Tuta приглашаемого
+
+tuta-templates-invite-caption = Пригласите пользователя Tuta с выбранным доступом.
+
+tuta-templates-type-an-address = Сначала введите адрес Tuta.
 
 proton-security-group = Безопасность Proton
 

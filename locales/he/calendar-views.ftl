@@ -121,6 +121,8 @@ calendar-views-show-zone = הצגה
 calendar-views-remove-zone = הסרה
 calendar-views-zone-changes = הפרש השעות משתנה ב-{ $day }; השעות שלצד מוצגות לפי { $shown }.
 
+calendar-views-travel = { $minutes } דק׳ נסיעה
+
 calendar-views-calendar-system = יומן
 
 calendar-views-calendar-name = { $calendar ->

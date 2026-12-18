@@ -130,6 +130,8 @@ calendar-fastmail-icloud-nextcloud-radicale-mailbox-org = Fastmail أو iCloud �
 calendar-server = الخادم
 calendar-user-name = اسم المستخدم
 calendar-password = كلمة المرور
+
+calendar-client-id = معرّف العميل
 calendar-connecting = جارٍ الاتصال…
 calendar-connect = اتصال
 calendar-calendar-server-jmap = خادم التقويم (JMAP)
@@ -150,6 +152,12 @@ calendar-new-calendar-or-task = تقويم أو مهمة جديدة
 calendar-make-calendar = إنشاء تقويم
 calendar-add-task = إضافة مهمة
 calendar-rename = إعادة تسمية
+
+calendar-move-up = نقل لأعلى
+
+calendar-move-down = نقل لأسفل
+
+calendar-moved = نُقل التقويم.
 calendar-delete = حذف
 calendar-the-server-keeps-mb-of-yours = المستخدم { $used } ميغابايت، والمتبقي { $left } ميغابايت.
 calendar-calendars = التقويمات
@@ -610,8 +618,22 @@ dav-calendars-no-delegators = لم يجعلك أحد مفوَّضًا عنه.
 
 calendar-all-day-reminders = أحداث اليوم بأكمله:
 
+calendar-task-reminders = مهام تستحق في وقت محدد:
+
+calendar-task-day-reminders = مهام تستحق في يوم محدد:
+
+calendar-task-when-due = عند الاستحقاق
+
 calendar-all-day-on-the-day = في اليوم نفسه الساعة 9:00
 
 calendar-all-day-the-day-before = اليوم السابق الساعة 9:00
 
 calendar-all-day-a-week-before = قبل أسبوع الساعة 9:00
+
+calendar-proton-meet = إضافة رابط Proton Meet
+
+calendar-proton-meet-caption = ينشئ Proton اجتماع فيديو لهذا الحدث. يحصل الضيوف على رابطه.
+
+calendar-poll-share-busy = إرسال أوقات انشغالي
+
+calendar-poll-keep-busy = عدم إرسالها

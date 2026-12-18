@@ -19,6 +19,8 @@ pub(super) fn api_whole_most(a: &Account) -> usize {
         crate::sync::gmail::WHOLE_MOST
     } else if a.graph() {
         crate::sync::graph::WHOLE_MOST
+    } else if a.activesync() {
+        crate::sync::ews::activesync::WHOLE_MOST
     } else {
         crate::sync::ews::WHOLE_MOST
     };
@@ -83,6 +85,8 @@ impl Backend {
         } else if a.graph() {
             let id = graph::graph_id(a, m).ok_or_else(other)?;
             self.with_graph(a, |s| s.parts(id))?
+        } else if a.activesync() {
+            self.eas_parts(a, m)?
         } else if a.ews() {
             let id = ews::ews_id(a, m).ok_or_else(other)?;
             self.with_ews(a, |s| s.parts(id))?
@@ -96,6 +100,21 @@ impl Backend {
     /// `read_api_parts` for many messages of one account, in the
     /// service's batches: by row id. Those gone are left out.
     fn api_parts_of(&self, a: &Account, mails: &[Mail]) -> Result<HashMap<String, Parts>> {
+        // ActiveSync reads one message's parts at a time.
+        if a.activesync() {
+            let mut out = HashMap::with_capacity(mails.len());
+            for m in mails {
+                match self.eas_parts(a, m) {
+                    Ok(parts) => {
+                        self.note_traffic(a, parts.len());
+                        out.insert(m.id.clone(), parts);
+                    }
+                    Err(e) if crate::sync::rest::not_found(&e) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            return Ok(out);
+        }
         // The service's id of each, and its row's.
         let by_service: HashMap<&str, &str> = mails
             .iter()
@@ -192,6 +211,7 @@ impl Backend {
                 let id = graph::graph_id(a, m).ok_or_else(other)?;
                 self.with_graph(a, |s| s.attachment(id, section))?
             }
+            _ if a.activesync() => self.eas_attachment(a, section)?,
             _ if a.ews() => self.with_ews(a, |s| s.attachment(section))?,
             _ => bail!(other()),
         };

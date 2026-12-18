@@ -146,7 +146,7 @@ impl Backend {
             self.read_notes_gmail(a, kind)?
         } else if a.graph() {
             self.read_notes_graph(a, kind)?
-        } else if a.ews() {
+        } else if a.ews() && !a.activesync() {
             self.read_notes_ews(a, kind)?
         } else if a.provider == Provider::Jmap {
             self.read_notes_jmap(a, kind)?
@@ -182,7 +182,7 @@ impl Backend {
             self.write_note_gmail(a, &raw, old)
         } else if a.graph() {
             self.write_note_graph(a, &raw, old)
-        } else if a.ews() {
+        } else if a.ews() && !a.activesync() {
             self.write_note_ews(a, &raw, old)
         } else if a.provider == Provider::Jmap {
             self.write_note_jmap(a, &raw, old)

@@ -123,11 +123,22 @@ fn a_series_picacho_cant_expand_is_expanded_by_the_server() -> Result<()> {
         .map(|o| o.start)
         .collect();
     assert_eq!(shown, [1_795_510_800, 1_798_016_400]);
-    // Nothing is known past what the server expanded.
+    // Past what the server expanded, nothing more is known.
     let (_, until) = moon.event.served_within.unwrap();
     assert!(
         ical::occurrences(&moon.event, &moon.overrides, until, until + 400 * 86_400).is_empty()
     );
+    // Expanded over a range leaving its first time out, that time still
+    // shows, as before anything was expanded.
+    let later = ical::Event {
+        served_within: Some((from + 86_400, to)),
+        ..moon.event.clone()
+    };
+    let shown: Vec<i64> = ical::occurrences(&later, &[], from, to)
+        .iter()
+        .map(|o| o.start)
+        .collect();
+    assert_eq!(shown, [1_795_510_800, 1_798_016_400]);
     // The series is written as it came, without what the server gave.
     assert!(!ical::to_store(&moon.event).contains("served"));
 
@@ -144,7 +155,7 @@ fn a_series_picacho_cant_expand_is_expanded_by_the_server() -> Result<()> {
 
 /// RFC 4791 §9.6.6: a calendar the account can only read is asked for its
 /// series with only the changed occurrences from the range's start on;
-/// before it, they show nothing. A server refusing it is asked again
+/// before it, they show at their rule's times. A server refusing it is asked again
 /// without it, and not asked with it after.
 #[test]
 fn a_read_only_calendar_is_read_with_a_limited_recurrence_set() -> Result<()> {
@@ -189,7 +200,6 @@ fn a_read_only_calendar_is_read_with_a_limited_recurrence_set() -> Result<()> {
     )?;
     assert!(!cals[0].no_limit_set);
     let series = &events[0];
-    assert_eq!(series.event.served_within.map(|(a, _)| a), Some(from));
     // From the range on, as the server said, the moved one moved.
     let shown: Vec<i64> =
         ical::occurrences(&series.event, &series.overrides, from, from + 14 * 86_400)
@@ -197,15 +207,18 @@ fn a_read_only_calendar_is_read_with_a_limited_recurrence_set() -> Result<()> {
             .map(|o| o.start)
             .collect();
     assert_eq!(shown, [1_796_032_800, 1_796_634_000]);
-    // Before the range, not known.
-    assert!(
-        ical::occurrences(&series.event, &series.overrides, from - 30 * 86_400, from).is_empty()
-    );
+    // Before the range, the rule's times.
+    let before: Vec<i64> =
+        ical::occurrences(&series.event, &series.overrides, from - 14 * 86_400, from)
+            .iter()
+            .map(|o| o.start)
+            .collect();
+    assert_eq!(before, [1_794_819_600, 1_795_424_400]);
 
     *refusing.lock().unwrap() = true;
     let (cals, events) = sync(&server(port), "secret", tls(), &[cal], &[], &[], (from, to))?;
     assert!(cals[0].no_limit_set);
-    assert_eq!(events[0].event.served_within, None);
+    assert_eq!(events[0].overrides.len(), 1);
     assert_eq!(handle.join().unwrap().len(), 3);
     Ok(())
 }

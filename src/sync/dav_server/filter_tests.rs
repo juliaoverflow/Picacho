@@ -15,7 +15,17 @@ fn cal_filter(inner: &str) -> Result<Option<CompFilter>, Refusal> {
 }
 
 fn matches(inner: &str, text: &str) -> bool {
-    calendar_matches(&cal_filter(inner).unwrap().unwrap(), text)
+    matches_in(inner, text, &Clock::Zone(chrono_tz::UTC))
+}
+
+fn matches_in(inner: &str, text: &str, k: &Clock) -> bool {
+    calendar_matches(&cal_filter(inner).unwrap().unwrap(), text, k)
+}
+
+fn clock(inner: &str, calendar_zone: &str) -> Result<Clock, Refusal> {
+    let xml = format!(r#"<c:calendar-query {CAL}>{inner}</c:calendar-query>"#);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    Clock::of_query(doc.root_element(), calendar_zone)
 }
 
 fn range(comp: &str, start: &str, end: &str) -> String {
@@ -339,4 +349,108 @@ fn limits_are_read_strictly() {
         Err(400)
     );
     assert_eq!(read("<card:limit/>"), Err(400));
+}
+
+#[test]
+fn repeats_after_a_change_to_this_and_the_future_take_its_times() {
+    // Weekly at 10:00; from the third on, at 14:00 for half an hour.
+    let moved = ics(concat!(
+        "BEGIN:VEVENT\r\nUID:f\r\nDTSTART:20250106T100000Z\r\nDTEND:20250106T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=6\r\nEND:VEVENT\r\n",
+        "BEGIN:VEVENT\r\nUID:f\r\nRECURRENCE-ID;RANGE=THISANDFUTURE:20250120T100000Z\r\nDTSTART:20250120T140000Z\r\nDTEND:20250120T143000Z\r\nEND:VEVENT\r\n",
+    ));
+    let at = |start: &str, end: &str| range("VEVENT", start, end);
+    assert!(
+        matches(&at("20250113T100000Z", "20250113T103000Z"), &moved),
+        "before it"
+    );
+    assert!(
+        !matches(&at("20250127T100000Z", "20250127T110000Z"), &moved),
+        "no longer at its old time"
+    );
+    assert!(matches(&at("20250127T140000Z", "20250127T141000Z"), &moved));
+    assert!(
+        !matches(&at("20250203T143000Z", "20250203T150000Z"), &moved),
+        "with the change's length"
+    );
+}
+
+#[test]
+fn floating_times_and_dates_are_read_in_the_zone_asked() {
+    let floating = ics(
+        "BEGIN:VEVENT\r\nUID:z\r\nDTSTART:20261210T100000\r\nDTEND:20261210T110000\r\nEND:VEVENT\r\n",
+    );
+    let q = range("VEVENT", "20261210T150000Z", "20261210T151000Z");
+    let york = Clock::Zone(chrono_tz::America::New_York);
+    assert!(matches_in(&q, &floating, &york));
+    assert!(!matches(&q, &floating), "10:00 UTC");
+    // All-day repeats keep to the day where clocks change (1 Nov 2026).
+    let mondays = ics(
+        "BEGIN:VEVENT\r\nUID:m\r\nDTSTART;VALUE=DATE:20261019\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\n",
+    );
+    assert!(!matches_in(
+        &range("VEVENT", "20261102T040000Z", "20261102T045959Z"),
+        &mondays,
+        &york
+    ));
+    assert!(matches_in(
+        &range("VEVENT", "20261103T043000Z", "20261103T045000Z"),
+        &mondays,
+        &york
+    ));
+    // A zone the item defines itself repeats by its own clock.
+    let own = ics(concat!(
+        "BEGIN:VTIMEZONE\r\nTZID:Custom\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0300\r\nTZOFFSETTO:+0300\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n",
+        "BEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Custom:20261210T100000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\n",
+    ));
+    assert!(matches_in(
+        &range("VEVENT", "20261211T070000Z", "20261211T071000Z"),
+        &own,
+        &york
+    ));
+    assert!(!matches_in(
+        &range("VEVENT", "20261211T100000Z", "20261211T110000Z"),
+        &own,
+        &york
+    ));
+}
+
+#[test]
+fn the_zone_is_the_querys_else_the_calendars() {
+    let floating = ics("BEGIN:VEVENT\r\nUID:z\r\nDTSTART:20261210T100000\r\nEND:VEVENT\r\n");
+    let at = |k: &Clock, utc: &str| {
+        matches_in(&range("VEVENT", utc, "20261210T235959Z"), &floating, k)
+            && !matches_in(&range("VEVENT", "20261210T000000Z", utc), &floating, k)
+    };
+    let berlin = clock("<c:timezone-id>Europe/Berlin</c:timezone-id>", "Asia/Tokyo").unwrap();
+    assert!(at(&berlin, "20261210T090000Z"));
+    let tokyo = clock("", "Asia/Tokyo").unwrap();
+    assert!(at(&tokyo, "20261210T010000Z"));
+    assert!(matches!(clock("", "").unwrap(), Clock::Local));
+    let own = clock(
+        "<c:timezone>BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Somewhere\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0500\r\nTZOFFSETTO:+0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nEND:VCALENDAR\r\n</c:timezone>",
+        "",
+    )
+    .unwrap();
+    assert!(at(&own, "20261210T050000Z"));
+    assert_eq!(
+        clock("<c:timezone-id>Mars/Olympus</c:timezone-id>", "").unwrap_err(),
+        Refusal::Timezone
+    );
+    assert_eq!(
+        clock(
+            "<c:timezone-id>UTC</c:timezone-id><c:timezone>x</c:timezone>",
+            ""
+        )
+        .unwrap_err(),
+        Refusal::Timezone
+    );
+    assert_eq!(
+        clock("<c:timezone>BEGIN:VCALENDAR</c:timezone>", "").unwrap_err(),
+        Refusal::TimezoneData
+    );
+    let huge = format!(
+        "<c:timezone>{}</c:timezone>",
+        "x".repeat(MAX_QUERY_ZONE + 1)
+    );
+    assert_eq!(clock(&huge, "").unwrap_err(), Refusal::TimezoneData);
 }

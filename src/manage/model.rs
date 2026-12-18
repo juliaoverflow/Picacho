@@ -542,7 +542,9 @@ pub struct Account {
     /// Exchange Web Services: the server's EWS address
     /// (`https://mail.example.com/EWS/Exchange.asmx`), as Autodiscover
     /// found it or as entered; empty: `/EWS/Exchange.asmx` at
-    /// `incoming_host`.
+    /// `incoming_host`. ActiveSync's address
+    /// (`https://mail.example.com/Microsoft-Server-ActiveSync`) where the
+    /// server has no EWS (`Account::activesync`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ews_url: String,
     /// Exchange: sign in with Basic (the name and password themselves,
@@ -836,7 +838,11 @@ impl Account {
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
-        format!("https://{host}/EWS.AccessAsUser.All")
+        if self.activesync() {
+            format!("https://{host}/EAS.AccessAsUser.All")
+        } else {
+            format!("https://{host}/EWS.AccessAsUser.All")
+        }
     }
     /// Exchange Web Services: where its requests go.
     pub fn ews_endpoint(&self) -> String {
@@ -866,9 +872,15 @@ impl Account {
     pub fn graph(&self) -> bool {
         self.api && self.provider == Provider::Outlook && self.sso.is_none()
     }
-    /// Whether it is an Exchange Server account (Exchange Web Services).
+    /// Whether it is an Exchange Server account (Exchange Web Services, or
+    /// ActiveSync where the server has no EWS).
     pub fn ews(&self) -> bool {
         self.provider == Provider::Ews
+    }
+    /// Whether it is an Exchange account reached through Exchange
+    /// ActiveSync: its server's address (`ews_url`) is ActiveSync's.
+    pub fn activesync(&self) -> bool {
+        self.ews() && crate::sync::ews::activesync::is_url(&self.ews_url)
     }
     /// Whether it is a Tuta account, read and sent through Tuta's API.
     pub fn tuta(&self) -> bool {

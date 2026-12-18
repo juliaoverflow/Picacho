@@ -16,7 +16,7 @@ filters-name-the-label = ציינו את שם התווית.
 filters-filters-saved-on-the-server = מסננים ששמורים בשרת
 filters-from-the-server = מהשרת: { $t }
 filters-server-administrator = מנהל השרת: { $t }
-filters-this-server-also-offers-this-mailbox = השרת הזה מציע את תיבת הדואר הזו גם דרך JMAP ({ $host }), שמסתנכרן מהר יותר ומקבל שינויים בדחיפה. הוסיפו אותה שוב ובחרו JMAP כדי להשתמש בו.
+filters-this-server-also-offers-this-mailbox = השרת הזה מציע את תיבת הדואר הזו גם דרך JMAP ({ $host }), שמסתנכרן מהר יותר ומקבל שינויים בדחיפה.
 filters-made-while-offline-will-reach-the =
     { $count ->
         [one] שינוי אחד
@@ -178,4 +178,8 @@ filters-server-reply-edit-here = עריכה כאן
 
 filters-server-reply-turn-off = כיבוי
 
-filters-vacation-formatted-kept = השרת שומר גם גרסה מעוצבת. היא עוקבת אחרי הטקסט כשמשנים אותו.
+filters-vacation-formatted = גרסה מעוצבת
+
+filters-vacation-formatted-caption = נשלחת במקום הטקסט באפליקציות דואר שמציגות עיצוב. אם תשנו רק את הטקסט, היא תיווצר ממנו מחדש; רוקנו אותה כדי לשלוח רק את הטקסט.
+
+filters-vacation-html-placeholder = <p>אני לא כאן עד יום שני.</p>

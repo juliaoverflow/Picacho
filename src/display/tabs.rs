@@ -176,6 +176,9 @@ pub(super) enum TabAction {
     /// A new tab after the open one: this mailbox of this account (or
     /// view), or the open mailbox afresh.
     New(Option<(String, Mailbox)>),
+    /// A new tab after the open one showing what the open one shows, with
+    /// this message open.
+    Message(String),
     Switch(usize),
     Close(usize),
     /// Closes every tab but this one.
@@ -203,6 +206,7 @@ impl MailApp {
         }
         match action {
             TabAction::New(target) => self.new_tab(target, w, cx),
+            TabAction::Message(id) => self.new_message_tab(id, w, cx),
             TabAction::Switch(i) => self.switch_tab(i, w, cx),
             TabAction::Close(i) => self.close_tab(i, w, cx),
             TabAction::CloseActive => {
@@ -337,6 +341,21 @@ impl MailApp {
         let mut tab = TabPlace::blank();
         tab.place.account = account;
         tab.place.mailbox = mailbox;
+        self.tabs.list.insert(active + 1, tab.clone());
+        self.tabs.active = active + 1;
+        self.open_tab_place(tab, w, cx);
+        self.reveal_active_tab();
+    }
+
+    fn new_message_tab(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
+        if self.messages.find(&id).is_none() {
+            return;
+        }
+        let current = self.tab_snapshot(cx, true);
+        let active = self.tabs.active;
+        let mut tab = current.clone();
+        tab.selected = Some(id);
+        self.tabs.list[active] = current;
         self.tabs.list.insert(active + 1, tab.clone());
         self.tabs.active = active + 1;
         self.open_tab_place(tab, w, cx);

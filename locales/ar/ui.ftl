@@ -35,6 +35,8 @@ ui-api-key = مفتاح API
 ui-proton-pass-extra-password = كلمة مرور إضافية (اختيارية)
 ui-sign-in-to-proton-pass = تسجيل الدخول إلى Proton Pass
 ui-user-name = اسم المستخدم
+
+ui-client-id-optional = لتسجيل الدخول عبر المتصفح، إن احتاج الخادم إليه
 ui-password-or-app-password = كلمة المرور أو كلمة مرور التطبيق
 ui-title = العنوان
 ui-where-optional = المكان (اختياري)
@@ -384,7 +386,7 @@ ui-messages-2 = { $count ->
        *[other] { $count } رسالة
     }
 ui-recommended = موصى به
-ui-private-email-designed-for-picacho-sign = بريد خاص مصمم لـ Picacho. سجّل الدخول مرة واحدة، دون كلمات مرور لنسخها.
+ui-private-email-designed-for-picacho-sign = بريد خاص مصمم لـ Picacho.
 ui-use-another-provider = استخدام مزوّد آخر
 ui-email-address = عنوان البريد الإلكتروني
 ui-change = تغيير

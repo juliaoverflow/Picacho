@@ -67,6 +67,9 @@ ui-sign-in-to-proton-pass = Sign In to Proton Pass
 
 ui-user-name = User name
 
+# Placeholder of the Client ID field in calendar and contacts settings.
+ui-client-id-optional = For browser sign-in, if the server needs one
+
 ui-password-or-app-password = Password or app password
 
 ui-title = Title

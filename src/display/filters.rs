@@ -146,7 +146,10 @@ impl MailApp {
             }
             return;
         }
-        if !(a.imap() || a.provider == Provider::Jmap || a.native_api() || a.ews())
+        if !(a.imap()
+            || a.provider == Provider::Jmap
+            || a.native_api()
+            || (a.ews() && !a.activesync()))
             || a.incoming_host.is_empty()
         {
             return;

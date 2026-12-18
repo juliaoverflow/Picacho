@@ -143,6 +143,18 @@ meetings-booking-no-hours = В ваших рабочих часах нет вр�
 
 meetings-booking-edit = Изменить
 
+meetings-booking-notes = Заметки
+
+meetings-booking-notes-hint = О чём встреча
+
+meetings-booking-place = Место
+
+meetings-booking-place-hint = Где встречаетесь
+
+meetings-booking-calendar = Записи попадают в
+
+meetings-booking-calendar-caption = Календарь, в который добавляются новые записи.
+
 meetings-booking-save = Сохранить страницу
 
 meetings-booking-changed = Страница изменена.
@@ -192,3 +204,5 @@ meetings-poll-was-cancelled = Этот опрос отменён.
 meetings-poll-is-closed = Голосование в этом опросе завершено.
 
 meetings-vote-first = Сначала выберите «Да», «Возможно» или «Нет» для какого-нибудь времени.
+
+meetings-poll-other-mode = Этот опрос просит голос такого вида, который Picacho отправить не может.

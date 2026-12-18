@@ -79,3 +79,5 @@ jmap-extras-delivered = entregado
 jmap-extras-read = leído
 
 jmap-extras-kept-in-server-files = Guardado en el servidor como { $name }, en Mail Attachments.
+
+jmap-extras-kept-in-server-files-link = Guardado en el servidor como { $name }, en Mail Attachments. Su enlace está copiado.

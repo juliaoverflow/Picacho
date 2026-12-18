@@ -369,7 +369,7 @@ impl MailApp {
         }
         self.accounts
             .iter()
-            .find(|a| &a.id == id && a.provider != Provider::Pop3)
+            .find(|a| &a.id == id && a.provider != Provider::Pop3 && !a.activesync())
             .cloned()
     }
     /// The server search for the current query and mailbox, if one was made.

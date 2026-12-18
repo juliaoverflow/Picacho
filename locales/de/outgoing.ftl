@@ -59,3 +59,5 @@ outgoing-free-busy-answer = Wann { $who } beschäftigt ist, wie angefragt.
 outgoing-poll-votes = Stimmen: { $poll }
 
 outgoing-voted-in-poll = { $name } hat bei der Umfrage { $poll } abgestimmt.
+
+outgoing-poll-decided = Die Umfrage { $poll } ist entschieden: { $when }.

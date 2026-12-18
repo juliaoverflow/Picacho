@@ -63,3 +63,5 @@ jmap-extras-delivered = נמסר
 jmap-extras-read = נקרא
 
 jmap-extras-kept-in-server-files = נשמר בשרת בשם { $name }, ב-Mail Attachments.
+
+jmap-extras-kept-in-server-files-link = נשמר בשרת בשם { $name }, ב-Mail Attachments. הקישור שלו הועתק.

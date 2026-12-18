@@ -234,6 +234,8 @@ manage-calendar-attach-files-to-events-on-a = 可在 CalDAV 日历的活动中�
 
 manage-calendar-this-event-is-no-longer-in = 此活动已不在您的日历中。请重新读取。
 
+manage-calendar-reminders-unreadable = 无法读取你其他设备共享的提醒。
+
 manage-calendar-attachments-are-kept-on-caldav-calendars = 附件保存在 CalDAV 日历中。
 
 manage-calendar-give-the-event-a-title = 请为活动命名。
@@ -620,15 +622,15 @@ manage-jmap-attachment-not-found = 找不到附件
 
 manage-jmap-enter-a-folder-name-without = 请输入不含“/”的文件夹名称。
 
-manage-jmap-only-jmap-folders-are-moved-this = 只有 JMAP 文件夹能以这种方式移动。
+manage-jmap-only-jmap-folders-are-moved-this = 只有 JMAP 和 Tuta 文件夹能以这种方式移动。
 
 manage-jmap-a-folder-cant-go-inside-itself = 文件夹无法移入它自己。
 
 manage-jmap-you-may-not-make-folders-inside = 你不能在“{ $folder }”内置立文件夹。
 
-manage-jmap-only-jmap-folders-are-subscribed-to = 只有 JMAP 文件夹能以这种方式订阅。
+manage-jmap-only-jmap-folders-are-subscribed-to = 只有 IMAP 和 JMAP 文件夹能以这种方式订阅。
 
-manage-jmap-only-jmap-folders-are-listed-this = 只有 JMAP 文件夹能以这种方式列出。
+manage-jmap-only-jmap-folders-are-listed-this = 只有 IMAP 和 JMAP 文件夹能以这种方式列出。
 
 manage-jmap-this-jmap-server-has-no-server = 这个 JMAP 服务器没有服务器端筛选器，只有自动回复。
 
@@ -1336,7 +1338,7 @@ manage-calendar-only-proton-accounts = 只有未透过 Bridge 登录的 Proton �
 
 manage-calendar-proton-calendar-doesnt-send-invitations = Proton 的服务器不会发送邀请：Picacho 会以日历的地址发送邀请电子邮件，就像 Proton 自己的应用程序一样。
 
-manage-calendar-proton-keeps-the-series-answer = Proton 日历对这个重复活动只保留一个回复，因此这次重复会显示整个系列的回复；主办人收到的是您发送的回复。
+manage-calendar-proton-keeps-the-series-answer = 你的 Proton 日历中没有这次重复；主办人收到的是你发送的回复。
 
 manage-calendar-subscribed-calendars-are-read-only = 订阅的日历为唯读：其中的活动属于发布者。
 
@@ -1709,6 +1711,8 @@ manage-compose-assist-strayed = { $service } 写出的内容与要求不符。�
 manage-delegation-copy-not-allowed = 这封邮件的副本在你自己的已发送邮件中：Microsoft 尚未允许 Picacho 在 { $mailbox } 的已发送邮件中保存副本。请在设置中重新保存该地址以允许。
 
 manage-delegation-copy-unreachable = 这封邮件的副本在你自己的已发送邮件中：你的账户无法打开 { $mailbox } 的已发送邮件。其管理员可以授予你访问该邮箱的权限。
+manage-activesync-not-offered = Exchange ActiveSync 无法执行此操作。
+manage-activesync-cant-hold = Exchange ActiveSync 无法保留邮件稍后发送。
 
 manage-delegation-copy-access-declined = Microsoft 没有授予 Picacho 从共享邮箱发送的权限，因此无法将它们的副本保存在各自的已发送邮件中。
 
@@ -1751,6 +1755,8 @@ manage-tuta-the-folder-no-longer-exists-at = 文件夹“{ $name }”在 Tuta �
 manage-tuta-enter-your-tuta-password = 输入你的 Tuta 密码。
 manage-tuta-that-tuta-account-doesnt-have = 该 Tuta 账户没有 { $email }。请登录该地址所属的账户。
 manage-tuta-this-message-isnt-from-tuta = 此邮件不是来自 Tuta。
+
+manage-reply-file-unreadable = 无法读取 { $name }。
 manage-tuta-tuta-doesnt-move-mail-to = Tuta 不会将邮件移到{ $label }。
 manage-tuta-a-draft-at-tuta-is-too = Tuta 上有一份草稿太大，无法在此打开。
 
@@ -1840,6 +1846,8 @@ manage-extras-relayed-mail-waits = { $count ->
 
 manage-cloud-tuta-link-password-missing = Tuta Drive 链接需要密码，但没有保存任何密码。请在“设置 → 撰写 → 大型附件”中重新设置。
 
+manage-cloud-tuta-links-not-tuta-drive = 大型附件不会从 Tuta Drive 分享。
+
 manage-calendar-drive-tasks-only = Drive 中的工作仅适用于 Proton 或 Tuta 账号的日历。
 
 manage-calendar-tuta-tasks-waiting = 在这里对工作所做的更改尚未同步到 Tuta Drive。待其可连接后请重试。
@@ -1850,7 +1858,7 @@ manage-calendar-tuta-task-too-large = 此工作太大，无法保存到 Tuta Dri
 
 manage-dav-server-full = Picacho 不再为应用保留更多此类项目。请先移除一些。
 
-manage-dav-server-no-color = 只有日历才有颜色。
+manage-dav-server-no-color = 通讯录没有颜色。
 
 manage-dav-server-no-calendars = 此应用看不到任何日历。
 
@@ -1919,6 +1927,10 @@ manage-calendar-delegates-are-a-caldav-servers = 代理人在 CalDAV 服务器�
 manage-calendar-too-many-delegators = 请先减少所显示的人员日历数量。
 
 manage-calendar-delegated-calendar-isnt-yours = 此日历属于将你指定为代理人的人，只有对方才能更改。
+
+manage-calendar-only-caldav-calendars-are-ordered = 只有 CalDAV 日历可以移动。
+
+manage-calendar-this-calendar-isnt-there-anymore = 这个日历已不存在。
 
 manage-calendar-dav-shared-with-you = { $who } 与你共享了“{ $name }”。请在“设置 → 日历”中接受。
 

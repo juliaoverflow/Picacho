@@ -194,6 +194,8 @@ calendar-views-show-zone = Afficher
 calendar-views-remove-zone = Retirer
 calendar-views-zone-changes = Le décalage horaire change le { $day } ; les heures affichées sont celles du { $shown }.
 
+calendar-views-travel = { $minutes } min de trajet
+
 calendar-views-calendar-system = Calendrier
 
 calendar-views-calendar-name = { $calendar ->

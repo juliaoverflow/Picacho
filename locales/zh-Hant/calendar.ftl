@@ -99,6 +99,8 @@ calendar-fastmail-icloud-nextcloud-radicale-mailbox-org = Fastmail、iCloud、Ne
 calendar-server = 伺服器
 calendar-user-name = 使用者名稱
 calendar-password = 密碼
+
+calendar-client-id = 用戶端 ID
 calendar-connecting = 正在連線…
 calendar-connect = 連線
 calendar-calendar-server-jmap = 行事曆伺服器（JMAP）
@@ -119,6 +121,12 @@ calendar-new-calendar-or-task = 新增行事曆或工作
 calendar-make-calendar = 建立行事曆
 calendar-add-task = 新增工作
 calendar-rename = 重新命名
+
+calendar-move-up = 上移
+
+calendar-move-down = 下移
+
+calendar-moved = 已移動行事曆。
 calendar-delete = 刪除
 calendar-the-server-keeps-mb-of-yours = 已使用 { $used } MB，剩餘 { $left } MB。
 calendar-calendars = 行事曆
@@ -538,8 +546,22 @@ dav-calendars-no-delegators = 沒有人將你指定為代理人。
 
 calendar-all-day-reminders = 全天活動：
 
+calendar-task-reminders = 在某個時間到期的工作：
+
+calendar-task-day-reminders = 在某一天到期的工作：
+
+calendar-task-when-due = 到期時
+
 calendar-all-day-on-the-day = 當天 9:00
 
 calendar-all-day-the-day-before = 前一天 9:00
 
 calendar-all-day-a-week-before = 一週前 9:00
+
+calendar-proton-meet = 新增 Proton Meet 連結
+
+calendar-proton-meet-caption = Proton 會為此活動建立視訊會議。參與者會收到會議連結。
+
+calendar-poll-share-busy = 寄出我的忙碌時間
+
+calendar-poll-keep-busy = 不寄出

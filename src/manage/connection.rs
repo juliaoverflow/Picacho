@@ -1207,6 +1207,7 @@ impl Backend {
         self.gmail.lock().unwrap().remove(id);
         self.graph.lock().unwrap().remove(id);
         self.ews.lock().unwrap().remove(id);
+        self.eas.lock().unwrap().remove(id);
     }
     /// Signs out of an account's pooled connection, if any.
     pub(super) fn disconnect(&self, id: &str) {

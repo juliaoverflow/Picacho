@@ -35,6 +35,8 @@ ui-api-key = API 金鑰
 ui-proton-pass-extra-password = 額外密碼（選填）
 ui-sign-in-to-proton-pass = 登入 Proton Pass
 ui-user-name = 使用者名稱
+
+ui-client-id-optional = 用於瀏覽器登入，僅在伺服器需要時填寫
 ui-password-or-app-password = 密碼或應用程式專用密碼
 ui-title = 標題
 ui-where-optional = 地點（選填）
@@ -310,7 +312,7 @@ ui-deselect = 取消選取
 ui-has-attachments-2 = 有附件
 ui-messages-2 = { $count } 封郵件
 ui-recommended = 推薦
-ui-private-email-designed-for-picacho-sign = 專為 Picacho 設計的私密電子郵件。只需登入一次，不必複製任何密碼。
+ui-private-email-designed-for-picacho-sign = 專為 Picacho 設計的私密電子郵件。
 ui-use-another-provider = 使用其他服務供應商
 ui-email-address = 電子郵件地址
 ui-change = 變更

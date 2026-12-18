@@ -37,6 +37,8 @@ contacts-user-name = 使用者名稱
 
 contacts-password = 密碼
 
+contacts-client-id = 用戶端 ID
+
 contacts-connecting = 連線中…
 
 contacts-connect = 連線
@@ -45,7 +47,7 @@ contacts-files = 檔案
 
 contacts-vcard-files = vCard、CSV 和 LDIF 檔案
 
-contacts-files-hint = 匯入功能可讀取 vCard、CSV（來自 Google、Outlook 或 Thunderbird）和 LDIF 檔案。
+contacts-files-hint = 匯入功能可讀取 vCard（2.1、3.0 和 4.0）、CSV（來自 Google、Outlook 或 Thunderbird）和 LDIF 檔案。
 
 contacts-import = 匯入…
 
@@ -418,6 +420,18 @@ contacts-pgp-inline = 內嵌
 contacts-pgp-pinned = 已為對方固定了一個公開金鑰。
 
 contacts-pgp-pins = 加密時會固定 Picacho 所持有的對方公開金鑰。
+
+contacts-pgp-for = 設定對象
+
+contacts-pgp-all = 所有地址
+
+contacts-pgp-mime-type = 寄送格式
+
+contacts-pgp-mime-type-caption = 用於寄給對方但未簽署也未加密的郵件。
+
+contacts-pgp-plain = 純文字
+
+contacts-pgp-html = HTML
 
 contacts-tuta-shares-lists = Tuta 與其他 Tuta 使用者共用的是聯絡人清單，而不是你的聯絡人。
 

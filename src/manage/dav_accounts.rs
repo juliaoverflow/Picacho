@@ -55,6 +55,8 @@ impl MailProvider {
         match a.provider {
             Provider::Jmap => Some(Self::Jmap),
             Provider::Outlook if a.graph() => Some(Self::Graph),
+            // ActiveSync's calendars and contacts aren't read here yet.
+            Provider::Ews if a.activesync() => None,
             Provider::Ews => Some(Self::Ews),
             Provider::Gmail if a.sso.is_none() => Some(Self::Google),
             Provider::Proton => Some(Self::Proton),

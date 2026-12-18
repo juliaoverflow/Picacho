@@ -9,10 +9,11 @@
 //! - `limit-recurrence-set`: a calendar the account can only read is
 //!   asked for its series with only the changed occurrences from the start
 //!   of the range on, so a meeting changed hundreds of times over years
-//!   doesn't come whole each time. Its series then show nothing before
-//!   that start (`ical::Event::served_within`). A calendar that may be
-//!   written is always read whole: what is written back must keep every
-//!   changed occurrence.
+//!   doesn't come whole each time. Before that start its series show at
+//!   their rule's times (EXDATEs still apply; changes made to single
+//!   occurrences there aren't known). A calendar that may be written is
+//!   always read whole: what is written back must keep every changed
+//!   occurrence.
 //!
 //! A server that refuses either (or answers `expand` unexpanded) isn't
 //! asked again for that calendar (`Calendar::no_expand`, `no_limit_set`).
@@ -70,16 +71,6 @@ pub(super) fn expand_element((from, to): (i64, i64)) -> String {
 /// range: a calendar that can't be written, whose server hasn't refused.
 pub(super) fn limits(cal: &Calendar) -> bool {
     !cal.writable && !cal.no_limit_set
-}
-
-/// Notes the range a limited query was answered for on each series read
-/// by it.
-pub(super) fn mark_limited(events: &mut [Stored], range: (i64, i64)) {
-    for s in events {
-        if !s.event.recurrence.trim().is_empty() || !s.event.rdates.is_empty() {
-            s.event.served_within = Some(range);
-        }
-    }
 }
 
 /// The occurrence starts in an `expand` answer's data: each instance's
@@ -158,10 +149,7 @@ pub(super) fn expand_series(
         };
         for s in events.iter_mut().filter(|s| s.href == href) {
             s.event.served_starts = Some(starts.clone());
-            s.event.served_within = Some(match s.event.served_within {
-                Some((a, b)) => (a.max(range.0), b.min(range.1)),
-                None => range,
-            });
+            s.event.served_within = Some(range);
         }
     }
     true

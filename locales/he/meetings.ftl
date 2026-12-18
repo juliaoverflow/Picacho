@@ -139,6 +139,18 @@ meetings-booking-no-hours = שעות העבודה שלך לא משאירות ז�
 
 meetings-booking-edit = עריכה
 
+meetings-booking-notes = הערות
+
+meetings-booking-notes-hint = על מה הפגישה
+
+meetings-booking-place = מקום
+
+meetings-booking-place-hint = איפה נפגשים
+
+meetings-booking-calendar = הזמנות נכנסות אל
+
+meetings-booking-calendar-caption = היומן שאליו מתווספות הזמנות חדשות.
+
 meetings-booking-save = שמירת הדף
 
 meetings-booking-changed = הדף שונה.
@@ -188,3 +200,5 @@ meetings-poll-was-cancelled = הסקר הזה בוטל.
 meetings-poll-is-closed = ההצבעה בסקר הזה הסתיימה.
 
 meetings-vote-first = בחרו קודם כן, אולי או לא עבור מועד.
+
+meetings-poll-other-mode = הסקר הזה מבקש סוג הצבעה ש-Picacho לא יכולה לשלוח.

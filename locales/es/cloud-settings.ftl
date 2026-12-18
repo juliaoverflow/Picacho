@@ -1,4 +1,4 @@
-cloud-settings-explained = Los adjuntos demasiado grandes para tu servidor de salida se suben aquí y se envían como enlaces: a Nextcloud, a una carpeta WebDAV, a Google Drive, OneDrive o Proton Drive de una cuenta de correo, a Dropbox, a un bucket compatible con S3 o a iCloud Drive. Los mensajes cifrados nunca se comparten así.
+cloud-settings-explained = Los adjuntos demasiado grandes para tu servidor de salida se suben aquí y se envían como enlaces: a Nextcloud, a una carpeta WebDAV, a Google Drive, OneDrive, Proton Drive o Tuta Drive de una cuenta de correo, a Dropbox, a un bucket compatible con S3 o a iCloud Drive. Los mensajes cifrados nunca se comparten así.
 
 cloud-settings-kind = Almacenamiento
 
@@ -120,3 +120,54 @@ cloud-settings-link-password-on-caption = Dile la contraseña a los destinatario
 cloud-settings-link-password = Contraseña del enlace
 
 cloud-settings-needs-link-password = Escribe una contraseña para los enlaces.
+
+cloud-settings-links = Enlaces enviados
+
+cloud-settings-links-caption = Copia, cambia o termina los enlaces a archivos que enviaste desde Tuta Drive.
+
+cloud-settings-links-show = Mostrar
+
+cloud-settings-links-refresh = Actualizar
+
+cloud-settings-links-loading = Cargando…
+
+cloud-settings-links-none = Aún no has enviado enlaces.
+
+cloud-settings-links-more = { $count ->
+        [one] No se muestra { $count } enlace más antiguo.
+       *[other] No se muestran { $count } enlaces más antiguos.
+    }
+
+cloud-settings-link-sent = Enviado el { $date }
+
+cloud-settings-link-ends = Caduca el { $date }
+
+cloud-settings-link-no-end = No caduca
+
+cloud-settings-link-protected = Pide la contraseña
+
+cloud-settings-link-copy = Copiar enlace
+
+cloud-settings-link-copied = Enlace copiado
+
+cloud-settings-link-new-end = Deja de funcionar tras
+
+cloud-settings-link-add-password = Añadir contraseña
+
+cloud-settings-link-remove-password = Quitar contraseña
+
+cloud-settings-link-password-title = ¿Cambiar el enlace?
+
+cloud-settings-link-password-body = { $name } recibe un enlace nuevo y el anterior deja de funcionar. Picacho copia el nuevo enlace para que lo envíes.
+
+cloud-settings-link-new-copied = Enlace nuevo copiado. El anterior ya no funciona.
+
+cloud-settings-link-changed = Enlace cambiado
+
+cloud-settings-link-stop = Dejar de compartir
+
+cloud-settings-link-stop-title = ¿Dejar de compartir { $name }?
+
+cloud-settings-link-stop-body = El enlace deja de funcionar. El archivo sigue en Tuta Drive.
+
+cloud-settings-link-stopped = Enlace terminado

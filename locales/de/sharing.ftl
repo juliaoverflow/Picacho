@@ -87,8 +87,30 @@ public-links-copy = Link kopieren
 
 public-links-delete = Löschen
 
+public-links-label = Label verwenden
+
 public-links-delete-title = Diesen Link löschen?
 
 public-links-delete-body = Apps, die ihn verwenden, erhalten diesen Kalender nicht mehr.
 
 public-links-unreadable = Dieser Link lässt sich hier nicht öffnen.
+
+public-links-shared-with-you = Mit Ihnen geteilte Kalender
+
+public-links-shared-calendar = Geteilter Kalender
+
+public-links-shared-from = Von { $from } an { $to } · { $access }
+
+public-links-shared-reads = Termine sehen
+
+public-links-shared-writes = Termine sehen und ändern
+
+public-links-accept = Annehmen
+
+public-links-decline = Ablehnen
+
+public-links-declined = Kalender abgelehnt.
+
+public-links-accepted-verified = Kalender hinzugefügt. Die Signatur der teilenden Person passt zu ihrem festgehaltenen Schlüssel.
+
+public-links-accepted-unverified = Kalender hinzugefügt. Für die teilende Person ist kein Schlüssel festgehalten, daher konnte ihre Signatur nicht geprüft werden.

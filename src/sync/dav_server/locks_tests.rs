@@ -3,6 +3,7 @@
 // app's; the If header's lists, tags, Not and ETags.
 use super::super::tests::{EVENT, Repo, ask, body};
 use super::*;
+use std::sync::Arc;
 
 fn with_headers(
     repo: &Repo,
@@ -278,4 +279,62 @@ fn if_headers_are_read_with_their_tags_negations_and_etags() {
     );
     assert_eq!(put("</dav/calendars/cal1/other.ics> ([\"v5\"])"), 412);
     assert_eq!(put("(garbage"), 400);
+}
+
+#[test]
+fn locks_kept_somewhere_come_back_until_their_time() {
+    let kept: Arc<std::sync::Mutex<Vec<Lock>>> = Default::default();
+    let keeper = |kept: &Arc<std::sync::Mutex<Vec<Lock>>>| -> Keeper {
+        let kept = kept.clone();
+        Box::new(move |held: &[Lock]| *kept.lock().unwrap() = held.to_vec())
+    };
+    let repo = Repo::with(&[("cal1", "e1.ics", EVENT)]);
+    let repo = Repo(
+        repo.0.clone(),
+        Arc::new(Locks::kept(Vec::new(), keeper(&kept))),
+        "ana".into(),
+    );
+    let item = "/dav/calendars/cal1/e1.ics";
+    let locked = with_headers(&repo, "LOCK", item, &[("Timeout", "Second-60")], EXCLUSIVE);
+    let t = token(&locked);
+    assert_eq!(kept.lock().unwrap().len(), 1, "kept as it's taken");
+
+    // Served again from what was kept: the lock still holds, by its holder.
+    let again = Repo(
+        repo.0.clone(),
+        Arc::new(Locks::kept(kept.lock().unwrap().clone(), keeper(&kept))),
+        "bo".into(),
+    );
+    assert_eq!(with_headers(&again, "PUT", item, &[], EVENT).status, 423);
+    let as_ana = Repo(again.0.clone(), again.1.clone(), "ana".into());
+    assert_eq!(
+        with_headers(
+            &as_ana,
+            "UNLOCK",
+            item,
+            &[("Lock-Token", &format!("<{t}>"))],
+            ""
+        )
+        .status,
+        204
+    );
+    assert!(kept.lock().unwrap().is_empty(), "let go, kept no longer");
+
+    // Past their time, or given longer than any lock is: not taken back.
+    let mut stale = vec![Lock {
+        token: "opaquelocktoken:old".into(),
+        root: item.into(),
+        deep: false,
+        exclusive: true,
+        owner: String::new(),
+        holder: "ana".into(),
+        expires: now_ms() - 1,
+    }];
+    stale.push(Lock {
+        token: "opaquelocktoken:forever".into(),
+        expires: now_ms() + (MAX_LOCK_SECONDS + 60) * 1000,
+        ..stale[0].clone()
+    });
+    let back = Locks::kept(stale, keeper(&kept));
+    assert!(back.on(item).is_empty());
 }

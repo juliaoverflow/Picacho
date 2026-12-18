@@ -59,8 +59,30 @@ public-links-copy = 复制链接
 
 public-links-delete = 删除
 
+public-links-label = 使用标签
+
 public-links-delete-title = 删除此链接？
 
 public-links-delete-body = 使用该链接的应用将不再获取此日历。
 
 public-links-unreadable = 此链接无法在这里打开。
+
+public-links-shared-with-you = 与你共享的日历
+
+public-links-shared-calendar = 共享的日历
+
+public-links-shared-from = 从 { $from } 到 { $to } · { $access }
+
+public-links-shared-reads = 查看活动
+
+public-links-shared-writes = 查看和更改活动
+
+public-links-accept = 接受
+
+public-links-decline = 拒绝
+
+public-links-declined = 已拒绝日历。
+
+public-links-accepted-verified = 已添加日历。共享者的签名与为其固定的密钥相符。
+
+public-links-accepted-unverified = 已添加日历。没有为共享者固定密钥，因此无法检查其签名。

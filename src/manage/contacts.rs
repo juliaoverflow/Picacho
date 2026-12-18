@@ -300,11 +300,13 @@ impl Backend {
         &self,
         url: &str,
         user: &str,
+        client_id: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<usize> {
         if let Some(id) = self.route_first_book() {
-            return self
-                .in_contacts_source(&id, || self.connect_contacts_in_browser(url, user, cancel));
+            return self.in_contacts_source(&id, || {
+                self.connect_contacts_in_browser(url, user, client_id, cancel)
+            });
         }
         ensure!(
             !crate::sync::ldap::is_ldap(url),
@@ -323,7 +325,7 @@ impl Backend {
             &server.url,
             "carddav",
             self.contacts_tls(&server)?,
-            "",
+            client_id,
             &server.user,
             cancel,
         )?;
@@ -1728,6 +1730,47 @@ impl Backend {
                 && url::Url::parse(&b.href)
                     .is_ok_and(|u| crate::sync::dav::in_collection(&card.href, &u))
         })
+    }
+    /// Moves card `uid` to address book `book` of the source worked in,
+    /// on its CardDAV server (MOVE), keeping it whole. False where it
+    /// can't be moved so (another kind of account, a change waiting to go
+    /// out, not on the server): the caller writes it there instead.
+    pub(super) fn move_card_to_book(&self, uid: &str, book: &str) -> Result<bool> {
+        let Some(server) = self.contacts_server() else {
+            return Ok(false);
+        };
+        let mut all = self.contacts();
+        let Some(card) = all.iter().find(|c| c.uid == uid).cloned() else {
+            return Ok(false);
+        };
+        let plain = server.ldap.is_none()
+            && self.contacts_google(&server)?.is_none()
+            && self.contacts_proton(&server)?.is_none()
+            && self.contacts_tuta(&server)?.is_none()
+            && self.contacts_pinal(&server)?.is_none()
+            && self.contacts_ews(&server)?.is_none()
+            && self.contacts_graph(&server)?.is_none()
+            && self.contacts_jmap(&server)?.is_none();
+        let reachable = |h: &str| h.starts_with("http://") || h.starts_with("https://");
+        if !plain
+            || !from_server(&card)
+            || !reachable(&card.href)
+            || !reachable(book)
+            || self.waiting_for(&offline::contacts_queue(), uid)
+        {
+            return Ok(false);
+        }
+        let moved = carddav::move_card(
+            &server,
+            &self.contacts_password()?,
+            self.contacts_tls(&server)?,
+            &card,
+            book,
+        )?;
+        all.retain(|c| c.uid != uid);
+        all.push(moved);
+        self.save_contacts(&all)?;
+        Ok(true)
     }
     /// Removes a contact, from the server too when it's there.
     pub fn delete_contact(&self, uid: &str) -> Result<()> {

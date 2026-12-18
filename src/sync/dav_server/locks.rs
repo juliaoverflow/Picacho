@@ -1,7 +1,8 @@
 //! WebDAV write locks (RFC 4918 §6, §9.10, §9.11) and the `If` header
 //! (§10.4): exclusive and shared, depth 0 or infinity, on items and
-//! collections, kept in memory by the running server (`Locks`), each held
-//! by the app that took it. A lock on a name not taken yet holds it (as
+//! collections, kept by the running server (`Locks`) and, where it's given
+//! somewhere to (`Locks::kept`), across restarts, each held by the app
+//! that took it. A lock on a name not taken yet holds it (as
 //! RFC 2518's lock-null resources did): nothing is made, as an item can't
 //! be empty, and another app can't write there until it's let go.
 //!
@@ -10,7 +11,14 @@
 //! on what changes must have its token submitted by the app holding it.
 use super::*;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Now, in milliseconds since the epoch: locks outlast the process.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
 
 /// The most locks held at once, by every app, and by one.
 pub const MAX_LOCKS: usize = 1_000;
@@ -28,7 +36,7 @@ const MAX_CONDITIONS: usize = 64;
 const TOKEN_PREFIX: &str = "opaquelocktoken:";
 
 /// A lock taken.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Lock {
     pub token: String,
     /// The path it was taken on (a collection's ends with `/`).
@@ -40,7 +48,8 @@ pub struct Lock {
     pub owner: String,
     /// The app holding it (`Repository::me`).
     pub holder: String,
-    expires: Instant,
+    /// When it ends, in milliseconds since the epoch.
+    expires: u64,
 }
 
 impl Lock {
@@ -53,11 +62,7 @@ impl Lock {
         self.exclusive || exclusive
     }
     fn xml(&self) -> String {
-        let left = self
-            .expires
-            .saturating_duration_since(Instant::now())
-            .as_millis()
-            .div_ceil(1000);
+        let left = self.expires.saturating_sub(now_ms()).div_ceil(1000);
         format!(
             "<d:activelock><d:locktype><d:write/></d:locktype><d:lockscope>{}</d:lockscope><d:depth>{}</d:depth>{}<d:timeout>Second-{left}</d:timeout><d:locktoken><d:href>{}</d:href></d:locktoken><d:lockroot><d:href>{}</d:href></d:lockroot></d:activelock>",
             if self.exclusive {
@@ -77,16 +82,78 @@ impl Lock {
     }
 }
 
+/// Where locks are kept between runs: given them after every change.
+pub type Keeper = Box<dyn Fn(&[Lock]) + Send + Sync>;
+
 /// The locks of a running server.
-#[derive(Debug, Default)]
-pub struct Locks(Mutex<Vec<Lock>>);
+#[derive(Default)]
+pub struct Locks {
+    held: Mutex<Vec<Lock>>,
+    keeper: Option<Keeper>,
+}
+
+impl std::fmt::Debug for Locks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Locks").field(&self.held).finish()
+    }
+}
+
+/// The locks held, changed by a request: kept (`Locks::kept`) when let go.
+struct Held<'a> {
+    guard: std::sync::MutexGuard<'a, Vec<Lock>>,
+    keeper: Option<&'a Keeper>,
+    before: usize,
+    changed: bool,
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Vec<Lock>;
+    fn deref(&self) -> &Vec<Lock> {
+        &self.guard
+    }
+}
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Vec<Lock> {
+        self.changed = true;
+        &mut self.guard
+    }
+}
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        if let Some(keep) = self.keeper
+            && (self.changed || self.guard.len() != self.before)
+        {
+            keep(&self.guard);
+        }
+    }
+}
 
 impl Locks {
-    fn live(&self) -> std::sync::MutexGuard<'_, Vec<Lock>> {
-        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        held.retain(|l| l.expires > now);
-        held
+    /// Locks kept between runs: `held` as kept last (those past their time
+    /// are let go), and `keeper` given them after every change.
+    pub fn kept(held: Vec<Lock>, keeper: Keeper) -> Self {
+        let now = now_ms();
+        let held: Vec<Lock> = held
+            .into_iter()
+            .filter(|l| l.expires > now && l.expires <= now + MAX_LOCK_SECONDS * 1000)
+            .take(MAX_LOCKS)
+            .collect();
+        Self {
+            held: Mutex::new(held),
+            keeper: Some(keeper),
+        }
+    }
+    fn live(&self) -> Held<'_> {
+        let mut guard = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        let before = guard.len();
+        let now = now_ms();
+        guard.retain(|l| l.expires > now);
+        Held {
+            guard,
+            keeper: self.keeper.as_ref(),
+            before,
+            changed: false,
+        }
     }
     /// The locks on `path`.
     pub fn on(&self, path: &str) -> Vec<Lock> {
@@ -128,7 +195,7 @@ impl Locks {
         let l = held
             .iter_mut()
             .find(|l| l.token == token && l.holder == holder && l.covers(path))?;
-        l.expires = Instant::now() + Duration::from_secs(seconds);
+        l.expires = now_ms() + seconds * 1000;
         Some(l.clone())
     }
     /// Lets go of the locks on what was at `path` and below (deleted or
@@ -470,7 +537,7 @@ pub(super) fn lock(repo: &dyn Repository, r: &Request, t: &Target) -> Result<Res
         exclusive,
         owner,
         holder: repo.me().to_owned(),
-        expires: Instant::now() + Duration::from_secs(seconds),
+        expires: now_ms() + seconds * 1000,
     });
     Ok(match taken {
         Ok(l) => Response::xml(200, discovery(&l)).header("Lock-Token", format!("<{}>", l.token)),

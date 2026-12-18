@@ -193,3 +193,39 @@ fn gateways_and_marked_books_are_listed_once() -> Result<()> {
     assert_eq!(directories(&[], &many).len(), MAX_DIRECTORIES);
     Ok(())
 }
+
+/// Given an address book's own address, the principal is asked for its
+/// gateways when the book is first read; later syncs keep those found
+/// without asking again.
+#[test]
+fn a_book_given_directly_finds_its_gateways_once() -> Result<()> {
+    const BOOK: &str = "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/ab/ana/own/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype><d:current-user-principal><d:href>/p/ana/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+    let (port, handle) = dav::test_server(6, |method, path, body| match (method, path) {
+        ("PROPFIND", "/ab/ana/own/") => ("207 Multi-Status", BOOK.into()),
+        ("PROPFIND", "/p/ana/") => {
+            assert!(body.contains("<c:directory-gateway/>"), "{body}");
+            ("207 Multi-Status", HOMES.into())
+        }
+        ("REPORT", "/ab/ana/own/") => {
+            ("207 Multi-Status", cards(&[("/ab/ana/own/ana.vcf", "Ana")]))
+        }
+        _ => ("404 Not Found", String::new()),
+    });
+    let base = format!("http://127.0.0.1:{port}");
+    let srv = Server {
+        url: format!("{base}/ab/ana/own/"),
+        ..server(port)
+    };
+    let first = fetch_changes(&srv, "secret", tls(), &[])?;
+    assert_eq!(first.directories, [format!("{base}/directory/")]);
+    let srv = Server {
+        directories: first.directories.clone(),
+        ..srv
+    };
+    // Known cards: the book alone is read, the gateways kept.
+    let again = fetch_changes(&srv, "secret", tls(), &first.cards)?;
+    assert_eq!(again.directories, first.directories);
+    let seen = handle.join().unwrap();
+    assert_eq!(seen.iter().filter(|(_, p, _)| p == "/p/ana/").count(), 1);
+    Ok(())
+}

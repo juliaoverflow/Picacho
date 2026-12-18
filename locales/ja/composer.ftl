@@ -620,3 +620,11 @@ composer-tuta-password = Tuta 以外の受信者向けパスワード
 composer-tuta-password-caption = Tuta を使っていない受信者は、このパスワードで Tuta のサイトから読みます。パスワードは別の方法で伝えてください。
 
 composer-tuta-summary-password = Tuta 以外の受信者向けにパスワード保護あり
+
+composer-server-files-title = サーバーのファイルから添付
+
+composer-server-files-reading = サーバーのファイルを読み込み中…
+
+composer-server-files-none = サーバーにはまだファイルがありません。
+
+composer-server-files-attach = { $name } を添付

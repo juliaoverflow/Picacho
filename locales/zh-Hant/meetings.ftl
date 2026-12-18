@@ -119,6 +119,18 @@ meetings-booking-no-hours = 你的工作時間裡沒有可用於此頁面的時�
 
 meetings-booking-edit = 編輯
 
+meetings-booking-notes = 備註
+
+meetings-booking-notes-hint = 會議的內容
+
+meetings-booking-place = 地點
+
+meetings-booking-place-hint = 見面的地點
+
+meetings-booking-calendar = 預約加入到
+
+meetings-booking-calendar-caption = 新預約會加入這個行事曆。
+
 meetings-booking-save = 儲存頁面
 
 meetings-booking-changed = 頁面已變更。
@@ -168,3 +180,5 @@ meetings-poll-was-cancelled = 此投票已取消。
 meetings-poll-is-closed = 此投票已結束。
 
 meetings-vote-first = 請先為某個時間選擇「是」「也許」或「否」。
+
+meetings-poll-other-mode = 這個投票要求一種 Picacho 無法寄出的投票方式。

@@ -729,6 +729,8 @@ tuta-settings-automatic-contacts = 将收件人添加到联系人
 
 tuta-settings-apps-caption = 在 Tuta 的应用中。
 
+tuta-settings-plaintext-caption = 新邮件以纯文本开始，在这里和 Tuta 的应用中都是如此。
+
 tuta-settings-domains-caption = 先把显示的 TXT 记录添加到你的域名，再在此处添加该域名。
 
 tuta-settings-verify-record = TXT：{ $record }
@@ -767,7 +769,7 @@ tuta-settings-report-moved = 移到垃圾邮件的邮件
 
 tuta-settings-report-moved-caption = 是否把你移到垃圾邮件的邮件发送给 Tuta，以改进其垃圾邮件过滤。
 
-tuta-settings-report-ask = 仅在举报时
+tuta-settings-report-ask = 每次询问
 
 tuta-settings-report-always = 始终举报
 
@@ -785,11 +787,29 @@ tuta-security-factor-name = 名称
 
 tuta-security-confirm = 用密码确认
 
-tuta-security-confirm-caption = 显示恢复码或移除登录步骤时需要。仅使用一次，不会保存。
+tuta-security-confirm-caption = 显示恢复码、添加安全密钥或移除登录步骤时需要。只使用一次，不会保存。
 
 tuta-security-factors = 两步登录
 
 tuta-security-factors-caption = 登录时会要求使用的验证器应用和安全密钥。
+
+tuta-security-add-security-key = 添加安全密钥
+
+tuta-security-add-phone = 在手机上添加密码密钥
+
+tuta-security-add-other-device = 在其他设备上添加密码密钥
+
+tuta-security-add-windows-hello = 通过 Windows Hello 添加
+
+tuta-security-key-caption = 请先在上方输入密码。如有需要，可在栏位中为它命名。
+
+tuta-security-key-pin = 密钥 PIN
+
+tuta-security-key-twice = 你需要使用密钥两次：一次添加，一次确认 Tuta 接受它。
+
+tuta-security-key-added = 已添加安全密钥。
+
+tuta-security-type-password = 请先输入你的 Tuta 密码。
 
 tuta-security-no-factors = 尚未设置。
 
@@ -880,6 +900,12 @@ tuta-keys-hide-qr = 隐藏二维码
 
 tuta-keys-qr-caption = 用 Tuta 应用扫描以验证 { $address }。
 
+tuta-keys-shared = 共享邮箱的密钥
+
+tuta-keys-shared-caption = 其他人写信给共享邮箱时会比对这些密钥。
+
+tuta-keys-no-shared-key = 此邮箱还没有身份密钥。其管理员可以在 Tuta 的应用中创建一个。
+
 tuta-keys-contacts = 联系人的密钥
 
 tuta-keys-contacts-caption = 你写过信的人的密钥：首次使用时信任，或由你验证。
@@ -942,7 +968,19 @@ tuta-keys-forgotten = 已忘记密钥。
 
 tuta-keys-scan = 用二维码验证
 
-tuta-keys-scan-caption = 用任意二维码阅读器扫描联系人的密钥码，然后把其文本粘贴到此处。
+tuta-keys-scan-caption = 使用联系人密钥码的图片，或二维码阅读器从中读出的文本。
+
+tuta-keys-from-picture = 从图片…
+
+tuta-keys-paste-picture = 粘贴图片
+
+tuta-keys-choose-picture = 选择密钥码的图片
+
+tuta-keys-no-picture-copied = 没有复制任何图片。
+
+tuta-keys-no-code-in-picture = 在那张图片中找不到二维码。
+
+tuta-keys-picture-too-large = 那张图片太大了。
 
 tuta-keys-scanned = 二维码中的文本
 
@@ -1015,6 +1053,18 @@ tuta-templates-group-removed = 已移除模板组。
 tuta-templates-saved = 已保存到 Tuta。
 
 tuta-templates-removed = 已从 Tuta 移除。
+
+tuta-templates-invitations = 模板组邀请
+
+tuta-templates-invitations-caption = 其他 Tuta 用户与你共享的模板组。接受后会加入你的模板组。
+
+tuta-templates-accepted = 已添加模板组。
+
+tuta-templates-invitee = 对方的 Tuta 地址
+
+tuta-templates-invite-caption = 以所选的权限邀请 Tuta 用户。
+
+tuta-templates-type-an-address = 请先输入 Tuta 地址。
 
 proton-security-group = Proton 安全
 

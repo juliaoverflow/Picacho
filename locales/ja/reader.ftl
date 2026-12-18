@@ -302,6 +302,8 @@ reader-keep-on-server = サーバーに保存
 
 reader-tuta-sender-verified = Tuta が送信者の鍵を確認しました。
 
+reader-tuta-sender-verified-by-you = Tuta が送信者の鍵を検証しました。この鍵はあなたも検証済みです。
+
 reader-tuta-sender-failed = Tuta は送信者の鍵を確認できませんでした。
 
 reader-tuta-sender-downgraded = 古い暗号化方式のため、送信者は確認されていません。
@@ -336,6 +338,20 @@ proton-extras-eo-password = パスワード
 
 proton-extras-eo-open = 開く
 
+proton-extras-eo-reply = 返信
+
+proton-extras-eo-send-reply = 返信を送信
+
+proton-extras-eo-attach = ファイルを添付…
+
+proton-extras-eo-remove-file = { $name } を削除
+
+proton-extras-eo-replied = Proton 経由で返信を送信しました。
+
+proton-extras-eo-replied-tuta = Tuta 経由で返信を送信しました。
+
+proton-extras-eo-password-first = まずメッセージのパスワードを入力してください。
+
 tuta-report-spam = 迷惑メールとして報告
 
 tuta-report-phishing = フィッシングとして報告
@@ -343,3 +359,12 @@ tuta-report-phishing = フィッシングとして報告
 tuta-reported-spam = Tuta に迷惑メールとして報告しました。
 
 tuta-reported-phishing = Tuta にフィッシングとして報告しました。
+
+tuta-report-asked-title = { $count ->
+        [one] このメッセージを迷惑メールとして Tuta に報告しますか？
+       *[other] { $count } 件のメッセージを迷惑メールとして Tuta に報告しますか？
+    }
+
+tuta-report-asked-body = Tuta は迷惑メールフィルターの改善のため、これらのメッセージだけを読めるようになります。
+
+tuta-report-asked-report = 報告

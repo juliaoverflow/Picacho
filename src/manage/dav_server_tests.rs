@@ -1211,3 +1211,171 @@ fn collections_say_their_zone_and_room_and_only_writers_schedule() -> Result<()>
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
+
+#[test]
+fn locks_hold_across_restarts_until_let_go() -> Result<()> {
+    let (b, path) = backend()?;
+    let (one, _, app, password) = two_notebooks(&b)?;
+    let (other, other_password) = b.add_dav_app("Other", false, Vec::new())?;
+    let item = format!("/dav/calendars/{}/n1.ics", one.id);
+    let lock = r#"<d:lockinfo xmlns:d="DAV:"><d:lockscope><d:exclusive/></d:lockscope><d:locktype><d:write/></d:locktype></d:lockinfo>"#;
+    let token = {
+        let doors = Doors::new(b.clone());
+        let repo = doors.open(&app.user, &password).unwrap();
+        let locked = asked(&*repo, "LOCK", &item, |r| r.body = lock.as_bytes().to_vec());
+        assert_eq!(locked.status, 200);
+        locked
+            .headers
+            .iter()
+            .find(|(n, _)| *n == "Lock-Token")
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert!(
+        b.store
+            .preference(LOCKS)
+            .is_some_and(|j| j.contains(token.trim_matches(['<', '>'])))
+    );
+    // Served again (a restart, or the other process): the lock is there.
+    let doors = Doors::new(b.clone());
+    let theirs = doors.open(&other.user, &other_password).unwrap();
+    let put = |repo: &dyn Repository, header: Option<String>| {
+        asked(repo, "PUT", &item, |r| {
+            r.body = NOTE.as_bytes().to_vec();
+            r.if_header = header;
+        })
+        .status
+    };
+    assert_eq!(put(&*theirs, None), 423);
+    let mine = doors.open(&app.user, &password).unwrap();
+    assert_eq!(put(&*mine, Some(format!("({token})"))), 201);
+    let unlocked = asked(&*mine, "UNLOCK", &item, |r| {
+        r.lock_token = Some(token.clone())
+    });
+    assert_eq!(unlocked.status, 204);
+    assert!(b.store.preference(LOCKS).is_none(), "nothing left kept");
+    let theirs = doors.open(&other.user, &other_password).unwrap();
+    assert_eq!(put(&*theirs, None), 204);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn notebooks_take_the_colours_apps_give() -> Result<()> {
+    let (b, path) = backend()?;
+    let (one, _, app, password) = two_notebooks(&b)?;
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    let collection = format!("/dav/calendars/{}/", one.id);
+    let set = r##"<d:propertyupdate xmlns:d="DAV:" xmlns:ic="http://apple.com/ns/ical/"><d:set><d:prop><ic:calendar-color>#ff8800</ic:calendar-color></d:prop></d:set></d:propertyupdate>"##;
+    let r = asked(&*repo, "PROPPATCH", &collection, |r| {
+        r.body = set.as_bytes().to_vec()
+    });
+    assert_eq!(r.status, 207);
+    assert!(!text_of(&r).contains("403"), "{}", text_of(&r));
+    // On this computer, the notebook's own colour: Picacho shows it too.
+    assert_eq!(b.notebook(&one.href).unwrap().color, "#FF8800");
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    let read = text_of(&asked(&*repo, "PROPFIND", &collection, |r| {
+        r.depth = Some(0);
+        r.body = br#"<d:propfind xmlns:d="DAV:" xmlns:ic="http://apple.com/ns/ical/"><d:prop><ic:calendar-color/></d:prop></d:propfind>"#.to_vec();
+    }));
+    assert!(read.contains(">#FF8800<"), "{read}");
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn a_note_moves_whole_on_its_caldav_server() -> Result<()> {
+    // Picacho B serves two notebooks on its computer; Picacho A keeps them
+    // as notebooks on a CalDAV server, B's, and serves them to an app of
+    // its own.
+    let (b, b_path) = backend()?;
+    let (first, second, b_app, b_password) = two_notebooks(&b)?;
+    let b_repo = Doors::new(b.clone())
+        .open(&b_app.user, &b_password)
+        .unwrap();
+    let at = |o: &Offered, name: &str| format!("/dav/calendars/{}/{name}", o.id);
+    assert_eq!(
+        asked(&*b_repo, "PUT", &at(&first, "n1.ics"), |r| r.body =
+            NOTE.as_bytes().to_vec())
+        .status,
+        201
+    );
+    let served = crate::sync::dav_server::http::serve(0, Arc::new(Doors::new(b.clone())))?;
+
+    let a_path = std::env::temp_dir().join(format!("picacho-dav-server-{}", uuid::Uuid::new_v4()));
+    let mut a = Backend::new(Arc::new(Store::open_with_keys(
+        &a_path,
+        Arc::new(MemoryKeys::default()),
+    )?));
+    a.test_secret = Some(crate::manage::backend::Secret {
+        password: b_password.clone(),
+        ..Default::default()
+    });
+    let a = Arc::new(a);
+    a.in_calendar_source("", || {
+        a.keep_calendar_server(&caldav::Server {
+            url: format!("http://127.0.0.1:{}", served.port()),
+            user: b_app.user.clone(),
+            ..Default::default()
+        })
+    })?;
+    a.sync_notes()?;
+    let remote: Vec<_> = a.notebooks().into_iter().filter(|nb| !nb.local()).collect();
+    assert_eq!(remote.len(), 2, "{remote:?}");
+    let from = remote
+        .iter()
+        .find(|nb| !a.user_notes(Some(&nb.id)).is_empty())
+        .expect("the note read")
+        .clone();
+    let to = remote.iter().find(|nb| nb.id != from.id).unwrap().clone();
+    a.set_dav_enabled(true)?;
+    let offered = a.dav_offered();
+    let served_as = |nb: &crate::manage::backend::journal::Notebook| {
+        offered.iter().find(|o| o.href == nb.id).unwrap().clone()
+    };
+    let (a_from, a_to) = (served_as(&from), served_as(&to));
+    a.set_dav_served(&a_from.id, true)?;
+    a.set_dav_served(&a_to.id, true)?;
+    let (a_app, a_password) = a.add_dav_app("App", false, Vec::new())?;
+    let a_repo = Doors::new(a.clone())
+        .open(&a_app.user, &a_password)
+        .unwrap();
+    let name = a_repo.items(&a_from.id)?.first().unwrap().name.clone();
+
+    let r = asked(&*a_repo, "MOVE", &at(&a_from, &name), |r| {
+        r.destination = Some(at(&a_to, "moved.ics"))
+    });
+    assert_eq!(r.status, 201, "{}", text_of(&r));
+    // Moved on B as one entry, every property of it kept; A knows it
+    // there, as the server has it, with nothing left to write.
+    assert!(b.user_note(&first.href, "note-1").is_none());
+    let there = b
+        .user_note(&second.href, "note-1")
+        .expect("moved on the server");
+    assert!(there.journal.source.contains("X-OTHER-APP:kept"));
+    assert!(a.user_note(&from.id, "note-1").is_none());
+    let moved = a.user_note(&to.id, "note-1").expect("moved here");
+    assert!(
+        !moved.waiting && moved.href.contains(&second.id),
+        "{moved:?}"
+    );
+
+    // A colour for a notebook on the server: set there, so B shows it too.
+    let set = r##"<d:propertyupdate xmlns:d="DAV:" xmlns:ic="http://apple.com/ns/ical/"><d:set><d:prop><ic:calendar-color>#336699</ic:calendar-color></d:prop></d:set></d:propertyupdate>"##;
+    let r = asked(
+        &*a_repo,
+        "PROPPATCH",
+        &format!("/dav/calendars/{}/", a_to.id),
+        |r| r.body = set.as_bytes().to_vec(),
+    );
+    let said = text_of(&r);
+    assert!(!said.contains("403") && !said.contains("424"), "{said}");
+    assert_eq!(b.notebook(&second.href).unwrap().color, "#336699");
+    assert_eq!(a.notebook(&to.id).unwrap().color, "#336699");
+    drop(served);
+    let _ = std::fs::remove_dir_all(a_path);
+    let _ = std::fs::remove_dir_all(b_path);
+    Ok(())
+}

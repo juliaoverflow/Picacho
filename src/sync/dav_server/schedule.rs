@@ -234,6 +234,9 @@ struct Object {
     head: Vec<String>,
     zones: Vec<Vec<String>>,
     comps: Vec<Comp>,
+    /// Each component's index by its RECURRENCE-ID (None: the master),
+    /// the first of each.
+    by_rid: std::collections::HashMap<Option<String>, usize>,
 }
 
 impl Object {
@@ -271,13 +274,22 @@ impl Object {
                 depth = depth.saturating_sub(1);
             }
         }
+        for (i, c) in out.comps.iter().enumerate() {
+            out.by_rid.entry(c.rid()).or_insert(i);
+        }
         out
     }
     fn organizer(&self) -> Option<Party> {
         self.comps.iter().find_map(Comp::organizer)
     }
+    /// The component of repeat `rid` (None: the master).
+    fn at(&self, rid: Option<&str>) -> Option<&Comp> {
+        self.by_rid
+            .get(&rid.map(str::to_owned))
+            .map(|i| &self.comps[*i])
+    }
     fn master(&self) -> Option<&Comp> {
-        self.comps.iter().find(|c| c.rid().is_none())
+        self.at(None)
     }
     /// Those attendees the server schedules, the organizer left out.
     fn recipients(&self, organizer: &str) -> Vec<String> {
@@ -295,6 +307,11 @@ impl Object {
     /// Recipient `who`'s part: the components naming them, the master's
     /// repeats they're left out of as its EXDATEs; alarms left out.
     fn part_of(&self, who: &str) -> Vec<Comp> {
+        self.part(who, true)
+    }
+    /// `part_of`, with the EXDATEs of repeats `who` is left out of where
+    /// `exdates`.
+    fn part(&self, who: &str, exdates: bool) -> Vec<Comp> {
         let named = |c: &Comp| c.attendee(who).is_some_and(|p| p.by_server());
         let in_master = self.master().is_some_and(named);
         let mut out = Vec::new();
@@ -303,7 +320,7 @@ impl Object {
                 continue;
             }
             let mut c = c.without_alarms();
-            if in_master && c.rid().is_none() {
+            if exdates && in_master && c.rid().is_none() {
                 for skipped in self.comps.iter().filter(|o| o.rid().is_some() && !named(o)) {
                     if let Some(rid) = skipped.prop("RECURRENCE-ID") {
                         let (head, value) = parts(rid);
@@ -319,6 +336,76 @@ impl Object {
             out.push(c);
         }
         out
+    }
+    /// The values the master leaves out (EXDATE), upper case.
+    fn exdates(&self) -> std::collections::HashSet<String> {
+        self.master()
+            .map(|m| {
+                m.own()
+                    .filter(|(_, l)| name(l) == "EXDATE")
+                    .flat_map(|(_, l)| {
+                        parts(l)
+                            .1
+                            .split(',')
+                            .map(|v| v.trim().to_ascii_uppercase())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    /// Whether `who` takes part in repeat `rid` (a RECURRENCE-ID value):
+    /// named in its override where it has one, else in the master, but
+    /// for a repeat left out.
+    fn takes_part(
+        &self,
+        who: &str,
+        rid: &str,
+        exdates: &std::collections::HashSet<String>,
+    ) -> bool {
+        let named = |c: &Comp| c.attendee(who).is_some_and(|p| p.by_server());
+        match self.at(Some(rid)) {
+            Some(c) => named(c),
+            None => self.master().is_some_and(named) && !exdates.contains(rid),
+        }
+    }
+    /// The repeats with an override, here or in `other`.
+    fn rids_with(&self, other: &Object) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .by_rid
+            .keys()
+            .chain(other.by_rid.keys())
+            .filter_map(Clone::clone)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+    /// Repeat `rid` of this item as cancelled for `who` (RFC 5546
+    /// §3.2.5, one instance): its override, else the master's details at
+    /// that time.
+    fn cancelled_repeat(&self, who: &str, rid: &str) -> Option<Comp> {
+        const KEPT: &[&str] = &["UID", "SEQUENCE", "SUMMARY", "ORGANIZER"];
+        let base = self.at(Some(rid)).or_else(|| self.master())?;
+        let mut lines = vec![base.lines[0].clone()];
+        let mut attendee = None;
+        let mut start_params = String::new();
+        for (_, l) in base.own() {
+            let n = name(l);
+            if KEPT.contains(&n.as_str()) {
+                lines.push(l.clone());
+            } else if n == "ATTENDEE" && address(parts(l).1) == who {
+                attendee = Some(l.clone());
+            } else if n == "DTSTART" {
+                start_params = parts(l).0[1..].iter().map(|p| format!(";{p}")).collect();
+            }
+        }
+        lines.push(format!("RECURRENCE-ID{start_params}:{rid}"));
+        lines.push(format!("DTSTART{start_params}:{rid}"));
+        lines.push(attendee.unwrap_or_else(|| format!("ATTENDEE:mailto:{who}")));
+        lines.push("STATUS:CANCELLED".into());
+        lines.extend(base.lines.last().cloned());
+        Some(Comp { lines })
     }
 }
 
@@ -465,6 +552,8 @@ fn plan_change(repo: &dyn Repository, before: Option<&str>, after: &str) -> Opti
                 plan.too_many = true;
                 return Some(plan);
             }
+            let now_exdates = now.exdates();
+            let was_exdates = was.as_ref().map(Object::exdates).unwrap_or_default();
             for who in &recipients {
                 let part = now.part_of(who);
                 let forced = now
@@ -472,11 +561,45 @@ fn plan_change(repo: &dyn Repository, before: Option<&str>, after: &str) -> Opti
                     .iter()
                     .filter_map(|c| c.attendee(who))
                     .any(|p| p.force == "REQUEST");
-                let changed = was
+                // Repeats they took part in and no longer do: cancelled
+                // one by one, not invited to again.
+                let dropped: Vec<String> = was
                     .as_ref()
-                    .is_none_or(|w| signature(&w.part_of(who)) != signature(&part));
+                    .map(|w| {
+                        w.rids_with(&now)
+                            .into_iter()
+                            .filter(|rid| {
+                                w.takes_part(who, rid, &was_exdates)
+                                    && !now.takes_part(who, rid, &now_exdates)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // Repeats they're back in count as a change.
+                let rejoined = was.as_ref().is_some_and(|w| {
+                    w.rids_with(&now).iter().any(|rid| {
+                        !w.takes_part(who, rid, &was_exdates)
+                            && now.takes_part(who, rid, &now_exdates)
+                    })
+                });
+                let changed = rejoined
+                    || was.as_ref().is_none_or(|w| {
+                        let before: Vec<Comp> = w
+                            .part(who, false)
+                            .into_iter()
+                            .filter(|c| c.rid().is_none_or(|r| !dropped.contains(&r)))
+                            .collect();
+                        signature(&before) != signature(&now.part(who, false))
+                    });
                 if changed || forced {
                     add(&mut messages, "REQUEST", &me, who, part);
+                }
+                if let Some(w) = &was {
+                    let repeats: Vec<Comp> = dropped
+                        .iter()
+                        .filter_map(|rid| w.cancelled_repeat(who, rid))
+                        .collect();
+                    add(&mut messages, "CANCEL", &me, who, repeats);
                 }
             }
             if let Some(w) = &was {
@@ -759,7 +882,12 @@ fn valid_status(s: &str) -> bool {
 /// cancelled where it's the calendar user's to organize; the organizer
 /// told it's declined where the user's invited, unless `Schedule-Reply:
 /// F` (§8.1). Sent before it's removed; the outcome goes nowhere.
-pub(super) fn on_delete(repo: &dyn Repository, r: &Request, id: &str, text: &str) -> Result<()> {
+pub(super) fn on_delete(
+    repo: &dyn Repository,
+    r: Option<&Request>,
+    id: &str,
+    text: &str,
+) -> Result<()> {
     if !repo.schedules() {
         return Ok(());
     }
@@ -786,8 +914,7 @@ pub(super) fn on_delete(repo: &dyn Repository, r: &Request, id: &str, text: &str
         }
         Role::Attendee(me, organizer) => {
             let quiet = r
-                .schedule_reply
-                .as_deref()
+                .and_then(|r| r.schedule_reply.as_deref())
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("F"));
             let comps: Vec<Comp> = o
                 .comps
@@ -807,6 +934,196 @@ pub(super) fn on_delete(repo: &dyn Repository, r: &Request, id: &str, text: &str
     }
     let plan = Plan::new(&o, messages, false);
     deliver_all(repo, id, &plan);
+    Ok(())
+}
+
+/// A content line as compared for an attendee's change: its name, its
+/// parameters sorted (what only the server writes left out), its value.
+fn canonical(line: &str) -> String {
+    let (head, value) = parts(line);
+    let mut params: Vec<String> = head[1..]
+        .iter()
+        .filter_map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            let k = k.trim().to_ascii_uppercase();
+            (!matches!(k.as_str(), "SCHEDULE-STATUS" | "SCHEDULE-FORCE-SEND"))
+                .then(|| format!("{k}={}", v.trim()))
+        })
+        .collect();
+    params.sort();
+    format!(
+        "{};{}:{}",
+        head[0].trim().to_ascii_uppercase(),
+        params.join(";"),
+        value.trim()
+    )
+}
+
+/// What of a component an attendee `me` may not change (RFC 6638
+/// §3.2.2.1): its properties but stamps, SEQUENCE, TRANSP, a task's
+/// PERCENT-COMPLETE and COMPLETED, `X-` ones, their own ATTENDEE, the
+/// delegates they add, and those `skip` names; alarms aren't in it.
+fn organizers_part(c: &Comp, me: &str, skip: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = c
+        .own()
+        .filter(|(_, l)| {
+            let n = name(l);
+            if n.starts_with("X-")
+                || skip.contains(&n.as_str())
+                || matches!(
+                    n.as_str(),
+                    "DTSTAMP"
+                        | "LAST-MODIFIED"
+                        | "CREATED"
+                        | "SEQUENCE"
+                        | "TRANSP"
+                        | "PERCENT-COMPLETE"
+                        | "COMPLETED"
+                )
+            {
+                return false;
+            }
+            if n == "ATTENDEE" {
+                let own = address(parts(l).1) == me;
+                let delegate = param(l, "DELEGATED-FROM").is_some_and(|f| {
+                    f.split(',')
+                        .any(|f| address(f.trim().trim_matches('"')) == me)
+                });
+                return !own && !delegate;
+            }
+            true
+        })
+        .map(|(_, l)| canonical(l))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether writing `after` over `before` changes only what an attendee
+/// may (RFC 6638 §3.2.2.1), where the copy kept is one the calendar user
+/// is invited to and the server schedules: their own answer, alarms,
+/// TRANSP, a task's progress, `X-` properties; a repeat left out
+/// (EXDATE, or its override taken away for one) or one of their own
+/// added (an override of the master's repeat, at its time). False where
+/// anything else changed.
+pub(super) fn attendee_may_write(repo: &dyn Repository, before: &str, after: &str) -> bool {
+    if !repo.schedules() {
+        return true;
+    }
+    let was = Object::read(before);
+    let Some(Role::Attendee(me, _)) = role(repo, &was) else {
+        return true;
+    };
+    let now = Object::read(after);
+    let has_me = |c: &Comp| c.attendee(&me).is_some();
+    let was_exdates = was.exdates();
+    let now_exdates = now.exdates();
+    if !was_exdates.is_subset(&now_exdates) {
+        return false;
+    }
+    // The master and the overrides there were.
+    for w in &was.comps {
+        let rid = w.rid();
+        match now.at(rid.as_deref()) {
+            Some(c) => {
+                if has_me(c) != has_me(w)
+                    || organizers_part(c, &me, &["EXDATE"]) != organizers_part(w, &me, &["EXDATE"])
+                {
+                    return false;
+                }
+            }
+            // An override taken away: only for a repeat left out.
+            None => {
+                if rid.is_none_or(|r| !now_exdates.contains(&r)) {
+                    return false;
+                }
+            }
+        }
+    }
+    // Overrides added: the master's repeat at its own time, but for one's
+    // own answer, alarms and the like.
+    const TIMES: &[&str] = &[
+        "RECURRENCE-ID",
+        "DTSTART",
+        "DTEND",
+        "DUE",
+        "DURATION",
+        "RRULE",
+        "RDATE",
+        "EXDATE",
+        "EXRULE",
+    ];
+    let Some(master) = was.master() else {
+        return now.comps.iter().all(|c| was.by_rid.contains_key(&c.rid()));
+    };
+    for c in now
+        .comps
+        .iter()
+        .filter(|c| !was.by_rid.contains_key(&c.rid()))
+    {
+        let Some(rid) = c.rid() else {
+            return false;
+        };
+        let at = c
+            .prop("DTSTART")
+            .map(|l| parts(l).1.trim().to_ascii_uppercase());
+        if at.as_deref() != Some(rid.as_str())
+            || has_me(c) != has_me(master)
+            || organizers_part(c, &me, TIMES) != organizers_part(master, &me, TIMES)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Writes item `name` of collection `id` (`text`, on `when`), scheduling
+/// what it changes as a PUT does where it's a calendar's: for the phone's
+/// own apps (`android_bridge`), which write without a request. Its ETag.
+pub fn write_scheduled(
+    repo: &dyn Repository,
+    id: &str,
+    name: &str,
+    text: &str,
+    when: &Condition,
+) -> Result<String> {
+    if collection(repo, Kind::Calendar, id)?.is_none() || !repo.schedules() {
+        return repo.write(id, name, text, when);
+    }
+    let before = repo.read(id, name)?.map(|(_, t)| t);
+    let Ok((plan, kept)) = before_write(repo, before.as_deref(), text) else {
+        return Err(Forbidden(t!(
+            "sync-caldav-this-calendar-takes-at-most-guests",
+            most = MAX_RECIPIENTS
+        ))
+        .into());
+    };
+    let etag = repo.write(id, name, &kept, when)?;
+    match &plan {
+        Some(plan) => send(repo, id, name, plan, text, etag),
+        None => Ok(etag),
+    }
+}
+
+/// Removes item `name` of collection `id` as DELETE does, telling those
+/// it concerns where it's a calendar's (`write_scheduled`'s).
+pub fn remove_scheduled(
+    repo: &dyn Repository,
+    id: &str,
+    name: &str,
+    if_match: Option<&str>,
+) -> Result<()> {
+    let scheduled = repo.schedules() && collection(repo, Kind::Calendar, id)?.is_some();
+    let text = if scheduled {
+        repo.read(id, name)?.map(|(_, t)| t)
+    } else {
+        None
+    };
+    let bound_elsewhere = scheduled && repo.bound(id, name)?.is_some_and(|b| b.parents.len() > 1);
+    repo.remove(id, name, if_match)?;
+    if let Some(text) = text.filter(|_| !bound_elsewhere) {
+        on_delete(repo, None, id, &text)?;
+    }
     Ok(())
 }
 

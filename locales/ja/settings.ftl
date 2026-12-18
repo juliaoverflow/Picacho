@@ -969,6 +969,8 @@ tuta-settings-automatic-contacts = 受信者を連絡先に追加する
 
 tuta-settings-apps-caption = Tuta のアプリでの設定です。
 
+tuta-settings-plaintext-caption = 新しいメッセージはプレーンテキストで始まります。ここでも Tuta のアプリでも同じです。
+
 tuta-settings-domains-caption = 表示された TXT レコードをドメインに追加してから、ここでドメインを追加してください。
 
 tuta-settings-verify-record = TXT: { $record }
@@ -1007,7 +1009,7 @@ tuta-settings-report-moved = 迷惑メールに移動したメール
 
 tuta-settings-report-moved-caption = 迷惑メールフィルターの改善のため、迷惑メールに移動したメールを Tuta に送るかどうかを選びます。
 
-tuta-settings-report-ask = 報告したときのみ
+tuta-settings-report-ask = 毎回確認する
 
 tuta-settings-report-always = 常に報告する
 
@@ -1025,11 +1027,29 @@ tuta-security-factor-name = 名前
 
 tuta-security-confirm = パスワードで確認
 
-tuta-security-confirm-caption = リカバリーコードの表示や、認証手順の削除に必要です。一度だけ使われ、保存されません。
+tuta-security-confirm-caption = リカバリーコードの表示、セキュリティキーの追加、サインイン手順の削除に必要です。一度だけ使われ、保存されません。
 
 tuta-security-factors = 2 段階認証
 
 tuta-security-factors-caption = サインイン時に求められる認証アプリとセキュリティキーです。
+
+tuta-security-add-security-key = セキュリティキーを追加
+
+tuta-security-add-phone = スマートフォンでパスキーを追加
+
+tuta-security-add-other-device = 別のデバイスでパスキーを追加
+
+tuta-security-add-windows-hello = Windows Hello で追加
+
+tuta-security-key-caption = まず上でパスワードを入力してください。必要なら、欄に名前を付けられます。
+
+tuta-security-key-pin = キーの PIN
+
+tuta-security-key-twice = キーを 2 回使います。1 回目で追加し、2 回目で Tuta が受け付けるか確認します。
+
+tuta-security-key-added = セキュリティキーを追加しました。
+
+tuta-security-type-password = まず Tuta のパスワードを入力してください。
 
 tuta-security-no-factors = 設定されていません。
 
@@ -1120,6 +1140,12 @@ tuta-keys-hide-qr = QR コードを非表示
 
 tuta-keys-qr-caption = Tuta のアプリでスキャンして { $address } を確認してください。
 
+tuta-keys-shared = 共有メールボックスの鍵
+
+tuta-keys-shared-caption = 共有メールボックス宛てに書くとき、相手はこれを照合します。
+
+tuta-keys-no-shared-key = このメールボックスにはまだ ID 鍵がありません。管理者が Tuta のアプリで作成できます。
+
 tuta-keys-contacts = 連絡先の鍵
 
 tuta-keys-contacts-caption = これまでに連絡した相手の鍵です。初回に信頼したものか、あなたが確認したものです。
@@ -1182,7 +1208,19 @@ tuta-keys-forgotten = 鍵を削除しました。
 
 tuta-keys-scan = QR コードで確認
 
-tuta-keys-scan-caption = 連絡先の鍵コードを任意の QR リーダーでスキャンし、そのテキストをここに貼り付けてください。
+tuta-keys-scan-caption = 連絡先の鍵コードの画像か、QR リーダーで読み取ったテキストを使ってください。
+
+tuta-keys-from-picture = 画像から…
+
+tuta-keys-paste-picture = 画像を貼り付け
+
+tuta-keys-choose-picture = 鍵コードの画像を選択
+
+tuta-keys-no-picture-copied = 画像がコピーされていません。
+
+tuta-keys-no-code-in-picture = その画像に QR コードが見つかりませんでした。
+
+tuta-keys-picture-too-large = その画像は大きすぎます。
 
 tuta-keys-scanned = QR コードのテキスト
 
@@ -1255,6 +1293,18 @@ tuta-templates-group-removed = テンプレートグループを削除しまし�
 tuta-templates-saved = Tuta に保存しました。
 
 tuta-templates-removed = Tuta から削除しました。
+
+tuta-templates-invitations = テンプレートグループへの招待
+
+tuta-templates-invitations-caption = ほかの Tuta ユーザーがあなたと共有したテンプレートグループです。承諾すると自分のグループに加わります。
+
+tuta-templates-accepted = テンプレートグループを追加しました。
+
+tuta-templates-invitee = 相手の Tuta アドレス
+
+tuta-templates-invite-caption = 選んだアクセス権で Tuta ユーザーを招待します。
+
+tuta-templates-type-an-address = まず Tuta アドレスを入力してください。
 
 proton-security-group = Proton のセキュリティ
 
