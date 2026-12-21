@@ -23,7 +23,7 @@ output.task!.notes! {"maxLength":8000,"type":"string"}
 output.task!.parent! {"type":"string"}
 output.task!.priority! {"maximum":9,"minimum":0,"type":"integer"}
 output.task!.repeats! {"type":"boolean"}
-output.task!.status! {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+output.task!.status! {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 output.task!.tags! {"maxItems":20,"type":"array"}
 output.task!.tags![] {"type":"string"}
 output.task!.title! {"maxLength":1000,"type":"string"}
@@ -54,7 +54,7 @@ dry_run.task!.notes! {"maxLength":8000,"type":"string"}
 dry_run.task!.parent! {"type":"string"}
 dry_run.task!.priority! {"maximum":9,"minimum":0,"type":"integer"}
 dry_run.task!.repeats! {"type":"boolean"}
-dry_run.task!.status! {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+dry_run.task!.status! {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 dry_run.task!.tags! {"maxItems":20,"type":"array"}
 dry_run.task!.tags![] {"type":"string"}
 dry_run.task!.title! {"maxLength":1000,"type":"string"}
@@ -75,7 +75,7 @@ records.summary.task!.notes! {"maxLength":8000,"type":"string"}
 records.summary.task!.parent! {"type":"string"}
 records.summary.task!.priority! {"maximum":9,"minimum":0,"type":"integer"}
 records.summary.task!.repeats! {"type":"boolean"}
-records.summary.task!.status! {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+records.summary.task!.status! {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 records.summary.task!.tags! {"maxItems":20,"type":"array"}
 records.summary.task!.tags![] {"type":"string"}
 records.summary.task!.title! {"maxLength":1000,"type":"string"}

@@ -1,6 +1,14 @@
 //! Reader view components.
 use super::*;
 
+/// Expired mail (RFC 10080): its row's mark and the reader's banner.
+#[path = "expiry.rs"]
+mod expiry;
+pub(super) use expiry::expired_now;
+/// Emoji reactions under a message (RFC 9078, Gmail's).
+#[path = "reactions.rs"]
+pub(super) mod reactions;
+
 /// What the selection summary keeps between frames (`selection_summary`).
 pub(super) struct SelectionCache {
     /// The list revision, list length, selection size and a hash of its ids.
@@ -598,7 +606,7 @@ impl MailApp {
                             cx,
                         )
                         .child(if m.starred {
-                            icon_el("star-filled", 17., STAR)
+                            icon_el("star-filled", 17., organize::star_color(m, c))
                         } else {
                             icon_el("star", 17., c.muted)
                         }),
@@ -685,6 +693,7 @@ impl MailApp {
             .children(self.impersonation_banner(m, cx))
             .children(self.tuta_auth_banner(m, cx))
             .children(self.server_spam_banner(m, cx))
+            .children(self.expiry_banner(m))
             .children(self.snooze_banner(m, cx))
             .children(self.follow_up_banner(m, cx))
             .children(self.receipt_banner(m, cx))
@@ -746,6 +755,7 @@ impl MailApp {
             )
             .children((!locked).then(|| self.tls_report_card(m)).flatten())
             .children((!locked).then(|| self.dmarc_report_card(m)).flatten())
+            .children((!locked).then(|| self.feedback_report_card(m)).flatten())
             .children((!locked).then(|| self.security_key_card(m, cx)).flatten())
             .children((!locked).then(|| self.setup_message_card(m, cx)).flatten())
             .children(
@@ -804,6 +814,14 @@ impl MailApp {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |this, cx| this.check_message_note(&m, cx));
+            });
+        }
+        // Its reactions, read again as the list changes.
+        if !locked && self.reactions_stale(m) {
+            let m = m.clone();
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.check_reactions(&m, cx));
             });
         }
         if self.find.open && !locked {
@@ -1081,7 +1099,9 @@ impl MailApp {
                 }
             }
             content = content.children(self.delivery_line(m, cx));
+            content = content.children(self.keyword_line(m));
             content = content.children(self.message_note_line(m, cx));
+            content = content.children(self.reaction_line(m, cx));
             let later = self.thread_cards(m, false, cx);
             if !later.is_empty() {
                 content = content.child(div().mt_8().children(later));
@@ -1575,13 +1595,14 @@ impl MailApp {
     /// list (List-Post), and its help, subscribing, owner and archive. An
     /// email address writes a message in Picacho; a web one opens as the
     /// email's links do. Each can be copied from its right-click menu.
-    /// None for mail from no list.
+    /// Mail an archive keeps (Archived-At, RFC 5064) links to its copy there.
+    /// None for mail from no list and in no archive.
     fn mailing_list_row(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
         use crate::manage::list_headers::{ListLinkKind, MOST_LINKS, is_mailto, post_address};
         let c = self.colors();
         // Mail kept before links were bounded may hold more.
         let links = &m.list_links()[..m.list_links().len().min(MOST_LINKS)];
-        if m.list_id().is_empty() && links.is_empty() {
+        if m.list_id().is_empty() && links.is_empty() && m.archived_at().is_empty() {
             return None;
         }
         let chip = |id: SharedString, label: String, icon: &'static str, tip: String| {
@@ -1627,6 +1648,14 @@ impl MailApp {
                 .into_any_element(),
             );
         }
+        let mut shown: Vec<(SharedString, String, String)> = Vec::new();
+        if !m.archived_at().is_empty() {
+            shown.push((
+                "list-archived-at".into(),
+                t!("reader-view-in-archive").to_owned(),
+                m.archived_at().to_owned(),
+            ));
+        }
         for (i, link) in links.iter().enumerate() {
             let kind = link.kind;
             if kind == ListLinkKind::Unsubscribe {
@@ -1643,43 +1672,39 @@ impl MailApp {
                 (true, true) => t!("reader-list-by-email", kind = kind.label()),
                 (true, false) => t!("reader-list-on-the-web", kind = kind.label()),
             };
-            let icon = if mail { "mail" } else { "external" };
-            let uri = link.uri.clone();
+            shown.push((format!("list-link-{i}").into(), label, link.uri.clone()));
+        }
+        for (id, label, uri) in shown {
+            let icon = if is_mailto(&uri) { "mail" } else { "external" };
             // Where it goes, before it's followed.
-            let shown = uri.clone();
             chips.push(
-                chip(
-                    SharedString::from(format!("list-link-{i}")),
-                    label,
-                    icon,
-                    shown,
-                )
-                .on_click({
-                    let uri = uri.clone();
-                    cx.listener(move |this, _, w, cx| {
-                        this.handle(Action::OpenEmailLink(uri.clone()), w, cx)
+                chip(id, label, icon, uri.clone())
+                    .on_click({
+                        let uri = uri.clone();
+                        cx.listener(move |this, _, w, cx| {
+                            this.handle(Action::OpenEmailLink(uri.clone()), w, cx)
+                        })
                     })
-                })
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        let copied = if is_mailto(&uri) {
-                            uri[7..].split('?').next().unwrap_or_default().to_owned()
-                        } else {
-                            uri.clone()
-                        };
-                        let entries = vec![entry(
-                            t!("ui-copy-address"),
-                            "copy",
-                            Action::CopyText(crate::manage::subscriptions::percent_decoded(
-                                &copied,
-                            )),
-                        )];
-                        this.open_menu(e.position, entries, cx)
-                    }),
-                )
-                .into_any_element(),
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let copied = if is_mailto(&uri) {
+                                uri[7..].split('?').next().unwrap_or_default().to_owned()
+                            } else {
+                                uri.clone()
+                            };
+                            let entries = vec![entry(
+                                t!("ui-copy-address"),
+                                "copy",
+                                Action::CopyText(crate::manage::subscriptions::percent_decoded(
+                                    &copied,
+                                )),
+                            )];
+                            this.open_menu(e.position, entries, cx)
+                        }),
+                    )
+                    .into_any_element(),
             );
         }
         Some(
@@ -1804,6 +1829,10 @@ impl MailApp {
             panel_rows.push(row("cc:", cc).into_any_element());
         }
         panel_rows.push(row("date:", text(date_full(m.date))).into_any_element());
+        // RFC 10080: when its sender says it loses its validity.
+        if m.expires() > 0 {
+            panel_rows.push(row("expires:", text(date_full(m.expires()))).into_any_element());
+        }
         if let Some(list) = self.mailing_list_row(m, cx) {
             panel_rows.push(row("list:", list).into_any_element());
         }

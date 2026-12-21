@@ -164,7 +164,7 @@ fn messages_offer_add_to_notes_and_keep_notes_of_their_own(cx: &mut TestAppConte
     store.save_messages(std::slice::from_ref(&m)).unwrap();
     let (view, cx) = open(store, cx);
     view.read_with(cx, |this, _| {
-        let offered = this.mail_entries(&m.id).iter().any(|e| {
+        let offered = this.mail_entries_all(&m.id).iter().any(|e| {
             matches!(e, Entry::Item { action: Action::Notes(notes::NoteAction::FromMail(id, None)), .. } if *id == m.id)
         });
         assert!(offered, "Add to Notes is in the message's menu");

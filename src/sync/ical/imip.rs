@@ -98,6 +98,14 @@ pub(crate) fn read_other_components(cal: &mut Calendar, lines: &[String]) {
             .iter()
             .any(|l| l.trim_end().eq_ignore_ascii_case(&format!("BEGIN:{kind}")))
     };
+    // A task with no time at all (an answer to one, RFC 5546 §3.4.3, or one
+    // without a due date) isn't among the events: read as a task alone.
+    if cal.tasks.is_empty() && has("VTODO") {
+        cal.tasks = super::parse_tasks(&lines.join("\r\n"))
+            .into_iter()
+            .take(MOST)
+            .collect();
+    }
     if has("VJOURNAL") {
         cal.journals = journals_in(lines);
     }

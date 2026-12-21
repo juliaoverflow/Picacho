@@ -134,7 +134,27 @@ pub(super) fn of_signers(
 /// yet or the message is newer than the one it came from. Returns whether
 /// anything changed.
 pub fn learn_capabilities(certs: &mut Certificates, verdict: &Verdict) -> bool {
-    record(certs, &verdict.capabilities, chrono::Utc::now().timestamp())
+    // A signer's list is also their encryption certificate's, where they
+    // want mail encrypted to another (RFC 8551 §2.5.3): that one is
+    // looked up when writing to them.
+    let mut announced = verdict.capabilities.clone();
+    for (signer, chosen) in &verdict.encryption {
+        let (Ok(signer), Ok(chosen)) = (X509::from_der(signer), X509::from_der(chosen)) else {
+            continue;
+        };
+        let signer = fingerprint(&signer);
+        let theirs: Vec<Capabilities> = verdict
+            .capabilities
+            .iter()
+            .filter(|c| c.fingerprint == signer)
+            .map(|c| Capabilities {
+                fingerprint: fingerprint(&chosen),
+                ..c.clone()
+            })
+            .collect();
+        announced.extend(theirs);
+    }
+    record(certs, &announced, chrono::Utc::now().timestamp())
 }
 
 fn record(certs: &mut Certificates, announced: &[Capabilities], now: i64) -> bool {

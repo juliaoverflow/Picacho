@@ -134,8 +134,6 @@ sync-proxy-webview-cannot-follow = Proton 想確認是你本人，但在這裡�
 network-set-by-organization = Picacho 的連線方式由你的組織設定，因此無法在此變更這些設定。
 network-organization-default = 你的組織建議了這些設定；儲存你自己的設定會取代它們。
 
-network-doh = 透過 HTTPS 的 DNS
-
 network-doh-explained = 透過加密服務查詢伺服器名稱，讓你的網路看不到 Picacho 連線到哪些伺服器。
 
 network-doh-service = 服務
@@ -149,3 +147,13 @@ network-doh-address = 位址
 network-doh-address-caption = 服務的 https 位址，例如 https://dns.example/dns-query。
 
 network-doh-tor = 開啟 Tor 時，由 Tor 查詢名稱。
+
+network-encrypted-dns = 加密 DNS
+
+network-dns-protocol = 通訊協定
+
+network-dns-over-https = DNS over HTTPS
+
+network-dns-over-tls = DNS over TLS
+
+network-dot-address-caption = 服務名稱，連接埠不是 853 時附上連接埠，如 dns.example 或 dns.example:853。

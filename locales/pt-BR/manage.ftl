@@ -471,6 +471,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = O provedor de
 manage-dav-accounts-this-accounts-address-has-no-domain = O endereço desta conta não tem domínio pelo qual encontrar um servidor.
 
 manage-detach-this-message-has-no-attachments = Esta mensagem não tem anexos.
+manage-detach-inside-a-language-version = Não é possível remover arquivos dentro de um idioma da mensagem.
 
 manage-detach-drafts-attachments-are-changed-in-the = Os anexos de um rascunho são alterados no editor. Abra o rascunho para removê-los.
 
@@ -954,6 +955,12 @@ manage-smime-not-signed = Não assinada
 manage-smime-signed-by-s-mime = Assinada por { $who } (S/MIME)
 
 manage-smime-signed-by-s-mime-with-a = Assinada por { $who } (S/MIME), com um certificado que nenhuma autoridade confiável garante
+
+manage-smime-signed-by-s-mime-weak-key = Assinada por { $who } (S/MIME), com uma chave curta demais para ser confiável
+
+manage-smime-signed-by-s-mime-on-behalf = Assinada por { $who } (S/MIME), que a enviou em nome do remetente mostrado
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = Assinada por { $who } (S/MIME), que a enviou em nome do remetente mostrado, com um certificado que nenhuma autoridade confiável garante
 
 manage-smime-signed-by-s-mime-who-isnt = Assinada por { $who } (S/MIME), que não é o remetente mostrado
 
@@ -1756,6 +1763,7 @@ manage-imip-no-task = Esta mensagem não tem tarefa.
 manage-imip-task-cancelled = Esta tarefa foi cancelada.
 
 manage-imip-task-not-in-list = Esta tarefa não está na sua lista de tarefas.
+manage-imip-task-not-yours = Você não organiza esta tarefa.
 
 manage-imip-answer-sent-task-not-changed = A resposta foi enviada, mas a lista de tarefas não mudou: { $error }
 
@@ -1891,3 +1899,16 @@ manage-calendar-this-calendar-isnt-there-anymore = Esta agenda não existe mais.
 manage-calendar-dav-shared-with-you = { $who } compartilhou “{ $name }” com você. Aceite em Ajustes → Agenda.
 
 manage-calendar-this-calendar-keeps-no-default-reminders = O servidor desta agenda não guarda lembretes padrão.
+
+manage-memos-the-server-didnt-keep-the-note = O servidor não guardou a nota.
+
+manage-expiry-end-of-today = Fim do dia
+
+manage-expiry-end-of-tomorrow = Fim de amanhã
+
+manage-expiry-end-of-the-week = Fim da semana
+
+manage-expiry-in-a-week = Em uma semana
+
+manage-expiry-in-a-month = Em um mês
+manage-reactions-not-an-emoji = Uma reação deve ser um único emoji

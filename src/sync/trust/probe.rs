@@ -671,6 +671,8 @@ pub(super) mod probe_tests {
             ca,
             self_issued: false,
             names: Vec::new(),
+            dns_names: Vec::new(),
+            addresses: Vec::new(),
             serial: String::new(),
         };
         let mut probe = Probe {

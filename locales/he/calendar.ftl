@@ -425,8 +425,11 @@ calendar-imip-task-cancelled = המשימה בוטלה
 calendar-imip-task-done-by = { $name } (בוצעה)
 
 calendar-imip-task-under-way-by = { $name } (בתהליך)
+calendar-imip-task-failed-by = { $name } (לא הצליח לבצע)
+calendar-imip-task-couldnt = לא הצלחתי
 
 calendar-imip-due = תאריך יעד
+calendar-imip-estimate = משך משוער
 
 calendar-imip-priority = עדיפות
 

@@ -279,6 +279,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = הספק של
 manage-dav-accounts-this-accounts-address-has-no-domain = לכתובת החשבון הזה אין דומיין שאפשר למצוא לפיו שרת.
 
 manage-detach-this-message-has-no-attachments = להודעה הזו אין קבצים מצורפים.
+manage-detach-inside-a-language-version = אי אפשר להסיר קבצים שנמצאים בתוך אחת משפות ההודעה.
 manage-detach-drafts-attachments-are-changed-in-the = הקבצים המצורפים של טיוטה משתנים בכלי הכתיבה. פתחו את הטיוטה כדי להסיר אותם.
 manage-detach-this-message-is-too-large-to = ההודעה הזו גדולה מדי (מעל 200 MB) כדי ש-Picacho יכתוב אותה מחדש בלי הקבצים המצורפים שלה.
 manage-detach-attachments-cant-be-removed-from-encrypted = אי אפשר להסיר קבצים מצורפים מהודעה מוצפנת: הם אטומים בתוך ההצפנה שלה, והוצאתם משמעה להשאיר את ההודעה מפוענחת.
@@ -539,6 +540,12 @@ manage-smime-the-signers-certificate-names-no-address = התעודה של החו
 manage-smime-not-signed = לא חתום
 manage-smime-signed-by-s-mime = חתום על ידי { $who } (S/MIME)
 manage-smime-signed-by-s-mime-with-a = חתום על ידי { $who } (S/MIME), עם תעודה שאף רשות מהימנה אינה ערבה לה
+
+manage-smime-signed-by-s-mime-weak-key = חתום על ידי { $who } (S/MIME), עם מפתח קצר מכדי לסמוך עליו
+
+manage-smime-signed-by-s-mime-on-behalf = חתום על ידי { $who } (S/MIME), ששלח אותה בשם השולח המוצג
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = חתום על ידי { $who } (S/MIME), ששלח אותה בשם השולח המוצג, עם תעודה שאף רשות מהימנה אינה ערבה לה
 manage-smime-signed-by-s-mime-who-isnt = חתום על ידי { $who } (S/MIME), שאינו השולח המוצג
 manage-smime-signed-by-s-mime-whose-certificate = חתום על ידי { $who } (S/MIME), שהתעודה שלו נשללה
 manage-smime-signed-with-s-mime-by-a = חתום ב-S/MIME, על ידי תעודה שההודעה אינה כוללת: לא ניתן היה לבדוק
@@ -1078,6 +1085,7 @@ manage-imip-no-task = אין משימה בהודעה הזו.
 manage-imip-task-cancelled = המשימה הזו בוטלה.
 
 manage-imip-task-not-in-list = המשימה הזו לא ברשימת המשימות שלכם.
+manage-imip-task-not-yours = אינכם המארגנים של המשימה הזו.
 
 manage-imip-answer-sent-task-not-changed = התשובה נשלחה, אבל רשימת המשימות לא השתנתה: { $error }
 
@@ -1214,3 +1222,16 @@ manage-calendar-this-calendar-isnt-there-anymore = היומן הזה כבר לא
 manage-calendar-dav-shared-with-you = { $who } שיתף/שיתפה איתכם את „{ $name }”. אשרו זאת בהגדרות ← יומן.
 
 manage-calendar-this-calendar-keeps-no-default-reminders = השרת של היומן הזה לא שומר תזכורות ברירת מחדל.
+
+manage-memos-the-server-didnt-keep-the-note = השרת לא שמר את ההערה.
+
+manage-expiry-end-of-today = סוף היום
+
+manage-expiry-end-of-tomorrow = סוף מחר
+
+manage-expiry-end-of-the-week = סוף השבוע
+
+manage-expiry-in-a-week = בעוד שבוע
+
+manage-expiry-in-a-month = בעוד חודש
+manage-reactions-not-an-emoji = תגובה חייבת להיות אמוג'י אחד

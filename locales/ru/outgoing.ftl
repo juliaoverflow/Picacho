@@ -47,6 +47,7 @@ outgoing-task-answer = { $status ->
         [accepted] { $who } принимает задачу «{ $task }».
         [declined] { $who } отклоняет задачу «{ $task }».
         [tentative] { $who } возможно возьмёт задачу «{ $task }».
+        [failed] { $who } не смог(ла) выполнить задачу «{ $task }».
        *[other] { $who } ответил(а) по задаче «{ $task }».
     }
 

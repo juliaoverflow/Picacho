@@ -1,9 +1,12 @@
 //! The reports mail servers send as mail, shown above the message's text
 //! as tables rather than left as attachments: delivery reports (DSN, RFC
-//! 3464, drawn in `reader.rs`), SMTP TLS reports (TLS-RPT, RFC 8460) and
-//! DMARC aggregate reports (RFC 7489). Each is read once per message from
-//! its downloaded source, off the UI thread (`Backend::reports`).
+//! 3464, drawn in `reader.rs`), SMTP TLS reports (TLS-RPT, RFC 8460),
+//! DMARC aggregate reports (RFC 9990, and RFC 7489's before it) and
+//! feedback reports (ARF, RFC 5965, with RFC 9991's DMARC fields). Each is
+//! read once per message from its downloaded source, off the UI thread
+//! (`Backend::reports`).
 use super::*;
+use crate::sync::arf::Kind;
 use crate::sync::dmarc_report::{DmarcReport, Outcome};
 
 /// The most rows a report's table shows; the rest are counted below it.
@@ -70,7 +73,7 @@ fn day(at: i64) -> String {
 
 impl MailApp {
     /// Reads a downloaded message once for the reports it may carry
-    /// (delivery, TLS, DMARC), from its cached source: nothing is fetched
+    /// (delivery, TLS, DMARC, feedback), from its cached source: nothing is fetched
     /// for it.
     pub(super) fn check_delivery_report(&mut self, m: &Mail, cx: &mut Context<Self>) {
         if self.delivery_reports.contains_key(&m.id) {
@@ -86,6 +89,7 @@ impl MailApp {
             self.delivery_reports = HashMap::new();
             self.tls_reports = HashMap::new();
             self.dmarc_reports = HashMap::new();
+            self.feedback_reports = HashMap::new();
         }
         // Read off the UI thread: its source is inflated (up to tens of
         // megabytes) and parsed, once for every kind. Marked meanwhile, so
@@ -108,7 +112,11 @@ impl MailApp {
                     cx.notify();
                 }
                 if let Some(report) = found.dmarc {
-                    this.dmarc_reports.insert(id, report);
+                    this.dmarc_reports.insert(id.clone(), report);
+                    cx.notify();
+                }
+                if let Some(report) = found.feedback {
+                    this.feedback_reports.insert(id, report);
                     cx.notify();
                 }
             },
@@ -351,7 +359,7 @@ impl MailApp {
         Some(card.into_any_element())
     }
 
-    /// What a DMARC aggregate report (RFC 7489) says, above its text: who
+    /// What a DMARC aggregate report (RFC 9990) says, above its text: who
     /// sent it, for which domain and days, the policy it applied, totals
     /// passed and failed, and a table of each sending server's messages
     /// with DKIM, SPF and DMARC's results and what the receiver did.
@@ -374,7 +382,8 @@ impl MailApp {
             match p {
                 "reject" => t!("reader-report-rejected").into(),
                 "quarantine" => t!("reader-report-quarantined").into(),
-                "none" | "" => t!("reader-report-delivered").into(),
+                // RFC 9990's `pass`: delivered, DMARC having passed.
+                "none" | "pass" | "" => t!("reader-report-delivered").into(),
                 other => other.to_owned(),
             }
         };
@@ -432,11 +441,7 @@ impl MailApp {
                 div()
                     .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
-                    .child(t!(
-                        "reader-dmarc-report-policy",
-                        policy = policy(&report.published.policy),
-                        percent = report.published.percent.unwrap_or(100)
-                    )),
+                    .child(dmarc_policy_line(&report.published, policy)),
             )
             .child(self.report_table(
                 "dmarc-report-records",
@@ -464,6 +469,185 @@ impl MailApp {
         }
         Some(card.into_any_element())
     }
+
+    /// What a feedback report (ARF, RFC 5965) says, above its text: what
+    /// kind it is, and a table of what it gives of the reported message
+    /// (its headers, where it came from) and of who reported it.
+    pub(super) fn feedback_report_card(&self, m: &Mail) -> Option<AnyElement> {
+        let report = self.feedback_reports.get(&m.id)?;
+        let c = self.colors();
+        let kind = report.kind.name();
+        let tone = match report.kind {
+            Kind::NotSpam => c.success,
+            Kind::Other => c.muted,
+            _ => c.danger,
+        };
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut row = |label: &str, value: &str, mono: bool| {
+            if !value.is_empty() {
+                rows.push(vec![
+                    Cell::text(label),
+                    if mono {
+                        Cell::mono(value)
+                    } else {
+                        Cell::text(value)
+                    },
+                ]);
+            }
+        };
+        let original = &report.original;
+        row(t!("reader-feedback-from"), &original.from, false);
+        row(t!("reader-feedback-to"), &original.to, false);
+        row(t!("reader-feedback-subject"), &original.subject, false);
+        row(t!("reader-feedback-sent"), &original.date, false);
+        row(t!("reader-feedback-message-id"), &original.message_id, true);
+        row(t!("reader-feedback-envelope-from"), &report.mail_from, true);
+        for to in &report.rcpt_to {
+            row(t!("reader-feedback-envelope-to"), to, true);
+        }
+        row(t!("reader-report-sending-server"), &report.source(), true);
+        row(t!("reader-feedback-arrived"), &report.arrival_date, false);
+        row(
+            t!("reader-feedback-failed-check"),
+            &report.auth_failure,
+            false,
+        );
+        for domain in &report.domains {
+            row(t!("reader-report-domain"), domain, false);
+        }
+        for uri in &report.uris {
+            row(t!("reader-feedback-link"), uri, true);
+        }
+        // RFC 9991's DMARC failure fields.
+        let unaligned = report
+            .unaligned
+            .iter()
+            .map(|m| match m.as_str() {
+                "dkim" | "spf" => m.to_ascii_uppercase(),
+                other => other.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        row(t!("reader-feedback-unaligned"), &unaligned, false);
+        let signature = [
+            ("d", &report.dkim_domain),
+            ("s", &report.dkim_selector),
+            ("i", &report.dkim_identity),
+        ]
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+        row(t!("reader-feedback-dkim-signature"), &signature, true);
+        for record in &report.spf_dns {
+            row(t!("reader-feedback-spf-record"), record, true);
+        }
+        row(
+            t!("reader-feedback-delivery"),
+            &report.delivery_result,
+            false,
+        );
+        for results in &report.authentication_results {
+            row(t!("reader-feedback-auth-results"), results, true);
+        }
+        let times = report.incidents.map(count).unwrap_or_default();
+        row(t!("reader-feedback-incidents"), &times, false);
+        row(
+            t!("reader-feedback-reported-by"),
+            &report.reporting_mta,
+            true,
+        );
+        row(
+            t!("reader-feedback-reported-with"),
+            &report.user_agent,
+            false,
+        );
+        let card = self
+            .report_frame("feedback-report", t!("reader-feedback-report"))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!("reader-feedback-report-kind", kind = kind)),
+            )
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(tone))
+                    .child(t!("reader-feedback-report-says", kind = kind)),
+            )
+            .when(!rows.is_empty(), |card| {
+                card.child(self.report_table(
+                    "feedback-report-details",
+                    t!("reader-feedback-report"),
+                    &[t!("reader-feedback-detail"), t!("reader-feedback-value")],
+                    &[150., 260.],
+                    rows,
+                ))
+            });
+        Some(card.into_any_element())
+    }
+
+    /// The dev driver's `feedback`: a spam report shown on the open
+    /// message, in memory only.
+    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn stage_feedback_report(&mut self) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let report = crate::sync::arf::FeedbackReport {
+            kind: Kind::Abuse,
+            user_agent: "SomeGenerator/1.0".into(),
+            reporting_mta: "mail.example.com".into(),
+            source_ip: "192.0.2.1".into(),
+            source_port: Some(56789),
+            arrival_date: "Thu, 8 Mar 2005 14:00:00 EDT".into(),
+            mail_from: "somespammer@example.net".into(),
+            rcpt_to: vec!["user@example.com".into()],
+            domains: vec!["example.net".into()],
+            uris: vec!["http://example.net/earn_money.html".into()],
+            incidents: Some(2),
+            original: crate::sync::arf::Original {
+                from: "Earn Money <somespammer@example.net>".into(),
+                to: "Undisclosed Recipients".into(),
+                subject: "Earn money".into(),
+                date: "Thu, 02 Sep 2004 12:31:03 -0500".into(),
+                message_id: "8787KJKJ3K4J3K4J3K4J3.mail@example.net".into(),
+            },
+            ..Default::default()
+        };
+        self.delivery_reports.insert(id.clone(), None);
+        self.feedback_reports.insert(id, report);
+    }
+}
+
+/// The policy a DMARC report says the domain published: in test mode
+/// (RFC 9989's `t=y`), or for a share of failing mail (an RFC 7489
+/// report's `pct`), and for subdomains that don't exist (`np`) where that
+/// differs.
+fn dmarc_policy_line(
+    published: &crate::sync::dmarc_report::Published,
+    word: impl Fn(&str) -> String,
+) -> String {
+    let policy = word(&published.policy);
+    let mut line = match published.percent.filter(|p| *p < 100) {
+        _ if published.testing => t!("reader-dmarc-report-policy-testing", policy = policy),
+        Some(percent) => t!(
+            "reader-dmarc-report-policy",
+            policy = policy,
+            percent = percent
+        ),
+        None => t!("reader-dmarc-report-policy-all", policy = policy),
+    };
+    if !published.nonexistent_policy.is_empty() && published.nonexistent_policy != published.policy
+    {
+        line.push_str(" · ");
+        line.push_str(&t!(
+            "reader-dmarc-report-nonexistent",
+            policy = word(&published.nonexistent_policy)
+        ));
+    }
+    line
 }
 
 #[cfg(test)]
@@ -472,7 +656,8 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    /// A message's TLS and DMARC reports show as tables above its text.
+    /// A message's TLS, DMARC and feedback reports show as tables above
+    /// its text.
     #[gpui::test]
     fn reports_show_as_tables(cx: &mut gpui::TestAppContext) {
         let (view, cx, _store) = two_accounts(cx);
@@ -502,10 +687,20 @@ mod tests {
             policy_count: 1,
             ..Default::default()
         };
+        let feedback = crate::sync::arf::FeedbackReport {
+            kind: Kind::Abuse,
+            source_ip: "192.0.2.1".into(),
+            original: crate::sync::arf::Original {
+                subject: "Earn money".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         view.update(cx, |this, cx| {
             this.delivery_reports.insert(m.clone(), None);
             this.dmarc_reports.insert(m.clone(), dmarc);
             this.tls_reports.insert(m.clone(), tls);
+            this.feedback_reports.insert(m.clone(), feedback);
             cx.notify();
         });
         act(&view, Action::Select(m), cx);
@@ -514,6 +709,7 @@ mod tests {
             "dmarc-report-records",
             "tls-report-policies",
             "tls-report-failures",
+            "feedback-report-details",
         ] {
             assert!(cx.debug_bounds(table).is_some(), "{table}");
         }

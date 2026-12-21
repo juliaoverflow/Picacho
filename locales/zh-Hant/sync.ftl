@@ -185,6 +185,7 @@ sync-ical-invitation = 邀請
 sync-ical-delegated = 已委派
 sync-ical-completed = 已完成
 sync-ical-in-progress = 進行中
+sync-ical-failed = 失敗
 sync-ical-join = 加入
 sync-ical-join-meeting = 加入會議
 sync-ical-join-service = 加入 { $service }
@@ -2224,11 +2225,19 @@ sync-dns-address-invalid = 這不是 DNS over HTTPS 位址。
 
 sync-dns-address-not-https = 位址必須以 https:// 開頭。
 
-sync-dns-service-unavailable = 無法使用 DNS over HTTPS 服務。
-
-sync-dns-timed-out = DNS over HTTPS 服務未及時回應。
-
 sync-dns-not-found = 找不到該名稱。
+
+sync-dns-address-not-tls = 請輸入服務名稱（如 dns.example）或 tls:// 位址。
+
+sync-dns-tls-address-invalid = 這不是 DNS over TLS 位址。
+
+sync-dns-encrypted-unavailable = 無法使用加密 DNS 服務。
+
+sync-dns-encrypted-timed-out = 加密 DNS 服務未及時回應。
+
+sync-oauth-signed-request-needs-key = 此登入只接受簽署的要求。請用應用程式的私密金鑰代替用戶端密碼。
+
+sync-oauth-exchange-not-an-access-token = 登入伺服器沒有為此伺服器核發存取權杖。
 
 sync-oauth-key-unsupported = Picacho 支援 2048 位元以上的 RSA 金鑰或 P-256 金鑰。
 
@@ -2247,3 +2256,9 @@ sync-oauth-device-unreadable = 登入服務傳送的代碼 Picacho 無法使用�
 sync-oauth-device-expired = 代碼已過期，請重試。
 
 sync-oauth-device-not-offered = 此帳戶無法在其他裝置上登入。
+
+sync-sieve-this-server-cant-add-invitations = 這部伺服器無法透過篩選器將邀請加入行事曆。
+
+sync-sieve-only-one-filter-can-add = 只能有一個篩選器將邀請加入行事曆。
+
+sync-sieve-a-filter-that-refuses-mail = 篩選器無法同時拒收郵件並將邀請加入行事曆。

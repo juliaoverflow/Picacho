@@ -1152,6 +1152,7 @@ const MAX_DANE_CHAIN: usize = 16;
 /// whose certificate decides. Otherwise the handshake verifies as usual
 /// first. Bogus records refuse the connection before it starts.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
 fn handshake<S>(
     active: &Active,
     tls: &native_tls::TlsConnector,
@@ -1213,6 +1214,31 @@ where
     }
 }
 
+/// RFC 9525's identity check of a verified connection's certificate,
+/// before anything is sent: `host`'s name among its DNS names, or its
+/// address among its IP addresses, and never its common name, which some
+/// systems' verifiers still accept where a certificate names no DNS names.
+/// An exception (§6.6's configured pin) is how to accept one regardless.
+fn for_this_server<S: Read + Write>(
+    stream: &native_tls::TlsStream<S>,
+    host: &str,
+) -> Result<(), TlsError> {
+    let leaf = stream
+        .peer_certificate()
+        .ok()
+        .flatten()
+        .and_then(|c| c.to_der().ok())
+        .ok_or(TlsError::NoCertificate)?;
+    if CertInfo::parse(&leaf).is_ok_and(|info| info.matches_host(host)) {
+        Ok(())
+    } else {
+        Err(TlsError::Handshake {
+            error: t!("trust-problem-name-mismatch").into(),
+            certificate: true,
+        })
+    }
+}
+
 /// The certificates a server showed (DER), its own first; at most
 /// `MAX_DANE_CHAIN`.
 fn peer_chain<S: Read + Write>(stream: &native_tls::TlsStream<S>) -> Vec<Vec<u8>> {
@@ -1228,6 +1254,7 @@ fn peer_chain<S: Read + Write>(stream: &native_tls::TlsStream<S>) -> Vec<Vec<u8>
 /// The handshake without DANE: verified as usual, or by the server's
 /// exception.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
 fn usual_handshake<S>(
     active: &Active,
     tls: &native_tls::TlsConnector,
@@ -1264,10 +1291,14 @@ where
             }
             None => tls,
         };
-        return tls
-            .connect(name, stream)
-            .map(|s| (s, false))
-            .map_err(failed);
+        let secured = tls.connect(name, stream).map_err(failed)?;
+        return for_this_server(&secured, &normalized)
+            .map(|()| (secured, false))
+            .inspect_err(|e| {
+                if record {
+                    note_rejection(&normalized, port, upgrade, &e.to_string());
+                }
+            });
     };
     let secured = match client {
         // Verified against the exception's certificate within the

@@ -12,6 +12,8 @@ encryption-good = Boa
 
 encryption-untrusted-no-trusted-authority-vouches-for = Não confiável: nenhuma autoridade confiável garante o certificado
 
+encryption-weak-a-key-in-its-chain-is-too-short = Fraca: uma chave na cadeia de certificados é curta demais para ser confiável
+
 encryption-unverified-the-message-doesnt-include-the = Não verificada: a mensagem não inclui o certificado
 
 encryption-revoked-the-certificate-was-withdrawn = Revogada: o certificado foi retirado
@@ -217,6 +219,10 @@ encryption-s-mime-certificates = Certificados S/MIME
 encryption-standard-v4 = Padrão (v4)
 
 encryption-modern-v6 = Moderna (v6)
+
+encryption-post-quantum-keys-are-readable-by = Poucos apps de e-mail já conseguem ler chaves pós-quânticas.
+
+encryption-post-quantum = Pós-quântica
 
 encryption-key-type = Tipo de chave:
 

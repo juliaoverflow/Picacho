@@ -56,6 +56,7 @@ fn signer_result_label(result: crate::manage::smime::SignerResult) -> (&'static 
             t!("encryption-untrusted-no-trusted-authority-vouches-for"),
             false,
         ),
+        SignerResult::Weak => (t!("encryption-weak-a-key-in-its-chain-is-too-short"), false),
         SignerResult::Unverified => (
             t!("encryption-unverified-the-message-doesnt-include-the"),
             false,
@@ -180,6 +181,9 @@ impl MailApp {
                                         }
                                         .to_owned(),
                                     );
+                                    if key.post_quantum {
+                                        facts.push(t!("encryption-post-quantum").to_owned());
+                                    }
                                     if key.autocrypt {
                                         facts.push(t!("encryption-from-autocrypt").to_owned());
                                     }
@@ -1531,13 +1535,15 @@ impl MailApp {
 
 impl MailApp {
     /// The version of the key Create a Key makes: Standard (v4, RFC 9580
-    /// §5.5.2.2) unless Modern (v6, §5.5.2.3) is chosen, as GnuPG 2.4 and
-    /// older and most mail apps can't use v6 keys yet.
+    /// §5.5.2.2) unless Modern (v6, §5.5.2.3) or Post-quantum (v6 with
+    /// RFC 9980's ML-DSA and ML-KEM) is chosen, as GnuPG 2.4 and older and
+    /// most mail apps can't use v6 keys yet.
     fn key_version_choice(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let choices = [
             (KeyVersion::V4, t!("encryption-standard-v4")),
             (KeyVersion::V6, t!("encryption-modern-v6")),
+            (KeyVersion::PostQuantum, t!("encryption-post-quantum")),
         ];
         div()
             .flex()
@@ -1575,12 +1581,13 @@ impl MailApp {
                         ),
                     ),
             )
-            .child(
-                div()
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.muted))
-                    .child(t!("encryption-modern-keys-arent-yet-readable-by")),
-            )
+            .child(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
+                if self.key_version == KeyVersion::PostQuantum {
+                    t!("encryption-post-quantum-keys-are-readable-by")
+                } else {
+                    t!("encryption-modern-keys-arent-yet-readable-by")
+                },
+            ))
     }
 }
 

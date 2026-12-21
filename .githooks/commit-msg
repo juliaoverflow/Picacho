@@ -1,0 +1,12 @@
+#!/bin/sh
+# Conventional Commits (AGENTS.md, "Commits and changelog").
+subject=$(grep -v '^#' "$1" | sed -n '/./{p;q}')
+if printf '%s\n' "$subject" | grep -qE '^(feat|fix|build|chore|ci|docs|perf|refactor|style|test|revert|experimental)(\([^)]+\))?!?: [^ ]'; then
+    exit 0
+fi
+if printf '%s\n' "$subject" | grep -qE '^(Merge |Revert "|Release |(fixup|squash|amend)! )'; then
+    exit 0
+fi
+echo "Commit subject isn't a Conventional Commit: $subject" >&2
+echo "Write it as type(scope): summary, e.g. fix(applock): no notification buttons act on mail while the lock is on" >&2
+exit 1

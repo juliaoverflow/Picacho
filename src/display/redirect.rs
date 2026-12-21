@@ -476,8 +476,8 @@ mod tests {
         });
         // Offered for mail that was sent, not for drafts.
         view.read_with(cx, |this, _| {
-            assert!(labels(this.mail_entries("i1")).contains(&"Redirect…".to_owned()));
-            assert!(!labels(this.mail_entries("d1")).contains(&"Redirect…".to_owned()));
+            assert!(labels(this.mail_entries_all("i1")).contains(&"Redirect…".to_owned()));
+            assert!(!labels(this.mail_entries_all("d1")).contains(&"Redirect…".to_owned()));
         });
         act(&view, Action::Redirect("d1".into()), cx);
         view.read_with(cx, |this, _| assert!(this.modal.is_none()));

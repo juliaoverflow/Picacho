@@ -731,6 +731,7 @@ fn imap_rfc(upper: &str, name: &str) -> Option<u16> {
         "REPLACE" => 8508,
         "UNAUTHENTICATE" => 8437,
         "UIDONLY" => 9586,
+        "UIDBATCHES" => 10022,
         "INPROGRESS" => 9585,
         "JMAPACCESS" => 9698,
         "MAILBOX-REFERRALS" => 2193,

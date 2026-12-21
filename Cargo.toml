@@ -169,6 +169,9 @@ htmd = "0.8"
 html5ever = "0.40"
 # Moving by characters and words in the formatted composer.
 unicode-segmentation = "1"
+# Telling emoji sequences (UTS #51) in reactions to mail (manage/reactions.rs).
+# The version the dependency tree already links.
+unicode-properties = "0.1"
 md-5 = "0.11"
 # Importing from Outlook (manage/importers/outlook.rs): its PST files,
 # Unicode and ANSI, read with Microsoft's own reader.
@@ -193,10 +196,16 @@ psl = "2"
 # `alpn`: web clients offer HTTP/2 (`trust::web_connector`).
 native-tls = { version = "0.2", features = ["alpn"] }
 open = "5"
-pgp = "0.22"
+# `pqc`: post-quantum keys (RFC 9980: ML-KEM, ML-DSA, SLH-DSA), made and
+# read by manage/openpgp/pqc.rs.
+pgp = { version = "0.22", features = ["pqc"] }
 # S/MIME (manage/smime.rs): PKCS#7 and PKCS#12, from the OpenSSL already
 # linked for native-tls and Proton's push encryption.
 openssl = "0.10"
+# The pointer under an openssl type, for the few libcrypto calls the crate
+# doesn't wrap (manage/smime/constraints.rs: a verify callback). The
+# version openssl itself uses.
+foreign-types = "0.3"
 # Security keys (manage/hardware.rs) whose private keys never leave them:
 # OpenPGP cards (YubiKey, Nitrokey, Gnuk…) over PC/SC, which sync/pcsc.rs
 # loads from the system when first used (no PC/SC headers needed to

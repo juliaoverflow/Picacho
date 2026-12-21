@@ -44,6 +44,7 @@ reader-list-owner = בעלים
 reader-list-archive = ארכיון
 reader-list-on-the-web = { $kind } (אינטרנט)
 reader-list-by-email = { $kind } (דואר אלקטרוני)
+reader-view-in-archive = הצגה בארכיון
 reader-forward = העברה
 reader-open-in-new-window = @פתיחה בחלון חדש
 reader-archive-message = @העברת ההודעה לארכיון
@@ -187,6 +188,9 @@ reader-dmarc-report = דוח DMARC
 reader-dmarc-report-from = דוח DMARC מאת { $organization } על { $domain }, מ־{ $start } עד { $end }
 reader-dmarc-report-totals = הודעות: { $messages }. עברו DMARC: { $passed }, נכשלו: { $failed } (בהסגר: { $quarantined }, נדחו: { $rejected })
 reader-dmarc-report-policy = מדיניות הדומיין לדואר שנכשל: { $policy }, על { $percent }% ממנו
+reader-dmarc-report-policy-all = מדיניות הדומיין לדואר שנכשל: { $policy }
+reader-dmarc-report-policy-testing = מדיניות הדומיין לדואר שנכשל: { $policy }, במצב בדיקה
+reader-dmarc-report-nonexistent = תת־דומיינים שאינם קיימים: { $policy }
 reader-report-domain = דומיין
 reader-report-policy = מדיניות
 reader-report-successful = הצליחו
@@ -206,6 +210,62 @@ reader-report-delivered = נמסר
 reader-report-quarantined = בהסגר
 reader-report-rejected = נדחה
 reader-report-more = לא מוצגים: { $n }
+
+reader-feedback-report = דוח משוב
+
+reader-feedback-report-kind = { $kind ->
+        [abuse] דיווח על דואר זבל
+        [fraud] דיווח על הונאה
+        [virus] דיווח על וירוס
+        [not-spam] דיווח שאינו דואר זבל
+        [auth-failure] דוח כשל אימות
+        *[other] דוח משוב
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] נמען סימן הודעה כדואר זבל.
+        [fraud] נמען דיווח על הודעה כהונאה או דיוג.
+        [virus] דווח שהודעה נושאת וירוס.
+        [not-spam] נמען סימן הודעה כלא דואר זבל.
+        [auth-failure] הודעה נכשלה בבדיקת שולח (DKIM, SPF או DMARC).
+        *[other] ספק דואר שלח משוב על הודעה.
+    }
+
+reader-feedback-detail = פרט
+
+reader-feedback-value = ערך
+
+reader-feedback-from = מאת
+
+reader-feedback-to = אל
+
+reader-feedback-subject = נושא
+
+reader-feedback-sent = נשלחה
+
+reader-feedback-message-id = מזהה הודעה
+
+reader-feedback-envelope-from = שולח המעטפה
+
+reader-feedback-envelope-to = נמען המעטפה
+
+reader-feedback-arrived = התקבלה
+
+reader-feedback-failed-check = בדיקה שנכשלה
+reader-feedback-unaligned = לא מיושר
+reader-feedback-dkim-signature = חתימת DKIM
+reader-feedback-spf-record = רשומת SPF
+reader-feedback-delivery = מסירה
+
+reader-feedback-link = קישור
+
+reader-feedback-auth-results = תוצאות אימות
+
+reader-feedback-incidents = מספר דיווחים
+
+reader-feedback-reported-by = דווח על ידי
+
+reader-feedback-reported-with = דווח באמצעות
 
 reader-keep-on-server = שמירה בשרת
 
@@ -278,3 +338,16 @@ tuta-report-asked-title = { $count ->
 tuta-report-asked-body = כך Tuta תוכל לקרוא את ההודעות האלה, ולא אחרות, כדי לשפר את מסנן הספאם שלה.
 
 tuta-report-asked-report = דיווח
+
+reader-expired-on = פג תוקף ב־{ $date }
+
+reader-expired = פג תוקף
+
+reader-reactions = תגובות
+reader-reacted = תגובה: { $emoji }
+reader-reaction-chip = { $emoji }, תגובות: { $count }
+reader-reaction-you = את/ה
+reader-reaction-add = הוספת תגובה
+reader-reaction-more = עוד אמוג'י
+reader-reaction-fewer = פחות אמוג'י
+reader-reaction-failed = התגובה לא נשלחה: { $error }

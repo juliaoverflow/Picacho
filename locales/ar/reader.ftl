@@ -49,6 +49,7 @@ reader-list-owner = المالك
 reader-list-archive = الأرشيف
 reader-list-on-the-web = { $kind } (ويب)
 reader-list-by-email = { $kind } (بريد إلكتروني)
+reader-view-in-archive = عرض في الأرشيف
 reader-forward = إعادة توجيه
 reader-open-in-new-window = @فتح في نافذة جديدة
 reader-archive-message = @أرشفة الرسالة
@@ -193,6 +194,9 @@ reader-dmarc-report = تقرير DMARC
 reader-dmarc-report-from = تقرير DMARC من { $organization } عن { $domain }، من { $start } إلى { $end }
 reader-dmarc-report-totals = عدد الرسائل: { $messages }. اجتاز DMARC: { $passed }، ولم يجتزه: { $failed } (في الحجر: { $quarantined }، مرفوض: { $rejected })
 reader-dmarc-report-policy = سياسة النطاق للبريد الذي لا يجتاز التحقق: { $policy }، على { $percent }% منه
+reader-dmarc-report-policy-all = سياسة النطاق للبريد الذي لا يجتاز التحقق: { $policy }
+reader-dmarc-report-policy-testing = سياسة النطاق للبريد الذي لا يجتاز التحقق: { $policy }، في وضع الاختبار
+reader-dmarc-report-nonexistent = النطاقات الفرعية غير الموجودة: { $policy }
 reader-report-domain = النطاق
 reader-report-policy = السياسة
 reader-report-successful = الناجحة
@@ -212,6 +216,62 @@ reader-report-delivered = سُلِّم
 reader-report-quarantined = في الحجر
 reader-report-rejected = مرفوض
 reader-report-more = غير معروض: { $n }
+
+reader-feedback-report = تقرير ملاحظات
+
+reader-feedback-report-kind = { $kind ->
+        [abuse] بلاغ رسائل مزعجة
+        [fraud] بلاغ احتيال
+        [virus] بلاغ فيروس
+        [not-spam] بلاغ ليست مزعجة
+        [auth-failure] تقرير فشل المصادقة
+        *[other] تقرير ملاحظات
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] وضع أحد المستلمين علامة رسالة مزعجة على رسالة.
+        [fraud] أبلغ أحد المستلمين عن رسالة بأنها احتيال أو تصيّد.
+        [virus] أُبلغ عن رسالة بأنها تحمل فيروسًا.
+        [not-spam] وضع أحد المستلمين علامة ليست مزعجة على رسالة.
+        [auth-failure] فشلت رسالة في فحص المرسِل (DKIM أو SPF أو DMARC).
+        *[other] أرسل مزوّد بريد ملاحظات عن رسالة.
+    }
+
+reader-feedback-detail = البيان
+
+reader-feedback-value = القيمة
+
+reader-feedback-from = من
+
+reader-feedback-to = إلى
+
+reader-feedback-subject = الموضوع
+
+reader-feedback-sent = أُرسلت
+
+reader-feedback-message-id = معرّف الرسالة
+
+reader-feedback-envelope-from = مرسِل الظرف
+
+reader-feedback-envelope-to = مستلم الظرف
+
+reader-feedback-arrived = وصلت
+
+reader-feedback-failed-check = الفحص الفاشل
+reader-feedback-unaligned = غير متوافق
+reader-feedback-dkim-signature = توقيع DKIM
+reader-feedback-spf-record = سجل SPF
+reader-feedback-delivery = التسليم
+
+reader-feedback-link = الرابط
+
+reader-feedback-auth-results = نتائج المصادقة
+
+reader-feedback-incidents = عدد البلاغات
+
+reader-feedback-reported-by = أبلغ عنها
+
+reader-feedback-reported-with = أُبلغ عبر
 
 reader-keep-on-server = الاحتفاظ على الخادم
 
@@ -286,3 +346,16 @@ tuta-report-asked-title = { $count ->
 tuta-report-asked-body = عندها يستطيع Tuta قراءة هذه الرسائل، دون غيرها، لتحسين مرشّح البريد المزعج لديه.
 
 tuta-report-asked-report = إبلاغ
+
+reader-expired-on = انتهت صلاحيتها في { $date }
+
+reader-expired = منتهية الصلاحية
+
+reader-reactions = التفاعلات
+reader-reacted = تفاعل: { $emoji }
+reader-reaction-chip = { $emoji }، التفاعلات: { $count }
+reader-reaction-you = أنت
+reader-reaction-add = إضافة تفاعل
+reader-reaction-more = مزيد من الرموز التعبيرية
+reader-reaction-fewer = رموز تعبيرية أقل
+reader-reaction-failed = لم يُرسل التفاعل: { $error }

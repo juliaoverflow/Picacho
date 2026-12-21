@@ -504,6 +504,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = Le fournisseu
 manage-dav-accounts-this-accounts-address-has-no-domain = L'adresse de ce compte n'a pas de domaine permettant de trouver un serveur.
 
 manage-detach-this-message-has-no-attachments = Ce message n'a pas de pièces jointes.
+manage-detach-inside-a-language-version = Les fichiers à l'intérieur d'une langue du message ne peuvent pas être supprimés.
 
 manage-detach-drafts-attachments-are-changed-in-the = Les pièces jointes d'un brouillon se modifient dans le compositeur. Ouvrez le brouillon pour les retirer.
 
@@ -988,6 +989,12 @@ manage-smime-not-signed = Non signé
 manage-smime-signed-by-s-mime = Signé par { $who } (S/MIME)
 
 manage-smime-signed-by-s-mime-with-a = Signé par { $who } (S/MIME), avec un certificat qu'aucune autorité approuvée ne garantit
+
+manage-smime-signed-by-s-mime-weak-key = Signé par { $who } (S/MIME), avec une clé trop courte pour être fiable
+
+manage-smime-signed-by-s-mime-on-behalf = Signé par { $who } (S/MIME), qui l'a envoyé pour l'expéditeur affiché
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = Signé par { $who } (S/MIME), qui l'a envoyé pour l'expéditeur affiché, avec un certificat qu'aucune autorité approuvée ne garantit
 
 manage-smime-signed-by-s-mime-who-isnt = Signé par { $who } (S/MIME), qui n'est pas l'expéditeur affiché
 
@@ -1790,6 +1797,7 @@ manage-imip-no-task = Ce message ne contient aucune tâche.
 manage-imip-task-cancelled = Cette tâche a été annulée.
 
 manage-imip-task-not-in-list = Cette tâche n'est pas dans votre liste de tâches.
+manage-imip-task-not-yours = Vous n'organisez pas cette tâche.
 
 manage-imip-answer-sent-task-not-changed = La réponse a été envoyée, mais la liste de tâches n'a pas changé : { $error }
 
@@ -1925,3 +1933,16 @@ manage-calendar-this-calendar-isnt-there-anymore = Cet agenda n’existe plus.
 manage-calendar-dav-shared-with-you = { $who } a partagé « { $name } » avec vous. Acceptez-le dans Réglages → Agenda.
 
 manage-calendar-this-calendar-keeps-no-default-reminders = Le serveur de cet agenda ne garde pas de rappels par défaut.
+
+manage-memos-the-server-didnt-keep-the-note = Le serveur n'a pas gardé la note.
+
+manage-expiry-end-of-today = Fin de la journée
+
+manage-expiry-end-of-tomorrow = Fin de demain
+
+manage-expiry-end-of-the-week = Fin de la semaine
+
+manage-expiry-in-a-week = Dans une semaine
+
+manage-expiry-in-a-month = Dans un mois
+manage-reactions-not-an-emoji = Une réaction doit être un seul emoji

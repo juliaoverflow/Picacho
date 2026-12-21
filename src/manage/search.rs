@@ -18,6 +18,9 @@
 //!   signed-data); `is:verified` — an S/MIME signature the server checked
 //!   (JMAP's `hasVerifiedSmime`, RFC 9219 §4.2), which only such a server
 //!   can tell.
+//! - `is:expired` — past the time its sender said it loses its validity
+//!   (Expires, RFC 10080). Servers are asked for mail with the header, and
+//!   what they find is checked here.
 //! - `has:otp` — a sign-in or verification code (`has:code`, `has:2fa`).
 //! - `has:package-update` — where a package is (`has:package`,
 //!   `has:shipping`).
@@ -105,6 +108,8 @@ enum Field {
     Signed,
     /// An S/MIME signature its server verified (RFC 9219).
     Verified,
+    /// Past its Expires (RFC 10080), by this computer's clock.
+    Expired,
     /// A sign-in or verification code.
     Code,
     /// News of where a package is.
@@ -154,7 +159,7 @@ impl Field {
         self.kind()
             || matches!(
                 self,
-                Self::Category | Self::Verified | Self::Folder | Self::Account
+                Self::Category | Self::Verified | Self::Expired | Self::Folder | Self::Account
             )
     }
     /// Whether a message listed from a server may tell whether it matches:
@@ -350,6 +355,7 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("has:attachment", "Mail with attachments"),
     ("is:signed", "Signed mail"),
     ("is:verified", "Signatures your server verified"),
+    ("is:expired", "Mail past the date its sender gave"),
     ("has:otp", "Sign-in and verification codes"),
     ("has:package-update", "News of where a package is"),
     ("has:receipt", "Receipts and refunds"),
@@ -1420,6 +1426,8 @@ fn imap_term(
                         .into(),
                 );
             }
+            // Mail with the header; its date is compared here.
+            Field::Expired => return wider("HEADER Expires \"\"".into()),
             // Servers know no such thing: mail whose subject may be it,
             // narrowed down locally (`matches_kinds`).
             Field::Code => return wider(any_subject(CODE_SUBJECT_WORDS, string)?),
@@ -1510,6 +1518,8 @@ fn jmap_term(t: &Term, smime_verify: bool) -> Option<Asked<serde_json::Value>> {
             // A server that doesn't verify: signed mail, narrowed down here
             // (`matches_kinds`), where nothing is.
             Field::Verified => return wider(signed_header()),
+            // RFC 8621 §4.4.1: mail with the header; its date is compared here.
+            Field::Expired => return wider(json!({ "header": ["Expires"] })),
             Field::Newer => json!({ "after": utc_date(ago(t.number())) }),
             Field::Older => json!({ "before": utc_date(ago(t.number())) }),
             Field::After => json!({ "after": utc_date(t.number()) }),
@@ -1783,6 +1793,7 @@ impl Term {
                     "signed/verified" | "encrypted+signed/verified"
                 )
             }
+            Field::Expired => m.expired(chrono::Utc::now().timestamp()),
             Field::Code => Kinds::code(kinds, m),
             Field::Package => Kinds::package(kinds, m),
             Field::Receipt => Kinds::receipt(kinds, m),
@@ -2197,6 +2208,7 @@ fn term(raw: &str, phrase: bool) -> Option<Node> {
                 "unstarred" => Field::Unstarred,
                 "signed" => Field::Signed,
                 "verified" => Field::Verified,
+                "expired" => Field::Expired,
                 _ => return any(),
             };
             return sign(leaf(field, String::new()));
@@ -2632,6 +2644,30 @@ mod tests {
             "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"";
         assert_eq!(signed.imap_criteria(&quote).unwrap(), imap);
         assert_eq!(verified.imap_criteria(&quote).unwrap(), imap);
+    }
+
+    /// RFC 10080: past its Expires by this computer's clock; servers are
+    /// asked for mail with the header.
+    #[test]
+    fn expired_mail() {
+        use serde_json::json;
+        let expired = Search::parse("is:expired");
+        let mut m = mail();
+        assert!(!expired.matches(&m) && Search::parse("-is:expired").matches(&m));
+        m.set_expires(1);
+        assert!(expired.matches(&m));
+        m.set_expires(chrono::Utc::now().timestamp() + 3600);
+        assert!(!expired.matches(&m));
+        let quote = |t: &str| Ok(format!("\"{t}\""));
+        assert_eq!(
+            expired.imap_criteria(&quote).unwrap(),
+            "HEADER Expires \"\""
+        );
+        assert_eq!(
+            expired.jmap_conditions(false),
+            [json!({ "header": ["Expires"] })]
+        );
+        assert!(!expired.matches_kinds(&mail()));
     }
 
     #[test]

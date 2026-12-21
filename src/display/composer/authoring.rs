@@ -1871,6 +1871,22 @@ impl Composer {
                 t.toggle_delivery_receipt(cx);
             })),
         )
+        // RFC 10080: when it loses its validity.
+        .child(
+            row(
+                "more-expiry",
+                "expired",
+                if self.draft.expires_at.is_some() {
+                    t!("composer-change-expiry-date").to_owned()
+                } else {
+                    t!("composer-set-expiry-date").to_owned()
+                },
+            )
+            .on_click(cx.listener(|t, _, w, cx| {
+                t.more_open = false;
+                t.open_expiry(w, cx);
+            })),
+        )
         .when(self.takes_message_password(), |menu| {
             menu.child(
                 row(

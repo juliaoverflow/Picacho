@@ -2,7 +2,7 @@
 
 Picacho: native email/PIM client in Rust on GPUI (HTML mail rendered by Blitz). Desktop, Android, iOS.
 
-- Code map: `docs/ARCHITECTURE.md` (one paragraph per subsystem; grep it for the feature name, don't read it whole).
+- Code map: `docs/ARCHITECTURE.md`, one line per subsystem linking to `docs/architecture/<topic>.md`. `rg -n '<feature>' docs/ARCHITECTURE.md`, then read only that page.
 - Build, toolchain, packaging, debugging, releases: `docs/DEVELOPING.md`.
 - User-facing behaviour of a feature: `docs/USAGE.md` indexes one page per area in `docs/usage/`; read only the page you need.
 - Directory rules: `src/sync/`, `src/manage/`, `src/display/`, `locales/` each have an `AGENTS.md`.
@@ -12,14 +12,28 @@ Picacho: native email/PIM client in Rust on GPUI (HTML mail rendered by Blitz). 
 
 `src/sync` (protocols, no DB/UI) ← `src/manage` (`Backend`, `Store`, domain types) ← `src/display` + `src/display-mobile` (GPUI views). Platform glue: `android/`, `packaging/`. `relay/` and `models/translation/tool` are separate crates. `spikes/` isn't built.
 
-Large files (`display/ui.rs`, `manage/store.rs`, `manage/backend.rs`): use `rg`, read around the symbol.
+Large files (`manage/store.rs`, `manage/backend.rs`, the rest of `scripts/size-limits.txt`): use `rg`, read around the symbol. They may not grow: put new code in a sibling module. `MailApp`, `Action` and their methods are split by area under `display/ui/` (map in `src/display/AGENTS.md`).
+
+`.ignore` keeps translations other than English, `CHANGELOG.md` and big data files out of a bare `rg`; name the path to search them (`rg <id> locales/de`).
+
+## Reading big docs
+
+Never read these whole. `rg -n` for the term, then read ~30 lines around the hit.
+
+- `docs/SYNCHRONIZATION.md` (~260 KB, protocol contracts): `rg -n '^## ' docs/SYNCHRONIZATION.md` lists its sections.
+- `CHANGELOG.md` (~300 KB): `rg -n '^##' CHANGELOG.md | head` finds `## [Unreleased]` and its `### Added/Changed/Fixed`; add the entry at the top of the right one.
+- `docs/VERIFICATION.md`: append; read only its last entry for the format.
+- `docs/usage/*.md`: one page per area, listed in `docs/USAGE.md`.
+
+When you write docs, keep one sentence (or clause) per line so a hit is one readable line: `scripts/docs/reflow.py <file>` does it without changing the rendered page. A new subsystem gets a line in `docs/ARCHITECTURE.md`, plus a page in `docs/architecture/` if it takes more than a few sentences.
 
 ## Before finishing
 
 ```sh
+sh scripts/check-quick.sh    # seconds: Cargo sources, English copy, file sizes, doc line lengths
 cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked          # slow: run a subset first, e.g. `cargo test --locked i18n::`
+cargo clippy -q --all-targets --locked --message-format short -- -D warnings   # drop --message-format short for fix hints
+cargo test -q --locked       # slow: run a subset first, e.g. `cargo test -q --locked i18n::`
 ```
 
 ## Our own libraries
@@ -28,8 +42,10 @@ cargo test --locked          # slow: run a subset first, e.g. `cargo test --lock
 
 ## Don't
 
+In pi, `.pi/extensions/picacho-rules.ts` enforces most of these (`docs/DEVELOPING.md` → Checks and hooks).
+
 - Edit `[patch]` or switch path/git deps in `Cargo.toml` unless asked
-- Raise `rust-version` (1.98), or bump `libc`/`command-fds` in `Cargo.lock`.
+- Raise `rust-version` (1.98), or edit `Cargo.lock` by hand.
 - Read, print or commit `.env` (real secrets). Document keys in `.env.example`.
 - Touch `target` (a symlink to a shared cache).
 - Push, open PRs, or run `scripts/release/*` unless asked.

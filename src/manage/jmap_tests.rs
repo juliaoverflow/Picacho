@@ -2948,7 +2948,7 @@ fn jmap_sieve_filters_and_vacation() -> Result<()> {
         ..Default::default()
     });
     let saved = b.save_filters(&a, &filters)?;
-    assert!(saved.active);
+    assert!(saved.active && saved.filters.mailbox_ids["Work"] == "w");
     {
         let s = server.lock().unwrap();
         let ours = s.scripts.iter().find(|x| x.1 == "picacho").unwrap();
@@ -2957,10 +2957,10 @@ fn jmap_sieve_filters_and_vacation() -> Result<()> {
         assert!(text.contains("fileinto \"Work\";"), "{text}");
         assert!(text.contains("include :personal :optional \"vendor\";"));
     }
-    // Read back as saved.
+    // Read back as saved, with the folder's id (RFC 9042).
     let again = b.filters(&a)?;
     assert!(again.active);
-    assert_eq!(again.filters, filters);
+    assert_eq!(again.filters, saved.filters);
 
     // Saved again: the same script is replaced, not a second one made,
     // and its text uploaded once for both validating and saving (RFC 9661).

@@ -624,8 +624,11 @@ calendar-imip-task-cancelled = Aufgabe abgesagt
 calendar-imip-task-done-by = { $name } (erledigt)
 
 calendar-imip-task-under-way-by = { $name } (in Arbeit)
+calendar-imip-task-failed-by = { $name } (gescheitert)
+calendar-imip-task-couldnt = Nicht geschafft
 
 calendar-imip-due = Fällig
+calendar-imip-estimate = Geschätzte Dauer
 
 calendar-imip-priority = Priorität
 

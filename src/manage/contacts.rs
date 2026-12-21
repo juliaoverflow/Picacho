@@ -321,7 +321,7 @@ impl Backend {
             bearer: true,
             ..Default::default()
         };
-        let tokens = crate::sync::oauth::dav::sign_in(
+        let tokens = self.dav_sign_in(
             &server.url,
             "carddav",
             self.contacts_tls(&server)?,

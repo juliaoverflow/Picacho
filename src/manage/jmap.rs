@@ -114,9 +114,11 @@ pub(super) fn places(mailboxes: &[jmap::Mailbox]) -> Vec<Place> {
                 path,
                 depth,
                 folder: standard(role),
+                // RFC 9979 §8.3's memos are shown on the messages they
+                // annotate, not as a folder.
                 collection: matches!(
                     role.to_ascii_lowercase().as_str(),
-                    "all" | "flagged" | "important" | "subscribed"
+                    "all" | "flagged" | "important" | "subscribed" | "memos"
                 ),
                 nestable: m.may_create_child(),
                 subscribed: m.is_subscribed,
@@ -151,6 +153,15 @@ pub(super) fn places(mailboxes: &[jmap::Mailbox]) -> Vec<Place> {
             .then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase()))
     });
     out
+}
+
+/// Each mailbox's path and id, which is its MAILBOXID for Sieve's
+/// `mailboxid` (RFC 9042, RFC 9661).
+fn place_ids(places: &[Place]) -> Vec<(String, String)> {
+    places
+        .iter()
+        .map(|p| (p.path.clone(), p.id.clone()))
+        .collect()
 }
 
 /// The account's own folders, as the folder list shows them.
@@ -355,6 +366,7 @@ fn vacation_state(reply: &jmap::VacationResponse) -> sieve::State {
             include: None,
             raw: None,
             server_reply_off: false,
+            mailbox_ids: Default::default(),
         },
         // What the settings offer for it: the reply, between two dates.
         extensions: vec!["vacation".into(), "date".into(), "relational".into()],
@@ -525,8 +537,24 @@ fn patch_for(places: &[Place], change: &Change) -> Result<Map<String, Value>> {
     };
     match change {
         Change::Read(read) => keyword("$seen", *read),
-        Change::Star(star) => keyword("$flagged", *star),
+        Change::Star(star) => {
+            keyword("$flagged", *star);
+            // RFC 9979 §3.2: its flag's color goes with it.
+            if !star {
+                for (k, on) in crate::manage::keywords::jmap_patch(
+                    crate::manage::keywords::Keywords::NONE,
+                    crate::manage::keywords::Keywords::FLAG_COLOR,
+                ) {
+                    keyword(&k, on);
+                }
+            }
+        }
         Change::Pin(pin) => keyword(PINNED, *pin),
+        Change::Keywords { add, remove } => {
+            for (k, on) in crate::manage::keywords::jmap_patch(*add, *remove) {
+                keyword(&k, on);
+            }
+        }
         Change::Mark(Mark::Answered) => keyword("$answered", true),
         Change::Mark(Mark::Forwarded) => keyword("$forwarded", true),
         Change::Mark(Mark::ReceiptHandled) => keyword("$mdnsent", true),
@@ -958,6 +986,7 @@ impl Backend {
                 m.set_priority(crate::sync::mime::priority_of(&|name| {
                     e.priority_header(name)
                 }));
+                m.set_expires(e.expires_at());
                 let references = e.references.as_ref().or(e.in_reply_to.as_ref());
                 if let Some(refs) = references {
                     m.set_references(
@@ -1027,6 +1056,17 @@ impl Backend {
         mail.answered = e.has_keyword("$answered");
         mail.forwarded = e.has_keyword("$forwarded");
         mail.mdn_sent = e.has_keyword("$mdnsent");
+        // RFC 9979 §4.1: `hasAttachment` already says what its keywords do.
+        crate::manage::keywords::read(
+            &mut mail,
+            crate::manage::keywords::Keywords::from_names(
+                e.keywords
+                    .iter()
+                    .filter(|(_, on)| **on)
+                    .map(|(k, _)| k.as_str()),
+            ),
+            None,
+        );
         mail.size = u32::try_from(e.size).unwrap_or(u32::MAX);
         let mut labels: Vec<String> = e
             .keywords
@@ -1335,6 +1375,17 @@ impl Backend {
             jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
         let parts = self.with_jmap(a, |s| s.parts(id))?;
         let mut next = m.clone();
+        // Multilingual: kept to say so (`text_only_row` has it read whole).
+        next.set_languages(
+            parts
+                .languages
+                .iter()
+                .map(|tag| LanguageVersion {
+                    tag: tag.clone(),
+                    ..LanguageVersion::default()
+                })
+                .collect(),
+        );
         next.body = Some(if parts.text.is_empty() {
             html_to_text(&parts.html)
         } else {
@@ -2829,6 +2880,13 @@ impl Backend {
             };
             let extensions = s.sieve_extensions().unwrap_or_default().to_vec();
             let mut state = sieve::loaded(extensions, &listed, own.as_deref());
+            // RFC 9042: rules follow mailboxes renamed since they were saved.
+            if !state.filters.mailbox_ids.is_empty() {
+                sieve::follow_renames(
+                    &mut state.filters,
+                    &place_ids(&self.jmap_places(a, s, false)?),
+                );
+            }
             // Another app's away reply kept by the server itself, which
             // Picacho's script doesn't show (RFC 9661 §4).
             if s.has_vacation()
@@ -2900,6 +2958,7 @@ impl Backend {
                 s.turn_off_vacation()?;
             }
             filters.server_reply_off = false;
+            sieve::note_mailbox_ids(&mut filters, &place_ids(&self.jmap_places(a, s, false)?));
             let filters = &filters;
             let text = sieve::script(filters, &extensions, addresses)?;
             let scripts = s.sieve_scripts()?;
@@ -3130,6 +3189,7 @@ mod tests {
             mailbox("w", "Work", None, None),
             mailbox("c", "Clients", Some("w"), None),
             mailbox("a", "All Mail", None, Some("all")),
+            mailbox("n", "Memos", None, Some("memos")),
         ])
     }
     fn email(mailboxes: &[&str]) -> Email {
@@ -3244,7 +3304,8 @@ mod tests {
         assert!(mailbox_id(&p, &Folder::Archive.into()).is_err());
         let folders = remote_folders(&p);
         let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
-        // Collections like All Mail aren't folders of the account's own.
+        // Collections like All Mail aren't folders of the account's own,
+        // nor is where memos are kept (RFC 9979 §8.3).
         assert_eq!(names, ["Work", "Work/Clients"]);
         assert_eq!(folders[1].label, "Clients");
         assert_eq!(folders[1].depth, 1);
@@ -3310,6 +3371,30 @@ mod tests {
             json!({ "keywords/later": true })
         );
         assert!(patch_for(&p, &Change::Move(Folder::Archive)).is_err());
+        // RFC 9979: keywords in lower case; unstarring clears the color.
+        use crate::manage::keywords::Keywords;
+        assert_eq!(
+            Value::Object(
+                patch_for(
+                    &p,
+                    &Change::Keywords {
+                        add: Keywords::FOLLOWED,
+                        remove: Keywords::MUTED
+                    }
+                )
+                .unwrap()
+            ),
+            json!({ "keywords/$muted": null, "keywords/$followed": true })
+        );
+        assert_eq!(
+            Value::Object(patch_for(&p, &Change::Star(false)).unwrap()),
+            json!({
+                "keywords/$flagged": null,
+                "keywords/$mailflagbit0": null,
+                "keywords/$mailflagbit1": null,
+                "keywords/$mailflagbit2": null
+            })
+        );
     }
 
     #[test]

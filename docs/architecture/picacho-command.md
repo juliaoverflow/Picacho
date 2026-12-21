@@ -1,0 +1,19 @@
+# The `picacho` command on each system
+
+The `picacho` command on each system (`docs/usage/cli-mcp.md`, "Where the command is"): `.deb`/`.rpm` install `/usr/bin/picacho`, a console program.
+On Windows, release builds of `picacho.exe` are GUI programs (`windows_subsystem`, `src/main.rs`), so the console shim `picacho-cli` (`src/shim/main.rs`, a `[[bin]]` of std and windows-sys alone, its own version resource `packaging/windows/picacho-cli.rc`;
+tests in `main_tests.rs`, the launchers' in `launchers_tests.rs`) is installed by `picacho.wxs` as `INSTALLDIR\bin\picacho.exe`, that folder appended to the user's `PATH`.
+It starts the `picacho.exe` beside it or a folder up (`find_app`: never itself, by canonical path;
+refusing to run when `RELEASE_VAR` is already set, a copy of itself started), with its arguments and inherited standard handles (its own made non-inheritable first, `keep_standard_handles`, so Picacho holds only the copies std gives it and a pipe closes with them), ignores Ctrl+C/Break while waiting, and exits with Picacho's status (127 when Picacho can't be found or started).
+Its messages are `cli-shim-…` in `locales/*/platform.ftl`, made a table by `build.rs` (`shim_messages`: plain text and `{ $name }` only) and read by its own `t!` (`src/shim/messages.rs`: the system's language by `sys_locale`, by tag then language, English where a translation lacks one;
+tests in `messages_tests.rs`). It passes an inheritable manual-reset event's handle in `PICACHO_CONSOLE_SHIM_RELEASE` (`src/shim/protocol.rs`, included by both sides: `decode` takes 1 to 10 digits, no leading zero, within 32 bits, non-zero, a multiple of four) and waits on the process or the event.
+Picacho's side is `display/console_shim.rs`: `take`, first in `main`, removes the variable, checks the handle (`GetHandleInformation`), makes it non-inheritable and keeps the standard handles passed;
+`Shim::attach` joins the shim's console (`AttachConsole`, restoring any standard handle it replaced) so Ctrl+C reaches Picacho;
+`main`'s `open` calls `release` right before a window (the Profile Manager, the main window, recovery), and `Shim::release` closes the handles passed (clearing those still standard, not the log `start_log` put in standard error's place), frees the console and signals the event, and the shim returns 0.
+Until then an error `open` returns is said on the shim's standard error too (`Shim::report`, standard error swapped back for the one write) and its status is the shim's.
+Elsewhere the shim `exec`s the `picacho` beside it. macOS: `scripts/bundle.sh` puts `packaging/macos/picacho-cli` in `Picacho.app/Contents/Resources/bin/picacho`, which follows symbolic links to itself (at most 40, without `readlink -f`) and `exec`s `Contents/MacOS/picacho` by its real path (so `current_exe` finds `Contents/Frameworks`), or `open`s the app with no arguments;
+`Contents/Resources/install-cli.sh` links it into `/usr/local/bin`, `/opt/homebrew/bin` or `~/.local/bin`, replacing only another Picacho.app's link unless `--force`, and `--uninstall` removes only such links.
+Flatpak: `packaging/linux/picacho-flatpak`, carried as `/app/share/picacho/cli/picacho-flatpak`, `exec`s `flatpak run --die-with-parent --command=picacho` with `PICACHO_FLATPAK_ID`/`_BRANCH`/`_INSTALLATION` checked as plain names;
+`publish-flatpak.sh` puts it and a detached signature by the repository's key on linux.repo.pinal.tech, and `release.yml` attaches it to each GitHub release.
+AppImage: `AppRun` hands `--install-cli`/`--uninstall-cli` to `packaging/linux/appimage-cli.sh` (copied with the `picacho-appimage` template to `usr/share/picacho/cli` by `appdir.py`), which writes `$XDG_BIN_HOME` or `~/.local/bin/picacho` with `$APPIMAGE` single-quoted into its `installed=` line (through awk's environment), marked on its second line so only its own wrapper is replaced or removed;
+`package-linux.sh` runs the installed wrapper in its AppImage smoke test.

@@ -573,7 +573,12 @@ calendar-imip-task-cancelled = Task cancelled
 # $name: a person who is assigned the task
 calendar-imip-task-done-by = { $name } (done)
 calendar-imip-task-under-way-by = { $name } (under way)
+calendar-imip-task-failed-by = { $name } (couldn't do it)
+# Button on a task assigned to you: tell its sender you couldn't do it
+calendar-imip-task-couldnt = Couldn't Do It
 calendar-imip-due = Due
+# How long the task should take
+calendar-imip-estimate = Estimate
 calendar-imip-priority = Priority
 calendar-imip-priority-high = High
 calendar-imip-priority-medium = Medium

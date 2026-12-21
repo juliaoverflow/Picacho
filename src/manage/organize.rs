@@ -18,15 +18,17 @@ use crate::manage::{
     backend::{Backend, Change},
     categories::Category,
     junk::JunkSet,
+    keywords::Keywords,
     list_columns::{Columns, ListView},
     model::{Account, Folder, Mail, Mailbox},
     pins::LocalPins,
     sounds::Sound,
     store::Store,
+    thread_marks::ThreadMarks,
     threading::ThreadOverrides,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub const PREFERENCE: &str = "organizing";
@@ -969,12 +971,16 @@ pub struct Plan {
 pub struct Overlay {
     pub pins: Arc<LocalPins>,
     pub threads: Arc<ThreadOverrides>,
+    /// Conversations muted or followed through their messages' keywords.
+    pub marks: Arc<ThreadMarks>,
 }
 impl Overlay {
     pub fn load(store: &Store) -> Self {
+        let threads = ThreadOverrides::load(store);
         Self {
             pins: Arc::new(LocalPins::load(store)),
-            threads: Arc::new(ThreadOverrides::load(store)),
+            marks: Arc::new(ThreadMarks::load(store, &threads)),
+            threads: Arc::new(threads),
         }
     }
 }
@@ -1016,6 +1022,12 @@ pub struct Organizing {
     /// otherwise keep quiet (as a VIP's is). A conversation is never both
     /// watched and muted.
     pub watched: BTreeSet<String>,
+    /// Conversations muted or watched here whose keywords (RFC 9979) went
+    /// to their servers, by key: whether the cache has shown them since.
+    /// One shown, then gone, was unmuted or unwatched in another mail app
+    /// (`follow_marks`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mirrored: BTreeMap<String, bool>,
     pub saved_searches: Vec<SavedSearch>,
     /// Favorite folders, in the order the sidebar's Favorites section
     /// lists them, above the accounts.
@@ -1234,21 +1246,84 @@ impl Organizing {
     pub fn is_pinned_parts(&self, pinned: bool, id: &str, folder: impl FnOnce() -> String) -> bool {
         pinned || self.overlay.pins.holds(id, folder)
     }
+    /// Whether `m`'s conversation is muted: here, or by `$muted` on any of
+    /// its messages (RFC 9979 §7.6), unless watched (followed wins).
     pub fn is_muted(&self, m: &Mail) -> bool {
-        !self.muted.is_empty()
-            && (self.muted.contains(&self.conversation_key(m))
-                || referenced_keys(m).any(|k| self.muted.contains(&k)))
+        let marks = self.marks_of(m);
+        !marks.followed()
+            && !self.marked_here(&self.watched, m)
+            && (marks.muted() || self.marked_here(&self.muted, m))
     }
+    /// Whether `m`'s conversation is watched: here, or by `$followed` on
+    /// any of its messages (RFC 9979 §7.2).
     pub fn is_watched(&self, m: &Mail) -> bool {
-        !self.watched.is_empty()
-            && (self.watched.contains(&self.conversation_key(m))
-                || referenced_keys(m).any(|k| self.watched.contains(&k)))
+        self.marks_of(m).followed() || self.marked_here(&self.watched, m)
+    }
+    /// Follows what other mail apps did to conversations muted or watched
+    /// here whose keywords went to their servers (`mirrored`): once the
+    /// cache shows the keyword it's confirmed, and a confirmed one gone (or
+    /// followed, where it was muted) was changed elsewhere, so it's
+    /// forgotten here and the keywords decide. Returns whether anything
+    /// changed.
+    pub fn follow_marks(&mut self) -> bool {
+        let mut changed = false;
+        let keys: Vec<String> = self.mirrored.keys().cloned().collect();
+        for key in keys {
+            let wanted = if self.watched.contains(&key) {
+                Keywords::FOLLOWED
+            } else if self.muted.contains(&key) {
+                Keywords::MUTED
+            } else {
+                self.mirrored.remove(&key);
+                changed = true;
+                continue;
+            };
+            let marks = self.overlay.marks.of_keys([key.as_str()]);
+            let shown =
+                marks.contains(wanted) && (wanted == Keywords::FOLLOWED || !marks.followed());
+            let confirmed = self.mirrored.get(&key).copied().unwrap_or_default();
+            if shown && !confirmed {
+                self.mirrored.insert(key, true);
+                changed = true;
+            } else if !shown && confirmed {
+                self.muted.remove(&key);
+                self.watched.remove(&key);
+                self.mirrored.remove(&key);
+                changed = true;
+            }
+        }
+        changed
+    }
+    /// Whether `set` (muted or watched here) holds `m`'s conversation.
+    fn marked_here(&self, set: &BTreeSet<String>, m: &Mail) -> bool {
+        !set.is_empty()
+            && (set.contains(&self.conversation_key(m))
+                || referenced_keys(m).any(|k| set.contains(&k)))
+    }
+    /// The muting and following keywords on `m` and on the cached messages
+    /// of its conversation (`ThreadMarks`).
+    pub fn marks_of(&self, m: &Mail) -> Keywords {
+        let own = m
+            .keywords()
+            .intersection(Keywords::MUTED.union(Keywords::FOLLOWED));
+        if self.overlay.marks.is_empty() {
+            return own;
+        }
+        let keys = self.conversation_keys(m);
+        own.union(self.overlay.marks.of_keys(keys.iter().map(String::as_str)))
+    }
+    /// `m`'s conversation key and those of the messages it refers to.
+    pub fn conversation_keys(&self, m: &Mail) -> Vec<String> {
+        std::iter::once(self.conversation_key(m))
+            .chain(referenced_keys(m))
+            .collect()
     }
     /// Whether new mail like `m` is announced whatever the notification
-    /// settings, the Screener and rules say: in a watched conversation,
-    /// and not from a blocked sender (whose mail goes to Trash).
+    /// settings, the Screener and rules say: in a watched conversation, or
+    /// marked `$notify` by its server (RFC 9979 §7.8), and not from a
+    /// blocked sender (whose mail goes to Trash).
     pub fn forces(&self, m: &Mail) -> bool {
-        self.is_watched(m) && !self.is_blocked(&m.from)
+        (m.keywords().contains(Keywords::NOTIFY) || self.is_watched(m)) && !self.is_blocked(&m.from)
     }
     /// Mutes `m`'s conversation, or unmutes it when muted. Muting stops
     /// watching it. Returns whether it is muted now.
@@ -1364,6 +1439,23 @@ impl Organizing {
         let mut changes = Vec::new();
         if arriving && self.is_muted(m) {
             changes.push(Change::Read(true));
+        }
+        // New mail in a muted or watched conversation carries it on, so
+        // other mail apps see the whole conversation so (RFC 9979 §7.6).
+        if arriving {
+            let thread = if self.is_watched(m) {
+                Keywords::FOLLOWED
+            } else if self.is_muted(m) {
+                Keywords::MUTED
+            } else {
+                Keywords::NONE
+            };
+            if !thread.is_empty() && !m.keywords().contains(thread) {
+                changes.push(Change::Keywords {
+                    add: thread,
+                    remove: Keywords::NONE,
+                });
+            }
         }
         Self::plan_of(self.actions(m, facts), changes)
     }
@@ -2144,9 +2236,17 @@ mod tests {
         let mut m = mail("1", "news@shop.test", "Sale", "");
         m.unread = true;
         o.muted.insert(o.conversation_key(&m));
+        // Arriving, it's read, and carries the mute on (RFC 9979 §7.6).
         assert_eq!(
             o.arrival_changes(&m),
-            vec![Change::Read(true), Change::Move(Folder::Archive)]
+            vec![
+                Change::Read(true),
+                Change::Keywords {
+                    add: Keywords::MUTED,
+                    remove: Keywords::NONE
+                },
+                Change::Move(Folder::Archive)
+            ]
         );
         assert_eq!(o.existing_changes(&m), vec![Change::Move(Folder::Archive)]);
         // Grouped, one request per change; what's done already is left.
@@ -2160,11 +2260,13 @@ mod tests {
             &Facts::default(),
             &JunkSet::default(),
         );
-        assert_eq!(groups.len(), 2);
+        assert_eq!(groups.len(), 3);
         assert_eq!(groups[0].0, Change::Read(true));
         assert_eq!(groups[0].1.len(), 1, "read mail isn't marked again");
-        assert_eq!(groups[1].0, Change::Move(Folder::Archive));
-        assert_eq!(groups[1].1.len(), 2, "archived mail isn't moved again");
+        assert!(matches!(groups[1].0, Change::Keywords { .. }));
+        assert_eq!(groups[1].1.len(), 1, "only the muted conversation's");
+        assert_eq!(groups[2].0, Change::Move(Folder::Archive));
+        assert_eq!(groups[2].1.len(), 2, "archived mail isn't moved again");
         o.rules[0].enabled = false;
         o.muted.clear();
         assert!(!o.applies_to_arrivals());
@@ -2576,6 +2678,57 @@ mod tests {
         assert!(!bad.matches(&m));
     }
 
+    /// A conversation muted or followed through its messages' keywords
+    /// (RFC 9979), by another mail app, is muted or watched here: new mail
+    /// in it is read or announced, and followed wins over muted. `$notify`
+    /// is announced as watched mail is.
+    #[test]
+    fn keywords_mute_and_follow_conversations() {
+        let mut root = mail("1", "alex@studio.test", "Plans", "");
+        root.set_keywords(Keywords::MUTED);
+        let mut reply = mail("2", "sam@else.test", "Re: Plans", "<1@x>");
+        reply.unread = true;
+        let mut o = Organizing::default();
+        o.overlay.marks = Arc::new(ThreadMarks::of(
+            std::slice::from_ref(&root),
+            &ThreadOverrides::default(),
+        ));
+        assert!(o.is_muted(&root) && o.is_muted(&reply) && o.silenced(&reply));
+        assert_eq!(
+            o.arrival_changes(&reply),
+            [
+                Change::Read(true),
+                Change::Keywords {
+                    add: Keywords::MUTED,
+                    remove: Keywords::NONE
+                }
+            ]
+        );
+        // Muted here and written to the server: once the server shows it,
+        // its keyword going away elsewhere unmutes it here too.
+        let mut here = Organizing::default();
+        assert!(here.toggle_mute(&reply));
+        let key = here.conversation_key(&reply);
+        here.mirrored.insert(key.clone(), false);
+        assert!(!here.follow_marks(), "not shown yet: kept, unconfirmed");
+        here.overlay.marks = o.overlay.marks.clone();
+        assert!(here.follow_marks() && here.mirrored[&key]);
+        here.overlay.marks = Arc::default();
+        assert!(here.follow_marks());
+        assert!(!here.is_muted(&reply) && here.muted.is_empty() && here.mirrored.is_empty());
+        let mut followed = mail("3", "kim@studio.test", "Re: Plans", "<1@x>");
+        followed.set_keywords(Keywords::FOLLOWED);
+        o.overlay.marks = Arc::new(ThreadMarks::of(
+            &[root.clone(), followed],
+            &ThreadOverrides::default(),
+        ));
+        assert!(!o.is_muted(&reply) && o.is_watched(&reply) && o.forces(&reply));
+        let mut notify = mail("4", "ops@else.test", "Outage", "");
+        assert!(!o.forces(&notify));
+        notify.set_keywords(Keywords::NOTIFY);
+        assert!(o.forces(&notify));
+    }
+
     #[test]
     fn watched_conversations_are_announced_and_exclude_muting() {
         let root = mail("1", "alex@studio.test", "Plans", "");
@@ -2599,11 +2752,14 @@ mod tests {
         assert!(o.is_watched(&reply) && o.forces(&reply));
         assert!(!o.is_watched(&other));
         assert!(!o.silenced(&reply), "watching overrides silencing rules");
-        // Watching changes nothing on the server: the rules still apply.
-        assert!(
-            o.arrival_changes(&reply).is_empty(),
-            "{:?}",
-            o.arrival_changes(&reply)
+        // Watching marks new mail `$followed` (RFC 9979 §7.2), and
+        // nothing else: the rules still apply.
+        assert_eq!(
+            o.arrival_changes(&reply),
+            [Change::Keywords {
+                add: Keywords::FOLLOWED,
+                remove: Keywords::NONE
+            }]
         );
         // Blocked senders stay blocked, watched or not.
         o.blocked.push("@else.test".into());

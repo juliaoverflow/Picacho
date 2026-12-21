@@ -77,6 +77,16 @@ impl MailApp {
                     "languages",
                     Action::CharsetMenu,
                 ));
+                if self
+                    .selected_mail()
+                    .is_some_and(|m| m.languages().len() > 1)
+                {
+                    entries.push(entry(
+                        t!("ui-message-language"),
+                        "languages",
+                        Action::LanguageMenu,
+                    ));
+                }
                 self.open_menu_here(entries, w, cx);
                 return;
             }

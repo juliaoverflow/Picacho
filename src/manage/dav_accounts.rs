@@ -107,11 +107,85 @@ impl Backend {
         let _one = RENEWING.lock().unwrap_or_else(|e| e.into_inner());
         // Read again: another renewal may have just kept new ones.
         let mut tokens = read()?;
-        if crate::sync::oauth::dav::renew(&mut tokens)? {
+        let renewed = if tokens.refresh_token.is_empty() && !tokens.exchanged_from.is_empty() {
+            let subject = self.exchange_subject(&tokens.exchanged_from)?;
+            crate::sync::oauth::dav::renew_exchanged(&mut tokens, &subject)?
+        } else {
+            crate::sync::oauth::dav::renew(&mut tokens)?
+        };
+        if renewed {
             store::write_secret_text(entry, &tokens.to_text()?)?;
         }
         tokens.bind();
         Ok(tokens.access_token)
+    }
+
+    /// Signs in to a DAV server (`oauth::dav::sign_in`), with the
+    /// organization accounts' tokens offered for exchange first.
+    pub(super) fn dav_sign_in(
+        &self,
+        url: &str,
+        service: &str,
+        tls: crate::sync::trust::Tls,
+        client_id: &str,
+        user: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<crate::sync::oauth::dav::DavTokens> {
+        crate::sync::oauth::dav::sign_in(
+            url,
+            service,
+            tls,
+            client_id,
+            user,
+            &|issuer| self.exchange_subjects(issuer),
+            cancel,
+        )
+    }
+
+    /// The organization accounts signed in with `issuer`, as subjects for a
+    /// DAV server's tokens (RFC 8693, `oauth::token_exchange`). Those whose
+    /// sign-in can't be read now, or whose tokens are DPoP-bound (a proof
+    /// of their key can't go with an exchange), are left out.
+    fn exchange_subjects(&self, issuer: &str) -> Vec<crate::sync::oauth::token_exchange::Subject> {
+        let Ok(accounts) = self.store.accounts() else {
+            return Vec::new();
+        };
+        accounts
+            .iter()
+            .filter(|a| {
+                a.oauth
+                    && !a.client_id.is_empty()
+                    && a.sso.as_ref().is_some_and(|s| {
+                        crate::sync::oauth::token_exchange::same_issuer(&s.issuer, issuer)
+                    })
+            })
+            .filter_map(|a| self.exchange_subject(&a.id).ok())
+            .collect()
+    }
+
+    /// The account `id`'s access token, renewed where it's about to expire,
+    /// with the client it was issued to.
+    fn exchange_subject(&self, id: &str) -> Result<crate::sync::oauth::token_exchange::Subject> {
+        let a = self
+            .store
+            .accounts()?
+            .into_iter()
+            .find(|a| a.id == id && a.oauth)
+            .ok_or_else(|| {
+                anyhow::anyhow!(t!("sync-oauth-dav-sign-in-to-the-server-again"))
+                    .context(crate::manage::status::AccessFailure::Authentication)
+            })?;
+        let secret = self.credentials(&a)?;
+        ensure!(
+            !secret.dpop && !secret.access_token.is_empty(),
+            t!("sync-oauth-dav-sign-in-to-the-server-again")
+        );
+        Ok(crate::sync::oauth::token_exchange::Subject {
+            account: a.id,
+            access_token: secret.access_token,
+            client_id: a.client_id,
+            client_secret: secret.client_secret,
+        })
     }
 
     /// Gives up the tokens of a DAV server signed in to in the browser,

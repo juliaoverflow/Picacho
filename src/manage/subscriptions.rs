@@ -362,6 +362,45 @@ pub enum Outcome {
     Open(String),
 }
 
+/// The most messages marked `$unsubscribed` after unsubscribing.
+const MOST_MARKED_UNSUBSCRIBED: usize = 5;
+
+impl crate::manage::backend::Backend {
+    /// Marks the newest messages from `address` in `a` `$unsubscribed`
+    /// (RFC 9979 §6.2), after an unsubscribe that didn't fail, so this and
+    /// other mail apps remind the person they tried. Only where the server
+    /// keeps keywords.
+    pub fn mark_unsubscribed(
+        &self,
+        a: &crate::manage::model::Account,
+        address: &str,
+    ) -> Result<()> {
+        use crate::manage::keywords::{Keywords, kept_by};
+        if !kept_by(a) {
+            return Ok(());
+        }
+        let address = address.trim().to_lowercase();
+        let mails = self
+            .store
+            .subscription_messages(&a.id, &address, MOST_MARKED_UNSUBSCRIBED)?;
+        let unmarked: Vec<Mail> = mails
+            .into_iter()
+            .filter(|m| !m.keywords().contains(Keywords::UNSUBSCRIBED))
+            .collect();
+        if unmarked.is_empty() {
+            return Ok(());
+        }
+        self.change_many(
+            a,
+            &unmarked,
+            crate::manage::backend::Change::Keywords {
+                add: Keywords::UNSUBSCRIBED,
+                remove: Keywords::NONE,
+            },
+        )
+    }
+}
+
 /// Carries out `plan` for `account`. Mail goes out through `send`.
 pub fn unsubscribe(
     plan: &Plan,

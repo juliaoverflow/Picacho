@@ -637,8 +637,9 @@ impl Backend {
                 }
                 // Gmail has no flags for replies, forwards or receipts:
                 // these stay on this computer. Nor any for pins:
-                // `Backend::set_pinned` keeps those here.
-                Change::Mark(_) | Change::Pin(_) => Ok(()),
+                // `Backend::set_pinned` keeps those here. RFC 9979's
+                // keywords would show as labels there: kept here too.
+                Change::Mark(_) | Change::Pin(_) | Change::Keywords { .. } => Ok(()),
             }
         })
     }

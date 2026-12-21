@@ -124,6 +124,7 @@ macro_rules! files {
             "item-editors.ftl",
             "jmap-extras.ftl",
             "junk.ftl",
+            "keywords.ftl",
             "label-colors.ftl",
             "languages.ftl",
             "later.ftl",

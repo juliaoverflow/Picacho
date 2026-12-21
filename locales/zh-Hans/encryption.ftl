@@ -7,6 +7,8 @@ encryption-1-year = 1 年
 encryption-years = { $n } 年
 encryption-good = 良好
 encryption-untrusted-no-trusted-authority-vouches-for = 不受信任：没有受信任的机构为此凭证担保
+
+encryption-weak-a-key-in-its-chain-is-too-short = 较弱：凭证链中有一个密钥太短，无法信任
 encryption-unverified-the-message-doesnt-include-the = 未验证：邮件未附上凭证
 encryption-revoked-the-certificate-was-withdrawn = 已撤销：凭证已被撤回
 encryption-bad-the-signature-doesnt-match = 不良：签章不相符
@@ -104,6 +106,10 @@ encryption-issued-by-expires = { $kind } · 核发者：{ $issuer } · 将于 { 
 encryption-s-mime-certificates = S/MIME 凭证
 encryption-standard-v4 = 标准（v4）
 encryption-modern-v6 = 现代（v6）
+
+encryption-post-quantum-keys-are-readable-by = 目前能读取后量子密钥的邮件应用程序还很少。
+
+encryption-post-quantum = 后量子
 encryption-key-type = 密钥类型：
 encryption-modern-keys-arent-yet-readable-by = 许多邮件应用程序尚无法读取现代密钥。
 encryption-out-of-date-since-add-a = 自 { $d } 起已过期：请添加较新的

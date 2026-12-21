@@ -1541,11 +1541,42 @@ fn each_message_chooses_its_own_receipts(cx: &mut TestAppContext) {
     for id in [
         "more-read-receipt",
         "more-delivery-receipt",
+        "more-expiry",
         "more-headers",
         "more-html-source",
     ] {
         assert!(cx.debug_bounds(id).is_some(), "{id}");
     }
+}
+
+/// RFC 10080: an expiry date is chosen from the More menu with Send
+/// Later's picker, shown in a banner while set, and taken off there.
+#[gpui::test]
+fn a_message_can_say_when_it_expires(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    composer.update_in(cx, |c, w, cx| c.open_expiry(w, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("expiry-preset-0").is_some());
+    assert!(cx.debug_bounds("compose-expiry").is_none());
+    let at = chrono::Utc::now().timestamp() + 86_400;
+    composer.update(cx, |c, cx| c.set_expiry_at(Some(at), cx));
+    frame(cx);
+    composer.read_with(cx, |c, _| assert_eq!(c.draft.expires_at, Some(at)));
+    assert!(cx.debug_bounds("compose-expiry").is_some());
+    assert!(
+        cx.debug_bounds("expiry-preset-0").is_none(),
+        "the picker closed"
+    );
+    let remove = cx
+        .debug_bounds("compose-no-expiry")
+        .expect("drawn")
+        .center();
+    cx.simulate_click(remove, Modifiers::none());
+    frame(cx);
+    composer.read_with(cx, |c, _| assert_eq!(c.draft.expires_at, None));
+    assert!(cx.debug_bounds("compose-expiry").is_none());
 }
 
 /// Custom headers are written one a line; what can't be sent says why,
@@ -1958,6 +1989,18 @@ fn reply_to_list_answers_the_list_and_its_links_show_in_the_details(cx: &mut Tes
         assert!(this.error);
         assert_eq!(this.status, t!("compose-no-list-to-reply-to"));
     });
+
+    // Mail an archive keeps (Archived-At) links to its copy, list or not.
+    view.update_in(cx, |this, _, cx| {
+        let mut m = this.messages.edit(1);
+        m.set_archived_at("https://lists.example.org/archive/users/42");
+        drop(m);
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("details-list").is_some());
+    assert!(cx.debug_bounds("list-archived-at").is_some());
+    assert!(cx.debug_bounds("list-reply").is_none());
 }
 
 /// Without its "-- " line, a plain reply's signature is still the

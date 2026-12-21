@@ -78,6 +78,7 @@ reader-list-archive = Archives
 reader-list-on-the-web = { $kind } (web)
 
 reader-list-by-email = { $kind } (e-mail)
+reader-view-in-archive = Voir dans les archives
 
 reader-forward = Transférer
 
@@ -310,6 +311,9 @@ reader-dmarc-report = Rapport DMARC
 reader-dmarc-report-from = Rapport DMARC de { $organization } pour { $domain }, du { $start } au { $end }
 reader-dmarc-report-totals = { $messages } messages : { $passed } ont réussi DMARC, { $failed } ont échoué ({ $quarantined } en quarantaine, { $rejected } rejetés)
 reader-dmarc-report-policy = Politique du domaine pour le courrier en échec : { $policy }, pour { $percent } % de celui-ci
+reader-dmarc-report-policy-all = Politique du domaine pour le courrier en échec : { $policy }
+reader-dmarc-report-policy-testing = Politique du domaine pour le courrier en échec : { $policy }, en mode test
+reader-dmarc-report-nonexistent = Sous-domaines inexistants : { $policy }
 reader-report-domain = Domaine
 reader-report-policy = Politique
 reader-report-successful = Réussies
@@ -329,6 +333,62 @@ reader-report-delivered = distribué
 reader-report-quarantined = en quarantaine
 reader-report-rejected = rejeté
 reader-report-more = { $n } de plus non affichés
+
+reader-feedback-report = Rapport de signalement
+
+reader-feedback-report-kind = { $kind ->
+        [abuse] Signalement de spam
+        [fraud] Signalement de fraude
+        [virus] Signalement de virus
+        [not-spam] Signalement « pas un spam »
+        [auth-failure] Rapport d’échec d’authentification
+        *[other] Rapport de signalement
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] Un destinataire a marqué un message comme spam.
+        [fraud] Un destinataire a signalé un message comme fraude ou hameçonnage.
+        [virus] Un message a été signalé comme contenant un virus.
+        [not-spam] Un destinataire a marqué un message comme n’étant pas du spam.
+        [auth-failure] Un message a échoué à une vérification de l’expéditeur (DKIM, SPF ou DMARC).
+        *[other] Un fournisseur de messagerie a envoyé un retour sur un message.
+    }
+
+reader-feedback-detail = Élément
+
+reader-feedback-value = Valeur
+
+reader-feedback-from = De
+
+reader-feedback-to = À
+
+reader-feedback-subject = Objet
+
+reader-feedback-sent = Envoyé
+
+reader-feedback-message-id = ID du message
+
+reader-feedback-envelope-from = Expéditeur de l’enveloppe
+
+reader-feedback-envelope-to = Destinataire de l’enveloppe
+
+reader-feedback-arrived = Reçu
+
+reader-feedback-failed-check = Vérification échouée
+reader-feedback-unaligned = Non aligné
+reader-feedback-dkim-signature = Signature DKIM
+reader-feedback-spf-record = Enregistrement SPF
+reader-feedback-delivery = Distribution
+
+reader-feedback-link = Lien
+
+reader-feedback-auth-results = Résultats d’authentification
+
+reader-feedback-incidents = Nombre de signalements
+
+reader-feedback-reported-by = Signalé par
+
+reader-feedback-reported-with = Signalé avec
 
 reader-keep-on-server = Garder sur le serveur
 
@@ -400,3 +460,19 @@ tuta-report-asked-title = { $count ->
 tuta-report-asked-body = Tuta pourra alors lire ces messages, et aucun autre, pour améliorer son filtre anti-spam.
 
 tuta-report-asked-report = Signaler
+
+reader-expired-on = Expiré le { $date }
+
+reader-expired = Expiré
+
+reader-reactions = Réactions
+reader-reacted = A réagi avec { $emoji }
+reader-reaction-chip = { $count ->
+        [one] { $emoji }, 1 réaction
+       *[other] { $emoji }, { $count } réactions
+    }
+reader-reaction-you = Vous
+reader-reaction-add = Ajouter une réaction
+reader-reaction-more = Plus d'emojis
+reader-reaction-fewer = Moins d'emojis
+reader-reaction-failed = Réaction non envoyée : { $error }

@@ -278,13 +278,19 @@ fn certificates_are_described_and_matched_to_names() {
     assert!(!info.matches_host("other.example.com"));
     let root = CertInfo::parse(&ca.der()).unwrap();
     assert!(root.ca && root.self_issued);
-    // Without DNS names, the common name stands for one.
+    // RFC 9525: the common name never stands for a DNS name.
     let bare = make("legacy.example.net", &[], false, None, -1, 30);
     assert!(
-        CertInfo::parse(&bare.der())
+        !CertInfo::parse(&bare.der())
             .unwrap()
             .matches_host("legacy.example.net")
     );
+    // Nor a DNS name for an address, nor a partial wildcard for a name.
+    let odd = make("odd", &["w*.example.com"], false, None, -1, 30);
+    let mut odd = CertInfo::parse(&odd.der()).unwrap();
+    assert!(!odd.matches_host("www.example.com"));
+    odd.dns_names.push("192.0.2.9".into());
+    assert!(!odd.matches_host("192.0.2.9"));
     assert!(CertInfo::parse(b"not a certificate").is_err());
     let mut trailing = leaf.der();
     trailing.push(0);
@@ -640,6 +646,26 @@ fn authorities_vouch_for_their_servers() {
         )
         .is_err()
     );
+    // RFC 9525: a common name alone doesn't name the server, though
+    // OpenSSL's own check would take it.
+    let named_by_cn = make("localhost", &[], false, Some(&root), -1, 30);
+    let legacy = Server::start(acceptor(&named_by_cn, &[]), Speaks::Hello);
+    let refused = connect_with(
+        &trusted,
+        &connector_for(&trusted, false).unwrap(),
+        "localhost",
+        legacy.port,
+        Upgrade::None,
+        tcp(legacy.port),
+        true,
+    );
+    assert!(matches!(
+        refused,
+        Err(TlsError::Handshake {
+            certificate: true,
+            ..
+        })
+    ));
 }
 
 /// An organization's authorities (its policy's) are checked as Settings

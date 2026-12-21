@@ -447,8 +447,11 @@ calendar-imip-task-cancelled = أُلغيت المهمة
 calendar-imip-task-done-by = { $name } (أُنجزت)
 
 calendar-imip-task-under-way-by = { $name } (قيد التنفيذ)
+calendar-imip-task-failed-by = { $name } (تعذّر عليه إنجازها)
+calendar-imip-task-couldnt = تعذّر إنجازها
 
 calendar-imip-due = الاستحقاق
+calendar-imip-estimate = المدة المقدّرة
 
 calendar-imip-priority = الأولوية
 

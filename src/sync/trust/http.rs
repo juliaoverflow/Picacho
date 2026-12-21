@@ -318,6 +318,7 @@ impl Verifier {
 
     /// The certificate `host`:`port` shows to a connection that verifies
     /// it as usual. Blocks.
+    #[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
     fn usual_certificate(&self, host: &str, port: u16) -> Result<[u8; 32], BoxError> {
         let wire = match crate::sync::imap::tcp_for(
             &self.route,
@@ -476,6 +477,7 @@ async fn dane_policy(
 /// own first), for the authorities a web connection's DANE records name;
 /// empty where none can be made (an HTTPS proxy, which only reqwest
 /// tunnels through). Nothing is sent on it. Blocks.
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
 fn shown_chain(route: &crate::sync::proxy::Route, host: &str, port: u16) -> Vec<Vec<u8>> {
     let Ok(wire) = crate::sync::imap::tcp_for(route, crate::sync::proxy::Service::Web, host, port)
     else {

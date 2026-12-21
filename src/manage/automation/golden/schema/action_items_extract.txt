@@ -35,7 +35,7 @@ output.tasks.added![].notes! {"maxLength":8000,"type":"string"}
 output.tasks.added![].parent! {"type":"string"}
 output.tasks.added![].priority! {"maximum":9,"minimum":0,"type":"integer"}
 output.tasks.added![].repeats! {"type":"boolean"}
-output.tasks.added![].status! {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+output.tasks.added![].status! {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 output.tasks.added![].tags! {"maxItems":20,"type":"array"}
 output.tasks.added![].tags![] {"type":"string"}
 output.tasks.added![].title! {"maxLength":1000,"type":"string"}
@@ -76,7 +76,7 @@ dry_run.tasks.added![].notes! {"maxLength":8000,"type":"string"}
 dry_run.tasks.added![].parent! {"type":"string"}
 dry_run.tasks.added![].priority! {"maximum":9,"minimum":0,"type":"integer"}
 dry_run.tasks.added![].repeats! {"type":"boolean"}
-dry_run.tasks.added![].status! {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+dry_run.tasks.added![].status! {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 dry_run.tasks.added![].tags! {"maxItems":20,"type":"array"}
 dry_run.tasks.added![].tags![] {"type":"string"}
 dry_run.tasks.added![].title! {"maxLength":1000,"type":"string"}
@@ -119,7 +119,7 @@ records.summary.tasks.added![].notes! {"maxLength":8000,"type":"string"}
 records.summary.tasks.added![].parent! {"type":"string"}
 records.summary.tasks.added![].priority! {"maximum":9,"minimum":0,"type":"integer"}
 records.summary.tasks.added![].repeats! {"type":"boolean"}
-records.summary.tasks.added![].status! {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+records.summary.tasks.added![].status! {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 records.summary.tasks.added![].tags! {"maxItems":20,"type":"array"}
 records.summary.tasks.added![].tags![] {"type":"string"}
 records.summary.tasks.added![].title! {"maxLength":1000,"type":"string"}

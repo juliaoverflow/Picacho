@@ -1,0 +1,28 @@
+# Printing
+
+Printing: `manage/printing.rs` holds the print options (`PrintOptions`, kept as the `print_options` setting: besides the layout, `contents` and `archival`, and the Message-ID among `HeaderFields`), the messages printed (`PrintItem`, `incomplete` when only the list's copy could be had) and where they come from (`PrintSource`: `listed` for titles, contents and headers, `whole` reading one message whole when it is laid out or written, `failed`), the titles (`title_of`: a conversation's bare subject, `bare_subject`, when every message shares it;
+`senders`, `date_span`, `summary_line`, `sequence`) and Save as HTML and Text (`write_messages_html`, which writes the email back through `manage/html_tree.rs` with what could run or reach out removed and a CSP, and `write_messages_text`, both streaming to a writer a message at a time, with a contents list for several).
+`display/html/print.rs` lays messages out on pages (`Laid::layout` with a `Control`: cancel flag, progress count, `keep` and `Limits`): each message is read whole, laid out, and its slices recorded as `anyrender::Scene`s (`Pages::put`/`flow`, breaking between lines with `choose_break`) before its Blitz document is dropped, so one message's document is held at a time and the recordings stay within `MAX_RECORDED` (`Budget`, each picture counted once);
+past `Limits` (500 pages a message, 5,000 in all) a notice on the pages says what was cut short or left out.
+Several messages start with a contents page (`contents_html`, laid out until the page numbers it lists allow for its own length), linked to each message (`Link`, PDF link annotations) and bookmarked (`Laid::outline`);
+footers are laid out last, a document per `FOOTER_ROWS_PER_DOC` pages. The recordings are replayed into a vector PDF (`Laid::pdf_for`, `source_pdf`: with metadata, outline and links;
+PDF/A-2b through krilla's validator when `archival`, else or failing that an ordinary PDF) or drawn as pictures for the print preview (`Laid::picture`, which keeps only the pages it shows).
+`display/html/pdf_scene.rs`'s `Resources::archival` draws for PDF/A (no image interpolation;
+`.notdef` glyphs as stroked boxes; fonts whose OS/2 fsType restricts embedding as skrifa outlines, counted by `outlined`, which `Exported::outlined` reports).
+It maps glyphs back to text for search and copying: the font's character map without its Private Use Areas, then glyphs reached by GSUB single, alternate and ligature substitutions (`substituted_text`, bounded by `MOST_SUBSTITUTIONS`).
+The preview is `display/print_preview.rs`, an entity laying out on a thread of its own (the test executor in tests;
+stale layouts cancelled, the count of messages laid out shown as it goes) that reports its choices, Print and Save back to `MailApp` (`display/tools.rs`: `open_print_preview`, `print_source`, which lists the messages as `MessagesSource` reading each whole through `Backend::read` only when needed and keeping `KEPT_WHOLE` of them for the next layout;
+`conversation_ids`, the reader's conversation oldest first, once per Message-ID, after `with_whole_conversation` completes it from the server (`Backend::server_conversation`, as `complete_server_thread` does, marking `threads_completed`;
+on failure the preview's `set_note` and the document's `PrintSource::note`, passed through `MailApp::print_note`);
+`PrintWindow`, the window's scale and Windows owner kept for when the messages are ready;
+`print_items`, `save_items`, which run on a thread of their own through `export_job`, reporting progress, and write files with `write_atomically`).
+`html::print` shows the PDF in the portal's dialog (Linux) or AppKit's (macOS, `print_pdf_macos`, on the main thread).
+Windows is `display/html/print_windows.rs`: `PrintDlgExW` on a thread of its own (STA, owned by the window's HWND), then Windows.Data.Pdf reading the PDF from memory and drawing it with Direct2D into an `ID2D1PrintControl` job (print ticket from the dialog's DEVMODE), with GDI pictures as the fallback;
+`MailApp::print_on_windows` runs it and reports back. Phones print through `html::print::print_pdf` too, on the task's thread, returning once the system's dialog shows (`page_for` gives the PDF's page size it starts on;
+`job_name` makes the subject one bounded line without control, bidi or invisible characters).
+Android: `android::print_pdf` writes the PDF (0600) under the cache's `print/`, and `PrintFile.java` opens it read-only before `print` returns, after which Rust removes the name (leftovers of a stopped app go after ten minutes);
+on the UI thread (waited for at most 10 s, after which the attempt is abandoned and never shows), `PrintManager.print` takes a `PrintDocumentAdapter` that lays the document out once and copies the whole PDF by position (`Os.pread`/`Os.write`, 256 KiB at a time) on an idle-expiring thread of its own each time the dialog asks, honouring cancellation, and closes the descriptor in `onFinish`;
+it answers `NO_ACTIVITY` when Picacho's activity isn't on screen (started), `UNAVAILABLE` without `FEATURE_PRINTING`.
+iOS: `ios::print_pdf` calls Print.swift's `picacho_ios_print`, which copies the bytes into `Data` and, on the main thread, hands them to `UIPrintInteractionController` (`canPrint` checked;
+a sheet on iPhone over `picachoTopController`, a popover on iPad; the PDF let go in the completion handler);
+`picacho_ios_print_available` is `isPrintingAvailable`. `html::print::printing_available` (cached on phones) hides Print in the message menu, the reader's More menu, the phone's reader bar (where `Bar::MobileReader` now offers `Tool::Print`) and the calendar where the system has none.

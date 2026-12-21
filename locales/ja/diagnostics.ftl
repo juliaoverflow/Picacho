@@ -120,6 +120,9 @@ diagnostics-health-dkim-key = { $selector }：{ $kind }、{ $bits } ビット
 diagnostics-health-dmarc-none = DMARC ポリシーがありません：不合格メールの扱いは受信側の判断に任されます
 diagnostics-health-dmarc-invalid = DMARC レコードに有効なポリシー（p=）がありません
 diagnostics-health-dmarc-policy = 不合格メールの { $percent }% に「{ $policy }」を適用（{ $at } で公開）
+diagnostics-health-dmarc-policy-at = 「{ $policy }」を適用（{ $at } で公開）
+diagnostics-health-dmarc-testing = テストモード（t=y）：受信側は一段階緩いポリシーを適用します
+diagnostics-health-dmarc-pct = pct={ $percent } は DMARC から外れました：ポリシーの試験には t=y を使ってください
 diagnostics-health-dmarc-monitor = 「p=none」は監視のみです：レポートに問題がなければ quarantine か reject に上げてください
 diagnostics-health-dmarc-no-reports = 集計レポート（rua）を求めていません
 diagnostics-health-dmarc-reports = 集計レポートの送信先：{ $to }
@@ -137,6 +140,11 @@ diagnostics-health-wkd-direct = ダイレクト方式
 diagnostics-health-wkd-key = { $email } の鍵 { $fingerprint } を提供しています（{ $method }）
 diagnostics-health-wkd-no-key = Web Key Directory は設定されています（{ $method }）が、{ $email } の使える鍵を提供していません
 diagnostics-health-wkd-none = Web Key Directory がありません：相手はあなたのドメインから OpenPGP 鍵を見つけられません
+diagnostics-health-dnsbl-listed = { $subject } は { $list } に載っています：これを使う受信側はメールを拒否するか迷惑メールにします
+diagnostics-health-dnsbl-clear = { $lists } には載っていません
+diagnostics-health-dnsbl-checked = 確認対象：{ $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } はお使いの DNS サーバー経由で正しく応答しなかったため、確認していません
+diagnostics-health-dnsbl-nothing = 確認する公開アドレスがありません
 diagnostics-tab = 同期の診断
 diagnostics-record = 同期の診断を記録
 diagnostics-record-caption-off = オフ：サーバー、接続、同期については何も記録しません。オンにすると、これ以降のサーバーの機能、接続の保護のされ方、同期の結果を表示でき、不具合報告用のパッケージを書き出せます。

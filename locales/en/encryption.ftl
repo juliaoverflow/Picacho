@@ -10,6 +10,8 @@ encryption-good = Good
 
 encryption-untrusted-no-trusted-authority-vouches-for = Untrusted: no trusted authority vouches for the certificate
 
+encryption-weak-a-key-in-its-chain-is-too-short = Weak: a key in its certificate chain is too short to trust
+
 encryption-unverified-the-message-doesnt-include-the = Unverified: the message doesn't include the certificate
 
 encryption-revoked-the-certificate-was-withdrawn = Revoked: the certificate was withdrawn
@@ -217,6 +219,10 @@ encryption-s-mime-certificates = S/MIME certificates
 encryption-standard-v4 = Standard (v4)
 
 encryption-modern-v6 = Modern (v6)
+
+encryption-post-quantum-keys-are-readable-by = Few mail apps can read post-quantum keys yet.
+
+encryption-post-quantum = Post-quantum
 
 encryption-key-type = Key type:
 

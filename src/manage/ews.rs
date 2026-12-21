@@ -643,7 +643,7 @@ impl Backend {
             Change::Pin(pin) => s.set_pinned(&all, *pin).map(|_| false),
             Change::Mark(Mark::Answered) => s.set_last_verb(&all, 102).map(|_| false),
             Change::Mark(Mark::Forwarded) => s.set_last_verb(&all, 104).map(|_| false),
-            Change::Mark(Mark::ReceiptHandled) => Ok(false),
+            Change::Mark(Mark::ReceiptHandled) | Change::Keywords { .. } => Ok(false),
             Change::Label(name, on) => {
                 let changes: Vec<(String, Vec<String>)> = current
                     .iter()

@@ -365,3 +365,19 @@ composer-server-files-reading = 正在讀取伺服器的檔案…
 composer-server-files-none = 伺服器上還沒有檔案。
 
 composer-server-files-attach = 附加 { $name }
+
+composer-set-expiry-date = 設定到期日期…
+
+composer-change-expiry-date = 變更到期日期…
+
+composer-expiry-date = 到期日期
+
+composer-expiry-date-2 = 到期日期
+
+composer-set-expiry = 設定
+
+composer-expires-on = 到期時間：{ $when }
+
+composer-change-expiry = 變更
+
+composer-remove-expiry = 移除

@@ -715,7 +715,7 @@ impl MailApp {
                         })
                         .hover(move |s| s.bg(rgb(c.border)))
                         .child(if star {
-                            icon_el("star-filled", 14., STAR)
+                            icon_el("star-filled", 14., organize::star_color(m, c))
                         } else {
                             icon_el("star", 14., c.muted)
                         })

@@ -36,8 +36,10 @@
 //! settings (`set_managed`): as the default while none were saved, or, when
 //! locked, in place of the profile's and accounts' own, which Settings then
 //! can't change. Such settings carry no password.
+mod eyeballs;
 mod pac;
 mod tunnel;
+use eyeballs::direct;
 
 /// What's allocated since a limit was set: for measuring memory in tests.
 #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
@@ -59,7 +61,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::marker::PhantomData;
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, TcpStream};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -1480,7 +1482,7 @@ fn refresh(store: &crate::manage::store::Store, fresh: Option<Fresh>) {
 /// the profile's, accounts' own, and the servers accounts use.
 pub fn load(store: &crate::manage::store::Store) {
     refresh(store, None);
-    // DNS over HTTPS is chosen on the same page, and read when these are.
+    // Encrypted DNS is chosen on the same page, and read when these are.
     crate::sync::dns::load(store);
 }
 
@@ -1775,6 +1777,10 @@ pub(crate) fn http_client() -> reqwest::blocking::ClientBuilder {
 }
 
 /// `http_client` for `route`'s requests.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the client every proxied web client starts from"
+)]
 pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
     crate::sync::trust::add_web_roots(
         reqwest::blocking::Client::builder()
@@ -2098,45 +2104,6 @@ fn connect_with(
         }
     }
     Err(last.unwrap_or_else(|| error(Failure::Unresolved)))
-}
-
-/// A TCP connection to the first of `host`'s addresses that answers;
-/// with `public_only`, to addresses on the internet only.
-fn direct(
-    host: &str,
-    port: u16,
-    deadline: Instant,
-    each: Duration,
-    public_only: bool,
-) -> Result<TcpStream, Failure> {
-    let addrs: Vec<SocketAddr> =
-        crate::sync::dns::lookup(host, port).map_err(|_| Failure::Unresolved)?;
-    if addrs.is_empty() {
-        return Err(Failure::Unresolved);
-    }
-    let allowed: Vec<SocketAddr> = addrs
-        .into_iter()
-        .filter(|a| !public_only || crate::sync::public_net::public_ip(a.ip()))
-        .collect();
-    if allowed.is_empty() {
-        return Err(Failure::Inside);
-    }
-    let mut last = None;
-    for addr in allowed {
-        let Some(remaining) = deadline
-            .checked_duration_since(Instant::now())
-            .filter(|d| !d.is_zero())
-        else {
-            break;
-        };
-        match TcpStream::connect_timeout(&addr, remaining.min(each)) {
-            Ok(s) => return Ok(s),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(Failure::Unreachable(last.unwrap_or_else(|| {
-        io::Error::new(io::ErrorKind::TimedOut, t!("sync-proxy-timed-out"))
-    })))
 }
 
 /// A tunnel to `host`:`port` through `hop`.

@@ -1,0 +1,9 @@
+# The phone's own apps (Android; Settings → Connected Apps → This Phone's Apps, off by default)
+
+The phone's own apps (Android; Settings → Connected Apps → This Phone's Apps, off by default): `manage/android_bridge.rs` (tests in `android_bridge_tests.rs`, two ignored ones writing and reading a store for a device, `PICACHO_BRIDGE_STORE`, `PICACHO_BRIDGE_CA`) keeps `BridgeSettings` (the `android_bridge` preference: on, and a `Target` per collection: Calendar, Contacts, OpenTasks, Tasks.org, jtx Board) and answers `bridge_call`, JSON from Java (`plan`: one Android account per source, its collections;
+`items`, `put`, `delete`), over `dav_server::bridge_repo`, the DAV server's `AppRepo` as one app;
+a row changed over an ETag Picacho no longer has becomes an item of its own. `manage/android_rows.rs` turns items into the providers' columns and back, merged onto the kept item.
+`watch` tells Java when Picacho's items change (`android.rs`: `Native.bridgeCall`, `bridge_changed`).
+Java (`android/app/src/main/java/tech/pinal/picacho/`): `Bridge.java` (accounts, permissions, the sync of one provider: dirty and deleted rows handed back, then rows brought to the items' ETags), `RowStore.java` and one store per provider (`BridgeCalendars`, `BridgeContacts`, `BridgeTasks` for OpenTasks' contract, `BridgeJtx`), `BridgeAuthenticator` and `BridgeSyncAdapter`, declared in the manifest with `res/xml/bridge_*.xml`.
+Kept out of backups (`android_bridge`). Off while the policy's `DisableSystemBridges` is set (`android_bridge()` reports it off, so Android removes the accounts at the next start).
+Android's managed configuration is read as a policy source: `ManagedConfig.java` turns the app restrictions (`res/xml/app_restrictions.xml`) into JSON at `Native.attach`, `policy::set_android_managed` keeps it for `read_sources`.

@@ -45,11 +45,12 @@ const AHEAD_DAYS: i64 = 14;
 /// How many zones the second zone's chooser suggests as it's typed.
 const ZONE_SUGGESTIONS: usize = 6;
 
-/// An email (by its id in the cache) or a task (by its UID).
+/// An email (by its id in the cache) or a task (by its UID, with its
+/// focus time's length: `sched::task_length`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum BlockItem {
     Mail(String),
-    Task(String),
+    Task(String, i64),
 }
 
 impl BlockItem {
@@ -57,7 +58,7 @@ impl BlockItem {
     fn length(&self) -> i64 {
         match self {
             Self::Mail(_) => sched::MAIL_LENGTH,
-            Self::Task(_) => sched::TASK_LENGTH,
+            Self::Task(_, length) => *length,
         }
     }
 }
@@ -273,7 +274,7 @@ impl MailApp {
                             .ok()
                             .flatten()
                             .map(|m| FocusItem::from_mail(&m)),
-                        BlockItem::Task(uid) => tasks
+                        BlockItem::Task(uid, _) => tasks
                             .get_or_insert_with(|| b.calendar_tasks())
                             .iter()
                             .find(|t| t.event.uid == *uid && !t.event.completed)
@@ -359,7 +360,7 @@ impl MailApp {
                 .map(|m| &**m)
                 .or_else(|| self.cal.planner.mail.iter().find(|m| m.id == *id))
                 .map(|m| m.subject.clone()),
-            BlockItem::Task(uid) => self
+            BlockItem::Task(uid, _) => self
                 .backend
                 .calendar_tasks()
                 .into_iter()
@@ -831,7 +832,7 @@ impl MailApp {
                 e.summary.clone(),
                 detail,
                 blocked_note(&FocusLink::Task(e.uid.clone())),
-                BlockItem::Task(e.uid.clone()),
+                BlockItem::Task(e.uid.clone(), sched::task_length(e)),
                 cx,
             ));
         }

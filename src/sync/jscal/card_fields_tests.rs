@@ -245,3 +245,35 @@ fn a_new_card_has_them_all() {
     assert_eq!(back.geo, "geo:1,2");
     assert!(back.addresses.is_empty());
 }
+
+#[test]
+fn jscontact_cards_keep_their_labels() {
+    let v = json!({
+        "@type": "Card", "version": "1.0", "uid": "u1",
+        "name": { "components": [{ "kind": "given", "value": "Sophie" }, { "kind": "surname", "value": "Chen" }] },
+        "emails": {
+            "work": { "@type": "EmailAddress", "address": "s.chen@work.example", "contexts": { "work": true }, "pref": 2 },
+            "home": { "@type": "EmailAddress", "address": "sophie@example.com", "pref": 1 }
+        },
+        "phones": { "m": { "@type": "Phone", "number": "tel:+1 555 0100", "features": { "mobile": true } } },
+        "organizations": { "o": { "name": "Acme", "units": [{ "name": "Research" }] } }
+    });
+    let card = from_jscontact(&v);
+    assert_eq!(card.name, "Sophie Chen");
+    assert_eq!(card.emails, ["sophie@example.com", "s.chen@work.example"]);
+    assert_eq!(card.phones, ["+1 555 0100"]);
+    assert_eq!(card.org, "Acme, Research");
+    let mut edited = card.clone();
+    edited.emails.push("new@example.com".into());
+    let patch = to_jscontact(&edited, Some(&v));
+    // The work address keeps its key and contexts; the name is unchanged.
+    assert_eq!(patch["emails"]["work"]["contexts"]["work"], true);
+    assert_eq!(patch["emails"]["emails3"]["address"], "new@example.com");
+    assert!(!patch.contains_key("name") && !patch.contains_key("organizations"));
+    // The phones didn't change: not sent, so the server keeps them.
+    assert!(!patch.contains_key("phones"));
+    let mut phoned = card.clone();
+    phoned.phones.push("+1 555 0199".into());
+    let patch = to_jscontact(&phoned, Some(&v));
+    assert_eq!(patch["phones"]["m"]["features"]["mobile"], true);
+}

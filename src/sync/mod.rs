@@ -89,6 +89,9 @@ pub(crate) const PUBLIC_USER_AGENT: &str = "Picacho";
 pub(crate) mod apart;
 /// Values builds take from `.env`, set in Settings → Developer → Config.
 pub mod app_config;
+/// Feedback reports (ARF, RFC 5965): spam, fraud and authentication
+/// failure reports from mailbox providers' feedback loops.
+pub(crate) mod arf;
 pub mod auth;
 pub(crate) mod avatars;
 
@@ -127,8 +130,10 @@ pub mod dav;
 pub mod dav_server;
 pub mod discover;
 pub(crate) mod dmarc_report;
-/// Name lookups: the system's, or DNS over HTTPS (RFC 8484).
+/// Name lookups: the system's, or DNS over HTTPS (RFC 8484) or TLS (RFC 7858).
 pub mod dns;
+/// DNS blocklists (RFC 5782), asked by Sync Diagnostics' checks.
+pub(crate) mod dnsbl;
 pub(crate) mod domain_audit;
 pub(crate) mod dsn;
 pub(crate) mod ews;
@@ -169,6 +174,8 @@ pub(crate) mod pcsc;
 /// Security keys plugged into or held to a phone or tablet.
 pub(crate) mod phone_cards;
 mod pop;
+/// Problem details for HTTP APIs (RFC 9457): how servers explain refusals.
+pub(crate) mod problem;
 pub(crate) mod proton;
 pub(crate) mod proton_push;
 /// The proxy connections go through (Settings → Network).

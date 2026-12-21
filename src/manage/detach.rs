@@ -402,6 +402,7 @@ impl Backend {
         row.forwarded = m.forwarded;
         row.mdn_sent = m.mdn_sent;
         row.set_pinned(m.pinned());
+        row.set_keywords(m.keywords());
         row.date = m.date;
         row.set_shared_labels(m.labels());
         row.set_thread_id(m.thread_id());
@@ -792,16 +793,30 @@ fn sealed(a: &Account, raw: &[u8]) -> bool {
 
 /// The attachments to remove: `listed`, or where none are, all of `m`'s.
 pub(super) fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
-    let all = if listed.is_empty() {
+    use crate::sync::mime::is_nested;
+    // A file inside one language of a multilingual message (RFC 8255) is
+    // inside a message of its own there, which isn't rewritten.
+    let inside = |x: &Attachment| is_nested(x.part);
+    if listed.iter().any(inside) {
+        bail!(t!("manage-detach-inside-a-language-version"));
+    }
+    let all: Vec<Attachment> = if listed.is_empty() {
         m.attachments()
+            .iter()
+            .filter(|x| !inside(x))
+            .cloned()
+            .collect()
     } else {
-        listed
+        listed.to_vec()
     };
+    if all.is_empty() && m.attachments().iter().any(inside) {
+        bail!(t!("manage-detach-inside-a-language-version"));
+    }
     ensure!(
         !all.is_empty(),
         t!("manage-detach-this-message-has-no-attachments")
     );
-    Ok(all.to_vec())
+    Ok(all)
 }
 
 /// The part of `m` that is `listed` (an attachment as the reader listed

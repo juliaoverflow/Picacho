@@ -384,8 +384,11 @@ calendar-imip-task-cancelled = 工作已取消
 calendar-imip-task-done-by = { $name }（已完成）
 
 calendar-imip-task-under-way-by = { $name }（进行中）
+calendar-imip-task-failed-by = { $name }（未能完成）
+calendar-imip-task-couldnt = 未能完成
 
 calendar-imip-due = 到期
+calendar-imip-estimate = 预计用时
 
 calendar-imip-priority = 优先级
 

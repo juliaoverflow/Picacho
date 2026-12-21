@@ -1,6 +1,7 @@
 //! Server-side filters and vacation replies: a ManageSieve client (RFC
 //! 5804) and the Sieve script (RFC 5228, vacation RFC 5230, imap4flags RFC
-//! 5232) that Picacho writes for its rules.
+//! 5232, mailboxid RFC 9042, processcalendar RFC 9671) that Picacho writes
+//! for its rules.
 //!
 //! Picacho keeps its rules in a script of its own, `picacho`, whose first
 //! line carries them as JSON so they can be read back exactly; the Sieve
@@ -19,6 +20,7 @@
 use crate::sync::{sasl, wire::Wire};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 
 /// ManageSieve's registered port.
@@ -179,6 +181,25 @@ pub enum Act {
     Reject(String),
     /// Given a label (an IMAP keyword, imap4flags).
     Label(String),
+    /// The invitations, updates and cancellations it carries change the
+    /// person's calendar on the server (`processcalendar`, RFC 9671).
+    Calendar(CalendarOptions),
+}
+/// How `Act::Calendar` treats what it reads (RFC 9671 §4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarOptions {
+    /// Events with no attendees too (published events, a booking's
+    /// itinerary), not only invitations naming the person (`:allowpublic`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_public: bool,
+    /// Only events already on the calendar change; none is added
+    /// (`:updatesonly`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updates_only: bool,
+    /// A cancelled event is removed rather than marked cancelled
+    /// (`:deletecancelled`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delete_cancelled: bool,
 }
 /// One more test of a rule, beside its first (`Rule::more`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +357,13 @@ pub struct Filters {
     /// filters wait offline; never in a script's JSON line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub server_reply_off: bool,
+    /// The permanent id of each folder the rules and the away reply's copy
+    /// file into, by its name (RFC 8474's MAILBOXID, a JMAP mailbox's id):
+    /// where the server has `mailboxid` (RFC 9042) mail goes to the same
+    /// folder after it is renamed, and the rules follow the rename
+    /// (`follow_renames`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mailbox_ids: BTreeMap<String, String>,
 }
 impl Filters {
     /// Whether there's nothing for the server to run: no rules and no
@@ -550,6 +578,13 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
                 " :fcc {}",
                 string(&super::transport::decode_name(vacation.fcc.trim()))
             ));
+            // RFC 9042 §5: the copy's folder by its id too.
+            if has("mailboxid")
+                && let Some(id) = mailbox_id(&filters.mailbox_ids, vacation.fcc.trim())
+            {
+                require.push("mailboxid");
+                reply.push_str(&format!(" :mailboxid {}", string(id)));
+            }
         }
         if vacation.mime {
             reply.push_str(" :mime");
@@ -568,6 +603,19 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
             ));
         }
     }
+    // RFC 9671 §4.9: one processcalendar a run, and never beside reject;
+    // two filters matching the same message would fail its delivery.
+    let acts = || filters.rules.iter().flat_map(Rule::acts);
+    let calendar = acts().filter(|a| matches!(a, Act::Calendar(_))).count();
+    ensure!(calendar <= 1, t!("sync-sieve-only-one-filter-can-add"));
+    ensure!(
+        calendar == 0 || !acts().any(|a| matches!(a, Act::Reject(_))),
+        t!("sync-sieve-a-filter-that-refuses-mail")
+    );
+    let context = ActContext {
+        ids: &filters.mailbox_ids,
+        addresses,
+    };
     for rule in &filters.rules {
         let mut tests = Vec::new();
         for test in rule.tests() {
@@ -583,7 +631,13 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
         };
         let mut actions = Vec::new();
         for act in rule.acts() {
-            actions.push(sieve_action(act, rule.keep_copy, &has, &mut require)?);
+            actions.push(sieve_action(
+                act,
+                rule.keep_copy,
+                &context,
+                &has,
+                &mut require,
+            )?);
         }
         body.push_str(&format!(
             "if {test} {{\r\n  {}{}\r\n}}\r\n",
@@ -751,10 +805,98 @@ fn sieve_test(
     })
 }
 
+/// What a rule's actions name beside themselves: folders' ids, and the
+/// person's addresses.
+struct ActContext<'a> {
+    ids: &'a BTreeMap<String, String>,
+    addresses: &'a [String],
+}
+
+/// The id `ids` keeps for the folder `name`, where it reads as one (RFC
+/// 8474 §4: 1 to 255 letters, digits, `_` and `-`).
+fn mailbox_id<'a>(ids: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
+    ids.get(name).map(String::as_str).filter(|id| {
+        (1..=255).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+/// Keeps in `filters` the id of each folder its rules and away reply's
+/// copy name, as `current` (each folder's name and id) has it; a folder
+/// gone from it keeps the id it had.
+pub fn note_mailbox_ids(filters: &mut Filters, current: &[(String, String)]) {
+    let named = folders_named(filters);
+    let mut ids = BTreeMap::new();
+    for name in named {
+        let id = current
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, id)| id.clone())
+            .or_else(|| filters.mailbox_ids.get(&name).cloned());
+        if let Some(id) = id.filter(|id| !id.is_empty()) {
+            ids.insert(name, id);
+        }
+    }
+    filters.mailbox_ids = ids;
+}
+
+/// Rules and the away reply's copy that name a folder renamed since
+/// (here, or in another app) name it as it is now: found by the id kept
+/// for it, in `current` (each folder's name and id).
+pub fn follow_renames(filters: &mut Filters, current: &[(String, String)]) {
+    let renamed: Vec<(String, String)> = filters
+        .mailbox_ids
+        .iter()
+        .filter(|(name, _)| !current.iter().any(|(n, _)| n == *name))
+        .filter_map(|(name, id)| {
+            let (now, _) = current.iter().find(|(_, i)| i == id)?;
+            Some((name.clone(), now.clone()))
+        })
+        .collect();
+    for (old, new) in renamed {
+        for rule in &mut filters.rules {
+            for act in std::iter::once(&mut rule.act).chain(rule.also.iter_mut()) {
+                if matches!(act, Act::Folder(name) if *name == old) {
+                    *act = Act::Folder(new.clone());
+                }
+            }
+        }
+        if filters.vacation.fcc.trim() == old {
+            filters.vacation.fcc = new.clone();
+        }
+        if let Some(id) = filters.mailbox_ids.remove(&old) {
+            filters.mailbox_ids.insert(new, id);
+        }
+    }
+}
+
+/// The folders `filters` files into by name: not by their role (`\\Junk`).
+fn folders_named(filters: &Filters) -> Vec<String> {
+    let mut out: Vec<String> = filters
+        .rules
+        .iter()
+        .flat_map(Rule::acts)
+        .filter_map(|a| match a {
+            Act::Folder(name) if !name.starts_with('\\') => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    let fcc = filters.vacation.fcc.trim();
+    if !fcc.is_empty() {
+        out.push(fcc.to_owned());
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// One action of a rule, in Sieve, noting the extensions it needs.
 fn sieve_action(
     act: &Act,
     keep_copy: bool,
+    context: &ActContext,
     has: &impl Fn(&str) -> bool,
     require: &mut Vec<&'static str>,
 ) -> Result<String> {
@@ -795,9 +937,18 @@ fn sieve_action(
                 } else {
                     ""
                 };
+                // RFC 9042 §4: the folder by its id first, so a rename
+                // doesn't send the mail elsewhere; never with :specialuse.
+                let by_id = match mailbox_id(context.ids, name).filter(|_| has("mailboxid")) {
+                    Some(id) => {
+                        require.push("mailboxid");
+                        format!(":mailboxid {} ", string(id))
+                    }
+                    None => String::new(),
+                };
                 // Sieve names folders in UTF-8.
                 format!(
-                    "fileinto {create}{};",
+                    "fileinto {by_id}{create}{};",
                     string(&super::transport::decode_name(name))
                 )
             }
@@ -849,6 +1000,31 @@ fn sieve_action(
             require.push("imap4flags");
             let keyword = super::transport::keyword(label)?;
             format!("addflag {};", string(&keyword))
+        }
+        Act::Calendar(options) => {
+            ensure!(
+                has("processcalendar"),
+                t!("sync-sieve-this-server-cant-add-invitations")
+            );
+            require.push("processcalendar");
+            let mut out = String::from("processcalendar");
+            if options.allow_public {
+                out.push_str(" :allowpublic");
+            }
+            // RFC 9671 §4.2: the person's other addresses, which the
+            // server may not know are theirs.
+            if !context.addresses.is_empty() {
+                let list: Vec<String> = context.addresses.iter().map(|a| string(a)).collect();
+                out.push_str(&format!(" :addresses [{}]", list.join(", ")));
+            }
+            if options.updates_only {
+                out.push_str(" :updatesonly");
+            }
+            if options.delete_cancelled {
+                out.push_str(" :deletecancelled");
+            }
+            out.push(';');
+            out
         }
     })
 }
@@ -1961,6 +2137,7 @@ mod tests {
             include: None,
             raw: None,
             server_reply_off: false,
+            mailbox_ids: BTreeMap::new(),
         };
         let ext: Vec<String> = ["fileinto", "vacation", "imap4flags", "date", "relational"]
             .iter()
@@ -1981,5 +2158,140 @@ mod tests {
         assert_eq!(literal_len("{12+}"), Some(12));
         assert_eq!(literal_len("OK"), None);
         assert_eq!(words("\"picacho\" ACTIVE"), vec!["picacho", "ACTIVE"]);
+    }
+
+    /// RFC 9042: a folder filed into by its id, its name the fallback,
+    /// where the server has `mailboxid`; rules follow a rename.
+    #[test]
+    fn folders_are_named_by_their_ids_and_renames_followed() {
+        let mut filters = Filters {
+            rules: vec![Rule {
+                field: Field::From,
+                value: "shop@example.com".into(),
+                act: Act::Folder("Receipts".into()),
+                also: vec![Act::Folder("\\Junk".into())],
+                ..Default::default()
+            }],
+            vacation: Vacation {
+                on: true,
+                body: "Away.".into(),
+                days: 1,
+                fcc: "Sent".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let current = vec![
+            ("Receipts".to_owned(), "F6352ae03-b7f5".to_owned()),
+            ("Sent".to_owned(), "Fsent_1".to_owned()),
+            ("Other".to_owned(), "Fother".to_owned()),
+        ];
+        note_mailbox_ids(&mut filters, &current);
+        assert_eq!(
+            filters.mailbox_ids.keys().collect::<Vec<_>>(),
+            ["Receipts", "Sent"]
+        );
+        let ext: Vec<String> = [
+            "fileinto",
+            "mailbox",
+            "mailboxid",
+            "special-use",
+            "vacation",
+            "fcc",
+        ]
+        .map(String::from)
+        .to_vec();
+        let text = script(&filters, &ext, &[]).unwrap();
+        assert!(
+            text.contains("fileinto :mailboxid \"F6352ae03-b7f5\" :create \"Receipts\";"),
+            "{text}"
+        );
+        // Never with :specialuse (RFC 9042 §4.2).
+        assert!(
+            text.contains("fileinto :specialuse \"\\\\Junk\" \"Junk\";"),
+            "{text}"
+        );
+        assert!(
+            text.contains(":fcc \"Sent\" :mailboxid \"Fsent_1\""),
+            "{text}"
+        );
+        assert!(text.contains("\"mailboxid\""), "{text}");
+        assert_eq!(read_script(&text), Some(filters.clone()));
+        // Without the extension, by name alone.
+        let plain = script(&filters, &ext[..2], &[]).unwrap_or_default();
+        assert!(!plain.contains(":mailboxid"));
+        // A folder renamed elsewhere: the rule and the copy follow its id.
+        let renamed = vec![
+            ("Bills".to_owned(), "F6352ae03-b7f5".to_owned()),
+            ("Sent Items".to_owned(), "Fsent_1".to_owned()),
+        ];
+        follow_renames(&mut filters, &renamed);
+        assert_eq!(filters.rules[0].act, Act::Folder("Bills".into()));
+        assert_eq!(filters.rules[0].also, [Act::Folder("\\Junk".into())]);
+        assert_eq!(filters.vacation.fcc, "Sent Items");
+        assert_eq!(filters.mailbox_ids["Bills"], "F6352ae03-b7f5");
+        // An id that can't be one isn't written.
+        filters
+            .mailbox_ids
+            .insert("Bills".into(), "bad id\"".into());
+        let text = script(&filters, &ext, &[]).unwrap();
+        assert!(text.contains("fileinto :create \"Bills\";"), "{text}");
+        // A folder gone keeps the id it had.
+        note_mailbox_ids(&mut filters, &[]);
+        assert_eq!(filters.mailbox_ids["Sent Items"], "Fsent_1");
+    }
+
+    /// RFC 9671: invitations onto the calendar, once a run, never with
+    /// reject.
+    #[test]
+    fn invitations_go_onto_the_calendar() {
+        let calendar = Act::Calendar(CalendarOptions {
+            updates_only: true,
+            delete_cancelled: true,
+            ..Default::default()
+        });
+        let mut filters = Filters {
+            rules: vec![Rule {
+                field: Field::From,
+                value: "airline@example.com".into(),
+                act: calendar.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let ext: Vec<String> = ["processcalendar", "reject"].map(String::from).to_vec();
+        let text = script(&filters, &ext, &["me@example.com".into()]).unwrap();
+        assert!(
+            text.contains(
+                "processcalendar :addresses [\"me@example.com\"] :updatesonly :deletecancelled;"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("require [\"processcalendar\"];"), "{text}");
+        assert_eq!(read_script(&text), Some(filters.clone()));
+        assert!(script(&filters, &ext[1..], &[]).is_err());
+        let mut twice = filters.clone();
+        twice.rules.push(twice.rules[0].clone());
+        assert!(script(&twice, &ext, &[]).is_err());
+        filters.rules.push(Rule {
+            field: Field::Subject,
+            value: "spam".into(),
+            act: Act::Reject("No.".into()),
+            ..Default::default()
+        });
+        assert!(script(&filters, &ext, &[]).is_err());
+        // Another app's, read as a rule where it says no more than one.
+        let read = super::super::sieve_parse::read(
+            "require [\"processcalendar\"];\nif address :is \"from\" \"a@example.com\" { processcalendar :allowpublic; }\nif true { processcalendar :calendarid \"x\"; }\n",
+        )
+        .unwrap();
+        assert_eq!(read.filters.rules.len(), 1);
+        assert_eq!(
+            read.filters.rules[0].act,
+            Act::Calendar(CalendarOptions {
+                allow_public: true,
+                ..Default::default()
+            })
+        );
     }
 }

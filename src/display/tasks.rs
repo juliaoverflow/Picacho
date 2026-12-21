@@ -67,6 +67,7 @@ fn status_label(s: TaskStatus) -> &'static str {
         TaskStatus::NotStarted => t!("tasks-status-not-started"),
         TaskStatus::InProgress => t!("tasks-status-in-progress"),
         TaskStatus::Waiting => t!("tasks-status-waiting"),
+        TaskStatus::Failed => t!("tasks-status-failed"),
         TaskStatus::Completed => t!("tasks-completed"),
     }
 }
@@ -78,6 +79,7 @@ fn column_color(column: BoardColumn, c: Colors) -> u32 {
         BoardColumn::Status(TaskStatus::NotStarted) => c.muted,
         BoardColumn::Status(TaskStatus::InProgress) => Hue::Blue.ink(c),
         BoardColumn::Status(TaskStatus::Waiting) => c.warning,
+        BoardColumn::Status(TaskStatus::Failed) => c.danger,
         BoardColumn::Status(TaskStatus::Completed) => c.success,
         BoardColumn::Priority(PriorityBand::High) => c.danger,
         BoardColumn::Priority(PriorityBand::Medium) => c.warning,
@@ -92,7 +94,26 @@ fn status_icon(s: TaskStatus) -> &'static str {
         TaskStatus::NotStarted => "circle",
         TaskStatus::InProgress => "circle-dot",
         TaskStatus::Waiting => "hourglass",
+        TaskStatus::Failed => "circle-x",
         TaskStatus::Completed => "circle-check",
+    }
+}
+
+/// How long a task should take (RFC 10051's ESTIMATED-DURATION), short:
+/// minutes under an hour, else hours and minutes.
+pub(super) fn estimate_text(seconds: i64) -> String {
+    let minutes = (seconds + 59) / 60;
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    if hours == 0 {
+        t!("tasks-estimate-minutes", minutes = minutes)
+    } else if minutes == 0 {
+        t!("tasks-estimate-hours", hours = hours)
+    } else {
+        t!(
+            "tasks-estimate-hours-minutes",
+            hours = hours,
+            minutes = minutes
+        )
     }
 }
 
@@ -106,11 +127,16 @@ struct CardContext<'a> {
     list_name: &'a dyn Fn(&str) -> String,
 }
 
+/// The estimates the task editor offers, in minutes (RFC 10051's
+/// ESTIMATED-DURATION); one made elsewhere shows beside them.
+const ESTIMATES: [i64; 6] = [15, 30, 60, 120, 240, 480];
+
 /// The statuses the task editor offers: done is its checkbox's.
-const OPEN_STATUSES: [TaskStatus; 3] = [
+const OPEN_STATUSES: [TaskStatus; 4] = [
     TaskStatus::NotStarted,
     TaskStatus::InProgress,
     TaskStatus::Waiting,
+    TaskStatus::Failed,
 ];
 
 /// Which tasks the view lists.
@@ -220,6 +246,8 @@ pub(super) enum TaskAction {
     Status(TaskStatus),
     /// How the edited task repeats (an RRULE; empty: it doesn't).
     Repeat(String),
+    /// How long the edited task should take (seconds; `None`: unsaid).
+    Estimate(Option<i64>),
     /// Starts naming a new list.
     NewList,
     /// The source a new list goes to (its id).
@@ -267,6 +295,10 @@ pub(super) struct TasksView {
     /// changed only when chosen).
     pub(super) repeat: String,
     pub(super) repeat_before: String,
+    /// How long the edited task should take (seconds), and how long when
+    /// opened (an estimate changed only when chosen).
+    pub(super) estimate: Option<i64>,
+    pub(super) estimate_before: Option<i64>,
     /// The list being named, and its name as typed.
     pub(super) naming: Option<ListNaming>,
     pub(super) list_name: Entity<InputState>,
@@ -320,6 +352,8 @@ impl TasksView {
             url: String::new(),
             repeat: String::new(),
             repeat_before: String::new(),
+            estimate: None,
+            estimate_before: None,
             naming: None,
             list_name: input(t!("tasks-list-name"), false, window, cx),
             busy: false,
@@ -455,7 +489,17 @@ impl MailApp {
         if self.backend.calendar_server().is_none() {
             return;
         }
-        self.task(cx, |b| b.sync_tasks(), |_, _, cx| cx.notify());
+        self.task(
+            cx,
+            |b| {
+                let n = b.sync_tasks()?;
+                // TASK-MODE's overdue failures (RFC 10051 §10.4): not worth
+                // failing the read for.
+                let _ = b.fail_overdue_tasks();
+                Ok(n)
+            },
+            |_, _, cx| cx.notify(),
+        );
     }
 
     /// Reads what was done lately on the servers into the Completed
@@ -600,6 +644,8 @@ impl MailApp {
                 self.tasks.url.clear();
                 self.tasks.repeat.clear();
                 self.tasks.repeat_before.clear();
+                self.tasks.estimate = None;
+                self.tasks.estimate_before = None;
                 self.tasks.status = TaskStatus::NotStarted;
                 self.tasks.status_before = TaskStatus::NotStarted;
                 // A subtask goes in its parent's list.
@@ -650,6 +696,8 @@ impl MailApp {
                 self.tasks.url = t.event.url.clone();
                 self.tasks.repeat = t.event.recurrence.clone();
                 self.tasks.repeat_before = t.event.recurrence.clone();
+                self.tasks.estimate = t.event.estimated_duration();
+                self.tasks.estimate_before = self.tasks.estimate;
                 let status = match TaskStatus::of(&t.event) {
                     TaskStatus::Completed => TaskStatus::NotStarted,
                     s => s,
@@ -661,6 +709,7 @@ impl MailApp {
             }
             TaskAction::Priority(p) => self.tasks.priority = p,
             TaskAction::Repeat(rule) => self.tasks.repeat = rule,
+            TaskAction::Estimate(estimate) => self.tasks.estimate = estimate,
             TaskAction::NewList => {
                 let sources = self.backend.task_list_sources();
                 // In the source of the list shown, else the first.
@@ -796,6 +845,8 @@ impl MailApp {
                     // deferred) stays unless another is chosen.
                     status: (self.tasks.status != self.tasks.status_before)
                         .then_some(self.tasks.status),
+                    estimate: (self.tasks.estimate != self.tasks.estimate_before)
+                        .then_some(self.tasks.estimate),
                 };
                 self.tasks.editing = None;
                 self.tasks_run(cx, move |b| {
@@ -861,6 +912,7 @@ impl MailApp {
                 let history = self.tasks.filter == TaskFilter::Completed;
                 self.tasks_run(cx, move |b| {
                     let n = b.sync_tasks()?;
+                    let _ = b.fail_overdue_tasks();
                     if history {
                         // Done elsewhere: not worth failing the tasks for.
                         let _ = b.sync_completed_tasks();
@@ -2903,14 +2955,27 @@ impl MailApp {
                     .into_any_element(),
             );
         }
-        // Under way or waiting, as the Board's columns say.
+        // Under way, waiting or failed, as the Board's columns say, with
+        // why where the task says (its newest VSTATUS, RFC 10051 §12.1).
         let status = TaskStatus::of(e);
-        if matches!(status, TaskStatus::InProgress | TaskStatus::Waiting) {
+        if matches!(
+            status,
+            TaskStatus::InProgress | TaskStatus::Waiting | TaskStatus::Failed
+        ) {
+            let label = status_label(status).to_owned();
+            let why = e.status_note().map(|n| n.text()).unwrap_or_default();
             details.push(meta(
                 Some(status_icon(status)),
-                status_label(status).to_owned(),
+                if why.is_empty() {
+                    label
+                } else {
+                    format!("{label} · {}", super::imip_cards::shortened(&why, 80))
+                },
                 column_color(BoardColumn::Status(status), c),
             ));
+        }
+        if let Some(estimate) = e.estimated_duration() {
+            details.push(meta(Some("timer"), estimate_text(estimate), c.muted));
         }
         if !e.recurrence.is_empty() {
             details.push(meta(
@@ -3012,7 +3077,10 @@ impl MailApp {
                 &t!("calendar-views-block-time-for", title = e.summary),
                 "calendar-plus",
                 Action::Calendar(super::calendar_views::CalAction::Block(
-                    vec![super::time_blocks::BlockItem::Task(uid.clone())],
+                    vec![super::time_blocks::BlockItem::Task(
+                        uid.clone(),
+                        crate::manage::backend::scheduling::task_length(e),
+                    )],
                     super::time_blocks::BlockAt::Next,
                 )),
                 cx,
@@ -3094,7 +3162,10 @@ impl MailApp {
             .when(!self.mobile.on, |d| {
                 d.on_drag(
                     super::time_blocks::BlockDrag {
-                        items: vec![super::time_blocks::BlockItem::Task(uid.clone())],
+                        items: vec![super::time_blocks::BlockItem::Task(
+                            uid.clone(),
+                            crate::manage::backend::scheduling::task_length(e),
+                        )],
                         label: e.summary.clone(),
                     },
                     super::time_blocks::drag_preview(c, "tasks"),
@@ -3395,6 +3466,37 @@ impl MailApp {
                 .child(label(t!("tasks-repeat")))
                 .child(self.segmented("task-repeat", options, cx))
         });
+        // How long it should take (RFC 10051), where its list keeps it.
+        let estimate_choice = self.backend.task_list_estimates(&target_list).then(|| {
+            let chosen = self.tasks.estimate;
+            let mut options = vec![(
+                t!("tasks-estimate-none").to_owned(),
+                act(TaskAction::Estimate(None)),
+                chosen.is_none(),
+            )];
+            for minutes in ESTIMATES {
+                let seconds = minutes * 60;
+                options.push((
+                    estimate_text(seconds),
+                    act(TaskAction::Estimate(Some(seconds))),
+                    chosen == Some(seconds),
+                ));
+            }
+            // One made elsewhere, as it is.
+            if let Some(other) = chosen.filter(|s| !ESTIMATES.iter().any(|m| m * 60 == *s)) {
+                options.push((
+                    estimate_text(other),
+                    act(TaskAction::Estimate(Some(other))),
+                    true,
+                ));
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(t!("tasks-estimate")))
+                .child(self.segmented("task-estimate", options, cx))
+        });
         let mut buttons = div().flex().flex_wrap().items_center().gap_2();
         if let Editing::Task(uid) = &editing {
             buttons = buttons.child(
@@ -3495,6 +3597,7 @@ impl MailApp {
                     .child(l)
             }))
             .children(repeat_choice)
+            .children(estimate_choice)
             .when(!self.tasks.url.is_empty(), |d| {
                 d.child(
                     div()

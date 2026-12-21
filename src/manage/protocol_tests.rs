@@ -1025,6 +1025,116 @@ fn catalog_lists_the_whole_mailbox_in_batches_without_refetching() -> Result<()>
     result
 }
 
+/// A large mailbox's first sync, on a server with UIDBATCHES (RFC 10022),
+/// searches its newest batch alone; the next sync reads what changed.
+#[test]
+fn first_sync_of_a_large_mailbox_searches_its_newest_batch() -> Result<()> {
+    let (cert, tls_acceptor) = tls_fixture()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let heard = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let server_heard = heard.clone();
+    let server = std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) {
+            let (socket, _) = match listener.accept() {
+                Ok(v) => v,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                Err(e) => panic!("{e}"),
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let stream = tls_acceptor.accept(socket).unwrap();
+            let mut r = BufReader::new(stream);
+            r.get_mut().write_all(b"* OK local IMAP ready\r\n").unwrap();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                let upper = command.to_uppercase();
+                server_heard.lock().unwrap().push(upper.clone());
+                let payload = if upper.starts_with("LOGIN ") {
+                    String::new()
+                } else if upper.starts_with("SELECT ") {
+                    "* 20000 EXISTS\r\n* OK [UIDVALIDITY 9] stable\r\n* OK [UIDNEXT 20001] next\r\n"
+                        .to_string()
+                } else if upper == "UIDBATCHES 500 1:1" {
+                    format!("* UIDBATCHES (TAG \"{tag}\") 20000:19501\r\n")
+                } else if upper.starts_with("UID SEARCH ") {
+                    assert!(upper.contains("UID 19501:20000"), "{upper}");
+                    "* SEARCH 19998 19999 20000\r\n".to_string()
+                } else if upper.starts_with("UID FETCH ") {
+                    let set = command.split_whitespace().nth(2).unwrap();
+                    let mut out = String::new();
+                    for uid in expand(set)
+                        .into_iter()
+                        .filter(|u| *u >= 19998 && *u <= 20000)
+                    {
+                        let header = format!(
+                            "From: Sender <s{uid}@example.com>\r\nSubject: Message {uid}\r\n\r\n"
+                        );
+                        out.push_str(&format!(
+                            "* {uid} FETCH (UID {uid} FLAGS () RFC822.SIZE 100 BODY[HEADER] {{{}}}\r\n{header})\r\n",
+                            header.len()
+                        ));
+                    }
+                    out
+                } else if upper.starts_with("LIST ") {
+                    "* LIST () \"/\" \"INBOX\"\r\n".into()
+                } else if upper == "CAPABILITY" {
+                    "* CAPABILITY IMAP4rev1 UIDBATCHES\r\n".into()
+                } else if upper == "LOGOUT" {
+                    r.get_mut()
+                        .write_all(format!("* BYE goodbye\r\n{tag} OK done\r\n").as_bytes())
+                        .unwrap();
+                    break;
+                } else {
+                    panic!("Unexpected IMAP command: {command}")
+                };
+                r.get_mut()
+                    .write_all(format!("{payload}{tag} OK done\r\n").as_bytes())
+                    .unwrap();
+            }
+        }
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let result = (|| -> Result<()> {
+        let shown = b.sync(&a, Folder::Inbox, 2)?;
+        assert_eq!(
+            shown.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(),
+            ["Message 20000", "Message 19999"]
+        );
+        let searches =
+            |heard: &[String]| heard.iter().filter(|c| c.starts_with("UID SEARCH")).count();
+        assert_eq!(searches(&heard.lock().unwrap()), 1);
+        // Nothing new: the next sync neither batches nor searches again.
+        heard.lock().unwrap().clear();
+        b.sync(&a, Folder::Inbox, 2)?;
+        let again = heard.lock().unwrap().clone();
+        assert!(
+            !again.iter().any(|c| c.starts_with("UIDBATCHES")),
+            "{again:?}"
+        );
+        assert_eq!(searches(&again), 0, "{again:?}");
+        Ok(())
+    })();
+    b.disconnect(&a.id);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    std::fs::remove_dir_all(path)?;
+    result
+}
+
 /// Deleting a server folder: refused when the server withholds the right
 /// (nothing changes), done when it allows it, and its cached mail forgotten.
 #[test]

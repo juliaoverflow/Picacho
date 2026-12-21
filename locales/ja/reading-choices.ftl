@@ -14,6 +14,11 @@ reading-choices-load-remote-content-from-about = これらの差出人、また�
 reading-choices-add = 追加
 
 reading-choices-as-the-message-says = メッセージの指定どおり
+reading-choices-language-yours = あなたの言語
+reading-choices-language-independent = すべての言語向け
+reading-choices-language-original = { $language }（原文）
+reading-choices-language-human = { $language }（翻訳）
+reading-choices-language-automated = { $language }（機械翻訳）
 
 reading-choices-only-mail-from-an-account = 別のエンコードで読み直せるのは、アカウントのメールだけです。
 

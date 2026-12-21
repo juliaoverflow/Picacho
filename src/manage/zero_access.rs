@@ -39,6 +39,7 @@
 //! after a rotation, what's sealed to an old service key, or to a folder
 //! key made under one, is sealed again before the old key is retired.
 use super::*;
+use crate::manage::keywords::Keywords;
 use crate::manage::store::ZaRow;
 use crate::sync::za::api::{self, Api, Listed, RemoteMailbox};
 use crate::sync::za::crypto::{self, KeyRef, KeyRing};
@@ -824,6 +825,11 @@ impl Backend {
         mail.answered = flags.has("\\Answered");
         mail.forwarded = flags.has("$Forwarded");
         mail.mdn_sent = flags.has("$MDNSent");
+        crate::manage::keywords::read(
+            &mut mail,
+            crate::manage::keywords::Keywords::from_names(l.flags.iter().map(String::as_str)),
+            crate::manage::keywords::attachment_hint(l.flags.iter().map(String::as_str)),
+        );
         mail.size = u32::try_from(l.size.max(0)).unwrap_or(u32::MAX);
         if !l.thread_id.is_empty() {
             mail.set_thread_id(format!("za:{}", l.thread_id));
@@ -1188,6 +1194,7 @@ impl Backend {
                 next.set_shared_labels(m.labels());
                 next.set_thread_id(m.thread_id().to_owned());
                 next.set_pinned(m.pinned());
+                next.set_keywords(m.keywords());
                 next
             });
             saving.push(&m.id, raw, row)?;
@@ -1309,7 +1316,21 @@ impl Backend {
                 let mut flags = Flags::parse(&row.flags);
                 match change {
                     Change::Read(read) => flags.set("\\Seen", *read),
-                    Change::Star(star) => flags.set("\\Flagged", *star),
+                    Change::Star(star) => {
+                        flags.set("\\Flagged", *star);
+                        // RFC 9979 §3.2: the flag's color goes with it.
+                        for k in Keywords::FLAG_COLOR.names().filter(|_| !star) {
+                            flags.set(k, false);
+                        }
+                    }
+                    Change::Keywords { add, remove } => {
+                        for k in remove.names() {
+                            flags.set(k, false);
+                        }
+                        for k in add.names() {
+                            flags.set(k, true);
+                        }
+                    }
                     Change::Pin(pin) => flags.set(crate::sync::transport::PINNED_KEYWORD, *pin),
                     Change::Label(label, add) => flags.set(label, *add),
                     Change::Mark(Mark::Answered) => flags.set("\\Answered", true),

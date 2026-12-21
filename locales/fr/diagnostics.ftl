@@ -121,6 +121,9 @@ diagnostics-health-dkim-key = { $selector } : { $kind }, { $bits } bits
 diagnostics-health-dmarc-none = Aucune politique DMARC : les destinataires décident seuls du sort du courrier en échec
 diagnostics-health-dmarc-invalid = L’enregistrement DMARC n’indique aucune politique valide (p=)
 diagnostics-health-dmarc-policy = Politique « { $policy } » pour { $percent } % du courrier en échec, publiée sur { $at }
+diagnostics-health-dmarc-policy-at = Politique « { $policy } », publiée sur { $at }
+diagnostics-health-dmarc-testing = En mode test (t=y) : les destinataires appliquent une politique d’un cran plus douce
+diagnostics-health-dmarc-pct = pct={ $percent } ne fait plus partie de DMARC : utilisez t=y pour tester une politique
 diagnostics-health-dmarc-monitor = « p=none » ne fait que surveiller : passez à quarantine ou reject quand les rapports sont satisfaisants
 diagnostics-health-dmarc-no-reports = Ne demande aucun rapport agrégé (rua)
 diagnostics-health-dmarc-reports = Les rapports agrégés vont à { $to }
@@ -138,6 +141,11 @@ diagnostics-health-wkd-direct = méthode directe
 diagnostics-health-wkd-key = Sert la clé { $fingerprint } pour { $email } ({ $method })
 diagnostics-health-wkd-no-key = Un annuaire de clés web est configuré ({ $method }), mais ne sert aucune clé utilisable pour { $email }
 diagnostics-health-wkd-none = Aucun annuaire de clés web : vos correspondants ne peuvent pas trouver votre clé OpenPGP depuis votre domaine
+diagnostics-health-dnsbl-listed = { $subject } figure sur { $list } : les serveurs qui l’utilisent refusent ses messages ou les classent en spam
+diagnostics-health-dnsbl-clear = Absent de { $lists }
+diagnostics-health-dnsbl-checked = Vérifié : { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } n’a pas répondu correctement via votre serveur DNS, donc pas vérifié
+diagnostics-health-dnsbl-nothing = Aucune adresse publique à vérifier
 diagnostics-tab = Diagnostic de synchronisation
 diagnostics-record = Enregistrer le diagnostic de synchronisation
 diagnostics-record-caption-off = Désactivé : rien n’est enregistré de vos serveurs, connexions ou synchronisations. Activez-le pour voir ce que savent faire vos serveurs, comment les connexions ont été sécurisées et comment se passent les synchronisations à partir de maintenant, et pour exporter un paquet pour un rapport de bogue.

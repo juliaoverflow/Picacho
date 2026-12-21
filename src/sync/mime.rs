@@ -3,6 +3,8 @@ use crate::manage::model::*;
 use anyhow::Result;
 use mailparse::MailHeaderMap;
 mod downgrade;
+pub(crate) mod multilingual;
+pub(crate) mod reaction;
 pub(crate) mod strip;
 pub use downgrade::delivered_address;
 
@@ -56,7 +58,40 @@ pub fn parse_message(
     remote: &str,
     uid: u32,
 ) -> Result<Mail> {
-    parse_message_with(raw, account, id, folder, remote, uid, true, None)
+    parse_message_with(
+        raw,
+        account,
+        id,
+        folder,
+        remote,
+        uid,
+        true,
+        ReadAs::default(),
+    )
+}
+
+/// How a message is read where the reader chose: its text (and an
+/// unlabelled 8-bit Subject) in another encoding than its parts say, for a
+/// sender who labelled it wrongly (`Backend::chosen_charset`), and which of a
+/// multilingual message's languages it's shown in (`Backend::chosen_language`,
+/// an index into `Mail::languages`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReadAs {
+    pub charset: Option<&'static encoding_rs::Encoding>,
+    pub language: Option<usize>,
+}
+
+/// `parse_message` as the reader chose to read it (`ReadAs`).
+pub fn parse_message_as(
+    raw: &[u8],
+    account: &Account,
+    id: &str,
+    folder: Folder,
+    remote: &str,
+    uid: u32,
+    read: ReadAs,
+) -> Result<Mail> {
+    parse_message_with(raw, account, id, folder, remote, uid, true, read)
 }
 
 /// When the mailbox's own server received the message: the date its
@@ -75,22 +110,6 @@ pub fn received_at(raw: &[u8], now: i64) -> Option<i64> {
     let (_, date) = top.rsplit_once(';')?;
     let at = mailparse::dateparse(date.trim()).ok()?;
     (at >= 631_152_000 && at <= now.saturating_add(86_400)).then_some(at)
-}
-
-/// `parse_message` with its text read in `charset` rather than the one
-/// its parts (and its Subject, where unlabelled) say: for a message whose
-/// sender labelled it wrongly, read again in the encoding chosen in the
-/// reader (`Backend::chosen_charset`).
-pub fn parse_message_in(
-    raw: &[u8],
-    account: &Account,
-    id: &str,
-    folder: Folder,
-    remote: &str,
-    uid: u32,
-    charset: &'static encoding_rs::Encoding,
-) -> Result<Mail> {
-    parse_message_with(raw, account, id, folder, remote, uid, true, Some(charset))
 }
 
 /// A text part's content as text: in `charset` where one was chosen,
@@ -119,7 +138,16 @@ pub fn parse_message_summary(
     remote: &str,
     uid: u32,
 ) -> Result<Mail> {
-    parse_message_with(raw, account, id, folder, remote, uid, false, None)
+    parse_message_with(
+        raw,
+        account,
+        id,
+        folder,
+        remote,
+        uid,
+        false,
+        ReadAs::default(),
+    )
 }
 
 /// A leaf's size once decoded, without decoding it where that can be
@@ -153,7 +181,7 @@ fn parse_message_with(
     remote: &str,
     uid: u32,
     with_inline: bool,
-    charset: Option<&'static encoding_rs::Encoding>,
+    read: ReadAs,
 ) -> Result<Mail> {
     let p = mailparse::parse_mail(raw)?;
     // Fields as they were before any downgrade on the way (RFC 6857, RFC
@@ -168,110 +196,16 @@ fn parse_message_with(
         .map(|s| (s.display_name.unwrap_or_else(|| s.addr.clone()), s.addr))
         .unwrap_or_else(|| (from_header.clone(), from_header));
     let sender = shown_name(&sender);
-    let mut body = String::new();
-    let mut html = None;
-    let mut attachments = Vec::new();
-    let mut inline = InlineParts::default();
-    // Each leaf with whether it is one of a multipart/alternative's
-    // versions, found in the one walk through the tree.
-    let mut leaves = Vec::new();
-    collect_marked_leaves(&p, false, &mut leaves);
-    for (index, &(part, alternative)) in leaves.iter().enumerate() {
-        // A note left where an attachment was removed (Delete or Detach
-        // Attachment, here or in Thunderbird): neither an attachment nor
-        // the message's text.
-        if strip::is_removed(&part.ctype.mimetype) {
-            continue;
-        }
-        // Parts with a Content-ID can be shown in the HTML (`cid:` images),
-        // also when listed as attachments. MHTML (RFC 2557): a part named
-        // by the address the HTML uses; relative ones against the message's
-        // base.
-        let content_id = part
-            .headers
-            .get_first_value("Content-ID")
-            .filter(|_| with_inline && !part.ctype.mimetype.starts_with("text/"));
-        let location = part
-            .headers
-            .get_first_value("Content-Location")
-            .filter(|_| with_inline && !part.ctype.mimetype.starts_with("text/html"));
-        let absolute = location.and_then(|location| {
-            let base = p
-                .headers
-                .get_first_value("Content-Base")
-                .or_else(|| p.headers.get_first_value("Content-Location"))
-                .and_then(|b| url::Url::parse(b.trim()).ok());
-            match url::Url::parse(location.trim()) {
-                Ok(u) => Some(u.to_string()),
-                Err(_) => base
-                    .and_then(|b| b.join(location.trim()).ok())
-                    .map(|u| u.to_string()),
-            }
-        });
-        // Decoded once for both, and only where it can fit in what's kept
-        // (judged by its encoded size: base64 decodes to about 3/4 of it,
-        // quoted-printable to at least a third).
-        if (content_id.is_some() || absolute.is_some())
-            && inline.bytes().saturating_add(least_decoded(part)) <= InlineParts::MAX_BYTES
-            && let Ok(bytes) = part.get_body_raw()
-        {
-            match (content_id, absolute) {
-                (Some(content_id), Some(absolute)) => {
-                    inline.insert(&content_id, bytes.clone());
-                    inline.insert_location(&absolute, bytes);
-                }
-                (Some(content_id), None) => {
-                    inline.insert(&content_id, bytes);
-                }
-                (None, Some(absolute)) => {
-                    inline.insert_location(&absolute, bytes);
-                }
-                (None, None) => {}
-            }
-        }
-        let disposition = part.get_content_disposition();
-        let filename = disposition
-            .params
-            .get("filename")
-            .or_else(|| part.ctype.params.get("name"));
-        if filename.is_some() || disposition.disposition == mailparse::DispositionType::Attachment {
-            attachments.push(Attachment {
-                name: filename.cloned().unwrap_or_else(|| "attachment".into()),
-                // Counted, not decoded (a 25 MB attachment, to read its length).
-                size: decoded_size(part),
-                mime: part.ctype.mimetype.clone(),
-                part: index,
-                section: String::new(),
-                encoding: String::new(),
-            });
-        } else if part.ctype.mimetype == "text/html" && html.is_none() {
-            html = text_of(part, charset).ok();
-        } else if part.ctype.mimetype == "text/plain" && !body.is_empty() && !alternative {
-            // More text after an attachment (a mailing list's footer, a
-            // forwarded note): shown after the first, as mail apps do.
-            let more = text_of(part, charset).unwrap_or_default();
-            if !more.trim().is_empty() {
-                body.push_str("\n\n");
-                body.push_str(more.trim_end());
-            }
-        } else if part.ctype.mimetype == "text/plain" && body.is_empty() {
-            body = text_of(part, charset).unwrap_or_default();
-            // format=flowed (RFC 3676): soft line breaks joined again.
-            if part
-                .ctype
-                .params
-                .get("format")
-                .is_some_and(|f| f.eq_ignore_ascii_case("flowed"))
-            {
-                let delsp = part
-                    .ctype
-                    .params
-                    .get("delsp")
-                    .is_some_and(|d| d.eq_ignore_ascii_case("yes"));
-                body = unflow(&body, delsp);
-            }
-        }
-    }
+    let mut content = Content::default();
+    read_content(&p, with_inline, read, 0, &|_, i| Some(i), &mut content);
+    let Content {
+        mut body,
+        html,
+        attachments,
+        inline,
+        subject: chosen_subject,
+        languages,
+    } = content;
     if body.is_empty()
         && let Some(html) = &html
     {
@@ -279,10 +213,13 @@ fn parse_message_with(
     }
     let snippet = snippet(&body);
     let date = mailparse::dateparse(&header("Date")).unwrap_or_default();
-    let mut subject = header("Subject");
+    // A multilingual message's Subject in the language shown (RFC 8255 §7).
+    let multilingual = chosen_subject.is_some();
+    let mut subject = chosen_subject.unwrap_or_else(|| header("Subject"));
     // An unlabelled 8-bit Subject (not RFC 2047 words, which name their
     // charset) is read in the chosen encoding too.
-    if let Some(charset) = charset
+    if let Some(charset) = read.charset
+        && !multilingual
         && let Some(raw_subject) = p
             .headers
             .get_first_header("Subject")
@@ -344,10 +281,13 @@ fn parse_message_with(
     // RFC 9228: the newest Delivered-To (the first in the header).
     mail.set_delivered_to(delivered_address(&header("Delivered-To")));
     mail.set_attachments(attachments);
+    mail.set_languages(languages);
     mail.set_references(thread_references(
         &header("References"),
         &header("In-Reply-To"),
     ));
+    // An emoji reaction to the message it answers (RFC 9078, Gmail's).
+    mail.set_reaction(reaction::find(&p, &header("In-Reply-To")));
     // No receipt for mail that must not be answered (RFC 8098 §2.1,
     // §2.2, RFC 3834): reports, automatic mail, a null return path, or
     // options this app can't honour that the sender marked required.
@@ -373,9 +313,15 @@ fn parse_message_with(
     mail.set_automatic(machine_sent(&header) || report);
     // How urgent the sender marked it, for sorting by priority.
     mail.set_priority(priority_of(&header));
+    // When it loses its validity, as its sender says (RFC 10080).
+    mail.set_expires(crate::manage::expiry::parse(&header("Expires")));
     // A mailing list's identity and addresses (RFC 2919, RFC 2369).
     mail.set_list_id(crate::manage::list_headers::list_id(&header("List-Id")));
     mail.set_list_links(crate::manage::list_headers::links(header));
+    mail.set_archived_at(crate::manage::list_headers::archived_at(
+        &p.headers.get_all_values("Archived-At"),
+        &p.headers.get_all_values("X-Archived-At"),
+    ));
     // The receiving server's spam filter's verdict: its first (topmost)
     // headers, the ones the person's own server added.
     mail.set_spam_report(crate::manage::junk::from_headers(&|name| {
@@ -389,6 +335,225 @@ fn parse_message_with(
         &header("Authentication-Results"),
     ));
     Ok(mail)
+}
+
+/// What a message's parts give the reader: its text, HTML, files and the
+/// parts its HTML shows, and, for a multilingual one, the chosen
+/// language's Subject and the languages it comes in.
+#[derive(Default)]
+struct Content {
+    body: String,
+    html: Option<String>,
+    attachments: Vec<Attachment>,
+    inline: InlineParts,
+    subject: Option<String>,
+    languages: Vec<LanguageVersion>,
+}
+
+/// How a part's files are numbered as `Attachment::part`, from each leaf
+/// and its place among the part's own leaves; `None` leaves it unlisted.
+type Numbering<'n> = &'n dyn Fn(&mailparse::ParsedMail<'_>, usize) -> Option<usize>;
+
+/// How deep multilingual messages are read inside one another's language
+/// parts: each is a message parsed again.
+const MAX_LANGUAGE_NESTING: usize = 2;
+
+/// Files inside the language version a multilingual message is shown in
+/// (RFC 8255, usually a message/rfc822 of its own, which `collect_leaves`
+/// doesn't open) are numbered past every leaf of the message, by the
+/// version's place and theirs within it: `NESTED * (outer + 1) + inner`.
+/// Partly read mail numbers its files from 10 000, well below; the
+/// largest fits 32 bits.
+const NESTED: usize = 1 << 19;
+
+/// The number of file `inner` of the language version at leaf `outer`.
+fn nested_part(outer: usize, inner: usize) -> Option<usize> {
+    (outer < MAX_LEAVES && inner < MAX_LEAVES).then(|| NESTED * (outer + 1) + inner)
+}
+
+/// Whether `part` is a file inside a language version (`nested_part`),
+/// which can be read but not taken out of the message.
+pub(crate) fn is_nested(part: usize) -> bool {
+    part >= NESTED
+}
+
+/// Calls `f` with the leaf `part` numbers in `parsed`: one of its own
+/// leaves (`collect_leaves`), or a file inside one of its language
+/// versions (`nested_part`). `None` where there's no such part.
+pub(crate) fn with_part<R>(
+    parsed: &mailparse::ParsedMail<'_>,
+    part: usize,
+    f: impl FnOnce(&mailparse::ParsedMail<'_>) -> R,
+) -> Option<R> {
+    let mut leaves = Vec::new();
+    collect_leaves(parsed, &mut leaves);
+    if !is_nested(part) {
+        return leaves.get(part).map(|leaf| f(leaf));
+    }
+    let outer = leaves.get((part / NESTED).checked_sub(1)?)?;
+    if !multilingual::is_message(outer) {
+        return None;
+    }
+    let bytes = outer.get_body_raw().ok()?;
+    let inner = mailparse::parse_mail(&bytes).ok()?;
+    let mut inner_leaves = Vec::new();
+    collect_leaves(&inner, &mut inner_leaves);
+    inner_leaves.get(part % NESTED).map(|leaf| f(leaf))
+}
+
+/// The decoded bytes of part `part` of `parsed` (`with_part`).
+pub(crate) fn part_bytes(parsed: &mailparse::ParsedMail<'_>, part: usize) -> Result<Vec<u8>> {
+    with_part(parsed, part, |leaf| leaf.get_body_raw())
+        .ok_or_else(|| anyhow::anyhow!(t!("manage-backend-attachment-not-found")))?
+        .map_err(Into::into)
+}
+
+/// Reads `p`'s leaves into `out`, numbering its files with `number`. Of
+/// a multipart/multilingual (RFC 8255) only the language chosen for the
+/// reader is read, where the parts it replaces were.
+fn read_content(
+    p: &mailparse::ParsedMail<'_>,
+    with_inline: bool,
+    read: ReadAs,
+    depth: usize,
+    number: Numbering<'_>,
+    out: &mut Content,
+) {
+    // Each leaf with whether it is one of a multipart/alternative's
+    // versions, found in the one walk through the tree.
+    let mut leaves = Vec::new();
+    collect_marked_leaves(p, false, &mut leaves);
+    let multilingual = (depth < MAX_LANGUAGE_NESTING)
+        .then(|| multilingual::find(p))
+        .flatten();
+    let mut under = Vec::new();
+    let mut place = std::collections::HashMap::new();
+    if let Some(m) = multilingual {
+        collect_leaves(m, &mut under);
+        place.extend(
+            leaves
+                .iter()
+                .enumerate()
+                .map(|(i, (leaf, _))| (std::ptr::from_ref(*leaf).cast::<()>(), i)),
+        );
+    }
+    let languages: std::collections::HashSet<*const ()> = under
+        .into_iter()
+        .map(|leaf| std::ptr::from_ref(leaf).cast())
+        .collect();
+    let mut merged = false;
+    for (index, &(part, alternative)) in leaves.iter().enumerate() {
+        // A note left where an attachment was removed (Delete or Detach
+        // Attachment, here or in Thunderbird): neither an attachment nor
+        // the message's text.
+        if strip::is_removed(&part.ctype.mimetype) {
+            continue;
+        }
+        if languages.contains(&std::ptr::from_ref(part).cast()) {
+            // The preface and every language: only the chosen language is
+            // read, its text, pictures and files, where they all were.
+            if !merged && let Some(m) = multilingual {
+                merged = true;
+                let here = |leaf: &mailparse::ParsedMail<'_>| {
+                    let i = *place.get(&std::ptr::from_ref(leaf).cast())?;
+                    number(leaves[i].0, i)
+                };
+                multilingual::read_language(m, with_inline, read, depth, &here, out);
+            }
+            continue;
+        }
+        // Parts with a Content-ID can be shown in the HTML (`cid:` images),
+        // also when listed as attachments. MHTML (RFC 2557): a part named
+        // by the address the HTML uses; relative ones against the message's
+        // base.
+        let content_id = part
+            .headers
+            .get_first_value("Content-ID")
+            .filter(|_| with_inline && !part.ctype.mimetype.starts_with("text/"));
+        let location = part
+            .headers
+            .get_first_value("Content-Location")
+            .filter(|_| with_inline && !part.ctype.mimetype.starts_with("text/html"));
+        let absolute = location.and_then(|location| {
+            let base = p
+                .headers
+                .get_first_value("Content-Base")
+                .or_else(|| p.headers.get_first_value("Content-Location"))
+                .and_then(|b| url::Url::parse(b.trim()).ok());
+            match url::Url::parse(location.trim()) {
+                Ok(u) => Some(u.to_string()),
+                Err(_) => base
+                    .and_then(|b| b.join(location.trim()).ok())
+                    .map(|u| u.to_string()),
+            }
+        });
+        // Decoded once for both, and only where it can fit in what's kept
+        // (judged by its encoded size: base64 decodes to about 3/4 of it,
+        // quoted-printable to at least a third).
+        if (content_id.is_some() || absolute.is_some())
+            && out.inline.bytes().saturating_add(least_decoded(part)) <= InlineParts::MAX_BYTES
+            && let Ok(bytes) = part.get_body_raw()
+        {
+            match (content_id, absolute) {
+                (Some(content_id), Some(absolute)) => {
+                    out.inline.insert(&content_id, bytes.clone());
+                    out.inline.insert_location(&absolute, bytes);
+                }
+                (Some(content_id), None) => {
+                    out.inline.insert(&content_id, bytes);
+                }
+                (None, Some(absolute)) => {
+                    out.inline.insert_location(&absolute, bytes);
+                }
+                (None, None) => {}
+            }
+        }
+        let disposition = part.get_content_disposition();
+        let filename = disposition
+            .params
+            .get("filename")
+            .or_else(|| part.ctype.params.get("name"));
+        if filename.is_some() || disposition.disposition == mailparse::DispositionType::Attachment {
+            let Some(listed) = number(part, index) else {
+                continue;
+            };
+            out.attachments.push(Attachment {
+                name: filename.cloned().unwrap_or_else(|| "attachment".into()),
+                // Counted, not decoded (a 25 MB attachment, to read its length).
+                size: decoded_size(part),
+                mime: part.ctype.mimetype.clone(),
+                part: listed,
+                section: String::new(),
+                encoding: String::new(),
+            });
+        } else if part.ctype.mimetype == "text/html" && out.html.is_none() {
+            out.html = text_of(part, read.charset).ok();
+        } else if part.ctype.mimetype == "text/plain" && !out.body.is_empty() && !alternative {
+            // More text after an attachment (a mailing list's footer, a
+            // forwarded note): shown after the first, as mail apps do.
+            let more = text_of(part, read.charset).unwrap_or_default();
+            if !more.trim().is_empty() {
+                out.body.push_str("\n\n");
+                out.body.push_str(more.trim_end());
+            }
+        } else if part.ctype.mimetype == "text/plain" && out.body.is_empty() {
+            out.body = text_of(part, read.charset).unwrap_or_default();
+            // format=flowed (RFC 3676): soft line breaks joined again.
+            if part
+                .ctype
+                .params
+                .get("format")
+                .is_some_and(|f| f.eq_ignore_ascii_case("flowed"))
+            {
+                let delsp = part
+                    .ctype
+                    .params
+                    .get("delsp")
+                    .is_some_and(|d| d.eq_ignore_ascii_case("yes"));
+                out.body = unflow(&out.body, delsp);
+            }
+        }
+    }
 }
 
 /// Whether the receiving server's `Authentication-Results` (RFC 8601; the
@@ -1306,7 +1471,7 @@ mod tests {
     #[test]
     fn list_headers_are_parsed() -> anyhow::Result<()> {
         let a = crate::manage::model::Account::new(crate::manage::model::Provider::Imap);
-        let raw = b"From: list@example.org\r\nList-Id: Users <users.example.org>\r\nList-Post: <mailto:users@example.org>\r\nList-Help: <https://example.org/help>\r\nSubject: Hi\r\n\r\nBody";
+        let raw = b"From: list@example.org\r\nList-Id: Users <users.example.org>\r\nList-Post: <mailto:users@example.org>\r\nList-Help: <https://example.org/help>\r\nArchived-At: <https://example.org/\r\n archive/42>\r\nSubject: Hi\r\n\r\nBody";
         let m = parse_message(
             raw,
             &a,
@@ -1316,6 +1481,7 @@ mod tests {
             1,
         )?;
         assert_eq!(m.list_id(), "users.example.org");
+        assert_eq!(m.archived_at(), "https://example.org/archive/42");
         let kinds: Vec<_> = m
             .list_links()
             .iter()
@@ -1416,16 +1582,11 @@ mod tests {
         let a = Account::new(Provider::Imap);
         let labelled = parse_message(&raw, &a, "id", Folder::Inbox, "INBOX", 1).unwrap();
         assert_ne!(labelled.body.as_deref(), Some("Привет"));
-        let chosen = parse_message_in(
-            &raw,
-            &a,
-            "id",
-            Folder::Inbox,
-            "INBOX",
-            1,
-            encoding_rs::WINDOWS_1251,
-        )
-        .unwrap();
+        let read = ReadAs {
+            charset: Some(encoding_rs::WINDOWS_1251),
+            language: None,
+        };
+        let chosen = parse_message_as(&raw, &a, "id", Folder::Inbox, "INBOX", 1, read).unwrap();
         assert_eq!(chosen.body.as_deref(), Some("Привет"));
         assert_eq!(chosen.html.as_deref(), Some("<p>Привет</p>"));
         assert_eq!(chosen.subject, "Привет");

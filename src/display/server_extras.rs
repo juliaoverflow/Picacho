@@ -199,7 +199,9 @@ impl MailApp {
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let _route = crate::sync::proxy::scope(&account.id);
                     let selectors = backend.dkim_selectors(&account, &domain);
-                    checks::check_domain(&domain, &account.email, &selectors)
+                    let outgoing =
+                        checks::outgoing_hosts(&crate::manage::diagnostics::endpoints(&account));
+                    checks::check_domain(&domain, &account.email, &selectors, &outgoing)
                 }));
                 let _ = tx.send(checked.ok());
             });
@@ -1364,6 +1366,12 @@ impl MailApp {
     pub(super) fn has_message_note(&self, m: &Mail) -> bool {
         if m.pending || m.id.is_empty() {
             return false;
+        }
+        // A memo another mail app keeps on it (RFC 9979 §5).
+        if m.keywords()
+            .contains(crate::manage::keywords::Keywords::HAS_MEMO)
+        {
+            return true;
         }
         let mut cache = self.note_keys.borrow_mut();
         // Bounded: one set per account (and Local Folders' folders) shown.

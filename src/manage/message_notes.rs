@@ -293,9 +293,14 @@ impl Backend {
     }
     /// A message's note: its annotation on an IMAP server that keeps them
     /// (ANNOTATE, RFC 5257; the person's own, or the shared one), else the
-    /// one kept here and shared (`message_notes`). Read from a server that
-    /// can't be reached now, the one last read.
+    /// one kept here and shared (`message_notes`); without either, the
+    /// memo another mail app keeps on it (RFC 9979 §5, `memos`). Read from
+    /// a server that can't be reached now, the one last read.
     pub fn message_note(&self, a: &Account, m: &Mail) -> Result<Option<String>> {
+        let note = self.own_message_note(a, m)?;
+        Ok(note.or_else(|| self.memo_of(a, m)))
+    }
+    fn own_message_note(&self, a: &Account, m: &Mail) -> Result<Option<String>> {
         let key = note_key(m);
         if self.may_annotate(a, m) {
             let lock = self.account_lock(&a.id);
@@ -353,6 +358,14 @@ impl Backend {
             Some(n) => clean_note(n)?,
             None => None,
         };
+        // A memo another mail app keeps on it is edited as one (RFC 9979 §5).
+        if m.keywords()
+            .contains(crate::manage::keywords::Keywords::HAS_MEMO)
+            && self.own_message_note(a, m)?.is_none()
+            && self.set_memo(a, m, note.as_deref())?
+        {
+            return Ok(true);
+        }
         let key = note_key(m);
         if self.may_annotate(a, m) {
             let written = {

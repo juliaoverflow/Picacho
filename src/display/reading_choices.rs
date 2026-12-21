@@ -15,6 +15,11 @@
 //!   wrongly (or not at all) and it shows as mojibake: chosen from the
 //!   message's menus, kept per message, and applied each time its source
 //!   is read (`Backend::chosen_charset`).
+//! - Which language a multilingual message (RFC 8255) is read in, where
+//!   it comes in several: the person's own unless another is chosen from
+//!   the message's menus, kept per message (`Backend::chosen_language`).
+//!   It also lets the person compare the versions, which needn't say the
+//!   same (RFC 8255 §10).
 use super::*;
 use crate::manage::reading::{
     CHARSETS, CharsetScript, REMOTE_SENDERS_PREFERENCE, RemoteSenders, charset_key, sender_entries,
@@ -303,6 +308,103 @@ impl MailApp {
                 Err(e) => this.notice(format!("{e:#}"), true, cx),
             },
         );
+    }
+}
+
+impl MailApp {
+    /// The languages `m` can be read in: yours (checked unless another was
+    /// chosen), then each it comes in, the one shown checked.
+    pub(super) fn language_entries(&self, m: &Mail) -> Vec<Entry> {
+        let chosen = self.backend.chosen_language(m);
+        let mut entries = vec![
+            checked(
+                t!("reading-choices-language-yours"),
+                chosen.is_none(),
+                Action::SetMessageLanguage(None),
+            ),
+            Entry::Separator,
+        ];
+        entries.extend(m.languages().iter().enumerate().map(|(i, v)| {
+            checked(
+                version_label(v),
+                v.shown,
+                Action::SetMessageLanguage(Some(i)),
+            )
+        }));
+        entries
+    }
+
+    /// Reads multilingual mail kept here again where the person's
+    /// languages changed (`Backend::follow_reading_languages`), and shows
+    /// the rows loaded here as they read now.
+    pub(super) fn follow_reading_languages(&mut self, cx: &mut Context<Self>) {
+        self.task(
+            cx,
+            |b| {
+                let ids = b.follow_reading_languages()?;
+                b.store.messages_by_ids(&ids)
+            },
+            |this, result, cx| {
+                let Ok(read) = result else { return };
+                let mut open = false;
+                for (id, mut mail) in read {
+                    let Some(at) = this.messages.position(&id) else {
+                        continue;
+                    };
+                    open |= this.selected.as_deref() == Some(id.as_str());
+                    mail.unread = this.messages.entries()[at].unread();
+                    this.messages.set(at, mail.into());
+                }
+                if open {
+                    *this.prepared_html.borrow_mut() = None;
+                    this.html_view.update(cx, |view, cx| view.clear(cx));
+                }
+            },
+        );
+    }
+
+    /// Reads the open message again in its language `version` (`None`:
+    /// yours).
+    pub(super) fn set_message_language(&mut self, version: Option<usize>, cx: &mut Context<Self>) {
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
+        let Some(a) = self.account_of(&m) else {
+            self.notice(t!("reading-choices-only-mail-from-an-account"), true, cx);
+            return;
+        };
+        let id = m.id.clone();
+        self.task(
+            cx,
+            move |b| b.choose_language(&a, &m, version),
+            move |this, result, cx| match result {
+                Ok(mut mail) => {
+                    if let Some(at) = this.messages.position(&id) {
+                        mail.unread = this.messages.entries()[at].unread();
+                        this.messages.set(at, mail.into());
+                    }
+                    *this.prepared_html.borrow_mut() = None;
+                    this.html_view.update(cx, |view, cx| view.clear(cx));
+                    cx.notify();
+                }
+                Err(e) => this.notice(format!("{e:#}"), true, cx),
+            },
+        );
+    }
+}
+
+/// "Deutsch (original)": a language version's name in that language, and
+/// how it was translated where the message says.
+fn version_label(v: &crate::manage::model::LanguageVersion) -> String {
+    if v.independent() {
+        return t!("reading-choices-language-independent").to_owned();
+    }
+    let language = crate::manage::spelling::language_name(&v.tag);
+    match v.translation.as_str() {
+        "original" => t!("reading-choices-language-original", language = language),
+        "human" => t!("reading-choices-language-human", language = language),
+        "automated" => t!("reading-choices-language-automated", language = language),
+        _ => language,
     }
 }
 

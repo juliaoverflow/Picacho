@@ -25,6 +25,8 @@ mod inline;
 pub mod keys;
 mod legacy_display;
 mod nested;
+/// Post-quantum keys and encryption (RFC 9980).
+pub mod pqc;
 mod protected;
 mod signers;
 mod v6;
@@ -98,6 +100,8 @@ pub struct KeyInfo {
     pub autocrypt: bool,
     /// The addresses its live user ids name, lowercased (`addresses`).
     pub addresses: Vec<String>,
+    /// Mail to it is encrypted with ML-KEM (RFC 9980, `pqc`).
+    pub post_quantum: bool,
 }
 
 /// What a message's OpenPGP protection turned out to be when read.
@@ -541,6 +545,7 @@ impl Keyring {
                     card: None,
                     autocrypt: false,
                     addresses: addresses(&public),
+                    post_quantum: pqc::encrypts_post_quantum(&public),
                 }
             })
             .collect();
@@ -559,6 +564,7 @@ impl Keyring {
                 card: Some(c.name.clone()),
                 autocrypt: false,
                 addresses: addresses(&public),
+                post_quantum: pqc::encrypts_post_quantum(&public),
             });
         }
         for k in self.public.iter().filter_map(|k| read_public(k)) {
@@ -570,6 +576,7 @@ impl Keyring {
                 verified: !self.found.contains(&fp) || self.checked(&fp),
                 autocrypt: self.autocrypt.contains(&fp) && !self.checked(&fp),
                 addresses: addresses(&k),
+                post_quantum: pqc::encrypts_post_quantum(&k),
                 fingerprint: fp,
                 users: users(&k),
                 secret: false,
@@ -2104,7 +2111,8 @@ fn seipd_v2_suite(
     use pgp::crypto::aead::AeadAlgorithm;
     let strong = (SymmetricKeyAlgorithm::AES256, AeadAlgorithm::Ocb);
     let all_list_strong = keys.iter().all(|k| {
-        preference_signature(k).is_some_and(|s| s.preferred_aead_algs().contains(&strong))
+        pqc::reads_aes256(k)
+            || preference_signature(k).is_some_and(|s| s.preferred_aead_algs().contains(&strong))
     });
     if all_list_strong {
         strong
@@ -2115,27 +2123,37 @@ fn seipd_v2_suite(
 /// The strongest cipher every recipient lists (RFC 9580 §13.2), AES-256
 /// where all take it or none says; AES-128 is every key's fallback.
 fn preferred_cipher(keys: &[SignedPublicKey]) -> SymmetricKeyAlgorithm {
-    let lists: Vec<&[SymmetricKeyAlgorithm]> = keys
+    // A key with post-quantum parts reads AES-256 even unlisted (RFC 9980
+    // §7.1), as every key reads AES-128.
+    let lists: Vec<(&[SymmetricKeyAlgorithm], bool)> = keys
         .iter()
-        .filter_map(preference_signature)
-        .map(|s| s.preferred_symmetric_algs())
-        .filter(|l| !l.is_empty())
+        .filter_map(|k| {
+            let list = preference_signature(k)
+                .map(|s| s.preferred_symmetric_algs())
+                .unwrap_or_default();
+            let pq = pqc::reads_aes256(k);
+            (!list.is_empty() || pq).then_some((list, pq))
+        })
         .collect();
     for candidate in [
         SymmetricKeyAlgorithm::AES256,
         SymmetricKeyAlgorithm::AES192,
         SymmetricKeyAlgorithm::AES128,
     ] {
-        if lists.iter().all(|l| l.contains(&candidate)) {
+        let reads = |(list, pq): &(&[SymmetricKeyAlgorithm], bool)| {
+            list.contains(&candidate) || (*pq && candidate == SymmetricKeyAlgorithm::AES256)
+        };
+        if lists.iter().all(reads) {
             return candidate;
         }
     }
     SymmetricKeyAlgorithm::AES128
 }
-/// A key's subkey for encryption: bound to it, not revoked or expired.
+/// A key's subkey for encryption: bound to it, not revoked or expired;
+/// a post-quantum one where there are both (`pqc::preferred`).
 fn encryption_subkey(key: &SignedPublicKey) -> Option<&pgp::composed::SignedPublicSubKey> {
     use pgp::packet::SignatureType;
-    key.public_subkeys.iter().find(|s| {
+    pqc::preferred(key.public_subkeys.iter().filter(|s| {
         let binding = s
             .signatures
             .iter()
@@ -2152,7 +2170,7 @@ fn encryption_subkey(key: &SignedPublicKey) -> Option<&pgp::composed::SignedPubl
                 (flags.encrypt_comms() || flags.encrypt_storage())
                     && !past(s.key.created_at().as_secs(), b.key_expiration_time())
             })
-    })
+    }))
 }
 
 /// The OpenPGP version of a key Picacho makes.
@@ -2164,11 +2182,15 @@ pub enum KeyVersion {
     /// Version 6 (RFC 9580 §5.5.2.3), which GnuPG 2.4 and older and most
     /// mail apps can't use yet.
     V6,
+    /// Version 6 with post-quantum algorithms (RFC 9980, `pqc::key_params`),
+    /// which fewer apps still read.
+    PostQuantum,
 }
 
 /// A new key of yours for `name <email>`. Version 4 is made as GnuPG makes
 /// them (Ed25519 certifying primary, Ed25519 signing and Curve25519
-/// encryption subkeys); version 6 as `v6_key_params` says. It expires
+/// encryption subkeys); version 6 as `v6_key_params` says, and
+/// post-quantum as `pqc::key_params` says. It expires
 /// `lasts` from now (RFC 9580 §5.2.3.13, see `keys::set_expiry`), or never
 /// with `None`.
 pub fn generate_key(
@@ -2189,8 +2211,12 @@ pub fn generate_key(
     } else {
         format!("{} <{}>", name.trim(), email.trim())
     };
-    if version == KeyVersion::V6 {
-        let key = v6_key_params(uid)?
+    if version != KeyVersion::V4 {
+        let params = match version {
+            KeyVersion::PostQuantum => pqc::key_params(uid)?,
+            _ => v6_key_params(uid)?,
+        };
+        let key = params
             .generate(rand08::thread_rng())
             .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?;
         return keys::expiring(key, lasts);

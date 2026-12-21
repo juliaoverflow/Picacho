@@ -218,7 +218,7 @@ fn messages_offer_add_to_tasks(cx: &mut TestAppContext) {
     store.save_messages(std::slice::from_ref(&m)).unwrap();
     let (view, cx) = open(store, cx);
     view.read_with(cx, |this, _| {
-        let offered = this.mail_entries(&m.id).iter().any(|e| {
+        let offered = this.mail_entries_all(&m.id).iter().any(|e| {
             matches!(e, Entry::Item { action: Action::Tasks(tasks::TaskAction::FromMail(id, None)), .. } if *id == m.id)
         });
         assert!(offered, "Add to Tasks is in the message's menu");
@@ -253,7 +253,7 @@ fn messages_offer_their_action_items_as_tasks(cx: &mut TestAppContext) {
         .unwrap();
     let (view, cx) = open(store, cx);
     view.read_with(cx, |this, _| {
-        let offered = this.mail_entries(&asking.id).iter().any(|e| {
+        let offered = this.mail_entries_all(&asking.id).iter().any(|e| {
             matches!(e, Entry::Item { action: Action::Tasks(tasks::TaskAction::Extract(id)), .. } if *id == asking.id)
         });
         assert!(offered, "Extract Action Items is in the message's menu");
@@ -532,7 +532,7 @@ fn the_board_moves_a_task_dropped_on_another_column(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tasks-board").is_some());
     assert!(cx.debug_bounds("task-row-0").is_none(), "not the list");
     // Not started: Rent, Forms (its task is in another column), Dentist,
-    // Someday; Taxes under way; nothing waiting or done yet.
+    // Someday; Taxes under way; nothing waiting, failed or done yet.
     assert_eq!(
         [cards(0, cx), cards(1, cx), cards(2, cx), cards(3, cx)],
         [4, 1, 0, 0]
@@ -571,7 +571,7 @@ fn the_board_moves_a_task_dropped_on_another_column(cx: &mut TestAppContext) {
         cx,
     );
     assert!(open_task(&view, "Dentist", cx).is_none());
-    assert_eq!(cards(3, cx), 1);
+    assert_eq!(cards(4, cx), 1);
     // Out of Completed, under way.
     act(
         &view,
@@ -583,7 +583,7 @@ fn the_board_moves_a_task_dropped_on_another_column(cx: &mut TestAppContext) {
     );
     let dentist = open_task(&view, "Dentist", cx).unwrap();
     assert_eq!(TaskStatus::of(&dentist.event), TaskStatus::InProgress);
-    assert_eq!([cards(1, cx), cards(3, cx)], [2, 0]);
+    assert_eq!([cards(1, cx), cards(4, cx)], [2, 0]);
     // The list says so too.
     act(
         &view,
@@ -731,9 +731,17 @@ fn the_board_is_remembered_and_the_editor_sets_status(cx: &mut TestAppContext) {
     view.read_with(cx, |this, _| {
         assert_eq!(this.tasks.status, TaskStatus::Waiting)
     });
+    // How long it should take (RFC 10051), its list a CalDAV one.
+    assert!(cx.debug_bounds("task-estimate-0").is_some());
+    act(
+        &view,
+        Action::Tasks(tasks::TaskAction::Estimate(Some(30 * 60))),
+        cx,
+    );
     act(&view, Action::Tasks(tasks::TaskAction::Save), cx);
     let rent = open_task(&view, "Rent", cx).unwrap();
     assert_eq!(TaskStatus::of(&rent.event), TaskStatus::Waiting);
+    assert_eq!(rent.event.estimated_duration(), Some(30 * 60));
 }
 
 /// Cards moved while a save is under way wait their turn (a card moved

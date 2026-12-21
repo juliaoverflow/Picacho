@@ -306,6 +306,40 @@ impl<'a> SignedData<'a> {
         }
         Ok(out)
     }
+    /// The CRLs it carries (RFC 5652 §10.2.1), each as its DER encoding;
+    /// other revocation information (`[1]` otherRevInfoFormat) is skipped.
+    pub fn crls(&self) -> Result<Vec<&'a [u8]>, Error> {
+        let mut out = Vec::new();
+        if let Some(crls) = self.crls {
+            let mut choices = crls.children()?;
+            while !choices.is_empty() {
+                let choice = choices.read()?;
+                if choice.tag == SEQUENCE {
+                    out.push(choice.raw);
+                }
+            }
+        }
+        Ok(out)
+    }
+    /// This SignedData with `crls` (each a CertificateList's DER) as the
+    /// ones it carries: they are outside what is signed. For tests.
+    #[cfg(test)]
+    pub fn with_crls(&self, crls: &[&[u8]]) -> Vec<u8> {
+        let crls = encode(CONTEXT_1, crls);
+        let mut fields: Vec<&[u8]> = vec![
+            self.version.raw,
+            self.digest_algorithms.raw,
+            self.encap_content_info.raw,
+        ];
+        fields.extend(self.certificates.map(|c| c.raw));
+        fields.push(&crls);
+        let signers: Vec<&[u8]> = self.signer_infos.iter().map(|s| s.raw).collect();
+        let signer_infos = encode(SET, &signers);
+        fields.push(&signer_infos);
+        let signed_data = encode(SEQUENCE, &fields);
+        let oid = encode(OID, &[SIGNED_DATA]);
+        encode(SEQUENCE, &[&oid, &encode(CONTEXT_0, &[&signed_data])])
+    }
     /// The encapsulated content (RFC 5652 §5.2 eContent), where it isn't
     /// detached.
     pub fn content(&self) -> Result<Option<&'a [u8]>, Error> {

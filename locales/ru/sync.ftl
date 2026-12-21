@@ -359,6 +359,7 @@ sync-ical-delegated = Делегировано
 sync-ical-completed = Завершено
 
 sync-ical-in-progress = В процессе
+sync-ical-failed = Не выполнена
 
 sync-ical-join = Присоединиться
 sync-ical-join-meeting = Подключиться к встрече
@@ -2700,11 +2701,19 @@ sync-dns-address-invalid = Это не адрес DNS через HTTPS.
 
 sync-dns-address-not-https = Адрес должен начинаться с https://.
 
-sync-dns-service-unavailable = Службу DNS через HTTPS нельзя использовать.
-
-sync-dns-timed-out = Служба DNS через HTTPS не ответила вовремя.
-
 sync-dns-not-found = Имя не найдено.
+
+sync-dns-address-not-tls = Укажите имя сервиса, например dns.example, или адрес tls://.
+
+sync-dns-tls-address-invalid = Это не адрес DNS поверх TLS.
+
+sync-dns-encrypted-unavailable = Не удаётся использовать сервис зашифрованного DNS.
+
+sync-dns-encrypted-timed-out = Сервис зашифрованного DNS не ответил вовремя.
+
+sync-oauth-signed-request-needs-key = Этот вход принимает только подписанные запросы. Укажите закрытый ключ приложения вместо секрета клиента.
+
+sync-oauth-exchange-not-an-access-token = Сервер входа не выдал токен доступа для этого сервера.
 
 sync-oauth-key-unsupported = Picacho принимает ключи RSA от 2048 бит или ключи P-256.
 
@@ -2723,3 +2732,9 @@ sync-oauth-device-unreadable = Служба входа прислала код, 
 sync-oauth-device-expired = Срок действия кода истёк. Попробуйте ещё раз.
 
 sync-oauth-device-not-offered = Этот аккаунт не может войти на другом устройстве.
+
+sync-sieve-this-server-cant-add-invitations = Этот сервер не может добавлять приглашения в календарь из фильтра.
+
+sync-sieve-only-one-filter-can-add = Добавлять приглашения в календарь может только один фильтр.
+
+sync-sieve-a-filter-that-refuses-mail = Фильтры не могут одновременно отклонять почту и добавлять приглашения в календарь.

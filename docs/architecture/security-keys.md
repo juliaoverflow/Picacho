@@ -1,0 +1,15 @@
+# Security keys
+
+Security keys (`manage/hardware.rs`: the PIN cache, listing, and the Backend's add/unlock/remove): OpenPGP cards are `manage/openpgp/card.rs` (openpgp-card and openpgp-card-rpgp;
+`CardKey` keeps only the certificate and the card's ident in the keyring, `CardSigner` re-verifies the PIN before each signature, `session_keys` feeds `nested::unwrap_message` through rPGP's `TheRing`) over `sync/pcsc.rs`, which loads the system's PC/SC library at run time (pcsc-lite, PCSC.framework, WinSCard) so builds need no PC/SC headers.
+PKCS#11 tokens for S/MIME are `manage/smime/token.rs` (cryptoki loads the module): the SignedData is written by `smime::signed_data` with the token signing the attributes, and EnvelopedData/AuthEnvelopedData are taken apart there (RSA key transport, ECDH key agreement with X9.63 and AES key wrap) with only the key unwrapping on the token.
+`token::find` needs no module named: it tries the standard OpenSC and ykcs11 modules `suggested_modules` finds (fixed install paths, multiarch, p11-kit's system module files), then native PIV over PC/SC (`manage/smime/piv.rs`: SELECT, GET DATA for the slots' certificate objects, VERIFY, GENERAL AUTHENTICATE with command chaining;
+RSA padding applied and checked there; identities have `module` `piv::MODULE`, and `TokenKey` dispatches to `piv::CardKey`), stopping at the first `PinRefused`.
+Only one token is signed in to per attempt: `token::choose` (PKCS#11, from the certificates a token shows before login) and `piv::identities_on` (`Card::Known`) pass over tokens whose certificates are all in `Certificates::token_fingerprints`, and a search that finds only those says `AlreadyAdded`.
+Nothing asks for a PIN deep in the backend: a locked key is passed over, the reader offers to unlock it (`display/security_keys.rs`), and unlocking forgets cached verdicts so messages are opened again.
+On phones and tablets `pcsc::cards` hands over `sync/phone_cards.rs`' instead: a `Platform` (Android's `android/cards.rs` with `SmartCards.java`: NFC reader mode and USB host;
+iOS's `ios/cards.rs` with `SmartCards.swift`'s CryptoTokenKit slots for USB-C and `SecurityKeys.swift`'s Core NFC session, whose Info.plist select identifiers list the OpenPGP and PIV applications) reaches keys as `Link`s, each an `ApduCard` (`CardBackend`: one operation at a time, short APDUs where the link takes no extended ones, the application selected again when another operation changed it).
+Android's plugged-in readers speak CCID, framed by `sync/ccid.rs` (APDU-level readers only, chained commands and answers, time extensions).
+A key is waited for only inside a `phone_cards::Tap` (`MailApp::key_task`: Find, Add, Unlock, **Read with Security Key**, Send), never in the background;
+`waiting` drives the in-app prompt (`key_prompt`, not where iOS shows its sheet), `cancel` its Cancel, and a key found stays in use for `GRACE` after the last `Tap` so the message read again at once still reaches it.
+On a phone `needs_security_key(m, true)` offers the reader's **Read with Security Key** for unlocked keys too.

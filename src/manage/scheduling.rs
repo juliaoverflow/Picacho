@@ -50,6 +50,17 @@ pub const FOCUS: &str = "X-PICACHO-FOCUS";
 /// How long focus time for an email and for a task is, at first.
 pub const MAIL_LENGTH: i64 = 30 * 60;
 pub const TASK_LENGTH: i64 = 60 * 60;
+/// The longest focus time a task's own estimate blocks out at first.
+pub const MOST_TASK_LENGTH: i64 = 8 * 60 * 60;
+
+/// How long task `e`'s focus time is at first: its estimate
+/// (ESTIMATED-DURATION, RFC 10051 §10.1), in whole steps of the grid and
+/// at most `MOST_TASK_LENGTH`, else `TASK_LENGTH`.
+pub fn task_length(e: &Event) -> i64 {
+    e.estimated_duration().map_or(TASK_LENGTH, |d| {
+        ((d.saturating_add(STEP - 1) / STEP) * STEP).clamp(STEP, MOST_TASK_LENGTH)
+    })
+}
 /// What times snap to: free times start and end on the quarter hour.
 pub const STEP: i64 = 15 * 60;
 /// The furthest ahead free time is looked for, in days.
@@ -508,6 +519,8 @@ pub enum FocusItem {
     Task {
         uid: String,
         summary: String,
+        /// Its focus time's length (`task_length`).
+        length: i64,
     },
 }
 
@@ -524,13 +537,14 @@ impl FocusItem {
         Self::Task {
             uid: e.uid.clone(),
             summary: e.summary.clone(),
+            length: task_length(e),
         }
     }
     /// How long its focus time is at first.
     pub fn length(&self) -> i64 {
         match self {
             Self::Mail { .. } => MAIL_LENGTH,
-            Self::Task { .. } => TASK_LENGTH,
+            Self::Task { length, .. } => *length,
         }
     }
     /// What it's called: the email's subject or the task's name, one line.
@@ -1093,6 +1107,7 @@ mod tests {
             let task = FocusItem::Task {
                 uid: "task-1@picacho".into(),
                 summary: "Write report".into(),
+                length: TASK_LENGTH,
             };
             let t = focus_event(&task, 1_800_000_000, 1_800_000_000 + TASK_LENGTH);
             assert_eq!(
@@ -1115,6 +1130,7 @@ mod tests {
                 &FocusItem::Task {
                     uid: "a;b\r\nX:1".into(),
                     summary: "x".into(),
+                    length: 60,
                 },
                 0,
                 60,
@@ -1127,6 +1143,7 @@ mod tests {
                 &FocusItem::Task {
                     uid: "a;b".into(),
                     summary: "x".into(),
+                    length: 60,
                 },
                 0,
                 60,
@@ -1411,5 +1428,21 @@ mod tests {
         assert!(t.chars().count() <= MOST_TITLE + 1);
         assert!(t.ends_with('…'));
         assert_eq!(markdown_escaped("a *b* [c]"), "a \\*b\\* \\[c\\]");
+    }
+
+    /// A task's estimate (RFC 10051) is how long its focus time is.
+    #[test]
+    fn tasks_block_out_their_estimate() {
+        let estimated = |d: &str| Event {
+            kept: format!("ESTIMATED-DURATION:{d}\r\n"),
+            ..Default::default()
+        };
+        assert_eq!(task_length(&Event::default()), TASK_LENGTH);
+        assert_eq!(task_length(&estimated("PT50M")), 60 * 60);
+        assert_eq!(task_length(&estimated("PT5M")), STEP);
+        assert_eq!(task_length(&estimated("P2D")), MOST_TASK_LENGTH);
+        assert_eq!(task_length(&estimated("-PT1H")), TASK_LENGTH);
+        let item = FocusItem::from_task(&estimated("PT2H"));
+        assert_eq!(item.length(), 2 * 60 * 60);
     }
 }

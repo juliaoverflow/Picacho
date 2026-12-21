@@ -495,6 +495,10 @@ impl<'a> Worker<'a> {
 
 /// The PAC file's text, from the network (straight, never through a
 /// proxy) or a file on this computer, at most `MAX_SCRIPT` bytes.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the PAC file is fetched straight, before a proxy is chosen"
+)]
 fn fetch(url: &str) -> Result<String, String> {
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
     let bytes = match parsed.scheme() {

@@ -3447,7 +3447,13 @@ fn task_info() -> Value {
         ),
         (
             "status",
-            names(&["not_started", "in_progress", "waiting", "completed"]),
+            names(&[
+                "not_started",
+                "in_progress",
+                "waiting",
+                "failed",
+                "completed",
+            ]),
         ),
         (
             "completed_at",

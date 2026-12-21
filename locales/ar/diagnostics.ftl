@@ -121,6 +121,9 @@ diagnostics-health-dkim-key = { $selector }: { $kind }، { $bits } بت
 diagnostics-health-dmarc-none = لا توجد سياسة DMARC: يقرّر المستقبِلون وحدهم ما يفعلونه بالبريد الفاشل
 diagnostics-health-dmarc-invalid = لا يحدّد سجل DMARC سياسة صالحة (p=)
 diagnostics-health-dmarc-policy = السياسة «{ $policy }» على { $percent }% من البريد الفاشل، منشورة في { $at }
+diagnostics-health-dmarc-policy-at = السياسة «{ $policy }»، منشورة في { $at }
+diagnostics-health-dmarc-testing = في وضع الاختبار (t=y): يطبّق المستقبِلون سياسة أخف بدرجة
+diagnostics-health-dmarc-pct = لم يعد pct={ $percent } جزءًا من DMARC: استخدم t=y لاختبار سياسة
 diagnostics-health-dmarc-monitor = «p=none» للمراقبة فقط: ارفعها إلى quarantine أو reject حين تبدو التقارير سليمة
 diagnostics-health-dmarc-no-reports = لا يطلب تقارير مجمّعة (rua)
 diagnostics-health-dmarc-reports = تُرسَل التقارير المجمّعة إلى { $to }
@@ -138,6 +141,11 @@ diagnostics-health-wkd-direct = الطريقة المباشرة
 diagnostics-health-wkd-key = يقدّم المفتاح { $fingerprint } لـ { $email } ({ $method })
 diagnostics-health-wkd-no-key = دليل مفاتيح الويب مُعَدّ ({ $method }) لكنه لا يقدّم مفتاحًا صالحًا لـ { $email }
 diagnostics-health-wkd-none = لا يوجد دليل مفاتيح ويب: لا يستطيع مراسلوك العثور على مفتاح OpenPGP الخاص بك من نطاقك
+diagnostics-health-dnsbl-listed = { $subject } مُدرج في { $list }: الخوادم التي تستخدمها ترفض بريده أو تعدّه مزعجًا
+diagnostics-health-dnsbl-clear = غير مُدرج في { $lists }
+diagnostics-health-dnsbl-checked = تم فحص: { $subjects }
+diagnostics-health-dnsbl-unusable = لم تُجب { $lists } بشكل صحيح عبر خادم DNS لديك، فلم تُفحص
+diagnostics-health-dnsbl-nothing = لا توجد عناوين عامة لفحصها
 diagnostics-tab = تشخيص المزامنة
 diagnostics-record = تسجيل تشخيص المزامنة
 diagnostics-record-caption-off = معطّل: لا يُسجَّل شيء عن خوادمك أو اتصالاتك أو مزامناتك. فعّله لترى من الآن فصاعدًا ما تدعمه خوادمك وكيف أُمّنت الاتصالات وكيف جرت المزامنات، ولتصدّر حزمة لبلاغ عن خلل.

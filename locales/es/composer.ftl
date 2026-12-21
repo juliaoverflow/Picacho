@@ -662,3 +662,19 @@ composer-server-files-reading = Leyendo los archivos del servidor…
 composer-server-files-none = El servidor aún no guarda archivos.
 
 composer-server-files-attach = Adjuntar { $name }
+
+composer-set-expiry-date = Fijar fecha de caducidad…
+
+composer-change-expiry-date = Cambiar fecha de caducidad…
+
+composer-expiry-date = Fecha de caducidad
+
+composer-expiry-date-2 = FECHA DE CADUCIDAD
+
+composer-set-expiry = Fijar
+
+composer-expires-on = Caduca { $when }
+
+composer-change-expiry = Cambiar
+
+composer-remove-expiry = Quitar

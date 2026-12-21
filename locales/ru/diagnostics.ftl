@@ -120,6 +120,9 @@ diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } бит
 diagnostics-health-dmarc-none = Нет политики DMARC: получатели сами решают, что делать с письмами, не прошедшими проверку
 diagnostics-health-dmarc-invalid = В записи DMARC нет допустимой политики (p=)
 diagnostics-health-dmarc-policy = Политика «{ $policy }» для { $percent }% писем, не прошедших проверку, опубликована на { $at }
+diagnostics-health-dmarc-policy-at = Политика «{ $policy }», опубликована на { $at }
+diagnostics-health-dmarc-testing = Тестовый режим (t=y): получатели применяют политику на ступень мягче
+diagnostics-health-dmarc-pct = pct={ $percent } больше не входит в DMARC: для проверки политики используйте t=y
 diagnostics-health-dmarc-monitor = «p=none» только наблюдает: поднимите до quarantine или reject, когда отчёты будут в порядке
 diagnostics-health-dmarc-no-reports = Сводные отчёты (rua) не запрашиваются
 diagnostics-health-dmarc-reports = Сводные отчёты отправляются на { $to }
@@ -137,6 +140,11 @@ diagnostics-health-wkd-direct = прямой способ
 diagnostics-health-wkd-key = Отдаёт ключ { $fingerprint } для { $email } ({ $method })
 diagnostics-health-wkd-no-key = Каталог ключей настроен ({ $method }), но не отдаёт пригодного ключа для { $email }
 diagnostics-health-wkd-none = Нет каталога ключей (WKD): собеседники не найдут ваш ключ OpenPGP через ваш домен
+diagnostics-health-dnsbl-listed = { $subject } в списке { $list }: серверы, которые им пользуются, отклоняют его почту или считают её спамом
+diagnostics-health-dnsbl-clear = Нет в { $lists }
+diagnostics-health-dnsbl-checked = Проверено: { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } не ответили правильно через ваш DNS-сервер и не проверены
+diagnostics-health-dnsbl-nothing = Нет публичных адресов для проверки
 diagnostics-tab = Диагностика синхронизации
 diagnostics-record = Записывать диагностику синхронизации
 diagnostics-record-caption-off = Выключено: ничего о ваших серверах, подключениях и синхронизациях не записывается. Включите, чтобы с этого момента видеть, что умеют ваши серверы, как защищены подключения и как проходят синхронизации, и экспортировать пакет для отчёта об ошибке.

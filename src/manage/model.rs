@@ -1188,6 +1188,24 @@ pub struct Attachment {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub encoding: String,
 }
+/// One language a multilingual message (RFC 8255) comes in: its part's
+/// first Content-Language tag as written, and its Content-Translation-Type
+/// (`original`, `human`, `automated`), lowercase, where it says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LanguageVersion {
+    pub tag: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub translation: String,
+    /// The one the reader shows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shown: bool,
+}
+impl LanguageVersion {
+    /// The language-independent part (`zxx`, RFC 8255 §3.3).
+    pub fn independent(&self) -> bool {
+        self.tag.eq_ignore_ascii_case("zxx")
+    }
+}
 /// A message: what the cache keeps of it, and what lists and the reader show.
 ///
 /// Fields few messages have (copied recipients, a thread's references,
@@ -1574,6 +1592,12 @@ pub struct MailExtra {
     /// The list's other addresses (RFC 2369: List-Help, -Subscribe,
     /// -Post, -Owner, -Archive), stored only, never opened by themselves.
     list_links: Box<[crate::manage::list_headers::ListLink]>,
+    /// Where an archive keeps a copy of this message (Archived-At, RFC
+    /// 5064), a web address; stored only, never opened by itself.
+    archived_at: SharedStr,
+    /// The languages a multilingual message (RFC 8255) comes in, in its
+    /// order, the one shown marked.
+    languages: Box<[LanguageVersion]>,
     /// The server's id for the message itself (OBJECTID's EMAILID, RFC
     /// 8474 §5.1): the same in every mailbox of the account.
     email_id: SharedStr,
@@ -1615,6 +1639,15 @@ pub struct MailExtra {
     /// topmost Authentication-Results: DMARC, aligned DKIM, Microsoft's
     /// compauth); `None` where it didn't say.
     sender_auth: Option<bool>,
+    /// The RFC 9979 keywords it carries on its server (flag color, muted,
+    /// memo…), `manage::keywords`.
+    keywords: crate::manage::keywords::Keywords,
+    /// When its sender says it loses its validity (Expires, RFC 10080),
+    /// Unix seconds; 0 where it doesn't say (`manage::expiry`).
+    expires: i64,
+    /// It is an emoji reaction to another message (RFC 9078, Gmail's),
+    /// `manage::reactions`.
+    reaction: Option<Box<crate::manage::reactions::Reaction>>,
 }
 impl MailExtra {
     fn is_empty(&self) -> bool {
@@ -1628,6 +1661,8 @@ impl MailExtra {
             && self.receipt_to.is_empty()
             && self.list_id.is_empty()
             && self.list_links.is_empty()
+            && self.archived_at.is_empty()
+            && self.languages.is_empty()
             && self.email_id.is_empty()
             && self.category.is_empty()
             && !self.automatic
@@ -1639,6 +1674,9 @@ impl MailExtra {
             && !self.pinned
             && self.encryption_auth.is_none()
             && self.sender_auth.is_none()
+            && self.keywords.is_empty()
+            && self.expires == 0
+            && self.reaction.is_none()
     }
 }
 
@@ -1786,6 +1824,23 @@ impl Mail {
             e.list_links = links.into_boxed_slice();
         });
     }
+    /// Where an archive keeps a copy of it (Archived-At); empty if none.
+    pub fn archived_at(&self) -> &str {
+        self.extra.as_ref().map_or("", |e| &e.archived_at)
+    }
+    pub fn set_archived_at(&mut self, uri: impl Into<SharedStr>) {
+        let uri = uri.into();
+        self.change_extra(uri.is_empty(), |e| e.archived_at = uri);
+    }
+    /// The languages it comes in, where it's multilingual (RFC 8255).
+    pub fn languages(&self) -> &[LanguageVersion] {
+        self.extra.as_ref().map_or(&[], |e| &e.languages)
+    }
+    pub fn set_languages(&mut self, languages: Vec<LanguageVersion>) {
+        self.change_extra(languages.is_empty(), |e| {
+            e.languages = languages.into_boxed_slice();
+        });
+    }
     /// The server's EMAILID for it (OBJECTID); empty where unknown.
     pub fn email_id(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.email_id)
@@ -1841,6 +1896,83 @@ impl Mail {
     }
     pub fn set_sender_auth(&mut self, auth: Option<bool>) {
         self.change_extra(auth.is_none(), |e| e.sender_auth = auth);
+    }
+    /// The RFC 9979 keywords it carries (`MailExtra::keywords`).
+    pub fn keywords(&self) -> crate::manage::keywords::Keywords {
+        self.extra
+            .as_ref()
+            .map_or_else(Default::default, |e| e.keywords)
+    }
+    pub fn set_keywords(&mut self, keywords: crate::manage::keywords::Keywords) {
+        self.change_extra(keywords.is_empty(), |e| e.keywords = keywords);
+    }
+    /// When its sender says it loses its validity (Expires, RFC 10080);
+    /// 0 where it doesn't say.
+    pub fn expires(&self) -> i64 {
+        self.extra.as_ref().map_or(0, |e| e.expires)
+    }
+    pub fn set_expires(&mut self, at: i64) {
+        let at = at.max(0);
+        self.change_extra(at == 0, |e| e.expires = at);
+    }
+    /// Whether it has expired by `now` (Unix seconds).
+    pub fn expired(&self, now: i64) -> bool {
+        crate::manage::expiry::expired(self.expires(), now)
+    }
+    /// The reaction it is, where it is one (`manage::reactions`).
+    pub fn reaction(&self) -> Option<&crate::manage::reactions::Reaction> {
+        self.extra.as_ref().and_then(|e| e.reaction.as_deref())
+    }
+    pub fn set_reaction(&mut self, reaction: Option<crate::manage::reactions::Reaction>) {
+        self.change_extra(reaction.is_none(), |e| e.reaction = reaction.map(Box::new));
+    }
+    /// Takes what only a message's source says from `parsed` (its source,
+    /// read): its attachments and preview, and the headers a message list
+    /// may not carry, where this row doesn't have them already.
+    pub fn take_source_headers(&mut self, parsed: &mut Mail) {
+        self.has_attachments = !parsed.attachments().is_empty();
+        self.set_attachments(parsed.take_attachments());
+        if self.snippet.is_empty() {
+            self.snippet = std::mem::take(&mut parsed.snippet);
+        }
+        if self.references().is_empty() {
+            self.set_references(parsed.references());
+        }
+        if parsed.automatic() {
+            self.set_automatic(true);
+        }
+        if self.priority().is_normal() {
+            self.set_priority(parsed.priority());
+        }
+        if self.receipt_to().is_empty() {
+            self.set_receipt_to(parsed.receipt_to());
+        }
+        if self.list_unsubscribe.is_empty() {
+            self.list_unsubscribe = std::mem::take(&mut parsed.list_unsubscribe);
+            self.one_click = parsed.one_click;
+        }
+        if self.list_id().is_empty() {
+            self.set_list_id(parsed.list_id());
+        }
+        if self.list_links().is_empty() {
+            self.set_list_links(parsed.list_links().to_vec());
+        }
+        if self.archived_at().is_empty() {
+            self.set_archived_at(parsed.archived_at());
+        }
+        if self.languages().is_empty() {
+            self.set_languages(parsed.languages().to_vec());
+        }
+        if self.expires() == 0 {
+            self.set_expires(parsed.expires());
+        }
+        if self.reaction().is_none() {
+            self.set_reaction(parsed.reaction().cloned());
+        }
+    }
+    /// The color of its flag, when starred (RFC 9979 §3).
+    pub fn flag_color(&self) -> Option<crate::manage::keywords::FlagColor> {
+        self.keywords().flag_color(self.starred)
     }
     /// Takes the attachments out, leaving none.
     pub fn take_attachments(&mut self) -> Vec<Attachment> {
@@ -1926,6 +2058,10 @@ struct MailRecord {
     #[serde(default)]
     list_links: Box<[crate::manage::list_headers::ListLink]>,
     #[serde(default)]
+    archived_at: SharedStr,
+    #[serde(default)]
+    languages: Box<[LanguageVersion]>,
+    #[serde(default)]
     email_id: SharedStr,
     #[serde(default)]
     category: SharedStr,
@@ -1951,6 +2087,18 @@ struct MailRecord {
     encryption_auth: Option<EncryptionAuth>,
     #[serde(default)]
     sender_auth: Option<bool>,
+    #[serde(default)]
+    keywords: crate::manage::keywords::Keywords,
+    #[serde(default)]
+    expires: i64,
+    #[serde(default, deserialize_with = "lenient_reaction")]
+    reaction: Option<crate::manage::reactions::Reaction>,
+}
+/// A saved reaction, or none where what was saved can't be read.
+fn lenient_reaction<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::manage::reactions::Reaction>, D::Error> {
+    Ok(Option::<serde_json::Value>::deserialize(d)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 /// A saved sender check, or none where what was saved can't be read (a
 /// later version's): a message's row is never lost over it.
@@ -2054,6 +2202,10 @@ struct MailRecordRef<'a> {
     #[serde(skip_serializing_if = "no_items")]
     list_links: &'a [crate::manage::list_headers::ListLink],
     #[serde(skip_serializing_if = "no_text")]
+    archived_at: &'a str,
+    #[serde(skip_serializing_if = "no_items")]
+    languages: &'a [LanguageVersion],
+    #[serde(skip_serializing_if = "no_text")]
     email_id: &'a str,
     #[serde(skip_serializing_if = "no_text")]
     category: &'a str,
@@ -2081,6 +2233,14 @@ struct MailRecordRef<'a> {
     encryption_auth: Option<EncryptionAuth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sender_auth: Option<bool>,
+    #[serde(skip_serializing_if = "crate::manage::keywords::Keywords::absent")]
+    keywords: crate::manage::keywords::Keywords,
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    expires: i64,
+    // The store's partial index `reactions` is on
+    // `json_extract(data,'$.reaction.to')`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reaction: Option<&'a crate::manage::reactions::Reaction>,
 }
 fn no_text(s: &&str) -> bool {
     s.is_empty()
@@ -2101,6 +2261,8 @@ impl From<MailRecord> for Mail {
             receipt_to: r.receipt_to,
             list_id: r.list_id,
             list_links: r.list_links,
+            archived_at: r.archived_at,
+            languages: r.languages,
             email_id: r.email_id,
             category: r.category,
             automatic: r.automatic,
@@ -2114,6 +2276,9 @@ impl From<MailRecord> for Mail {
             pinned: r.pinned,
             encryption_auth: r.encryption_auth,
             sender_auth: r.sender_auth,
+            keywords: r.keywords,
+            expires: r.expires.max(0),
+            reaction: r.reaction.map(Box::new),
         };
         Mail {
             id: r.id,
@@ -2196,6 +2361,8 @@ impl Mail {
             receipt_to: self.receipt_to(),
             list_id: self.list_id(),
             list_links: self.list_links(),
+            archived_at: self.archived_at(),
+            languages: self.languages(),
             email_id: self.email_id(),
             category: self.server_category(),
             automatic: self.automatic(),
@@ -2209,6 +2376,9 @@ impl Mail {
             pinned: self.pinned(),
             encryption_auth: self.encryption_auth(),
             sender_auth: self.sender_auth(),
+            keywords: self.keywords(),
+            expires: self.expires(),
+            reaction: self.reaction(),
         }
     }
 }
@@ -2692,6 +2862,11 @@ pub struct Draft {
     /// which `git am` applies only as they were.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verbatim: bool,
+    /// An emoji reaction to `reply_id` (`manage::reactions`): sent as RFC
+    /// 9078's reaction part with Gmail's beside it, `body` unused. Empty
+    /// for any other message.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reaction: String,
     /// Proton and Tuta: recipients it can't be sent to encrypted otherwise
     /// read it with this password, on the service's site (Proton's
     /// Encrypt-Outside, Tuta's mailbox for outside recipients). Never kept
@@ -2706,6 +2881,10 @@ pub struct Draft {
     /// is sent (seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_after: Option<i64>,
+    /// When it loses its validity (Unix seconds), said to recipients'
+    /// apps in its Expires header (RFC 10080); nothing is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
     /// Set only while sending: Proton (or Tuta) holds it this many seconds
     /// before delivering it, so Undo takes it back from the service
     /// (`cancel_send`, `unschedule`) rather than Picacho waiting before
@@ -3309,6 +3488,36 @@ mod tests {
         assert_eq!(back.list_id(), "users.example.org");
         assert_eq!(back.list_links(), m.list_links());
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        let mut archived = back.clone();
+        archived.set_archived_at("https://example.org/msg/1");
+        let json = serde_json::to_string(&archived).unwrap();
+        assert!(
+            json.contains(r#""archived_at":"https://example.org/msg/1""#),
+            "{json}"
+        );
+        let back: Mail = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.archived_at(), "https://example.org/msg/1");
+        let mut multilingual = back.clone();
+        multilingual.set_languages(vec![
+            LanguageVersion {
+                tag: "en".into(),
+                translation: "original".into(),
+                shown: true,
+            },
+            LanguageVersion {
+                tag: "es".into(),
+                ..LanguageVersion::default()
+            },
+        ]);
+        let json = serde_json::to_string(&multilingual).unwrap();
+        assert!(
+            json.contains(
+                r#""languages":[{"tag":"en","translation":"original","shown":true},{"tag":"es"}]"#
+            ),
+            "{json}"
+        );
+        let back: Mail = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.languages(), multilingual.languages());
     }
     /// RFC 9219's verdict at delivery and when the server last checked
     /// are kept with the message, and mail cached before reads as it did.

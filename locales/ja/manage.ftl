@@ -446,6 +446,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = このアカ�
 manage-dav-accounts-this-accounts-address-has-no-domain = このアカウントのアドレスには、サーバーを探すためのドメインがありません。
 
 manage-detach-this-message-has-no-attachments = このメッセージには添付ファイルがありません。
+manage-detach-inside-a-language-version = メッセージの言語版の中にあるファイルは削除できません。
 
 manage-detach-drafts-attachments-are-changed-in-the = 下書きの添付ファイルは作成画面で変更します。削除するには下書きを開いてください。
 
@@ -929,6 +930,12 @@ manage-smime-not-signed = 署名なし
 manage-smime-signed-by-s-mime = { $who } による署名（S/MIME）
 
 manage-smime-signed-by-s-mime-with-a = { $who } による署名（S/MIME）。信頼された認証局が保証していない証明書です
+
+manage-smime-signed-by-s-mime-weak-key = { $who } による署名（S/MIME）。鍵が短すぎて信頼できません
+
+manage-smime-signed-by-s-mime-on-behalf = { $who } による署名（S/MIME）。表示されている送信者の代理で送信されました
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = { $who } による署名（S/MIME）。表示されている送信者の代理で送信されました。信頼された認証局が保証していない証明書です
 
 manage-smime-signed-by-s-mime-who-isnt = { $who } による署名（S/MIME）。表示されている差出人ではありません
 
@@ -1716,6 +1723,7 @@ manage-imip-no-task = このメッセージにはタスクがありません。
 manage-imip-task-cancelled = このタスクは取り消されました。
 
 manage-imip-task-not-in-list = このタスクはあなたのタスクリストにありません。
+manage-imip-task-not-yours = このタスクの主催者はあなたではありません。
 
 manage-imip-answer-sent-task-not-changed = 返信は送信しましたが、タスクリストは変更されませんでした: { $error }
 
@@ -1850,3 +1858,16 @@ manage-calendar-this-calendar-isnt-there-anymore = このカレンダーはも�
 manage-calendar-dav-shared-with-you = { $who } が「{ $name }」をあなたと共有しました。設定 → カレンダー で承諾してください。
 
 manage-calendar-this-calendar-keeps-no-default-reminders = このカレンダーのサーバーは、既定のリマインダーを保持しません。
+
+manage-memos-the-server-didnt-keep-the-note = サーバーがメモを保存しませんでした。
+
+manage-expiry-end-of-today = 今日の終わり
+
+manage-expiry-end-of-tomorrow = 明日の終わり
+
+manage-expiry-end-of-the-week = 今週の終わり
+
+manage-expiry-in-a-week = 1週間後
+
+manage-expiry-in-a-month = 1か月後
+manage-reactions-not-an-emoji = リアクションは絵文字 1 つにしてください

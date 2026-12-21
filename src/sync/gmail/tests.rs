@@ -688,6 +688,13 @@ fn full_payloads_give_text_and_files_apart() {
         deep = json!({"mimeType": "multipart/mixed", "parts": [deep]});
     }
     assert!(!full_parts(&deep).0.complete);
+    // A multilingual message (RFC 8255): read whole, its languages
+    // aren't files.
+    let (parts, _) = full_parts(&json!({"mimeType": "multipart/multilingual", "parts": [
+        {"mimeType": "text/plain", "body": data("This message comes in several languages.")},
+        {"mimeType": "message/rfc822", "body": {"attachmentId": "f1", "size": 40}},
+    ]}));
+    assert!(!parts.complete);
 }
 
 #[test]

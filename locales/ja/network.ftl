@@ -135,8 +135,6 @@ network-set-by-organization = Picacho の接続方法は組織が設定してい
 
 network-organization-default = 組織がこれらの設定を推奨しています。ご自身の設定を保存すると置き換わります。
 
-network-doh = DNS over HTTPS
-
 network-doh-explained = サーバー名を暗号化されたサービスで調べます。Picacho がどのサーバーに接続するかをネットワークから見えなくします。
 
 network-doh-service = サービス
@@ -150,3 +148,13 @@ network-doh-address = アドレス
 network-doh-address-caption = サービスの https アドレス（例: https://dns.example/dns-query）。
 
 network-doh-tor = Tor がオンのときは Tor が名前を調べます。
+
+network-encrypted-dns = 暗号化 DNS
+
+network-dns-protocol = プロトコル
+
+network-dns-over-https = DNS over HTTPS
+
+network-dns-over-tls = DNS over TLS
+
+network-dot-address-caption = サービス名。ポートが 853 以外ならポートも付けます（例: dns.example、dns.example:853）。

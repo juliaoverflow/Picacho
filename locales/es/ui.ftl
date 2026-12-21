@@ -223,6 +223,12 @@ ui-select-all = Seleccionar todo
 ui-clear-selection = Borrar selección
 
 ui-open-in-new-window = Abrir en una ventana nueva
+ui-menu-forward = Reenviar y redirigir
+ui-menu-move = Mover
+ui-menu-conversation = Conversación
+ui-menu-sender = Remitente
+ui-menu-add-to = Añadir a
+ui-menu-more = Más
 
 ui-reply = Responder
 
@@ -963,6 +969,7 @@ ui-remote-content-loads-for = El contenido remoto de { $sender } se carga a part
 ui-thats-not-an-address-or-domain = Eso no es una dirección ni un dominio.
 
 ui-text-encoding = Codificación del texto…
+ui-message-language = Idioma…
 
 ui-open-your-tuta-account = Abrir tu cuenta de Tuta
 

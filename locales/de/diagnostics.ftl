@@ -120,6 +120,9 @@ diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } Bit
 diagnostics-health-dmarc-none = Keine DMARC-Richtlinie: Empfänger entscheiden allein, was mit durchgefallenen E-Mails geschieht
 diagnostics-health-dmarc-invalid = Der DMARC-Eintrag nennt keine gültige Richtlinie (p=)
 diagnostics-health-dmarc-policy = Richtlinie „{ $policy }“ für { $percent } % der durchgefallenen E-Mails, veröffentlicht unter { $at }
+diagnostics-health-dmarc-policy-at = Richtlinie „{ $policy }“, veröffentlicht unter { $at }
+diagnostics-health-dmarc-testing = Im Testmodus (t=y): Empfänger wenden eine Stufe mildere Richtlinie an
+diagnostics-health-dmarc-pct = pct={ $percent } gehört nicht mehr zu DMARC: Richtlinien mit t=y testen
 diagnostics-health-dmarc-monitor = „p=none“ beobachtet nur: Erhöhen Sie auf quarantine oder reject, sobald die Berichte stimmen
 diagnostics-health-dmarc-no-reports = Fordert keine Sammelberichte an (rua)
 diagnostics-health-dmarc-reports = Sammelberichte gehen an { $to }
@@ -137,6 +140,11 @@ diagnostics-health-wkd-direct = direkte Methode
 diagnostics-health-wkd-key = Stellt den Schlüssel { $fingerprint } für { $email } bereit ({ $method })
 diagnostics-health-wkd-no-key = Ein Web Key Directory ist eingerichtet ({ $method }), stellt aber keinen brauchbaren Schlüssel für { $email } bereit
 diagnostics-health-wkd-none = Kein Web Key Directory: Ihre Kontakte finden Ihren OpenPGP-Schlüssel nicht über Ihre Domain
+diagnostics-health-dnsbl-listed = { $subject } steht auf { $list }: Empfänger, die sie nutzen, lehnen seine Mails ab oder stufen sie als Spam ein
+diagnostics-health-dnsbl-clear = Nicht auf { $lists }
+diagnostics-health-dnsbl-checked = Geprüft: { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } hat über Ihren DNS-Server nicht richtig geantwortet und wurde nicht geprüft
+diagnostics-health-dnsbl-nothing = Keine öffentlichen Adressen zu prüfen
 diagnostics-tab = Synchronisationsdiagnose
 diagnostics-record = Synchronisationsdiagnose aufzeichnen
 diagnostics-record-caption-off = Aus: Über Ihre Server, Verbindungen und Synchronisationen wird nichts aufgezeichnet. Schalten Sie sie ein, um ab jetzt zu sehen, was Ihre Server können, wie Verbindungen gesichert waren und wie Synchronisationen verliefen, und um ein Paket für einen Fehlerbericht zu exportieren.

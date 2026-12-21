@@ -30,9 +30,12 @@ use std::{
     time::Duration,
 };
 
+mod email_headers;
 mod filenode;
 mod link;
 mod mail_sharing;
+mod multilingual;
+mod parts;
 mod push;
 pub(crate) mod states;
 mod structured;
@@ -136,6 +139,8 @@ pub const LIST_PROPERTIES: &[&str] = &[
     "header:Priority:asText",
     "header:X-MSMail-Priority:asText",
     "header:MT-Priority:asText",
+    // When it loses its validity (RFC 10080), as UTC (`asDate`, §4.1.2.6).
+    "header:Expires:asDate",
     // RFC 9228: the address it was delivered to (the newest, first).
     "header:Delivered-To:asText",
     // The receiving server's spam filter's verdict (`junk::headers`):
@@ -330,6 +335,8 @@ pub struct Email {
     pub x_msmail_priority: Option<String>,
     #[serde(default, rename = "header:MT-Priority:asText")]
     pub mt_priority: Option<String>,
+    #[serde(default, rename = "header:Expires:asDate")]
+    pub expires: Option<String>,
     #[serde(default, rename = "header:Delivered-To:asText")]
     pub delivered_to: Option<String>,
     #[serde(default, rename = "header:X-Spam-Status:asText:all")]
@@ -364,33 +371,6 @@ pub struct Email {
     pub smime_verified_at: Option<String>,
 }
 impl Email {
-    /// A priority header asked for in a listing, by name; empty where the
-    /// message has none.
-    pub fn priority_header(&self, name: &str) -> String {
-        let value = match name.to_ascii_lowercase().as_str() {
-            "x-priority" => &self.x_priority,
-            "importance" => &self.importance,
-            "priority" => &self.priority,
-            "x-msmail-priority" => &self.x_msmail_priority,
-            "mt-priority" => &self.mt_priority,
-            _ => &None,
-        };
-        value.clone().unwrap_or_default()
-    }
-    /// The first (topmost) instance of a spam filter's header asked for
-    /// in a listing, by name.
-    pub fn spam_header(&self, name: &str) -> Option<String> {
-        let all = match name.to_ascii_lowercase().as_str() {
-            "x-spam-status" => &self.x_spam_status,
-            "x-spam-flag" => &self.x_spam_flag,
-            "x-spam-score" => &self.x_spam_score,
-            "x-spamd-result" => &self.x_spamd_result,
-            "x-rspamd-score" => &self.x_rspamd_score,
-            "x-spam" => &self.x_spam,
-            _ => return None,
-        };
-        all.as_ref()?.first().cloned()
-    }
     /// The List-Unsubscribe header as mail carries it: each address in
     /// angle brackets.
     pub fn unsubscribe(&self) -> String {
@@ -495,15 +475,6 @@ impl Identity {
             _ => false,
         }
     }
-}
-
-/// The body of a message too large to download whole.
-#[derive(Debug, Default)]
-pub struct Parts {
-    pub text: String,
-    pub html: String,
-    /// (blob id, name, size, type).
-    pub attachments: Vec<(String, String, usize, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -889,10 +860,10 @@ fn transport(e: reqwest::Error, what: &'static str) -> anyhow::Error {
     }
 }
 
-/// A server's refusal of a whole request (RFC 7807 problem details). A
-/// server that is limiting requests (429) or busy (503) is reported as
-/// `[THROTTLED]`, so the account's background work pauses as it does for
-/// IMAP servers that say so (`imap::throttled`).
+/// A server's refusal of a whole request (RFC 8620 §3.6.1: problem
+/// details, RFC 9457). A server that is limiting requests (429) or busy
+/// (503) is reported as `[THROTTLED]`, so the account's background work
+/// pauses as it does for IMAP servers that say so (`imap::throttled`).
 fn problem(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS
         || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
@@ -906,12 +877,8 @@ fn problem(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
             )
         );
     }
-    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let detail = v["detail"]
-        .as_str()
-        .or(v["title"].as_str())
-        .or(v["type"].as_str())
-        .map(str::to_owned)
+    let detail = crate::sync::problem::Problem::parse(body, None)
+        .and_then(|p| p.summary())
         .unwrap_or_else(|| body.chars().take(200).collect());
     anyhow::anyhow!(t!(
         "sync-jmap-the-jmap-server-answered",
@@ -3544,61 +3511,6 @@ impl Session {
         );
         Ok(())
     }
-    /// The bodies of a message too large to download whole: its text and
-    /// HTML parts' values, and its attachments' blobs.
-    pub fn parts(&self, id: &str) -> Result<Parts> {
-        let v = self.one(
-            "Email/get",
-            json!({
-                "accountId": self.account_id,
-                "ids": [id],
-                "properties": ["id", "textBody", "htmlBody", "attachments", "bodyValues"],
-                "fetchTextBodyValues": true,
-                "fetchHTMLBodyValues": true,
-                "maxBodyValueBytes": 4 * 1024 * 1024,
-            }),
-        )?;
-        let e = v["list"]
-            .get(0)
-            .with_context(|| t!("sync-jmap-message-no-longer-exists-on-the"))?;
-        let values = &e["bodyValues"];
-        let joined = |key: &str, kind: &str| -> String {
-            e[key]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| {
-                    p["type"]
-                        .as_str()
-                        .is_some_and(|t| t.eq_ignore_ascii_case(kind))
-                })
-                .filter_map(|p| p["partId"].as_str())
-                .filter_map(|part| values[part]["value"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        Ok(Parts {
-            text: joined("textBody", "text/plain"),
-            html: joined("htmlBody", "text/html"),
-            attachments: e["attachments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|p| {
-                    Some((
-                        p["blobId"].as_str()?.to_owned(),
-                        p["name"].as_str().unwrap_or("attachment").to_owned(),
-                        usize_of(&p["size"], 0),
-                        p["type"]
-                            .as_str()
-                            .unwrap_or("application/octet-stream")
-                            .to_owned(),
-                    ))
-                })
-                .collect(),
-        })
-    }
-
     // Sending.
 
     pub fn identities(&self) -> Result<Vec<Identity>> {

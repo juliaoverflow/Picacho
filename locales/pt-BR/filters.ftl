@@ -288,3 +288,23 @@ filters-vacation-formatted = Versão formatada
 filters-vacation-formatted-caption = Enviada no lugar do texto por apps de e-mail que mostram formatação. Altere só o texto e ela é refeita a partir dele; esvazie-a para enviar só o texto.
 
 filters-vacation-html-placeholder = <p>Estou fora até segunda-feira.</p>
+
+filters-add-to-calendar = Adicionar à agenda
+
+filters-act-calendar = adicionar os convites à agenda
+
+filters-act-calendar-with = adicionar os convites à agenda ({ $options })
+
+filters-act-calendar-updates-only = só eventos que já existem
+
+filters-act-calendar-public-events = também eventos sem convite
+
+filters-act-calendar-delete-cancelled = eventos cancelados removidos
+
+filters-calendar-updates-only = Atualizar só eventos que já existem
+
+filters-calendar-public-events = Também eventos sem convite
+
+filters-calendar-delete-cancelled = Remover eventos cancelados
+
+filters-calendar-caption = Só para remetentes de confiança: o servidor altera sua agenda sem perguntar.

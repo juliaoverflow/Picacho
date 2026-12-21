@@ -58,8 +58,7 @@ fn id_of(this: &MailApp, subject: &str) -> String {
 }
 
 fn offers(this: &MailApp, id: &str, wanted: fn(&OrgAction) -> bool) -> bool {
-    let m = this.messages.find(id).unwrap();
-    this.org_entries(m)
+    this.mail_entries_all(id)
         .iter()
         .any(|e| matches!(e, Entry::Item { action: Action::Organize(a), .. } if wanted(a)))
 }

@@ -284,3 +284,23 @@ filters-vacation-formatted = Versión con formato
 filters-vacation-formatted-caption = Se envía en lugar del texto en las apps de correo que muestran formato. Si cambias solo el texto, esta versión se vuelve a crear a partir de él; vacíala para enviar solo el texto.
 
 filters-vacation-html-placeholder = <p>Estoy fuera hasta el lunes.</p>
+
+filters-add-to-calendar = Añadir al calendario
+
+filters-act-calendar = añadir las invitaciones al calendario
+
+filters-act-calendar-with = añadir las invitaciones al calendario ({ $options })
+
+filters-act-calendar-updates-only = solo eventos ya presentes
+
+filters-act-calendar-public-events = también eventos sin invitación
+
+filters-act-calendar-delete-cancelled = eventos cancelados eliminados
+
+filters-calendar-updates-only = Actualizar solo eventos ya presentes
+
+filters-calendar-public-events = También eventos sin invitación
+
+filters-calendar-delete-cancelled = Eliminar eventos cancelados
+
+filters-calendar-caption = Solo para remitentes de confianza: el servidor cambia tu calendario sin preguntar.

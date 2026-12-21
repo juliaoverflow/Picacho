@@ -614,8 +614,9 @@ impl Backend {
             }
             Change::Mark(Mark::Answered) => s.update(&all, &last_verb(102)),
             Change::Mark(Mark::Forwarded) => s.update(&all, &last_verb(104)),
-            // No such flag at Microsoft: it stays on this computer.
-            Change::Mark(Mark::ReceiptHandled) => Ok(()),
+            // No such flag at Microsoft, nor RFC 9979's keywords: they stay
+            // on this computer.
+            Change::Mark(Mark::ReceiptHandled) | Change::Keywords { .. } => Ok(()),
         })
     }
     /// The rows Exchange has pinned in `m`'s folder, as Outlook pins

@@ -15,6 +15,11 @@ reading-choices-load-remote-content-from-about = Os e-mails destes remetentes, o
 reading-choices-add = Adicionar
 
 reading-choices-as-the-message-says = Como a mensagem indica
+reading-choices-language-yours = Seu idioma
+reading-choices-language-independent = Para todos os idiomas
+reading-choices-language-original = { $language } (original)
+reading-choices-language-human = { $language } (traduzido)
+reading-choices-language-automated = { $language } (tradução automática)
 
 reading-choices-only-mail-from-an-account = Somente e-mails de uma conta podem ser lidos em outra codificação.
 

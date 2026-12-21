@@ -13,6 +13,8 @@ encryption-years = { $n ->
     }
 encryption-good = سليم
 encryption-untrusted-no-trusted-authority-vouches-for = غير موثوق: لا توجد جهة موثوقة تزكّي الشهادة
+
+encryption-weak-a-key-in-its-chain-is-too-short = ضعيف: أحد المفاتيح في سلسلة شهاداته أقصر من أن يُوثق به
 encryption-unverified-the-message-doesnt-include-the = لم يُتحقق منه: الرسالة لا تتضمن الشهادة
 encryption-revoked-the-certificate-was-withdrawn = مُبطَل: سُحبت الشهادة
 encryption-bad-the-signature-doesnt-match = سيئ: التوقيع لا يطابق
@@ -140,6 +142,10 @@ encryption-issued-by-expires = { $kind } · أصدرتها { $issuer } · تنت
 encryption-s-mime-certificates = شهادات S/MIME
 encryption-standard-v4 = قياسي (v4)
 encryption-modern-v6 = حديث (v6)
+
+encryption-post-quantum-keys-are-readable-by = قليلة هي تطبيقات البريد التي تستطيع قراءة مفاتيح ما بعد الكم حتى الآن.
+
+encryption-post-quantum = ما بعد الكم
 encryption-key-type = نوع المفتاح:
 encryption-modern-keys-arent-yet-readable-by = لا تستطيع تطبيقات بريد كثيرة قراءة المفاتيح الحديثة بعد.
 encryption-out-of-date-since-add-a = قديمة منذ { $d }: أضف أحدث منها

@@ -1,5 +1,6 @@
 //! More IMAP extensions: limits on how many messages a command may name
-//! (MESSAGELIMIT, RFC 9738), annotations and rights returned with the
+//! (MESSAGELIMIT, RFC 9738), a mailbox's batches by UID (UIDBATCHES, RFC
+//! 10022), annotations and rights returned with the
 //! folder list (LIST-METADATA, RFC 9590; LIST-MYRIGHTS, RFC 8440), the
 //! server's language (LANGUAGE and I18NLEVEL, RFC 5255), sorting by the
 //! names shown (SORT=DISPLAY, RFC 5957), named searches kept on the server
@@ -79,6 +80,72 @@ pub(crate) fn message_limit_code(heard: &[u8]) -> Option<(u32, Option<u32>)> {
     let limit = words.next()?.parse().ok()?;
     let last = words.next().and_then(|w| w.parse().ok());
     Some((limit, last))
+}
+
+// ----- UIDBATCHES (RFC 10022) -----
+
+/// The smallest batch a client may ask for (RFC 10022 §3.1.3).
+pub(crate) const MIN_UID_BATCH: u32 = 500;
+/// The most messages a range of batches may span (§3.1.5).
+const MAX_UID_BATCHES_SPAN: u64 = 100_000;
+/// The most ranges read of one reply: a range of batches never spans more
+/// than `MAX_UID_BATCHES_SPAN` messages, so at most this many batches.
+const MAX_UID_BATCH_RANGES: usize = (MAX_UID_BATCHES_SPAN / MIN_UID_BATCH as u64) as usize;
+
+/// `UIDBATCHES size first:last` (RFC 10022 §3.1): the UID ranges of the
+/// selected mailbox's batches `first` to `last` of `size` messages each,
+/// batch 1 the newest, as (highest, lowest) UIDs. The UIDs needn't be
+/// messages' (§3.1.4), and a batch may hold fewer than `size`. Refusals
+/// (TOOFEW, TOOMANY, LIMIT) come back as `ImapError::No` or `Bad`.
+pub(crate) fn uid_batches(
+    session: &mut ImapSession,
+    size: u32,
+    first: u32,
+    last: u32,
+) -> crate::sync::imap_session::ImapResult<Vec<(u32, u32)>> {
+    let spans = u64::from(last.saturating_sub(first)) + 1;
+    if size < MIN_UID_BATCH
+        || first == 0
+        || last < first
+        || spans * u64::from(size) > MAX_UID_BATCHES_SPAN
+    {
+        return Err(ImapError::Bad(format!("UIDBATCHES {size} {first}:{last}")));
+    }
+    let data =
+        session.run_command_and_read_response(format!("UIDBATCHES {size} {first}:{last}"))?;
+    uid_batches_reply(&data).map_err(|e| ImapError::Bad(format!("{e:#}")))
+}
+
+/// The ranges of a UIDBATCHES reply: `* UIDBATCHES (TAG "a") 9:5,4:1`,
+/// highest first; none where the mailbox (or the batches asked for) is
+/// empty (§3.1.6).
+pub(crate) fn uid_batches_reply(data: &[u8]) -> Result<Vec<(u32, u32)>> {
+    let mut out = Vec::new();
+    for line in super::imap::other_lines(data, "UIDBATCHES")? {
+        // The search correlator, `(TAG "…")`, comes first.
+        let rest = match line.strip_prefix('(') {
+            Some(after) => after.split_once(')').map_or("", |(_, r)| r),
+            None => &line,
+        };
+        for part in rest.trim().split(',').filter(|p| !p.trim().is_empty()) {
+            ensure!(
+                out.len() < MAX_UID_BATCH_RANGES,
+                t!("sync-imap-ext-the-servers-search-result-is-too")
+            );
+            let (a, b) = part.trim().split_once(':').unwrap_or((part, part));
+            let (a, b): (u32, u32) = (
+                a.trim()
+                    .parse()
+                    .with_context(|| t!("sync-imap-ext-invalid-imap-sequence-set"))?,
+                b.trim()
+                    .parse()
+                    .with_context(|| t!("sync-imap-ext-invalid-imap-sequence-set"))?,
+            );
+            ensure!(a > 0 && b > 0, t!("sync-imap-ext-invalid-imap-uid-0"));
+            out.push((a.max(b), a.min(b)));
+        }
+    }
+    Ok(out)
 }
 
 /// The part of a UID set below `last` (what a command cut short by
@@ -1136,6 +1203,29 @@ mod tests {
         assert_eq!(
             annotation_string("a\0b", &strings(&plain, false)).unwrap(),
             "\"ab\""
+        );
+    }
+
+    #[test]
+    fn uid_batches_are_read_highest_first() {
+        let reply = b"* UIDBATCHES (TAG \"A143\") 215295:99696,99695:20351,20350:7830,7829:1\r\n";
+        assert_eq!(
+            uid_batches_reply(reply).unwrap(),
+            [(215295, 99696), (99695, 20351), (20350, 7830), (7829, 1)]
+        );
+        // An empty mailbox, or batches past its end (RFC 10022 §3.1.6).
+        assert!(
+            uid_batches_reply(b"* UIDBATCHES (TAG \"A1\")\r\n")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(uid_batches_reply(b"* UIDBATCHES (TAG \"A1\") 0:5\r\n").is_err());
+        let many = (1..=MAX_UID_BATCH_RANGES as u32 + 1)
+            .map(|n| format!("{n}:{n}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(
+            uid_batches_reply(format!("* UIDBATCHES (TAG \"A1\") {many}\r\n").as_bytes()).is_err()
         );
     }
 

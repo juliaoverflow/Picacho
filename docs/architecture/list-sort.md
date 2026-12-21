@@ -1,0 +1,7 @@
+# The message list's order
+
+The message list's order: `display/list_sort.rs` (`ListSort`, the `sort` setting: `newest`/`oldest` as before, otherwise `field:asc|desc`, read leniently).
+`MailApp::apply_filter` filters newest first, then `ListSort::apply` sorts the visible rows stably by a key worked out once per row (placeholders and empty names last), before `organize_rows` groups conversations (`display/thread.rs`'s `group_with`, with conversations split or merged by hand, over a `ConversationIndex` of hashed keys kept in `MailApp::conversation_index` until the list changes: `MailApp::messages` is a `display/listed.rs` `Listed`, whose every change gives it a new revision;
+its rows are `MailRow`s, shared copy-on-write, and a list read again takes the rows still as stored from the list it replaces (`Listed::reusable`, `RowReuse`, `Store::summary_rows`) instead of parsing and holding every message twice;
+functions over a whole list take `&[impl Listing]`, rows or `&Mail`s (`model::refs`), or, for conversations, `&[impl conversation::Threaded]`: `ListEntry`s or `Facted` mail, compared by `ThreadFacts`' keyed hashes) and lifts pinned rows, at most a folder's limit of them per folder.
+Incoming priority is `Mail::priority` (`MailExtra`, stored only when not normal), read by `mime::priority_of` from `mime::PRIORITY_HEADERS` (asked for in IMAP's and Gmail's list headers and JMAP's properties) and from Graph's and EWS's `importance`.

@@ -442,3 +442,19 @@ composer-server-files-reading = קוראים את קובצי השרת…
 composer-server-files-none = עדיין אין קבצים בשרת.
 
 composer-server-files-attach = צירוף { $name }
+
+composer-set-expiry-date = הגדרת תאריך תפוגה…
+
+composer-change-expiry-date = שינוי תאריך התפוגה…
+
+composer-expiry-date = תאריך תפוגה
+
+composer-expiry-date-2 = תאריך תפוגה
+
+composer-set-expiry = הגדרה
+
+composer-expires-on = פג תוקף { $when }
+
+composer-change-expiry = שינוי
+
+composer-remove-expiry = הסרה

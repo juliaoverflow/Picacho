@@ -358,6 +358,7 @@ sync-ical-delegated = Delegiert
 sync-ical-completed = Abgeschlossen
 
 sync-ical-in-progress = In Bearbeitung
+sync-ical-failed = Gescheitert
 
 sync-ical-join = Teilnehmen
 sync-ical-join-meeting = An Besprechung teilnehmen
@@ -2692,11 +2693,19 @@ sync-dns-address-invalid = Das ist keine Adresse für DNS über HTTPS.
 
 sync-dns-address-not-https = Die Adresse muss mit https:// beginnen.
 
-sync-dns-service-unavailable = Der Dienst für DNS über HTTPS kann nicht verwendet werden.
-
-sync-dns-timed-out = Der Dienst für DNS über HTTPS hat nicht rechtzeitig geantwortet.
-
 sync-dns-not-found = Der Name wurde nicht gefunden.
+
+sync-dns-address-not-tls = Geben Sie den Namen des Dienstes an, etwa dns.example, oder eine tls://-Adresse.
+
+sync-dns-tls-address-invalid = Das ist keine Adresse für DNS über TLS.
+
+sync-dns-encrypted-unavailable = Der verschlüsselte DNS-Dienst kann nicht verwendet werden.
+
+sync-dns-encrypted-timed-out = Der verschlüsselte DNS-Dienst hat nicht rechtzeitig geantwortet.
+
+sync-oauth-signed-request-needs-key = Diese Anmeldung nimmt nur signierte Anfragen an. Geben Sie statt des Client-Geheimnisses den privaten Schlüssel der App an.
+
+sync-oauth-exchange-not-an-access-token = Der Anmeldeserver hat kein Zugriffstoken für diesen Server ausgegeben.
 
 sync-oauth-key-unsupported = Picacho nimmt RSA-Schlüssel ab 2048 Bit oder P-256-Schlüssel.
 
@@ -2715,3 +2724,9 @@ sync-oauth-device-unreadable = Der Anmeldedienst hat einen Code gesendet, den Pi
 sync-oauth-device-expired = Der Code ist abgelaufen. Versuchen Sie es erneut.
 
 sync-oauth-device-not-offered = Dieses Konto kann sich nicht auf einem anderen Gerät anmelden.
+
+sync-sieve-this-server-cant-add-invitations = Dieser Server kann Einladungen nicht per Filter in den Kalender übernehmen.
+
+sync-sieve-only-one-filter-can-add = Nur ein Filter kann Einladungen in den Kalender übernehmen.
+
+sync-sieve-a-filter-that-refuses-mail = Filter können nicht gleichzeitig E-Mails ablehnen und Einladungen in den Kalender übernehmen.

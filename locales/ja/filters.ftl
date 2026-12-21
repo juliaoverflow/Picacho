@@ -275,3 +275,23 @@ filters-vacation-formatted = 書式付きの版
 filters-vacation-formatted-caption = 書式を表示するメールアプリには、テキストの代わりにこちらが送られます。テキストだけを変更すると、そこから作り直されます。テキストだけを送るには空にしてください。
 
 filters-vacation-html-placeholder = <p>月曜日まで不在です。</p>
+
+filters-add-to-calendar = カレンダーに追加
+
+filters-act-calendar = 招待をカレンダーに追加する
+
+filters-act-calendar-with = 招待をカレンダーに追加する（{ $options }）
+
+filters-act-calendar-updates-only = 既存の予定のみ
+
+filters-act-calendar-public-events = 招待のない予定も
+
+filters-act-calendar-delete-cancelled = キャンセルされた予定は削除
+
+filters-calendar-updates-only = 既存の予定のみ更新
+
+filters-calendar-public-events = 招待のない予定も
+
+filters-calendar-delete-cancelled = キャンセルされた予定を削除
+
+filters-calendar-caption = 信頼できる送信者にのみ使用してください。サーバーが確認なしでカレンダーを変更します。

@@ -455,6 +455,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = Провай�
 manage-dav-accounts-this-accounts-address-has-no-domain = В адресе этой учётной записи нет домена, по которому можно найти сервер.
 
 manage-detach-this-message-has-no-attachments = В этом сообщении нет вложений.
+manage-detach-inside-a-language-version = Файлы внутри одной из языковых версий письма удалить нельзя.
 
 manage-detach-drafts-attachments-are-changed-in-the = Вложения черновика меняются в редакторе. Откройте черновик, чтобы удалить их.
 
@@ -939,6 +940,12 @@ manage-smime-not-signed = Не подписано
 manage-smime-signed-by-s-mime = Подписано: { $who } (S/MIME)
 
 manage-smime-signed-by-s-mime-with-a = Подписано: { $who } (S/MIME), сертификатом, за который не ручается ни один доверенный центр сертификации
+
+manage-smime-signed-by-s-mime-weak-key = Подписано: { $who } (S/MIME), ключом, который слишком короткий, чтобы ему доверять
+
+manage-smime-signed-by-s-mime-on-behalf = Подписано: { $who } (S/MIME), отправлено от имени показанного отправителя
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = Подписано: { $who } (S/MIME), отправлено от имени показанного отправителя, сертификатом, за который не ручается ни один доверенный центр сертификации
 
 manage-smime-signed-by-s-mime-who-isnt = Подписано: { $who } (S/MIME), а он не является показанным отправителем
 
@@ -1762,6 +1769,7 @@ manage-imip-no-task = В этом сообщении нет задачи.
 manage-imip-task-cancelled = Эта задача отменена.
 
 manage-imip-task-not-in-list = Этой задачи нет в вашем списке задач.
+manage-imip-task-not-yours = Вы не организатор этой задачи.
 
 manage-imip-answer-sent-task-not-changed = Ответ отправлен, но список задач не изменился: { $error }
 
@@ -1899,3 +1907,16 @@ manage-calendar-this-calendar-isnt-there-anymore = Этого календаря
 manage-calendar-dav-shared-with-you = { $who } поделился с вами календарём «{ $name }». Примите его в «Настройки → Календарь».
 
 manage-calendar-this-calendar-keeps-no-default-reminders = Сервер этого календаря не хранит напоминания по умолчанию.
+
+manage-memos-the-server-didnt-keep-the-note = Сервер не сохранил заметку.
+
+manage-expiry-end-of-today = Конец дня
+
+manage-expiry-end-of-tomorrow = Конец завтрашнего дня
+
+manage-expiry-end-of-the-week = Конец недели
+
+manage-expiry-in-a-week = Через неделю
+
+manage-expiry-in-a-month = Через месяц
+manage-reactions-not-an-emoji = Реакция должна быть одним эмодзи

@@ -1219,6 +1219,65 @@ fn a_message_can_be_read_in_another_text_encoding(cx: &mut TestAppContext) {
     });
 }
 
+/// A message in several languages (RFC 8255) is read in yours, offers its
+/// others from its menu, is read again in the one chosen, and in yours once
+/// that's undone; the choice is kept per message.
+#[gpui::test]
+fn a_multilingual_message_can_be_read_in_another_of_its_languages(cx: &mut TestAppContext) {
+    use crate::manage::reading::language_key;
+    let (view, cx, store) = two_accounts(cx);
+    let first = view.update_in(cx, |this, _, cx| {
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+        this.messages[0].clone()
+    });
+    let raw = b"From: Ana <ana@example.es>\r\nSubject: Hi\r\n\
+        Content-Type: multipart/multilingual; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/plain\r\n\r\nPreface\r\n\
+        --b\r\nContent-Type: message/rfc822\r\nContent-Language: es\r\n\
+        Content-Translation-Type: original\r\n\r\nSubject: Hola\r\n\r\nHola\r\n\
+        --b\r\nContent-Type: message/rfc822\r\nContent-Language: en\r\n\
+        Content-Translation-Type: automated\r\n\r\nSubject: Hello\r\n\r\nHello\r\n\
+        --b--\r\n";
+    store.save_raw(&first.id, raw).unwrap();
+    let checked = |this: &MailApp, m: &Mail| -> Vec<String> {
+        this.language_entries(m)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, checked, .. } if checked => Some(label.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    act(&view, Action::SetMessageLanguage(Some(0)), cx);
+    view.read_with(cx, |this, _| {
+        let m = this.messages.find(&first.id).unwrap();
+        assert_eq!(m.subject, "Hola");
+        assert_eq!(m.body.as_deref(), Some("Hola"));
+        assert_eq!(checked(this, m), ["Español (original)"]);
+    });
+    assert_eq!(
+        store
+            .preference(&language_key(&first.account, &first.id))
+            .as_deref(),
+        Some("0")
+    );
+    act(&view, Action::SetMessageLanguage(None), cx);
+    view.read_with(cx, |this, _| {
+        let m = this.messages.find(&first.id).unwrap();
+        // Tests read in English.
+        assert_eq!(m.subject, "Hello");
+        assert_eq!(
+            checked(this, m),
+            ["Your language", "English (machine-translated)"]
+        );
+    });
+    assert_eq!(
+        store.preference(&language_key(&first.account, &first.id)),
+        None
+    );
+}
+
 /// A link whose text names another site than the one it goes to is held
 /// back with a warning that says so, on a desktop; one whose text names
 /// its own site opens.
@@ -1609,4 +1668,42 @@ fn marking_a_view_read_reads_no_rows(cx: &mut TestAppContext) {
         this.mark_view_read(view, mailbox, cx);
         assert!(this.messages.held() <= held, "no rows read");
     });
+}
+
+/// RFC 10080: expired mail keeps its place in the list, marked, and the
+/// reader says since when; mail that hasn't expired yet only names the
+/// date among its details.
+#[gpui::test]
+fn expired_mail_is_marked_not_hidden(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let (id, other) = view.update_in(cx, |this, _, cx| {
+        let mut m = this.messages.edit(0);
+        m.set_expires(chrono::Utc::now().timestamp() - 3600);
+        let id = m.id.clone();
+        drop(m);
+        let mut later = this.messages.edit(1);
+        later.set_expires(chrono::Utc::now().timestamp() + 3600);
+        let other = later.id.clone();
+        drop(later);
+        this.selected = Some(id.clone());
+        cx.notify();
+        (id, other)
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("expired-banner").is_some());
+    assert!(cx.debug_bounds(format!("row-{id}").leak()).is_some());
+    assert!(
+        cx.debug_bounds(format!("expired-mark-{id}").leak())
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds(format!("expired-mark-{other}").leak())
+            .is_none()
+    );
+    view.update_in(cx, |this, _, cx| {
+        this.selected = Some(other.clone());
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("expired-banner").is_none());
 }

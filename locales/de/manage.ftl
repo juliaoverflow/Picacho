@@ -495,6 +495,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = Der Anbieter 
 manage-dav-accounts-this-accounts-address-has-no-domain = Die Adresse dieses Kontos hat keine Domain, über die ein Server gefunden werden könnte.
 
 manage-detach-this-message-has-no-attachments = Diese Nachricht hat keine Anhänge.
+manage-detach-inside-a-language-version = Dateien in einer Sprachfassung einer Nachricht lassen sich nicht entfernen.
 
 manage-detach-drafts-attachments-are-changed-in-the = Die Anhänge eines Entwurfs werden beim Verfassen geändert. Öffnen Sie den Entwurf, um sie zu entfernen.
 
@@ -979,6 +980,12 @@ manage-smime-not-signed = Nicht signiert
 manage-smime-signed-by-s-mime = Signiert von { $who } (S/MIME)
 
 manage-smime-signed-by-s-mime-with-a = Signiert von { $who } (S/MIME), mit einem Zertifikat, für das keine vertrauenswürdige Stelle bürgt
+
+manage-smime-signed-by-s-mime-weak-key = Signiert von { $who } (S/MIME), mit einem Schlüssel, der zu kurz ist, um ihm zu vertrauen
+
+manage-smime-signed-by-s-mime-on-behalf = Signiert von { $who } (S/MIME), im Auftrag des angezeigten Absenders gesendet
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = Signiert von { $who } (S/MIME), im Auftrag des angezeigten Absenders gesendet, mit einem Zertifikat, für das keine vertrauenswürdige Stelle bürgt
 
 manage-smime-signed-by-s-mime-who-isnt = Signiert von { $who } (S/MIME), der nicht der angezeigte Absender ist
 
@@ -1773,6 +1780,7 @@ manage-imip-no-task = Diese Nachricht enthält keine Aufgabe.
 manage-imip-task-cancelled = Diese Aufgabe wurde abgesagt.
 
 manage-imip-task-not-in-list = Diese Aufgabe steht nicht in Ihrer Aufgabenliste.
+manage-imip-task-not-yours = Diese Aufgabe organisieren Sie nicht.
 
 manage-imip-answer-sent-task-not-changed = Die Antwort wurde gesendet, aber die Aufgabenliste wurde nicht geändert: { $error }
 
@@ -1908,3 +1916,16 @@ manage-calendar-this-calendar-isnt-there-anymore = Diesen Kalender gibt es nicht
 manage-calendar-dav-shared-with-you = { $who } hat „{ $name }“ mit Ihnen geteilt. Nehmen Sie es unter Einstellungen → Kalender an.
 
 manage-calendar-this-calendar-keeps-no-default-reminders = Der Server dieses Kalenders speichert keine Standarderinnerungen.
+
+manage-memos-the-server-didnt-keep-the-note = Der Server hat die Notiz nicht behalten.
+
+manage-expiry-end-of-today = Ende des Tages
+
+manage-expiry-end-of-tomorrow = Ende von morgen
+
+manage-expiry-end-of-the-week = Ende der Woche
+
+manage-expiry-in-a-week = In einer Woche
+
+manage-expiry-in-a-month = In einem Monat
+manage-reactions-not-an-emoji = Eine Reaktion muss genau ein Emoji sein

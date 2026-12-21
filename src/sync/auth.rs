@@ -7,7 +7,7 @@
 //! signing key since retired can't verify an old signature, so for older
 //! mail that is reported as "couldn't verify", not as a failure.
 //!
-//! Lookups go through the system's DNS resolver, or the DNS over HTTPS
+//! Lookups go through the system's DNS resolver, or the encrypted DNS
 //! service Settings → Network names (`dns::config`), and only when the person
 //! asks for them (Check sender in a message's details, or unsubscribing).
 //! The sender's own DNS servers see each lookup for its domain, at the
@@ -142,7 +142,7 @@ pub(crate) fn system_conf() -> Option<(
 /// names mustn't be looked up here (Tor: each lookup would tell the
 /// network which senders and servers are involved;
 /// `proxy::local_dns_allowed`). Every DNS check here goes through this.
-/// Built again when Settings → Network's DNS over HTTPS changes
+/// Built again when Settings → Network's encrypted DNS changes
 /// (`dns::generation`).
 fn checker() -> Option<Arc<Checker>> {
     if !crate::sync::proxy::local_dns_allowed() {
@@ -986,6 +986,47 @@ pub(crate) fn txt_many(names: &[String]) -> Vec<anyhow::Result<Vec<String>>> {
             tokio::time::timeout(TIMEOUT, txt_lookup(checker, name, ""))
                 .await
                 .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+        }))
+        .await
+    })
+}
+
+/// The addresses (A, or AAAA too where `both`) at each of `names`, looked
+/// up at once as `txt_many` does: none where the name doesn't exist.
+pub(crate) fn addresses_many(names: &[String], both: bool) -> Vec<anyhow::Result<Vec<IpAddr>>> {
+    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
+    let Some(checker) = checker() else {
+        return names
+            .iter()
+            .map(|_| Err(anyhow::anyhow!(t!("sync-auth-dns-isnt-available"))))
+            .collect();
+    };
+    let checker = &*checker;
+    let kinds: &[RecordType] = if both {
+        &[RecordType::A, RecordType::AAAA]
+    } else {
+        &[RecordType::A]
+    };
+    checker.runtime.block_on(async {
+        futures::future::join_all(names.iter().map(|name| async move {
+            tokio::time::timeout(TIMEOUT, async {
+                let mut out = Vec::new();
+                for kind in kinds {
+                    let found = match checker.authenticator.resolver().lookup(name, *kind).await {
+                        Ok(found) => found,
+                        Err(e) if e.is_no_records_found() || e.is_nx_domain() => continue,
+                        Err(e) => anyhow::bail!("{e}"),
+                    };
+                    out.extend(found.answers().iter().filter_map(|r| match &r.data {
+                        RData::A(a) => Some(IpAddr::V4(a.0)),
+                        RData::AAAA(a) => Some(IpAddr::V6(a.0)),
+                        _ => None,
+                    }));
+                }
+                Ok(out)
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
         }))
         .await
     })

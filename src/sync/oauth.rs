@@ -95,6 +95,12 @@ pub struct Metadata {
     pub require_par: bool,
     /// The algorithms DPoP proofs may be signed with (RFC 9449 §5.1).
     pub dpop_algs: Vec<String>,
+    /// The algorithms request objects may be signed with (RFC 9101
+    /// §10.1), and whether the server takes only signed requests (§10.5).
+    pub request_object_algs: Vec<String>,
+    pub require_signed_request: bool,
+    /// The token endpoint exchanges tokens (RFC 8693 §2.1).
+    pub token_exchange: bool,
 }
 /// How a client with a secret authenticates at the token endpoint
 /// (RFC 6749 §2.3.1, RFC 8414 §2 `token_endpoint_auth_methods_supported`).
@@ -134,6 +140,15 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
             .as_array()
             .is_some_and(|a| a.iter().any(|m| m.as_str() == Some(value)))
     };
+    let algs = |key: &str| -> Vec<String> {
+        v[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .take(16)
+            .collect()
+    };
     let client_auth = if v["token_endpoint_auth_methods_supported"].is_array()
         && !listed(
             "token_endpoint_auth_methods_supported",
@@ -159,13 +174,10 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
         device_authorization: https("device_authorization_endpoint"),
         par: https("pushed_authorization_request_endpoint"),
         require_par: v["require_pushed_authorization_requests"].as_bool() == Some(true),
-        dpop_algs: v["dpop_signing_alg_values_supported"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.as_str().map(str::to_owned))
-            .take(16)
-            .collect(),
+        dpop_algs: algs("dpop_signing_alg_values_supported"),
+        request_object_algs: algs("request_object_signing_alg_values_supported"),
+        require_signed_request: v["require_signed_request_object"].as_bool() == Some(true),
+        token_exchange: listed("grant_types_supported", token_exchange::GRANT_TYPE),
         issuer: v["issuer"].as_str().map(str::to_owned),
         scopes: v["scopes_supported"]
             .as_array()
@@ -2221,15 +2233,22 @@ fn issued(value: serde_json::Value, dpop_sent: bool) -> Result<(Secret, serde_js
 /// takes that (RFC 9126), so the browser carries only a reference to it
 /// (§4) and nothing of the request can be read or changed on the way;
 /// else the parameters themselves. A server that requires pushed requests
-/// (§5) gets no other kind.
+/// (§5) gets no other kind. Where the client signs with a key the server
+/// takes, the parameters go as one signed request object (RFC 9101,
+/// `jar`), pushed or in the address.
 fn authorization_url(
     metadata: &Metadata,
     params: &[(&str, &str)],
     client: &TokenClient<'_>,
 ) -> Result<url::Url> {
     let mut url = url::Url::parse(&metadata.authorization)?;
+    let signed = jar::request_object(metadata, params, client)?;
+    let sent = match &signed {
+        Some(object) => vec![("request", object.as_str())],
+        None => params.to_vec(),
+    };
     if let Some(endpoint) = &metadata.par {
-        match pushed(endpoint, params, client) {
+        match pushed(endpoint, &sent, client) {
             Ok(reference) => {
                 url.query_pairs_mut()
                     .append_pair("client_id", client.id)
@@ -2242,7 +2261,10 @@ fn authorization_url(
     }
     url.query_pairs_mut()
         .append_pair("client_id", client.id)
-        .extend_pairs(params);
+        .extend_pairs(&sent);
+    if signed.is_some() {
+        url.query_pairs_mut().extend_pairs(jar::repeated(params));
+    }
     Ok(url)
 }
 /// The longest `request_uri` taken from a pushed request's answer.
@@ -2370,11 +2392,15 @@ pub(crate) mod assertion;
 pub mod dav;
 pub mod device;
 pub mod dpop;
+mod jar;
+#[cfg(test)]
+mod jar_exchange_tests;
 pub(crate) mod jose;
 #[cfg(test)]
 mod rfc_tests;
 #[cfg(test)]
 pub(crate) mod test_server;
+pub mod token_exchange;
 
 #[cfg(test)]
 mod tests {
