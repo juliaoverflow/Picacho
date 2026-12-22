@@ -17,6 +17,7 @@ links-sender-borrows-a-name = تستخدم هذه الرسالة الاسم { $n
 links-sender-domain-look-alike-letters = وردت هذه الرسالة من { $domain }، الذي يستخدم أحرفًا متشابهة الشكل لينتحل { $like }، وهو نطاق تراسله.
 links-sender-domain-spelled-almost-like = وردت هذه الرسالة من { $domain }، الذي يُكتب تقريبًا مثل { $like }، وهو نطاق تراسله، لكنه نطاق مختلف.
 links-sender-domain-adds-to = وردت هذه الرسالة من { $domain }، الذي يضيف كلمات إلى { $like }، وهو نطاق تراسله، لكنه نطاق مختلف.
+links-asks-for-a-sign-in-code = تتضمن هذه الرسالة رمز تسجيل دخول لـ { $site }. إذا لم تبدأ تسجيل الدخول بنفسك فلا تُدخله: فقد يتيح لشخص آخر الدخول إلى حسابك.
 links-trust-sender = الوثوق بالمرسل
 links-mail-from-address-wont-be-questioned = لن يُشكَّ مجددًا في البريد الوارد من { $address }
 

@@ -20,6 +20,7 @@ links-sender-borrows-a-name = 這封郵件使用了「{ $name }」這個名字�
 links-sender-domain-look-alike-letters = 這封郵件來自 { $domain }，它使用外觀相似的字元來冒充你有往來的網域 { $like }。
 links-sender-domain-spelled-almost-like = 這封郵件來自 { $domain }，其拼法幾乎與你有往來的網域 { $like } 相同，但它是另一個網域。
 links-sender-domain-adds-to = 這封郵件來自 { $domain }，它在你有往來的網域 { $like } 上加了文字，但它是另一個網域。
+links-asks-for-a-sign-in-code = 這封郵件包含用於 { $site } 的登入驗證碼。如果不是你自己發起的登入，請不要輸入：這可能讓他人進入你的帳號。
 links-trust-sender = 信任寄件人
 links-mail-from-address-wont-be-questioned = 來自 { $address } 的郵件不會再被質疑
 

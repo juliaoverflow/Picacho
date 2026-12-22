@@ -204,13 +204,22 @@ impl MailApp {
             Action::ShowCodes(m.id.clone(), !shown),
             cx,
         );
-        // Copies without showing it.
-        let copy = self.link(
-            "codes-copy",
-            t!("local-ai-copy-code"),
-            Action::CopyCode(m.id.clone()),
-            cx,
-        );
+        let mut links = vec![toggle.into_any_element()];
+        // Copies without showing it. Not where the message is warned about:
+        // the code may be someone else's, and copying is a step to using it.
+        if self.device_code_warning(m).is_none() {
+            links.push(div().text_color(rgb(c.muted)).child("·").into_any_element());
+            links.push(
+                self.link(
+                    "codes-copy",
+                    t!("local-ai-copy-code"),
+                    Action::CopyCode(m.id.clone()),
+                    cx,
+                )
+                .debug_selector(|| "codes-copy".into())
+                .into_any_element(),
+            );
+        }
         Some(
             self.banner(
                 "codes-banner",
@@ -221,11 +230,7 @@ impl MailApp {
                 } else {
                     t!("local-ai-this-messages-sign-in-code-is-2")
                 },
-                [
-                    toggle.into_any_element(),
-                    div().text_color(rgb(c.muted)).child("·").into_any_element(),
-                    copy.into_any_element(),
-                ],
+                links,
             )
             .into_any_element(),
         )

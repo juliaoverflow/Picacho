@@ -407,7 +407,7 @@ impl Render for MessageWindow {
         let to = super::thread::short_names(&unreversed(&m.to), &self.own);
         let cc = super::thread::short_names(&unreversed(m.cc()), &self.own);
         // A sender who could pass for someone else, as the reader warns.
-        let (impersonation, stale) = self
+        let (impersonation, code, stale, unchecked) = self
             .app
             .upgrade()
             .map(|app| {
@@ -415,10 +415,18 @@ impl Render for MessageWindow {
                 (
                     app.sender_impersonation(m)
                         .map(|found| super::impersonation::describe(&found)),
+                    app.device_code_warning(m),
                     app.sender_checks.stale(&app.control.vips),
+                    app.device_code_unchecked(m),
                 )
             })
-            .unwrap_or((None, false));
+            .unwrap_or((None, None, false, false));
+        if unchecked {
+            let (app, m) = (self.app.clone(), m.clone());
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.check_device_code(&m, cx));
+            });
+        }
         if stale {
             let app = self.app.clone();
             cx.defer(move |cx| {
@@ -672,22 +680,32 @@ impl Render for MessageWindow {
                                 .child(date_full(m.date)),
                         ),
                 )
-                .children(impersonation.map(|text| {
-                    div()
-                        .id("message-window-impersonation")
-                        .debug_selector(|| "message-window-impersonation".into())
-                        .mb_4()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(radius_md()))
-                        .bg(rgb(c.soft))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(px(12.))
-                        .child(icon_el("warning", 15., c.accent))
-                        .child(div().flex_1().min_w_0().child(text))
-                }))
+                .children(
+                    [
+                        ("message-window-device-code", code),
+                        ("message-window-impersonation", impersonation),
+                    ]
+                    .into_iter()
+                    .filter_map(|(id, text)| {
+                        let text = text?;
+                        Some(
+                            div()
+                                .id(id)
+                                .debug_selector(move || id.into())
+                                .mb_4()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(radius_md()))
+                                .bg(rgb(c.soft))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(12.))
+                                .child(icon_el("warning", 15., c.accent))
+                                .child(div().flex_1().min_w_0().child(text)),
+                        )
+                    }),
+                )
                 .child(body)
                 .children(attachments),
             &self.scroll,

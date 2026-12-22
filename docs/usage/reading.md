@@ -12,6 +12,9 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   Who you know is worked out on the device from your VIPs, contacts and your latest 5,000 messages a folder in and out (Spam and Trash aside), every account together, and read again every 10 minutes.
   A first and second message from a new address are questioned; from the third on, or once you write to them, add them to your contacts or press **Trust Sender**, they aren't.
   Trusted senders are listed under the switch, to remove. Names that several organisations use ("Support"), role words, and names relayed by a mailing list ("Ana via Team") aren't compared, and domains under five letters are flagged only for look-alike letters.
+- **Sign-in code warnings**: a banner above a message that has both the address of a page for signing in on another device (`microsoft.com/devicelogin`, `google.com/device`, `github.com/login/device`, Okta's and others) and a code to enter there.
+  Such a page is the real one, but a code someone else started signs them in to your account, so only enter codes you asked for yourself.
+  It shows whoever sent the message, except in Sent and Drafts, with **Move to Spam**. Where sign-in codes are hidden, such a message's code stays hidden and isn't offered to copy. Messages are checked on the device; codes in pictures, such as QR codes, aren't read.
 - Tracking removed from links in mail (on by default; Settings → Reading → Remove tracking from links), using [url-sanitize](https://github.com/antonio-orionus/url-sanitize) with its merged ClearURLs, Brave and Firefox rules: campaign and click parameters such as `utm_*`, `fbclid` and `gclid` are dropped, and known redirect wrappers open their real address.
   Opaque click trackers whose destination isn't in the link are left as they are.
   The rule catalog and its licenses are in `assets/url-sanitize`.

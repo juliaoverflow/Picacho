@@ -32,6 +32,8 @@ links-sender-domain-spelled-almost-like = Ce message vient de { $domain }, dont 
 
 links-sender-domain-adds-to = Ce message vient de { $domain }, qui ajoute des mots à { $like }, un domaine avec lequel vous correspondez, mais c'en est un autre.
 
+links-asks-for-a-sign-in-code = Ce message contient un code de connexion pour { $site }. Si vous n'avez pas commencé à vous connecter vous-même, ne le saisissez pas : il pourrait donner accès à votre compte à quelqu'un d'autre.
+
 links-trust-sender = Faire confiance à l'expéditeur
 
 links-mail-from-address-wont-be-questioned = Le courrier de { $address } ne sera plus remis en question

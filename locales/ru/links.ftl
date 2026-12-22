@@ -31,6 +31,8 @@ links-sender-domain-spelled-almost-like = Это сообщение пришло
 
 links-sender-domain-adds-to = Это сообщение пришло с { $domain }: он добавляет слова к { $like }, домену, с которым вы переписываетесь, но это другой домен.
 
+links-asks-for-a-sign-in-code = В этом сообщении есть код для входа на { $site }. Если вы не начинали вход сами, не вводите его: он может открыть доступ к вашему аккаунту кому-то другому.
+
 links-trust-sender = Доверять отправителю
 
 links-mail-from-address-wont-be-questioned = Почта с { $address } больше не будет вызывать сомнений

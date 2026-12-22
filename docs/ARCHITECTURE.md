@@ -80,6 +80,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [The Quick Filter bar](architecture/quick-filter.md): `display/quick_filter.rs`
 - [Junk filter](architecture/junk.md): `manage/junk.rs`, `manage/junk/bayes.rs`, `manage/junk/headers.rs`
 - [Look-alike senders (display-name impersonation and look-alike domains)](architecture/impersonation.md): `manage/impersonation.rs`, `impersonation_tests.rs`, `display/impersonation.rs`
+- Mail carrying someone else's sign-in code: `manage/device_codes.rs`, `display/device_codes.rs` ([Cross-device sign-in and RFC 10027](architecture/oauth.md))
 - [Archiving by date and folder cleanup](architecture/retention.md): `manage/retention.rs`, `display/retention.rs`
 - [The message list's table view](architecture/list-columns.md): `manage/list_columns.rs`, `display/list_table.rs`
 - [Secondary colors](architecture/hues.md): `display/hues.rs`

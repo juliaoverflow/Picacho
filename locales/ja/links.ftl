@@ -31,6 +31,8 @@ links-sender-domain-spelled-almost-like = このメッセージは { $domain } �
 
 links-sender-domain-adds-to = このメッセージは { $domain } から届いています。このドメインは、やり取りのあるドメイン { $like } に語句を加えたものですが、別のドメインです。
 
+links-asks-for-a-sign-in-code = このメッセージには { $site } のサインインコードが含まれています。自分でサインインを始めたのでなければ、入力しないでください。ほかの人があなたのアカウントに入れるようになるおそれがあります。
+
 links-trust-sender = 差出人を信頼
 
 links-mail-from-address-wont-be-questioned = { $address } からのメールは、今後確認されません

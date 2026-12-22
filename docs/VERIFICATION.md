@@ -615,3 +615,13 @@ a list learned from signed mail a second before the certificate began, at that s
 one message to recipients known by their certificate, by their mail and not at all.
 
 Not verified here: a certificate from a real authority that carries the extension, or another mail app opening mail sent because of one; OpenSSL older than 4.1.1; Android, iOS, macOS and Windows builds.
+
+## Warning about sign-in codes sent by someone else: RFC 10027 §6.1.5 (December 21, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh`, `python3 scripts/l10n/coverage.py --check` and `cargo test -q --locked --no-fail-fast` (5088 passed, 48 ignored) pass.
+The banner looked at on the headless desktop in light and dark (the `codemail` dev driver command, which shows it on a sample message).
+
+Tests cover: Microsoft's, Google's, GitHub's and Okta's pages with codes in their shapes, in the subject, text and HTML; an address with the code in it; a link behind other words or inside a mail filter's; a page or a code alone, words in capitals, years and look-alike hosts left alone; long and broken mail;
+the banner in the reader and in a message's own window; with codes hidden, **Copy Code** left out for such a message and kept for others.
+
+Not verified here: real mail of this kind, or how often ordinary mail is warned about; the banner on a phone's layout; translations read by native speakers; Android, iOS, macOS and Windows builds.

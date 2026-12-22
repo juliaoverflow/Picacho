@@ -311,6 +311,7 @@ fn run(
         // service, and a feedback report on the open message, in memory
         // only.
         Some("devicecode") => this.stage_device_code(),
+        Some("codemail") => this.stage_device_code_mail(),
         Some("dohcustom") => this.stage_doh_custom(),
         Some("feedback") => this.stage_feedback_report(),
         Some("tutakeys") => this.stage_tuta_keys(),

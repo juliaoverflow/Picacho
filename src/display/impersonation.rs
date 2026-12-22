@@ -13,6 +13,9 @@ use super::*;
 use crate::manage::impersonation::{Familiar, Impersonation, Likeness};
 use std::cell::RefCell;
 
+#[path = "device_codes.rs"]
+mod device_codes;
+
 const WARN_PREFERENCE: &str = "sender_warnings";
 const TRUSTED_PREFERENCE: &str = "trusted_senders";
 /// Senders kept as trusted; the oldest go first past it.
@@ -34,6 +37,7 @@ pub(super) struct SenderChecks {
     reading: bool,
     /// Each message's verdict, by id, made once against `familiar`.
     verdicts: RefCell<HashMap<String, Option<Impersonation>>>,
+    device_codes: device_codes::DeviceCodes,
 }
 
 impl SenderChecks {
@@ -50,6 +54,7 @@ impl SenderChecks {
             read_with: Vec::new(),
             reading: false,
             verdicts: RefCell::default(),
+            device_codes: Default::default(),
         }
     }
 

@@ -17,6 +17,7 @@ links-sender-borrows-a-name = 这封邮件使用了“{ $name }”这个名字�
 links-sender-domain-look-alike-letters = 这封邮件来自 { $domain }，它使用外观相似的字符来冒充你有往来的域名 { $like }。
 links-sender-domain-spelled-almost-like = 这封邮件来自 { $domain }，它的拼写与你有往来的域名 { $like } 几乎相同，但并不是同一个域名。
 links-sender-domain-adds-to = 这封邮件来自 { $domain }，它在你有往来的域名 { $like } 上添加了文字，但并不是同一个域名。
+links-asks-for-a-sign-in-code = 这封邮件包含用于 { $site } 的登录验证码。如果不是你自己发起的登录，请不要输入：这可能让他人进入你的账户。
 links-trust-sender = 信任发件人
 links-mail-from-address-wont-be-questioned = 来自 { $address } 的邮件将不再被质疑
 

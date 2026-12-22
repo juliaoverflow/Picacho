@@ -22,6 +22,8 @@ links-sender-domain-spelled-almost-like = ההודעה הזו מגיעה מ-{ $d
 
 links-sender-domain-adds-to = ההודעה הזו מגיעה מ-{ $domain }, שמוסיף מילים ל-{ $like }, דומיין שאתם מתכתבים איתו, אבל הוא דומיין אחר.
 
+links-asks-for-a-sign-in-code = ההודעה הזו כוללת קוד כניסה ל-{ $site }. אם לא התחלתם להיכנס בעצמכם, אל תזינו אותו: הוא עלול לתת למישהו אחר גישה לחשבון שלכם.
+
 links-trust-sender = אמון בשולח
 
 links-mail-from-address-wont-be-questioned = דואר מ-{ $address } לא יעורר שוב ספקות

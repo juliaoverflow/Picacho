@@ -13,6 +13,11 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Warning about sign-in codes sent by someone else.** A message that wants
+  you to enter a code at a sign-in page such as microsoft.com/devicelogin
+  has a warning above it: a code you didn't ask for yourself can let someone
+  else into your account. The page is the real one, so the link alone doesn't
+  give such mail away.
 - **Servers can ask for a newer or stronger sign-in.** When a mail,
   calendar, contacts or storage server refuses a sign-in because it's too
   old or wasn't strong enough (RFC 9470), Picacho says so, and signing in again

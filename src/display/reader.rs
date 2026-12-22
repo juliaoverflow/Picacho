@@ -690,6 +690,7 @@ impl MailApp {
                     ),
             )
             .when(self.details_open, |d| d.child(self.details_panel(m, cx)))
+            .children(self.device_code_banner(m, cx))
             .children(self.impersonation_banner(m, cx))
             .children(self.tuta_auth_banner(m, cx))
             .children(self.server_spam_banner(m, cx))
@@ -787,6 +788,13 @@ impl MailApp {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |this, cx| this.read_familiar(cx));
+            });
+        }
+        if !locked && self.device_code_unchecked(m) {
+            let m = m.clone();
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.check_device_code(&m, cx));
             });
         }
         // A team inbox's conversation: its notes and who is replying.

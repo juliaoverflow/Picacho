@@ -28,4 +28,6 @@ RFC 10027 §2 asks for a risk assessment before a cross-device flow is offered.
 - Proximity (§6.1.1) isn't something RFC 8628 gives a client a way to prove.
 - Passkeys on a phone for Proton and Tuta (`sync/fido.rs`) are FIDO's cross-device authentication, which §6.2.3 recommends. Tuta's **Approve on another device** is Tuta's own; Picacho starts it only when asked.
 
-Mail that carries someone else's device code (§6.1.5, content filtering) isn't looked for.
+Mail that carries someone else's device code (§6.1.5, content filtering) gets a warning above it.
+`manage/device_codes.rs` looks for both a sign-in page's address (`PAGES`, `HOSTED_PAGES`, or any with a `user_code` in it; also inside a mail filter's link) and something shaped like a code, in the subject, text and HTML;
+`display/device_codes.rs` (a child of `impersonation`) does so once per message, in the background, and draws the banner. Nothing is stored. Codes in pictures, such as QR codes, aren't read.

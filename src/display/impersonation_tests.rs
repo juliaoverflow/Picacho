@@ -162,3 +162,73 @@ fn trusted_senders_are_kept_lowercase_once_and_bounded() {
     store.set_preference("trusted_senders", "{oops").unwrap();
     assert!(impersonation::SenderChecks::load(&store).trusted.is_empty());
 }
+
+/// Mail with a sign-in page's address and a code is pointed out whoever sent
+/// it, in the reader and in a window of its own; the page alone isn't.
+#[gpui::test]
+fn mail_asking_for_a_sign_in_code_is_pointed_out(cx: &mut TestAppContext) {
+    let (store, id) = mailbox();
+    let ask = |name: &str, body: &str, html: Option<&str>| Mail {
+        id: format!("{id}:{name}"),
+        account: id.as_str().into(),
+        folder: Folder::Inbox,
+        from: "ana.lima@acmeworks.com".into(),
+        sender: "Ana Lima".into(),
+        subject: "Meeting".into(),
+        body: body.into(),
+        html: html.map(str::to_owned).into(),
+        message_id: format!("<{name}@x>"),
+        date: 1_800_000_300,
+        ..Mail::default()
+    };
+    let page = "https://microsoft.com/devicelogin";
+    let link = format!("<p>HR7KXQ9TP</p><a href=\"{page}\">Join</a>");
+    store
+        .save_messages(&[
+            ask("code", &format!("Enter HR7KXQ9TP at {page}"), None),
+            ask("link", "Join", Some(&link)),
+            ask("page", &format!("About {page}"), None),
+            ask("own", "Your code is HR7KXQ9TP", None),
+        ])
+        .unwrap();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    act(
+        &view,
+        Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
+        cx,
+    );
+    for (name, warned) in [("code", true), ("link", true), ("page", false)] {
+        read(&view, &format!("{id}:{name}"), cx);
+        frame(cx);
+        assert_eq!(
+            cx.debug_bounds("device-code-banner").is_some(),
+            warned,
+            "{name}"
+        );
+        assert!(cx.debug_bounds("impersonation-banner").is_none());
+    }
+
+    // With codes hidden, one that may be someone else's isn't offered to copy.
+    view.update(cx, |this, _| {
+        this.hide_codes = true;
+        this.otp_found.borrow_mut().clear();
+    });
+    for (name, offered) in [("code", false), ("own", true)] {
+        read(&view, &format!("{id}:{name}"), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("codes-banner").is_some(), "{name}");
+        assert_eq!(cx.debug_bounds("codes-copy").is_some(), offered, "{name}");
+    }
+
+    // A window of its own, where the check ends after it's drawn.
+    act(&view, Action::Close, cx);
+    let mail = ask("window", &format!("Enter HR7KXQ9TP at {page}"), None);
+    let before = cx.windows();
+    view.update_in(cx, |this, w, cx| this.show_mail_window(mail, w, cx));
+    cx.run_until_parked();
+    let window = cx.windows().into_iter().find(|w| !before.contains(w));
+    let mut window = VisualTestContext::from_window(window.unwrap(), cx);
+    window.run_until_parked();
+    assert!(window.debug_bounds("message-window-device-code").is_some());
+}

@@ -69,6 +69,8 @@ pub mod delegation;
 pub mod delivery;
 /// Settings → Developer: the phone layout preview.
 pub mod developer;
+/// Mail that carries someone else's sign-in code.
+pub mod device_codes;
 /// Settings → Developer → Sync Diagnostics: each account's servers, their capabilities and
 /// TLS, recent syncs, security checks and the redacted diagnostic bundle.
 pub mod diagnostics;
