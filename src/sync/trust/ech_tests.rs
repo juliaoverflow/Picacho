@@ -282,6 +282,29 @@ fn ech_turned_off_by_the_public_name_is_gone_without_once() {
     assert_eq!(front.showed(name), [false, true, false, true]);
 }
 
+/// §6.1.6: only no configurations, or none of a version we know, say ECH is
+/// off. A list that can't be read doesn't, and the name isn't shown.
+#[test]
+fn unreadable_new_configurations_never_show_the_name() {
+    let unknown = [0, 5, 0xfe, 0x0c, 0, 1, 0];
+    assert_eq!(Said::of(None), Some(Said::Off));
+    assert_eq!(Said::of(Some(&unknown)), Some(Said::Off));
+    let trailing = [&unknown[..], &[0]].concat();
+    for bad in [&[][..], &[0], &[0, 0], &unknown[..6], &trailing] {
+        assert_eq!(Said::of(Some(bad)), None, "{bad:02x?}");
+    }
+
+    let after = |list: Option<&[u8]>| {
+        let attempt = Attempt::new("a.example", vec![], EncryptedHello::Configs(vec![]));
+        attempt.began.store(true, Ordering::Release);
+        let mut plan = Plan::new("a.example", vec![]);
+        plan.failed(&attempt, Said::of(list));
+        plan.steps.len()
+    };
+    assert_eq!(after(None), 1);
+    assert_eq!(after(Some(&trailing)), 0);
+}
+
 #[test]
 fn an_unverified_refusal_never_shows_the_name() {
     let Some(pki) = Pki::new() else { return };

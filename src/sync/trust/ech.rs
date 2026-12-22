@@ -163,10 +163,15 @@ enum Said {
 }
 
 impl Said {
-    fn of(rejection: &EchRejection) -> Self {
-        match rejection.retry_configs() {
-            Some(list) if native_tls::ech_usable(list) => Self::Retry(list.to_vec()),
-            _ => Self::Off,
+    /// `None` for `retry_configs` that can't be read: that's a broken
+    /// handshake (RFC 9849 §6.1.6), not a server that turned ECH off, so the
+    /// name stays hidden.
+    fn of(retry_configs: Option<&[u8]>) -> Option<Self> {
+        match retry_configs {
+            None => Some(Self::Off),
+            Some(list) if !native_tls::ech_well_formed(list) => None,
+            Some(list) if native_tls::ech_usable(list) => Some(Self::Retry(list.to_vec())),
+            Some(_) => Some(Self::Off),
         }
     }
 }
@@ -353,7 +358,10 @@ where
             }
             (Some(_), Some(_)) => None,
         };
-        plan.failed(&attempt, rejection.as_ref().map(Said::of));
+        plan.failed(
+            &attempt,
+            rejection.as_ref().and_then(|r| Said::of(r.retry_configs())),
+        );
         // What went wrong with ECH says more than an address that didn't
         // answer before.
         if error.is_none() || attempt.encrypted() && attempt.began.load(Ordering::Acquire) {
@@ -421,7 +429,10 @@ pub(crate) fn connect_blocking<T>(
         };
         let began = attempt.encrypted() && attempt.began.load(Ordering::Acquire);
         let rejection = began.then(|| attempt.confirm(port, authority)).flatten();
-        plan.failed(&attempt, rejection.as_ref().map(Said::of));
+        plan.failed(
+            &attempt,
+            rejection.as_ref().and_then(|r| Said::of(r.retry_configs())),
+        );
         if error.is_none() || began {
             error = Some(e);
         }
