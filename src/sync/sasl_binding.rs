@@ -16,6 +16,12 @@
 //! then says the client has a binding (`y`, RFC 5802 §6), which a server
 //! that offered -PLUS must refuse. Elsewhere it says `n`: servers behind a
 //! TLS-ending proxy offer no -PLUS, and some would refuse `y`.
+//!
+//! A password that PRECIS and SASLprep prepare differently (`sync::precis`)
+//! is tried the same way: as OpaqueString first, and as SASLprep where the
+//! server refuses that. With both unknown, a sign-in is tried three times at
+//! most; a password with one form costs no attempt more than before.
+use crate::sync::precis::Form;
 use anyhow::Result;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -154,11 +160,86 @@ pub(super) fn taken(server: Server, kind: Kind) {
     map.insert(server, (kind, Instant::now()));
 }
 
+/// The form of the password a server took, by server and user name; only of
+/// passwords with two. Bounded and kept as `KNOWN` is.
+type Forms = HashMap<(Server, String), (Form, Instant)>;
+static KNOWN_FORMS: Mutex<Option<Forms>> = Mutex::new(None);
+
+fn known_form(who: &(Server, String)) -> Option<Form> {
+    let kept = KNOWN_FORMS.lock().unwrap_or_else(|e| e.into_inner());
+    kept.as_ref()?
+        .get(who)
+        .filter(|(_, at)| at.elapsed() < KNOWN_FOR)
+        .map(|(form, _)| *form)
+}
+
+fn forget_form(who: &(Server, String)) {
+    let mut kept = KNOWN_FORMS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = kept.as_mut() {
+        map.remove(who);
+    }
+}
+
+/// Which form of the password to prove knowing to `server`, as `user`;
+/// `differ`: it has two.
+pub(super) fn password_form(server: &Server, user: &str, differ: bool) -> Form {
+    if !differ {
+        return Form::OpaqueString;
+    }
+    let who = (server.clone(), user.to_owned());
+    let known = known_form(&who);
+    ATTEMPT.with_borrow_mut(|a| {
+        let Some(attempt) = a else {
+            // Nobody would try the other: what was always sent.
+            return known.unwrap_or(Form::SaslPrep);
+        };
+        let form = attempt.form.or(known).unwrap_or(Form::OpaqueString);
+        attempt.password = Some((who, form));
+        form
+    })
+}
+
+/// The proof of the password goes to the server next.
+pub(super) fn proven() {
+    ATTEMPT.with_borrow_mut(|a| {
+        if let Some(attempt) = a {
+            attempt.proven = true;
+        }
+    });
+}
+
+/// The server answered the proof with its own signature: it took the
+/// password, whatever comes after.
+pub(super) fn proof_taken() {
+    let password = ATTEMPT.with_borrow_mut(|a| {
+        let attempt = a.as_mut()?;
+        attempt.proof_taken = true;
+        attempt.password.clone()
+    });
+    let Some((who, form)) = password else { return };
+    let mut kept = KNOWN_FORMS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = kept.get_or_insert_with(HashMap::new);
+    if map.len() >= MAX_KNOWN && !map.contains_key(&who) {
+        let oldest = map.iter().min_by_key(|(_, (_, at))| *at);
+        if let Some(oldest) = oldest.map(|(who, _)| who.clone()) {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(who, (form, Instant::now()));
+}
+
 /// The sign-in `signing_in` is making on this thread.
 #[derive(Default)]
 struct Attempt {
     /// The binding to give this time, the other having failed.
     retrying: Option<Kind>,
+    /// The form of the password to use this time, the other having failed.
+    form: Option<Form>,
+    /// Whose password was proven in which form, where it has two.
+    password: Option<((Server, String), Form)>,
+    /// The proof was sent, and the server took it.
+    proven: bool,
+    proof_taken: bool,
     /// What was given to whom, and whether there was another to give.
     tried: Option<(Server, Kind, bool)>,
     /// What the server said (`e=`), where it did.
@@ -191,9 +272,14 @@ fn about_credentials(reason: &str) -> bool {
     .any(|known| reason.eq_ignore_ascii_case(known))
 }
 
-fn once<T>(retrying: Option<Kind>, sign_in: impl Fn() -> Result<T>) -> (Result<T>, Attempt) {
+fn once<T>(
+    retrying: Option<Kind>,
+    form: Option<Form>,
+    sign_in: impl Fn() -> Result<T>,
+) -> (Result<T>, Attempt) {
     let attempt = Attempt {
         retrying,
+        form,
         ..Attempt::default()
     };
     let outer = ATTEMPT.replace(Some(attempt));
@@ -201,36 +287,84 @@ fn once<T>(retrying: Option<Kind>, sign_in: impl Fn() -> Result<T>) -> (Result<T
     // One within another (a referral to another server) had its own tries.
     let outer = outer.map(|outer| Attempt {
         tried: None,
+        password: None,
         ..outer
     });
     (result, ATTEMPT.replace(outer).unwrap_or_default())
 }
 
-/// Connects and signs in with `sign_in`, again with the other channel
-/// binding where the first one given failed and isn't known to work.
+impl Attempt {
+    fn about_credentials(&self) -> bool {
+        self.refusal.as_deref().is_some_and(about_credentials)
+    }
+    fn about_binding(&self) -> bool {
+        let refusal = self.refusal.as_deref().unwrap_or_default();
+        refusal.to_ascii_lowercase().contains("channel-binding")
+    }
+    /// The binding to give next, where this one failed and isn't known to
+    /// work. One that was is asked afresh next time: the server may have
+    /// changed.
+    fn other_binding(&self) -> Option<Kind> {
+        let (server, kind, other) = self.tried.as_ref()?;
+        if known(server) == Some(*kind) {
+            if let Some(map) = &mut *KNOWN.lock().unwrap_or_else(|e| e.into_inner()) {
+                map.remove(server);
+            }
+            return None;
+        }
+        (*other && !self.about_credentials()).then(|| kind.other())
+    }
+    /// The form of the password to try next, where the server refused the
+    /// proof made with this one. As for bindings, one that used to work is
+    /// only forgotten: the password is more likely to be wrong.
+    fn other_form(&self) -> Option<Form> {
+        let (who, form) = self.password.as_ref()?;
+        let refusal = self.refusal.as_deref().unwrap_or_default();
+        let other_reason = self.about_binding() || refusal.eq_ignore_ascii_case("unknown-user");
+        if !self.proven || self.proof_taken || other_reason {
+            return None;
+        }
+        if known_form(who) == Some(*form) {
+            forget_form(who);
+            return None;
+        }
+        Some(form.other())
+    }
+}
+
+/// Connects and signs in with `sign_in`; where that fails, again with the
+/// password's other form, or the other channel binding, or both, each only
+/// where there is one and it isn't known which the server takes. Three times
+/// at most.
 pub(crate) fn signing_in<T>(sign_in: impl Fn() -> Result<T>) -> Result<T> {
-    let (result, attempt) = once(None, &sign_in);
+    let (result, first) = once(None, None, &sign_in);
     let Err(error) = result else { return result };
-    let Some((server, kind, other)) = attempt.tried else {
-        return Err(error);
-    };
-    if known(&server) == Some(kind) {
-        // Asked afresh next time: the server may have changed.
-        if let Some(map) = &mut *KNOWN.lock().unwrap_or_else(|e| e.into_inner()) {
-            map.remove(&server);
+    let given = first.tried.as_ref().map(|(_, kind, _)| *kind);
+    let known = first.password.as_ref().map(|(who, _)| known_form(who));
+    // The form this server is known to take, for the other binding too.
+    let kept_form = known.flatten();
+    let (binding, form) = (first.other_binding(), first.other_form());
+    match (form, binding) {
+        (None, None) => Err(error),
+        (Some(form), binding) => {
+            let (result, second) = once(given, Some(form), &sign_in);
+            if result.is_ok() {
+                return result;
+            }
+            match binding.filter(|_| !second.about_credentials() && !second.proof_taken) {
+                Some(kind) => once(Some(kind), Some(form), &sign_in).0.map_err(|_| error),
+                None => Err(error),
+            }
         }
-        return Err(error);
-    }
-    let refusal = attempt.refusal.unwrap_or_default();
-    if !other || about_credentials(&refusal) {
-        return Err(error);
-    }
-    once(Some(kind.other()), &sign_in).0.map_err(|second| {
-        // The one that isn't about the binding.
-        if refusal.to_ascii_lowercase().contains("channel-binding") {
-            second
-        } else {
-            error
+        (None, Some(kind)) => {
+            let (result, second) = once(Some(kind), kept_form, &sign_in);
+            let Err(again) = result else { return result };
+            // The one that isn't about the binding.
+            let error = if first.about_binding() { again } else { error };
+            match second.other_form().filter(|_| kept_form.is_none()) {
+                Some(form) => once(Some(kind), Some(form), &sign_in).0.map_err(|_| error),
+                None => Err(error),
+            }
         }
-    })
+    }
 }

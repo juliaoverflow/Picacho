@@ -77,7 +77,6 @@ manage-backend-the-server-omitted-requested-headers-cached = サーバーが一�
 
 manage-backend-the-server-reset-this-mailboxs-message = サーバーがこのメールボックスのメッセージ ID をリセットしました。このメールボックスを更新してください。
 
-manage-backend-duplicate-imap-flags-response = IMAP のフラグの応答が重複しています
 
 manage-backend-duplicate-imap-header-response = IMAP のヘッダーの応答が重複しています
 

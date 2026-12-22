@@ -305,3 +305,31 @@ filters-calendar-public-events = И события без приглашения
 filters-calendar-delete-cancelled = Удалять отменённые события
 
 filters-calendar-caption = Только для надёжных отправителей: сервер меняет ваш календарь без вопросов.
+
+filters-test-address-book = { $negate ->
+        [yes] { $field } нет в адресной книге
+       *[no] { $field } есть в адресной книге
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field } нет в списке «{ $list }»
+       *[no] { $field } есть в списке «{ $list }»
+    }
+
+filters-address-book-caption = Адресная книга, которую почтовый сервер ведёт для этой учётной записи. Она может отличаться от контактов Picacho.
+
+filters-notify = Уведомить
+
+filters-act-notify = уведомить { $to }
+
+filters-act-notify-with = уведомить { $to } с темой «{ $text }»
+
+filters-notify-subject = Тема (необязательно)
+
+filters-notify-caption = На каждое письмо сервер отправляет на этот адрес короткое уведомление. Если тема не указана, берётся тема письма.
+
+filters-no-failure-notices = Без уведомлений о недоставке
+
+filters-no-failure-notices-caption = Если письмо не удастся доставить на этот адрес, никто об этом не узнает.
+
+filters-act-without-failure-notices = { $action }, без уведомлений о недоставке

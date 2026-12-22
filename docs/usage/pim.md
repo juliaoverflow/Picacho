@@ -23,7 +23,13 @@ Calendar, contacts, tasks, sharing, time-blocking, meetings.
   With no base DN, the server's default naming context is used. Its people with an address are kept for suggestions as you type, read a page at a time (**People kept on this device**: Search only, 1000, 5000 or 10,000).
   With **Look up as you type** (on unless turned off), the composer also asks the workspace's directories after a short pause in typing a recipient, beside the address book.
   **Search the server** in Contacts finds anyone else by the start of a name, user name or address.
-  Referrals aren't followed. A directory is read-only: editing one of its people keeps a copy on this device, and new contacts go to another address book.
+  Where more people match than are kept or shown, a server that can sort gives the first by name.
+  A server that keeps track of changes (OpenLDAP with its `syncprov` overlay, for one) sends only what changed since the last read, as long as it has no more people than are kept.
+  On a computer, Picacho stays connected to such a server and shows changes as they're made. On a phone it reads them when contacts are read, to save battery.
+  Settings shows who the directory says you're signed in as, if it says.
+  **Change Password** changes the password you sign in to the directory with, where the server offers it (not with Kerberos or a client certificate). It asks for the current password, and saves the new one in the system keychain.
+  Your other address books that sign in to the same server as the same user get the new password too. If one can't be saved, Settings says which.
+  Referrals aren't followed. Otherwise a directory is read-only: editing one of its people keeps a copy on this device, and new contacts go to another address book.
   Address-book people are suggested before people from mail.
 - **More on a contact**: the contact editor also shows and changes a card's labels on addresses, numbers and postal addresses (written before the value: `work: ana@example.com`, `cell, pref: +46 70 123 45 67`, `pref` marking the one to use first), its name in other languages (`sv: Ana Ek`, vCard's ALTID), role, gender (`F`, or `O; non-binary`), tags, the languages to speak with them, time zone, position (`59.33, 18.07`), keys and certificates (an OpenPGP key or S/MIME certificate the card holds is shown by its fingerprint;
   one elsewhere by its address), calendars, free/busy and where invitations go, expertise, hobbies and interests (each with a level: `expert: chemistry`, `high: sailing`), directories, logo and sound.
@@ -76,6 +82,8 @@ Calendar, contacts, tasks, sharing, time-blocking, meetings.
   A calendar's description, where the server keeps one, shows under its name in Settings → Calendar.
   CalDAV calendars are listed in the order other apps keep on the server (Apple's calendar order);
   those without one come last. **Move Up** and **Move Down** beside a calendar change it there, for your other apps too.
+  Where no calendar has such an order but the server keeps your calendars in one of its own (WebDAV ordered collections), they're listed in that, and moving one changes it there. Address books are listed in the server's order too.
+  If a server that keeps an order won't take yours, Picacho keeps it on this device until the order changes on the server.
   A repeating event whose rule Picacho can't read (a calendar system it doesn't know) shows at the times the CalDAV server works out, for the month back and year ahead it reads (outside that, at its first time);
   calendars you can only read bring a series' changed occurrences from a month back on, so further back such a series shows at its usual times.
 - **Tasks, notes and free/busy by mail** (iMIP's VTODO, VJOURNAL and VFREEBUSY, RFC 5546): a task someone assigns you shows a card with its title, due date, priority, who it's from and who it's for, with **Accept**, **Decline** and **Couldn't Do It**, which send the sender an answer from the address it was assigned to;

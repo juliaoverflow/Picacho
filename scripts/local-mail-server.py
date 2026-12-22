@@ -95,6 +95,7 @@ class LocalMailServer:
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.tls.load_cert_chain(self.certificate, key)
         self.config = self.root / "dovecot.conf"
+        capability = os.environ.get("PICACHO_FIXTURE_CAPABILITY")
         self.config.write_text(
             "dovecot_config_version = 2.4.1\n"
             "dovecot_storage_version = 2.4.1\n"
@@ -104,6 +105,9 @@ class LocalMailServer:
             f"default_login_user = {getpass.getuser()}\n"
             f"default_internal_user = {getpass.getuser()}\n"
             "auth_allow_cleartext = yes\nssl = no\n"
+            # Fewer extensions than Dovecot has, to check what Picacho does
+            # without them.
+            + (f"imap_capability = {capability}\n" if capability else "")
         )
         (self.root / "run").mkdir()
 
@@ -123,6 +127,8 @@ class LocalMailServer:
             elif protocol == "imap" and command == b"LOGIN":
                 tls.sendall(fields[0] + b" OK fixture authenticated\r\n")
                 return True
+            elif protocol == "pop3" and command == b"CAPA":
+                tls.sendall(b"-ERR\r\n")
             elif protocol == "pop3" and command == b"USER":
                 tls.sendall(b"+OK\r\n")
             elif protocol == "pop3" and command == b"PASS":

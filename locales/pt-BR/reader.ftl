@@ -364,8 +364,19 @@ reader-feedback-envelope-to = Destinatário do envelope
 reader-feedback-arrived = Recebida
 
 reader-feedback-failed-check = Verificação com falha
+reader-feedback-check = { $check ->
+        [adsp] o domínio diz que assina todos os seus e-mails (ADSP)
+        [bodyhash] DKIM: o texto mudou depois de assinado
+        [revoked] DKIM: a chave foi revogada
+        [signature] DKIM: a assinatura não é válida
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] outra
+    }
 reader-feedback-unaligned = Não alinhado
 reader-feedback-dkim-signature = Assinatura DKIM
+reader-feedback-requested = Relatório solicitado
+reader-feedback-requested-by-signature = pela assinatura DKIM (r=y)
 reader-feedback-spf-record = Registro SPF
 reader-feedback-delivery = Entrega
 

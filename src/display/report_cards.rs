@@ -378,7 +378,7 @@ impl MailApp {
         let heading = t!(
             "reader-dmarc-report-from",
             organization = organization,
-            domain = report.published.domain.clone(),
+            domain = links::shown_domain(&report.published.domain),
             start = report.begin.map(day).unwrap_or_default(),
             end = report.end.map(day).unwrap_or_default()
         );
@@ -511,11 +511,13 @@ impl MailApp {
         }
         row(t!("reader-report-sending-server"), &report.source(), true);
         row(t!("reader-feedback-arrived"), &report.arrival_date, false);
-        row(
-            t!("reader-feedback-failed-check"),
-            &report.auth_failure,
-            false,
-        );
+        let check = report.failure();
+        let failed = if check.is_empty() {
+            report.auth_failure.clone()
+        } else {
+            t!("reader-feedback-check", check = check)
+        };
+        row(t!("reader-feedback-failed-check"), &failed, false);
         for domain in &report.domains {
             row(t!("reader-report-domain"), domain, false);
         }
@@ -544,6 +546,14 @@ impl MailApp {
         .collect::<Vec<_>>()
         .join("; ");
         row(t!("reader-feedback-dkim-signature"), &signature, true);
+        // RFC 6651 §3.1.
+        if report.requested {
+            row(
+                t!("reader-feedback-requested"),
+                t!("reader-feedback-requested-by-signature"),
+                false,
+            );
+        }
         for record in &report.spf_dns {
             row(t!("reader-feedback-spf-record"), record, true);
         }
@@ -592,10 +602,10 @@ impl MailApp {
         Some(card.into_any_element())
     }
 
-    /// The dev driver's `feedback`: a spam report shown on the open
-    /// message, in memory only.
+    /// The dev driver's `feedback`: a spam report, or a DKIM failure's,
+    /// shown on the open message, in memory only.
     #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
-    pub(super) fn stage_feedback_report(&mut self) {
+    pub(super) fn stage_feedback_report(&mut self, dkim: bool) {
         let Some(id) = self.selected.clone() else {
             return;
         };
@@ -619,6 +629,18 @@ impl MailApp {
                 message_id: "8787KJKJ3K4J3K4J3K4J3.mail@example.net".into(),
             },
             ..Default::default()
+        };
+        let report = if dkim {
+            crate::sync::arf::FeedbackReport {
+                kind: Kind::AuthFailure,
+                auth_failure: "bodyhash".into(),
+                dkim_domain: "example.com".into(),
+                dkim_selector: "jan2012".into(),
+                requested: true,
+                ..report
+            }
+        } else {
+            report
         };
         self.delivery_reports.insert(id.clone(), None);
         self.feedback_reports.insert(id, report);
@@ -692,7 +714,9 @@ mod tests {
             ..Default::default()
         };
         let feedback = crate::sync::arf::FeedbackReport {
-            kind: Kind::Abuse,
+            kind: Kind::AuthFailure,
+            auth_failure: "bodyhash".into(),
+            requested: true,
             source_ip: "192.0.2.1".into(),
             original: crate::sync::arf::Original {
                 subject: "Earn money".into(),

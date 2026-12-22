@@ -311,3 +311,39 @@ filters-server-reply-turn-off = Turn Off
 filters-vacation-formatted = Formatted version
 filters-vacation-formatted-caption = Sent instead of the text by mail apps that show formatting. Change the text alone and this is made again from it; empty it to send the text only.
 filters-vacation-html-placeholder = <p>I'm away until Monday.</p>
+
+# Filters that look in an address book or list the server keeps (Sieve's extlists, RFC 6134).
+# $field: what it looks at (From, To…); $negate: yes for “isn't”
+filters-test-address-book = { $negate ->
+        [yes] { $field } isn't in the address book
+       *[no] { $field } is in the address book
+    }
+
+# $list: the list's address, such as tag:example.com,2011-01-01:friends
+filters-test-list = { $negate ->
+        [yes] { $field } isn't in the list “{ $list }”
+       *[no] { $field } is in the list “{ $list }”
+    }
+
+filters-address-book-caption = The address book your mail server keeps for this account, which may differ from Picacho's contacts.
+
+# Sieve's notify (RFC 5436): the server mails another address about a message.
+filters-notify = Notify
+
+# What a filter does, in the list of filters
+filters-act-notify = notify { $to }
+
+# $text: the notification's subject
+filters-act-notify-with = notify { $to } with “{ $text }”
+
+filters-notify-subject = Subject (optional)
+
+filters-notify-caption = The server sends this address a short email for each message. Without a subject of its own, it has the message's.
+
+# Beside Send on (Sieve's redirect-dsn, RFC 6009): a choice, on or off
+filters-no-failure-notices = No failure notices
+
+filters-no-failure-notices-caption = If mail can't be delivered to this address, nobody is told.
+
+# $action: filters-send-on-to or filters-send-a-copy-to
+filters-act-without-failure-notices = { $action }, without failure notices

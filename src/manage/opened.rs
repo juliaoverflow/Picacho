@@ -163,7 +163,7 @@ impl Backend {
                     return self.api_attachment_into(a, m, &attachment, &mut out);
                 }
                 return self.with_imap(a, |c| {
-                    c.select_for(m)?;
+                    let (_, m) = &c.here(m)?;
                     self.fetch_attachment_into(c, m, &attachment, &mut out)
                 });
             }

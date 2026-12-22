@@ -31,7 +31,7 @@ pub(super) fn request_object(
     };
     let algs = &metadata.request_object_algs;
     let Some(key) = key.filter(|k| {
-        algs.iter().any(|a| a == k.alg()) || (metadata.require_signed_request && algs.is_empty())
+        jose::takes(algs, k.alg()) || (metadata.require_signed_request && algs.is_empty())
     }) else {
         ensure!(
             !metadata.require_signed_request,

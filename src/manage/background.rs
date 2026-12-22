@@ -1435,6 +1435,7 @@ fn watch(
             backend.stop_watching(id);
         }
     }
+    backend.watch_directories(|| {});
     for a in accounts {
         if a.provider == Provider::Pop3
             || a.incoming_host.is_empty()

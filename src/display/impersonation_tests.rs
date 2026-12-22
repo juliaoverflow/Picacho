@@ -183,13 +183,32 @@ fn mail_asking_for_a_sign_in_code_is_pointed_out(cx: &mut TestAppContext) {
     };
     let page = "https://microsoft.com/devicelogin";
     let link = format!("<p>HR7KXQ9TP</p><a href=\"{page}\">Join</a>");
+    let raw = {
+        use base64::Engine as _;
+        let png = crate::manage::qr::testing::picture(&[page], 4);
+        let png = base64::engine::general_purpose::STANDARD.encode(png);
+        format!(
+            "From: ana.lima@acmeworks.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nScan to join\r\n--b\r\nContent-Type: image/png; name=join.png\r\nContent-Disposition: attachment; filename=join.png\r\nContent-Transfer-Encoding: base64\r\n\r\n{png}\r\n--b--\r\n"
+        )
+    };
+    let mut attached = ask("attached", "Scan to join", None);
+    let account = store.accounts().unwrap().remove(0);
+    let parsed =
+        crate::sync::mime::parse_message(raw.as_bytes(), &account, "x", Folder::Inbox, "INBOX", 1)
+            .unwrap();
+    assert_eq!(parsed.attachments().len(), 1);
+    attached.set_attachments(parsed.attachments().to_vec());
     store
         .save_messages(&[
             ask("code", &format!("Enter HR7KXQ9TP at {page}"), None),
             ask("link", "Join", Some(&link)),
             ask("page", &format!("About {page}"), None),
             ask("own", "Your code is HR7KXQ9TP", None),
+            attached,
         ])
+        .unwrap();
+    store
+        .save_raw(&format!("{id}:attached"), raw.as_bytes())
         .unwrap();
     let (view, cx) = open(store.clone(), cx);
     cx.simulate_resize(size(px(1440.), px(900.)));
@@ -198,7 +217,12 @@ fn mail_asking_for_a_sign_in_code_is_pointed_out(cx: &mut TestAppContext) {
         Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
         cx,
     );
-    for (name, warned) in [("code", true), ("link", true), ("page", false)] {
+    for (name, warned) in [
+        ("code", true),
+        ("link", true),
+        ("page", false),
+        ("attached", true),
+    ] {
         read(&view, &format!("{id}:{name}"), cx);
         frame(cx);
         assert_eq!(

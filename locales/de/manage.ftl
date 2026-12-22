@@ -97,7 +97,6 @@ manage-backend-the-server-omitted-requested-headers-cached = Der Server hat eini
 
 manage-backend-the-server-reset-this-mailboxs-message = Der Server hat die Nachrichtenkennungen dieses Postfachs zurückgesetzt. Aktualisieren Sie dieses Postfach.
 
-manage-backend-duplicate-imap-flags-response = Doppelte IMAP-Flags-Antwort
 
 manage-backend-duplicate-imap-header-response = Doppelte IMAP-Header-Antwort
 

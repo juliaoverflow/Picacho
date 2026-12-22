@@ -980,8 +980,9 @@ fn sign_part_preferring(
 /// copied into the Cryptographic Payload. Bcc never is (RFC 9788 §11.4):
 /// each Bcc recipient gets a copy of their own, and inside it would show
 /// them to everyone who can decrypt. To be merged with the hp sub-lane's
-/// OpenPGP helper, which uses the same set.
-const INNER_HEADERS: [&str; 9] = [
+/// OpenPGP helper, which uses the same set: a security label, which can
+/// itself be sensitive (RFC 7444 §7), goes with them.
+const INNER_HEADERS: [&str; 10] = [
     "from",
     "to",
     "cc",
@@ -991,6 +992,7 @@ const INNER_HEADERS: [&str; 9] = [
     "message-id",
     "in-reply-to",
     "references",
+    "sio-label",
 ];
 
 /// A header section's fields, each with its folded lines, and the name
@@ -1023,7 +1025,8 @@ fn header_fields(head: &str) -> Vec<(String, String)> {
 
 /// `outer` (a header section) with its Subject reading "..." (RFC 9788
 /// §5.2.1 step 2, the obscured value §3.4 recommends); without one, a
-/// Subject "..." is added, so no client shows an empty one.
+/// Subject "..." is added, so no client shows an empty one. Its security
+/// label is left out.
 fn obscured_subject(outer: &[u8]) -> Vec<u8> {
     let latin1 = |b: &[u8]| -> String { b.iter().map(|&c| c as char).collect() };
     let mut out = String::new();
@@ -1034,7 +1037,7 @@ fn obscured_subject(outer: &[u8]) -> Vec<u8> {
                 out.push_str("Subject: ...\r\n");
                 done = true;
             }
-        } else {
+        } else if name != "sio-label" {
             out.push_str(&field);
         }
     }
@@ -1098,6 +1101,9 @@ fn protected_part(part: &[u8], outer: &[u8], encrypt: bool, hide_subject: bool) 
             // an obscured Subject is recorded obscured.
             if hide_subject && name == "subject" {
                 new_head.push_str("HP-Outer: Subject: ...\r\n");
+                continue;
+            }
+            if hide_subject && name == "sio-label" {
                 continue;
             }
             new_head.push_str(&format!("HP-Outer: {field}"));
@@ -3847,6 +3853,18 @@ pub(crate) mod tests {
                 && !inner.contains("HP-Outer: Subject: Plans"),
             "{inner}"
         );
+        // A security label goes with the subject: inside, and not recorded
+        // as having been outside.
+        let labelled = [b"SIO-Label: marking=SECRET\r\n".as_slice(), WITH_BCC].concat();
+        let hidden =
+            protect_with_options(&ana, &labelled, "ana@example.org", &[], true, true, true)
+                .unwrap();
+        assert!(!String::from_utf8_lossy(&hidden).contains("SIO-Label"));
+        let (readable, ..) = open_with(&hidden, &ana, &test_authority()).unwrap();
+        assert!(String::from_utf8_lossy(&readable).contains("SIO-Label: marking=SECRET\r\n"));
+        let (part, outer) = split(&labelled);
+        let inner = String::from_utf8(protected_part(&part, &outer, true, true)).unwrap();
+        assert_eq!(inner.matches("SIO-Label").count(), 1, "{inner}");
         // Off: as before.
         let shown = protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, true, false)
             .unwrap();

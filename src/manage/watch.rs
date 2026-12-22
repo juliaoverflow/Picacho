@@ -12,8 +12,8 @@
 //! account lock, so IDLE never changes the cache itself. Polling stays as
 //! the fallback for servers without IDLE and while a watcher reconnects.
 use super::*;
+use crate::sync::wire::Interrupter;
 use std::{
-    net::TcpStream,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -34,7 +34,7 @@ const UNANNOUNCED_CHANGES: u8 = 2;
 pub(super) struct Watcher {
     stop: Arc<AtomicBool>,
     /// The waiting connection's socket, to end its read at once.
-    socket: Arc<Mutex<Option<TcpStream>>>,
+    socket: Arc<Mutex<Option<Interrupter>>>,
     /// The mailbox it waits in.
     mailbox: Mailbox,
     /// Its server agreed to NOTIFY: it hears about every mailbox.
@@ -53,14 +53,14 @@ impl Watcher {
             thread.unpark();
         }
         if let Some(socket) = self.socket.lock().unwrap().take() {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            socket.stop();
         }
     }
 }
 /// Waits `wait` on a watcher's own thread, or less once `stop` is set
 /// (`Watcher::stop` wakes it). Asleep meanwhile, rather than waking every
 /// moment to look. Returns whether it was stopped.
-fn pause(stop: &AtomicBool, wait: Duration) -> bool {
+pub(super) fn pause(stop: &AtomicBool, wait: Duration) -> bool {
     let until = std::time::Instant::now() + wait;
     loop {
         if stop.load(Ordering::Acquire) {
@@ -941,6 +941,7 @@ impl Backend {
                             if stop.load(Ordering::Acquire) {
                                 break;
                             }
+                            backend.tell_alerts(&a);
                             notifying.store(false, Ordering::Release);
                             // A watch that worked and then dropped (the
                             // network went away) starts backing off afresh.
@@ -1009,6 +1010,7 @@ impl Backend {
         for w in inboxes.iter().chain(&folders) {
             w.stop();
         }
+        self.stop_directory_watches();
         self.stop_live();
     }
     /// Signs out of the account's connections (pooled and watching), so the
@@ -1030,7 +1032,7 @@ impl Backend {
         a: &Account,
         mailbox: &Mailbox,
         stop: &AtomicBool,
-        socket: &Mutex<Option<TcpStream>>,
+        socket: &Mutex<Option<Interrupter>>,
         notifying: &AtomicBool,
         changed: &(dyn Fn(Mailbox) + Send + Sync),
         watched: &mut bool,
@@ -1046,7 +1048,7 @@ impl Backend {
         }
         let ext = c.extensions()?;
         if !ext.idle {
-            let _ = c.session.logout();
+            c.session.sign_off();
             return Ok(Ended::Unsupported);
         }
         let names = c.names(false)?.to_vec();
@@ -1064,6 +1066,7 @@ impl Backend {
             tap.start();
             let outcome = c.session.idle_wait(RENEW_IDLE)?;
             let heard = tap.take();
+            self.tell_alerts(a);
             if stop.load(Ordering::Acquire) {
                 break;
             }
@@ -1104,7 +1107,7 @@ impl Backend {
                 changed(mailbox.clone());
             }
         }
-        let _ = c.session.logout();
+        c.session.sign_off();
         Ok(Ended::Stopped)
     }
 }

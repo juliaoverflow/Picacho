@@ -307,3 +307,31 @@ filters-calendar-public-events = Auch Termine ohne Einladung
 filters-calendar-delete-cancelled = Abgesagte Termine entfernen
 
 filters-calendar-caption = Nur für vertrauenswürdige Absender: Der Server ändert deinen Kalender, ohne zu fragen.
+
+filters-test-address-book = { $negate ->
+        [yes] { $field } steht nicht im Adressbuch
+       *[no] { $field } steht im Adressbuch
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field } steht nicht in der Liste „{ $list }“
+       *[no] { $field } steht in der Liste „{ $list }“
+    }
+
+filters-address-book-caption = Das Adressbuch, das Ihr Mailserver für dieses Konto führt. Es kann von den Kontakten in Picacho abweichen.
+
+filters-notify = Benachrichtigen
+
+filters-act-notify = { $to } benachrichtigen
+
+filters-act-notify-with = { $to } mit „{ $text }“ benachrichtigen
+
+filters-notify-subject = Betreff (optional)
+
+filters-notify-caption = Der Server sendet dieser Adresse für jede Nachricht eine kurze E-Mail. Ohne eigenen Betreff trägt sie den der Nachricht.
+
+filters-no-failure-notices = Keine Fehlermeldungen
+
+filters-no-failure-notices-caption = Kann eine Mail an diese Adresse nicht zugestellt werden, erfährt es niemand.
+
+filters-act-without-failure-notices = { $action }, ohne Fehlermeldungen

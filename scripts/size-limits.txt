@@ -3,12 +3,12 @@
 # (scripts/check-sizes.sh --update), raise one only with a reason.
 src/display/cli.rs 6315
 src/display/ui.rs 707
-src/manage/backend.rs 8859
-src/manage/calendar.rs 7291
+src/manage/backend.rs 8834
+src/manage/calendar.rs 7286
 src/manage/extension_tests.rs 5029
 src/manage/jmap_tests.rs 8380
 src/manage/store.rs 11115
 src/sync/ical.rs 6056
 src/sync/jmap.rs 7200
 src/sync/jscal.rs 6315
-src/sync/smtp.rs 5016
+src/sync/smtp.rs 5014

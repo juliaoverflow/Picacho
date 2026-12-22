@@ -270,6 +270,38 @@ contacts-ldap-live-on = 輸入時會向目錄查詢。
 
 contacts-ldap-live-off = 輸入時不再向目錄查詢。
 
+contacts-ldap-signed-in-as = 已登入為 { $who }
+
+contacts-ldap-signed-in-as-no-one = 目錄將你視為匿名使用者。
+
+contacts-ldap-password = 目錄密碼
+
+contacts-ldap-password-hint = 在目錄中變更密碼，所有使用它的地方都會受影響。
+
+contacts-ldap-change-password = 變更密碼
+
+contacts-ldap-current-password = 目前的密碼
+
+contacts-ldap-new-password = 新密碼
+
+contacts-ldap-new-password-again = 再次輸入新密碼
+
+contacts-ldap-passwords-differ = 兩次輸入的新密碼不一致。
+
+contacts-ldap-password-changed = 密碼已變更
+
+contacts-ldap-password-not-saved = 密碼已變更，但這部裝置無法儲存它。請記下來：結束 Picacho 後它就會忘記。{ $error }
+
+contacts-ldap-password-not-saved-for = 無法為使用相同登入資訊的 { $directory } 儲存新密碼。請記下來：結束 Picacho 後它就會忘記。{ $error }
+
+contacts-ldap-password-chosen = 目錄選擇了另一個密碼
+
+contacts-ldap-password-chosen-hint = 這就是你現在的密碼。它只在這裡顯示。
+
+contacts-ldap-password-copy = 複製
+
+contacts-ldap-password-done = 完成
+
 crm-people = 聯絡人
 crm-companies = 公司
 crm-keep-in-touch = 保持聯絡

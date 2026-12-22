@@ -153,7 +153,7 @@ impl Backend {
             &a.ews_endpoint(),
             user,
             ews::auth(a, secret),
-            self.account_tls(a)?,
+            self.token_tls(a, secret)?,
             self.eas_state(a),
             move |state| {
                 if let Ok(json) = serde_json::to_string(state) {

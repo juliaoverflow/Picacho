@@ -157,3 +157,19 @@ network-dns-over-https = DNS over HTTPS
 network-dns-over-tls = DNS over TLS
 
 network-dot-address-caption = 服务名称，端口不是 853 时附上端口，如 dns.example 或 dns.example:853。
+
+network-dns-over-quic = DNS over QUIC
+
+network-doh-network = 我的网络的 DNS 服务器
+
+network-doh-network-caption = 网络的 DNS 服务器支持时加密，否则与“关闭”时一样查询。
+
+network-dns-now-checking = 正在检查你的网络支持什么…
+
+network-dns-now-encrypted = 目前已加密：由你的网络的 DNS 服务器（{ $resolver }）通过 { $protocol } 查询。
+
+network-dns-now-not-offered = 目前未加密：你的网络的 DNS 服务器没有提供 Picacho 可用的加密连接。
+
+network-dns-now-unverified = 目前未加密：你的网络的 DNS 服务器提供加密，但 Picacho 无法确认该服务器确实属于它。
+
+network-dns-now-local = 目前 Picacho 未加密：由这台电脑上的 DNS 服务器应答，Picacho 无法判断它是否加密。

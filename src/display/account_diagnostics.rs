@@ -910,6 +910,7 @@ impl MailApp {
                 e.endpoint.port,
                 e.endpoint.protocol.label()
             )))
+            .children(e.dns.iter().map(|r| self.dns_reason(r)))
             .child(heading(t!("diagnostics-security-tls").to_owned()));
         match &e.tls {
             Ok(tls) => {
@@ -1000,6 +1001,14 @@ impl MailApp {
         out
     }
 
+    /// Why the resolver says a name couldn't be looked up (RFC 8914).
+    fn dns_reason(&self, reason: &crate::sync::dns::ede::Reason) -> Div {
+        div()
+            .text_size(self.ts(12.))
+            .text_color(rgb(self.colors().warning))
+            .child(reason.label())
+    }
+
     fn domain_check_view(&self, d: &DomainCheck) -> Stateful<Div> {
         let c = self.colors();
         let error = |text: &str| {
@@ -1038,6 +1047,7 @@ impl MailApp {
             ),
             Err(e) => error(e),
         });
+        out = out.children(d.dns.iter().map(|r| self.dns_reason(r)));
         // MTA-STS.
         out = out.child(match &d.mta_sts {
             Ok(None) => self.diag_pair("MTA-STS", t!("diagnostics-mta-sts-none")),

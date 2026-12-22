@@ -1692,6 +1692,19 @@ sync-sieve-matches = matches
 
 sync-sieve-matches-the-pattern = matches the pattern
 
+# A choice beside contains, is and matches: the address is in the address book. Short, on a narrow button
+sync-sieve-address-book = address book
+
+sync-sieve-this-server-cant-look-in-lists = This server can't look in address books or lists from this filter.
+
+sync-sieve-isnt-a-list-filters-can-use = “{ $list }” isn't a list filters can use.
+
+sync-sieve-this-server-cant-notify = This server can't notify anyone from a filter.
+
+sync-sieve-this-server-cant-leave-out-failure-notices = This server can't turn off failure notices for mail a filter sends on.
+
+sync-sieve-enter-the-address-notified = Enter the one address to notify.
+
 sync-sieve-the-account-has-no-room-for = the account has no room for more filters
 
 sync-sieve-the-server-is-busy-try-again = the server is busy; try again later
@@ -1731,6 +1744,24 @@ sync-sieve-parse-comes-only-after-an-if = “{ $command }” comes only right af
 sync-sieve-parse-needs-a-test-and-a-block = “{ $command }” isn't written as Sieve has it: “if” and “elsif” take a test and a block, “else” a block alone.
 
 sync-sieve-parse-takes-no-test = “{ $command }” takes no test: is a “;” missing at its end?
+
+# $command: the command, test or tag, as the script has it (fileinto, :copy)
+sync-sieve-parse-needs-the-extension = “{ $command }” needs the “{ $extension }” extension in “require”.
+
+sync-sieve-parse-ihave-names-extensions = “ihave” takes the names of extensions, as a string or a list of strings.
+
+sync-sieve-parse-error-takes-a-message = “error” takes one message.
+
+sync-sieve-parse-environment-takes = “environment” takes the name of an item and the values to compare it with.
+
+sync-sieve-parse-convert-takes = “convert” takes the type to convert, the type to make and a list of parameters.
+
+sync-sieve-parse-argument-doesnt-fit = “{ $command }” can't have “{ $argument }” here.
+
+# $example: one or more values as a script has them, in quotes: "NEVER", "FAILURE,DELAY"
+sync-sieve-parse-write-it-like = Write “{ $argument }” like this: { $example }
+
+sync-sieve-parse-needs-a-time-limit = “{ $argument }” needs “:bytimerelative” or “:bytimeabsolute” beside it.
 
 sync-sieve-the-script-is-too-long = The script is too long: Picacho uploads scripts of up to { $kb } KB.
 
@@ -2313,6 +2344,24 @@ sync-ldap-no-directory-server-was-found = No directory server was found.
 
 sync-ldap-name-the-directorys-server-or-its = Name the directory's server (ldaps://ldap.example.com), or give a base DN with its domain (ldap:///dc=example,dc=com) or sign in as user@domain so it can be found.
 
+sync-ldap-the-current-password-is-wrong = The current password is wrong.
+
+# $message: what the server said, if anything
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] The directory refused the new password.
+       *[why] The directory refused the new password: { $message }
+    }
+
+sync-ldap-the-directory-doesnt-let-you-change = The directory doesn't let you change this password.
+
+sync-ldap-changing-the-password-needs-encryption = The password can only be changed over an encrypted connection.
+
+sync-ldap-the-directory-doesnt-change-passwords = The directory doesn't offer changing passwords.
+
+sync-ldap-the-directory-didnt-say-whether-the-password = The directory didn't say whether the password was changed. If the old one stops working, use the new one.
+
+sync-ldap-write-a-new-password = Write a new password.
+
 # src/sync/google/share.rs, src/sync/graph/share.rs and src/sync/ews/share.rs:
 # sharing calendars and contacts at Google, Microsoft 365 and Exchange.
 # "Google Workspace" stays as it is.
@@ -2617,6 +2666,14 @@ sync-dns-address-not-tls = Give the service's name, such as dns.example, or a tl
 
 sync-dns-tls-address-invalid = That isn't a DNS over TLS address.
 
+sync-dns-address-not-quic = Give the service's name, such as dns.example, or a quic:// address.
+
+sync-dns-quic-address-invalid = That isn't a DNS over QUIC address.
+
+sync-dns-quic-port-refused = DNS over QUIC can't use port 53.
+
+sync-dns-service-without-quic = This service doesn't offer DNS over QUIC.
+
 sync-dns-encrypted-unavailable = The encrypted DNS service can't be used.
 
 sync-dns-encrypted-timed-out = The encrypted DNS service didn't answer in time.
@@ -2627,7 +2684,12 @@ sync-oauth-signed-request-needs-key = This sign-in only takes signed requests. G
 
 sync-oauth-exchange-not-an-access-token = The sign-in server didn't give an access token for this server.
 
-sync-oauth-key-unsupported = Picacho takes RSA keys of 2048 bits or more, or P-256 keys.
+sync-oauth-key-kind-unsupported = Picacho takes RSA keys of 2048 bits or more, and P-256, Ed25519 and Ed448 keys.
+
+# $alg: the kind of key, such as Ed25519
+sync-oauth-key-alg-not-taken = The sign-in service doesn't take { $alg } keys. Ask your administrator for an RSA or P-256 key.
+
+sync-oauth-token-bound-to-another-certificate = The sign-in service tied its token to another certificate.
 
 sync-oauth-key-unreadable = The file has no private key Picacho can read. Keys protected with a passphrase aren't supported.
 

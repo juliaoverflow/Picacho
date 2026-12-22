@@ -1,7 +1,20 @@
 //! A small directory on loopback (`fake`), speaking LDAP as servers do:
 //! binds, the root DSE, searches evaluated against its entries with
-//! paging, size limits and search references, StartTLS and LDAPS.
+//! paging, size limits and search references, StartTLS and LDAPS; and, as
+//! `Traits` say, sorting, "Who am I?", changing passwords and content
+//! synchronization (`sync_tests.rs`, `persist_tests.rs`), well or badly.
+//! Synchronizing well, it answers as OpenLDAP 2.7 was seen to
+//! (`live_tests.rs`), also where RFC 4533 has it otherwise.
 use super::*;
+
+#[path = "extension_tests.rs"]
+mod extension_tests;
+#[path = "live_tests.rs"]
+pub(crate) mod live_tests;
+#[path = "persist_tests.rs"]
+mod persist_tests;
+#[path = "sync_tests.rs"]
+mod sync_tests;
 
 pub(crate) mod fake {
     use super::super::{ber, *};
@@ -28,11 +41,176 @@ pub(crate) mod fake {
         pub start_tls: usize,
         /// The tokens of SASL GSSAPI binds, as received.
         pub sasl: Vec<Vec<u8>>,
+        /// Each request to sort: the rule named, if one was.
+        pub sorts: Vec<Option<String>>,
+        /// Each request to synchronize: its cookie, if it had one.
+        pub syncs: Vec<Option<String>>,
+        /// Each request to change a password: the user named, if one was,
+        /// the old password and the new.
+        pub password_changes: Vec<(Option<String>, String, String)>,
+        pub who_am_i: usize,
+        /// Searches that were to stay open, and those abandoned.
+        pub persists: usize,
+        pub abandons: usize,
+        /// Connections made.
+        pub connections: usize,
     }
 
     pub(crate) struct Fake {
         pub port: u16,
         pub seen: Arc<Mutex<Seen>>,
+        state: Arc<State>,
+    }
+
+    impl Fake {
+        pub(crate) fn url(&self) -> String {
+            format!("ldap://127.0.0.1:{}", self.port)
+        }
+        pub(crate) fn seen(&self) -> Seen {
+            self.seen.lock().unwrap().clone()
+        }
+        /// Changes what the server does from here on.
+        pub(crate) fn be(&self, change: impl FnOnce(&mut Traits)) {
+            change(&mut self.state.traits.lock().unwrap());
+        }
+        pub(crate) fn password(&self) -> String {
+            self.state.password.lock().unwrap().clone()
+        }
+        /// Changes the directory's people, noting for synchronization who
+        /// was added, changed and removed.
+        pub(crate) fn edit(&self, change: impl FnOnce(&mut Vec<Person>)) {
+            let mut people = self.state.people.lock().unwrap();
+            let before = people.clone();
+            change(&mut people);
+            let mut log = self.state.log.lock().unwrap();
+            let mut edits = Vec::new();
+            for p in people.iter() {
+                if !before.contains(p) {
+                    edits.push((uuid_of(p), false));
+                }
+            }
+            for p in &before {
+                if !people.iter().any(|now| uuid_of(now) == uuid_of(p)) {
+                    edits.push((uuid_of(p), true));
+                }
+            }
+            log.push(edits);
+        }
+    }
+
+    /// How a server sorts.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub(crate) enum Sorting {
+        /// The control is ignored.
+        #[default]
+        Unknown,
+        Works,
+        /// Only by its own rules: one named is inappropriate (as Active
+        /// Directory answers), and the entries come unsorted.
+        OwnRules,
+        /// The search fails with this result.
+        Fails(i64),
+        /// The search ends with this result before any entry.
+        Exhausts(i64),
+        /// The connection is closed.
+        HangsUp,
+    }
+
+    /// How a server answers "Who am I?".
+    #[derive(Clone, Debug, Default)]
+    pub(crate) enum Identity {
+        #[default]
+        Unknown,
+        Says(Vec<u8>),
+        /// Success, and no value.
+        Nothing,
+        Fails(i64),
+        HangsUp,
+    }
+
+    /// How a server changes passwords.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) enum PasswordChange {
+        #[default]
+        Unknown,
+        Works,
+        /// Refused, with why.
+        Refused(i64, &'static str),
+        /// Changed to one the server makes up.
+        Generates(&'static str),
+        /// Changed, with a value that can't be read.
+        Garbled,
+        /// The connection is closed instead of an answer, the password
+        /// changed or not.
+        HangsUp {
+            changed: bool,
+        },
+        /// Only this and binding are allowed (an expired password).
+        Expired,
+    }
+
+    /// How a server synchronizes content.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) enum Syncing {
+        #[default]
+        Unknown,
+        /// A present phase; in sets of UUIDs or an entry each.
+        Present {
+            sets: bool,
+        },
+        /// A delete phase.
+        Delete {
+            sets: bool,
+        },
+        PresentThenDelete,
+        /// The initial content, whatever the cookie.
+        IgnoresCookies,
+        /// The same, said to leave out only deletions, and with no cookie:
+        /// OpenLDAP's answer to a cookie it can't read.
+        MisreadsCookies,
+        /// e-syncRefreshRequired to any cookie.
+        LosesCookies,
+        /// e-syncRefreshRequired to a cookie from before this many edits,
+        /// naming the one from then to go on from.
+        NamesCookie(usize),
+        /// This result to any request.
+        Fails(i64),
+        /// These messages (operation, controls), whatever is asked.
+        Script(Vec<(Vec<u8>, Vec<u8>)>),
+        /// The connection is closed after the first entry.
+        HangsUp,
+    }
+
+    /// What a server does with a synchronization that is to go on
+    /// listening, once the content is up to date.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) enum Persisting {
+        #[default]
+        Works,
+        /// This result, instead of the content.
+        Fails(i64),
+        /// The connection is closed as it's asked.
+        HangsUp,
+        /// Nothing more is said, whatever is asked.
+        Silent,
+        /// The search ends with this result, naming this cookie.
+        Ends(i64, Option<&'static str>),
+        /// These messages (operation, controls), once.
+        Sends(Vec<(Vec<u8>, Vec<u8>)>),
+    }
+
+    /// What a server can do beyond the basics.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Traits {
+        pub sorting: Sorting,
+        pub identity: Identity,
+        pub passwords: PasswordChange,
+        pub syncing: Syncing,
+        pub persisting: Persisting,
+        /// Says it's Active Directory.
+        pub active_directory: bool,
+        /// The most entries it sends for a search without pages.
+        pub most: Option<usize>,
     }
 
     /// One person in the fake directory, by attribute.
@@ -60,6 +238,21 @@ pub(crate) mod fake {
         )
     }
 
+    /// `person`, with entry UUID `n`.
+    pub(crate) fn numbered(n: u32, cn: &str, mail: &str) -> Person {
+        let mut p = person(cn, mail);
+        let uuid = uuid::Uuid::from_u128(u128::from(n));
+        p.1.push(("entryUUID", vec![uuid.to_string().into_bytes()]));
+        p
+    }
+
+    fn uuid_of(p: &Person) -> uuid::Uuid {
+        p.1.iter()
+            .find(|(name, _)| *name == "entryUUID")
+            .and_then(|(_, v)| std::str::from_utf8(&v[0]).ok()?.parse().ok())
+            .unwrap_or_default()
+    }
+
     /// Starts the fake with `people`, accepting `password` for `READER`.
     /// With `anonymous`, searching needs no sign-in.
     pub(crate) fn start(
@@ -71,26 +264,339 @@ pub(crate) mod fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Seen::default()));
-        let state = Arc::new((people, password.to_owned(), anonymous, tls));
+        let state = Arc::new(State {
+            people: Mutex::new(people),
+            log: Mutex::default(),
+            password: Mutex::new(password.to_owned()),
+            anonymous,
+            tls,
+            traits: Mutex::default(),
+        });
         let kept = seen.clone();
+        let shared = state.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
-                let state = state.clone();
+                let state = shared.clone();
                 let seen = kept.clone();
                 std::thread::spawn(move || {
                     let _ = serve(stream, &state, &seen);
                 });
             }
         });
-        Fake { port, seen }
+        Fake { port, seen, state }
     }
 
-    type State = (Vec<Person>, String, bool, Protection);
+    struct State {
+        people: Mutex<Vec<Person>>,
+        /// Each `Fake::edit`'s entries, and whether they're gone. A cookie
+        /// is how many edits its holder has seen.
+        log: Mutex<Vec<Vec<(uuid::Uuid, bool)>>>,
+        password: Mutex<String>,
+        anonymous: bool,
+        tls: Protection,
+        traits: Mutex<Traits>,
+    }
+
+    /// An ExtendedResponse with `value`.
+    fn extended(code: i64, message: &str, value: Option<&[u8]>) -> Vec<u8> {
+        let mut body = ber::Reader::new(&result(EXTENDED_RESPONSE, code, message))
+            .expect(EXTENDED_RESPONSE)
+            .unwrap()
+            .body
+            .to_vec();
+        if let Some(value) = value {
+            ber::tlv(&mut body, RESPONSE_VALUE, value);
+        }
+        let mut out = Vec::new();
+        ber::tlv(&mut out, EXTENDED_RESPONSE, &body);
+        out
+    }
+
+    /// A control with a SEQUENCE value `fill` writes.
+    pub(crate) fn response_control(kind: &str, fill: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut value = Vec::new();
+        ber::constructed(&mut value, ber::SEQUENCE, fill);
+        let mut out = Vec::new();
+        control(&mut out, kind, false, &value);
+        out
+    }
+
+    /// The Sync State control for entry `uuid`.
+    pub(crate) fn sync_state(state: i64, uuid: uuid::Uuid) -> Vec<u8> {
+        sync_state_at(state, uuid, None)
+    }
+
+    fn sync_state_at(state: i64, uuid: uuid::Uuid, cookie: Option<&str>) -> Vec<u8> {
+        response_control(sync::SYNC_STATE, |v| {
+            ber::integer(v, ber::ENUMERATED, state);
+            ber::tlv(v, ber::OCTET_STRING, uuid.as_bytes());
+            if let Some(cookie) = cookie {
+                ber::tlv(v, ber::OCTET_STRING, cookie.as_bytes());
+            }
+        })
+    }
+
+    pub(crate) fn sync_done(cookie: &[u8], refresh_deletes: bool) -> Vec<u8> {
+        response_control(sync::SYNC_DONE, |v| {
+            if !cookie.is_empty() {
+                ber::tlv(v, ber::OCTET_STRING, cookie);
+            }
+            if refresh_deletes {
+                ber::boolean(v, ber::BOOLEAN, true);
+            }
+        })
+    }
+
+    /// `sync_done` with a cookie of no octets.
+    fn sync_done_empty_cookie(refresh_deletes: bool) -> Vec<u8> {
+        response_control(sync::SYNC_DONE, |v| {
+            ber::tlv(v, ber::OCTET_STRING, b"");
+            if refresh_deletes {
+                ber::boolean(v, ber::BOOLEAN, true);
+            }
+        })
+    }
+
+    /// The end of the refresh stage, where the search stays open.
+    pub(crate) fn refreshed(cookie: &[u8], deletes: bool) -> Vec<u8> {
+        let tag = if deletes {
+            sync::REFRESH_DELETE
+        } else {
+            sync::REFRESH_PRESENT
+        };
+        let mut info = Vec::new();
+        ber::constructed(&mut info, tag, |v| {
+            if !cookie.is_empty() {
+                ber::tlv(v, ber::OCTET_STRING, cookie);
+            }
+        });
+        sync_info(&info)
+    }
+
+    pub(crate) fn new_cookie(cookie: &[u8]) -> Vec<u8> {
+        let mut info = Vec::new();
+        ber::tlv(&mut info, sync::NEW_COOKIE, cookie);
+        sync_info(&info)
+    }
+
+    /// A Sync Info message holding `info`.
+    pub(crate) fn sync_info(info: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        ber::constructed(&mut out, INTERMEDIATE_RESPONSE, |c| {
+            ber::tlv(c, REQUEST_NAME, sync::SYNC_INFO.as_bytes());
+            ber::tlv(c, REQUEST_VALUE, info);
+        });
+        out
+    }
+
+    pub(crate) fn sync_id_set(uuids: &[uuid::Uuid], deleted: bool) -> Vec<u8> {
+        sync_id_set_at(uuids, deleted, None)
+    }
+
+    fn sync_id_set_at(uuids: &[uuid::Uuid], deleted: bool, cookie: Option<&str>) -> Vec<u8> {
+        let mut info = Vec::new();
+        ber::constructed(&mut info, sync::SYNC_ID_SET, |v| {
+            if let Some(cookie) = cookie {
+                ber::tlv(v, ber::OCTET_STRING, cookie.as_bytes());
+            }
+            if deleted {
+                ber::boolean(v, ber::BOOLEAN, true);
+            }
+            ber::constructed(v, ber::SET, |set| {
+                for uuid in uuids {
+                    ber::tlv(set, ber::OCTET_STRING, uuid.as_bytes());
+                }
+            });
+        });
+        sync_info(&info)
+    }
+
+    /// The answer to a synchronization of `found` (who matches now, of all
+    /// `people`) from `cookie`: its messages, in order. With `persist`, the
+    /// search stays open after them.
+    fn synchronized(
+        how: &Syncing,
+        found: &[&Person],
+        log: &[Vec<(uuid::Uuid, bool)>],
+        cookie: Option<&str>,
+        size: usize,
+        persist: bool,
+    ) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let done = |code, controls| (result(SEARCH_DONE, code, ""), controls);
+        let since = match how {
+            Syncing::IgnoresCookies | Syncing::MisreadsCookies => None,
+            _ => cookie.map(|c| c.parse::<usize>().unwrap()),
+        };
+        let now = log.len().to_string();
+        let now = now.as_bytes();
+        match how {
+            Syncing::Script(messages) => return messages.clone(),
+            Syncing::Fails(code) => return vec![done(*code, Vec::new())],
+            Syncing::LosesCookies if since.is_some() => return vec![done(4096, Vec::new())],
+            Syncing::NamesCookie(at) if since.is_some_and(|since| since < *at) => {
+                let named = at.to_string();
+                return vec![done(4096, sync_done(named.as_bytes(), false))];
+            }
+            _ => {}
+        }
+        let edited: Vec<(uuid::Uuid, bool)> = log
+            .iter()
+            .skip(since.unwrap_or_default())
+            .flatten()
+            .copied()
+            .collect();
+        let mut out = Vec::new();
+        let (changed, same): (Vec<&Person>, Vec<&Person>) = found
+            .iter()
+            .partition(|p| since.is_none() || edited.iter().any(|(u, _)| *u == uuid_of(p)));
+        for p in changed {
+            out.push((entry(&p.0, &p.1), sync_state(1, uuid_of(p))));
+        }
+        let same: Vec<uuid::Uuid> = same.into_iter().map(uuid_of).collect();
+        // Whatever was edited and isn't found now has left the content.
+        let gone: Vec<uuid::Uuid> = edited
+            .iter()
+            .map(|(u, _)| *u)
+            .filter(|u| !found.iter().any(|p| uuid_of(p) == *u))
+            .collect();
+        let each = |state, uuids: &[uuid::Uuid]| -> Vec<(Vec<u8>, Vec<u8>)> {
+            uuids
+                .iter()
+                .map(|u| (entry("", &[]), sync_state(state, *u)))
+                .collect()
+        };
+        // Of the content from nothing, OpenLDAP says this too.
+        let misread = matches!(how, Syncing::MisreadsCookies) && cookie.is_some();
+        let mut deletes = cookie.is_none() || misread;
+        if since.is_some() {
+            match how {
+                Syncing::Present { sets: false } => out.extend(each(0, &same)),
+                Syncing::Present { sets: true } => {
+                    // Everyone, those about to be sent among them.
+                    let all: Vec<uuid::Uuid> = found.iter().map(|p| uuid_of(p)).collect();
+                    out.insert(0, (sync_id_set(&all, false), Vec::new()));
+                }
+                Syncing::Delete { sets: false } => {
+                    out.extend(each(3, &gone));
+                    deletes = true;
+                }
+                Syncing::Delete { sets: true } => {
+                    // With where that leaves off, which is before the end.
+                    out.insert(0, (sync_id_set_at(&gone, true, cookie), Vec::new()));
+                    deletes = true;
+                }
+                Syncing::NamesCookie(_) => {
+                    out.push((sync_id_set(&gone, true), Vec::new()));
+                    deletes = true;
+                }
+                Syncing::PresentThenDelete => {
+                    // The present phase reaches a state where everyone gone
+                    // but the last still was there; the delete phase, now.
+                    let last = gone.last().copied();
+                    out.push((sync_id_set(&same, false), Vec::new()));
+                    out.push((sync_id_set(last.as_slice(), false), Vec::new()));
+                    let mut info = Vec::new();
+                    ber::constructed(&mut info, sync::REFRESH_PRESENT, |v| {
+                        ber::boolean(v, ber::BOOLEAN, false);
+                    });
+                    out.push((sync_info(&info), Vec::new()));
+                    out.push((sync_id_set(last.as_slice(), true), Vec::new()));
+                    deletes = true;
+                }
+                _ => {}
+            }
+        }
+        let entries = out.iter().filter(|(op, _)| op[0] == SEARCH_ENTRY).count();
+        if size > 0 && entries > size {
+            out.truncate(size);
+            out.push(done(4, Vec::new()));
+            return out;
+        }
+        // Nothing changed: no new cookie.
+        let unchanged = since == Some(log.len());
+        let now = if unchanged || misread { b"" } else { now };
+        out.push(if persist {
+            (refreshed(now, deletes), Vec::new())
+        } else if misread || unchanged && !deletes {
+            done(0, sync_done_empty_cookie(deletes))
+        } else {
+            done(0, sync_done(now, deletes))
+        });
+        out
+    }
+
+    /// A search that stays open.
+    struct Open {
+        id: i64,
+        filter: Vec<u8>,
+        /// How many edits it has been told of, and who is in the content.
+        told: usize,
+        content: std::collections::HashSet<uuid::Uuid>,
+    }
+
+    impl Open {
+        /// The edits it hasn't been told of, as messages.
+        fn news(&mut self, state: &State) -> Vec<(Vec<u8>, Vec<u8>)> {
+            let people = state.people.lock().unwrap();
+            let log = state.log.lock().unwrap();
+            let mut out = Vec::new();
+            for (n, edits) in log.iter().enumerate().skip(self.told) {
+                let cookie = (n + 1).to_string();
+                let mut said = false;
+                for (uuid, _) in edits {
+                    let filter = ber::Reader::new(&self.filter).next().unwrap().unwrap();
+                    let now = people
+                        .iter()
+                        .find(|p| uuid_of(p) == *uuid && matches(filter, p));
+                    let had = match now {
+                        Some(_) => !self.content.insert(*uuid),
+                        None => self.content.remove(uuid),
+                    };
+                    let (op, state) = match now {
+                        Some(p) => (entry(&p.0, &p.1), if had { 2 } else { 1 }),
+                        None if had => (entry("", &[]), 3),
+                        None => continue,
+                    };
+                    out.push((op, sync_state_at(state, *uuid, Some(&cookie))));
+                    said = true;
+                }
+                // About no one in the content.
+                if !said {
+                    out.push((new_cookie(cookie.as_bytes()), Vec::new()));
+                }
+            }
+            self.told = log.len();
+            out
+        }
+    }
 
     enum Stream {
         Plain(std::net::TcpStream),
         Tls(Box<native_tls::TlsStream<std::net::TcpStream>>),
+    }
+    impl Stream {
+        /// The next message; `None` where none begins in a moment, with a
+        /// search `open`.
+        fn message(&mut self, open: bool) -> Result<Option<Message>> {
+            let socket = |s: &mut Self, wait| match s {
+                Self::Plain(s) => s.set_read_timeout(wait),
+                Self::Tls(s) => s.get_ref().set_read_timeout(wait),
+            };
+            if !open {
+                return Message::read(self).map(Some);
+            }
+            socket(self, Some(std::time::Duration::from_millis(10)))?;
+            let mut first = [0u8];
+            let begun = self.read(&mut first);
+            socket(self, None)?;
+            match begun {
+                Ok(0) => bail!("closed"),
+                Ok(_) => Message::read(&mut first.as_slice().chain(self)).map(Some),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
     }
     impl Read for Stream {
         fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
@@ -221,7 +727,8 @@ pub(crate) mod fake {
     }
 
     fn serve(socket: std::net::TcpStream, state: &State, seen: &Mutex<Seen>) -> Result<()> {
-        let (people, password, anonymous, tls) = state;
+        let State { anonymous, tls, .. } = state;
+        socket.set_nodelay(true)?;
         let mut stream = match tls {
             Protection::Implicit(acceptor) => Stream::Tls(Box::new(acceptor.accept(socket)?)),
             _ => Stream::Plain(socket),
@@ -229,10 +736,42 @@ pub(crate) mod fake {
         let mut bound = *anonymous;
         // How far a SASL GSSAPI bind has come (see `FakeKerberos`).
         let mut sasl_step = 0;
+        let mut open: Option<Open> = None;
+        seen.lock().unwrap().connections += 1;
         loop {
-            let m = match Message::read(&mut stream) {
+            let m = match stream.message(open.is_some()) {
                 Ok(m) => m,
                 Err(_) => return Ok(()),
+            };
+            let traits = state.traits.lock().unwrap().clone();
+            if let Some(search) = &mut open {
+                let id = search.id;
+                match &traits.persisting {
+                    Persisting::Silent => continue,
+                    Persisting::HangsUp => return Ok(()),
+                    Persisting::Ends(code, cookie) => {
+                        let named = cookie.map(|c| sync_done(c.as_bytes(), false));
+                        let done = result(SEARCH_DONE, *code, "ended");
+                        send(&mut stream, id, &done, &named.unwrap_or_default())?;
+                        open = None;
+                    }
+                    Persisting::Sends(messages) => {
+                        state.traits.lock().unwrap().persisting = Persisting::Works;
+                        for (op, controls) in messages {
+                            send(&mut stream, id, op, controls)?;
+                        }
+                    }
+                    Persisting::Works | Persisting::Fails(_) => {
+                        for (op, controls) in search.news(state) {
+                            send(&mut stream, id, &op, &controls)?;
+                        }
+                    }
+                }
+            }
+            let Some(m) = m else { continue };
+            let (people, log) = {
+                let people = state.people.lock().unwrap();
+                (people.clone(), state.log.lock().unwrap().clone())
             };
             let mut out = Vec::new();
             let mut r = ber::Reader::new(&m.body);
@@ -240,6 +779,10 @@ pub(crate) mod fake {
                 UNBIND_REQUEST => {
                     seen.lock().unwrap().unbinds += 1;
                     return Ok(());
+                }
+                ABANDON_REQUEST => {
+                    seen.lock().unwrap().abandons += 1;
+                    open = None;
                 }
                 EXTENDED_REQUEST => {
                     let name = r.expect(0x80)?.text();
@@ -252,6 +795,68 @@ pub(crate) mod fake {
                             };
                             stream = Stream::Tls(Box::new(acceptor.accept(plain)?));
                             continue;
+                        }
+                        _ if name == whoami::WHO_AM_I => {
+                            ensure!(r.next()?.is_none(), "a value was sent");
+                            seen.lock().unwrap().who_am_i += 1;
+                            out.push(match traits.identity {
+                                Identity::Says(who) => extended(0, "", Some(&who)),
+                                Identity::Nothing => extended(0, "", None),
+                                Identity::Fails(code) => extended(code, "no", None),
+                                Identity::HangsUp => return Ok(()),
+                                Identity::Unknown => extended(2, "unsupported", None),
+                            });
+                        }
+                        _ if name == password::PASSWORD_MODIFY => {
+                            let value = r.expect(REQUEST_VALUE)?;
+                            let mut f = ber::Reader::new(value.body)
+                                .expect(ber::SEQUENCE)?
+                                .children();
+                            let user = f.optional(0x80)?.map(|u| u.text());
+                            let old = f.optional(0x81)?.map(|p| p.text()).unwrap_or_default();
+                            let new = f.optional(0x82)?.map(|p| p.text()).unwrap_or_default();
+                            seen.lock().unwrap().password_changes.push((
+                                user,
+                                old.clone(),
+                                new.clone(),
+                            ));
+                            let mut now = state.password.lock().unwrap();
+                            if !bound {
+                                out.push(extended(50, "bind first", None));
+                            } else if old != *now {
+                                out.push(extended(53, "unwilling to verify old password", None));
+                            } else {
+                                match traits.passwords {
+                                    PasswordChange::Works | PasswordChange::Expired => {
+                                        *now = new;
+                                        out.push(extended(0, "", None));
+                                    }
+                                    PasswordChange::Refused(code, why) => {
+                                        out.push(extended(code, why, None));
+                                    }
+                                    PasswordChange::Generates(made) => {
+                                        *now = made.to_owned();
+                                        let mut v = Vec::new();
+                                        ber::constructed(&mut v, ber::SEQUENCE, |s| {
+                                            ber::tlv(s, 0x80, made.as_bytes());
+                                        });
+                                        out.push(extended(0, "", Some(&v)));
+                                    }
+                                    PasswordChange::Garbled => {
+                                        *now = new;
+                                        out.push(extended(0, "", Some(b"\x30\x20oops")));
+                                    }
+                                    PasswordChange::HangsUp { changed } => {
+                                        if changed {
+                                            *now = new;
+                                        }
+                                        return Ok(());
+                                    }
+                                    PasswordChange::Unknown => {
+                                        out.push(extended(2, "unsupported", None));
+                                    }
+                                }
+                            }
                         }
                         _ => send(
                             &mut stream,
@@ -300,7 +905,7 @@ pub(crate) mod fake {
                     }
                     let pw = r.expect(0x80)?.text();
                     seen.lock().unwrap().binds.push((dn.clone(), pw.clone()));
-                    let ok = dn == READER && pw == *password;
+                    let ok = dn == READER && pw == *state.password.lock().unwrap();
                     bound = ok;
                     let code = if ok { 0 } else { 49 };
                     send(
@@ -335,14 +940,73 @@ pub(crate) mod fake {
                             let cookie = s.expect(ber::OCTET_STRING).unwrap().body.to_vec();
                             (n as usize, cookie)
                         });
-                    if base.is_empty() && scope == 0 {
-                        out.push(entry(
-                            "",
-                            &[
-                                ("namingContexts", vec![BASE.as_bytes().to_vec()]),
-                                ("supportedLDAPVersion", vec![b"3".to_vec()]),
-                            ],
-                        ));
+                    let value_of = |oid: &str| {
+                        m.controls
+                            .iter()
+                            .find(|(k, _)| k == oid)
+                            .map(|(_, v)| ber::Reader::new(v).expect(ber::SEQUENCE).unwrap())
+                    };
+                    // The rule named, where sorting is asked for.
+                    let sort = value_of(sort::REQUEST).map(|list| {
+                        let mut key = list.children().next().unwrap().unwrap().children();
+                        assert_eq!(key.expect(ber::OCTET_STRING).unwrap().text(), "cn");
+                        key.optional(0x80).unwrap().map(|rule| rule.text())
+                    });
+                    seen.lock().unwrap().sorts.extend(sort.clone());
+                    let mut persist = false;
+                    let sync = value_of(sync::REQUEST).map(|v| {
+                        let mut v = v.children();
+                        let mode = v.expect(ber::ENUMERATED).unwrap().integer().unwrap();
+                        assert!(mode == 1 || mode == 3);
+                        persist = mode == 3;
+                        v.optional(ber::OCTET_STRING).unwrap().map(|c| c.text())
+                    });
+                    seen.lock().unwrap().persists += usize::from(persist);
+                    seen.lock().unwrap().syncs.extend(sync.clone());
+                    if matches!(traits.passwords, PasswordChange::Expired) {
+                        out.push(result(SEARCH_DONE, 50, "change your password"));
+                    } else if base.is_empty() && scope == 0 {
+                        let mut controls = Vec::new();
+                        let mut extensions = Vec::new();
+                        // As many others first as big servers list.
+                        for i in 0..60 {
+                            controls.push(format!("1.2.3.{i}"));
+                            extensions.push(format!("1.2.4.{i}"));
+                        }
+                        if traits.sorting != Sorting::Unknown {
+                            controls.push(sort::REQUEST.into());
+                        }
+                        if !matches!(traits.syncing, Syncing::Unknown) {
+                            controls.push(sync::REQUEST.into());
+                        }
+                        if !matches!(traits.identity, Identity::Unknown) {
+                            extensions.push(whoami::WHO_AM_I.into());
+                        }
+                        if !matches!(traits.passwords, PasswordChange::Unknown) {
+                            extensions.push(password::PASSWORD_MODIFY.into());
+                        }
+                        let bytes = |list: Vec<String>| {
+                            list.into_iter().map(String::into_bytes).collect::<Vec<_>>()
+                        };
+                        let mut root = vec![
+                            ("namingContexts", vec![BASE.as_bytes().to_vec()]),
+                            ("supportedLDAPVersion", vec![b"3".to_vec()]),
+                            ("supportedExtension", bytes(extensions)),
+                        ];
+                        // Told apart from one that lists what it has: this
+                        // says nothing of controls, as some servers do.
+                        if traits.sorting != Sorting::Unknown
+                            || !matches!(traits.syncing, Syncing::Unknown)
+                        {
+                            root.push(("supportedControl", bytes(controls)));
+                        }
+                        if traits.active_directory {
+                            root.push((
+                                "supportedCapabilities",
+                                vec![b"1.2.840.113556.1.4.800".to_vec()],
+                            ));
+                        }
+                        out.push(entry("", &root));
                         out.push(result(SEARCH_DONE, 0, ""));
                     } else if !bound {
                         out.push(result(SEARCH_DONE, 50, "bind first"));
@@ -352,8 +1016,70 @@ pub(crate) mod fake {
                         out.push(entry(BASE, &[]));
                         out.push(result(SEARCH_DONE, 0, ""));
                     } else {
-                        let found: Vec<&Person> =
+                        let mut found: Vec<&Person> =
                             people.iter().filter(|p| matches(filter, p)).collect();
+                        if let Some(cookie) = &sync {
+                            if matches!(traits.syncing, Syncing::HangsUp) {
+                                let p = found[0];
+                                let state = sync_state(1, uuid_of(p));
+                                send(&mut stream, m.id, &entry(&p.0, &p.1), &state)?;
+                                return Ok(());
+                            }
+                            match traits.persisting {
+                                Persisting::Fails(code) if persist => {
+                                    send(&mut stream, m.id, &result(SEARCH_DONE, code, ""), &[])?;
+                                    continue;
+                                }
+                                Persisting::HangsUp if persist => return Ok(()),
+                                _ => {}
+                            }
+                            let answer = synchronized(
+                                &traits.syncing,
+                                &found,
+                                &log,
+                                cookie.as_deref(),
+                                size,
+                                persist,
+                            );
+                            for (op, controls) in &answer {
+                                send(&mut stream, m.id, op, controls)?;
+                            }
+                            if persist && answer.last().is_some_and(|(op, _)| op[0] != SEARCH_DONE)
+                            {
+                                let mut wanted = Vec::new();
+                                ber::tlv(&mut wanted, filter.tag, filter.body);
+                                open = Some(Open {
+                                    id: m.id,
+                                    filter: wanted,
+                                    told: log.len(),
+                                    content: found.iter().map(|p| uuid_of(p)).collect(),
+                                });
+                            }
+                            continue;
+                        }
+                        // What's said of sorting, with each page.
+                        let mut sorted = Vec::new();
+                        if let Some(rule) = &sort {
+                            let mut said = None;
+                            match traits.sorting {
+                                Sorting::Unknown => {}
+                                Sorting::OwnRules if rule.is_some() => said = Some(18),
+                                Sorting::Works | Sorting::OwnRules => said = Some(0),
+                                Sorting::Fails(code) | Sorting::Exhausts(code) => {
+                                    send(&mut stream, m.id, &result(SEARCH_DONE, code, ""), &[])?;
+                                    continue;
+                                }
+                                Sorting::HangsUp => return Ok(()),
+                            }
+                            if said == Some(0) {
+                                found.sort_by_key(|p| p.1[1].1[0].to_ascii_lowercase());
+                            }
+                            if let Some(code) = said {
+                                sorted = response_control("1.2.840.113556.1.4.474", |v| {
+                                    ber::integer(v, ber::ENUMERATED, code);
+                                });
+                            }
+                        }
                         // A reference to another server, not to be followed.
                         let mut reference = Vec::new();
                         ber::constructed(&mut reference, SEARCH_REFERENCE, |c| {
@@ -377,21 +1103,22 @@ pub(crate) mod fake {
                                 for message in out.drain(..) {
                                     send(&mut stream, m.id, &message, &[])?;
                                 }
-                                send(
-                                    &mut stream,
-                                    m.id,
-                                    &result(SEARCH_DONE, 0, ""),
-                                    &paged(&next),
-                                )?;
+                                let controls = [sorted, paged(&next)].concat();
+                                send(&mut stream, m.id, &result(SEARCH_DONE, 0, ""), &controls)?;
                                 continue;
                             }
                             None => {
                                 let limit = if size == 0 { usize::MAX } else { size };
+                                let limit = limit.min(traits.most.unwrap_or(usize::MAX));
                                 for p in found.iter().take(limit) {
                                     out.push(entry(&p.0, &p.1));
                                 }
                                 let code = if found.len() > limit { 4 } else { 0 };
-                                out.push(result(SEARCH_DONE, code, ""));
+                                for message in out.drain(..) {
+                                    send(&mut stream, m.id, &message, &[])?;
+                                }
+                                send(&mut stream, m.id, &result(SEARCH_DONE, code, ""), &sorted)?;
+                                continue;
                             }
                         }
                     }
@@ -409,6 +1136,16 @@ use fake::{BASE, Protection, READER, person, start};
 
 fn tls() -> crate::sync::trust::Tls {
     crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap())
+}
+
+/// The directory's people, read from nothing.
+fn people(
+    url: &str,
+    dir: &Directory,
+    login: &Login<'_>,
+    tls: &crate::sync::trust::Tls,
+) -> Result<Vec<Card>> {
+    Ok(refresh(url, dir, login, tls, &[], &State::default())?.cards)
 }
 
 fn login(user: &'static str, password: &'static str) -> Login<'static> {
@@ -463,6 +1200,7 @@ fn kerberos_binds_with_sasl_gssapi_and_the_server_must_prove_itself() {
             limit: 10,
             page: 0,
             seconds: TIME_LIMIT,
+            values: MAX_VALUES,
         })
         .unwrap();
     assert_eq!(found.len(), 1);
@@ -645,9 +1383,8 @@ fn people_are_read_a_page_at_a_time_up_to_the_limit() {
     let f = start(Protection::None, everyone, "pw", false);
     let url = format!("ldap://127.0.0.1:{}", f.port);
     let mut dir = connect(&url, &login(READER, "pw"), &tls()).unwrap();
-    let (cards, more) = people(&url, &dir, &login(READER, "pw"), &tls()).unwrap();
+    let cards = people(&url, &dir, &login(READER, "pw"), &tls()).unwrap();
     assert_eq!(cards.len(), 600);
-    assert!(!more);
     {
         let seen = f.seen.lock().unwrap();
         // Three pages, each asking with the cookie the last gave.
@@ -660,11 +1397,10 @@ fn people_are_read_a_page_at_a_time_up_to_the_limit() {
     assert_eq!(ana.name, "Person 000");
     assert_eq!(ana.emails, ["p0@example.org"]);
     assert!(ana.href.starts_with("ldap:uid=person.000,") && ana.uid.starts_with("ldap-"));
-    // A smaller limit stops early, saying there were more.
+    // A smaller limit stops early.
     dir.offline = 300;
-    let (cards, more) = people(&url, &dir, &login(READER, "pw"), &tls()).unwrap();
+    let cards = people(&url, &dir, &login(READER, "pw"), &tls()).unwrap();
     assert_eq!(cards.len(), 300);
-    assert!(more);
     // A search past its size limit keeps what came.
     let some = search(&url, &dir, &login(READER, "pw"), &tls(), "person", 2).unwrap();
     assert_eq!(some.len(), 2);
@@ -673,7 +1409,6 @@ fn people_are_read_a_page_at_a_time_up_to_the_limit() {
     assert!(
         people(&url, &dir, &login(READER, "pw"), &tls())
             .unwrap()
-            .0
             .is_empty()
     );
 }
@@ -811,6 +1546,7 @@ fn a_server_paging_forever_is_stopped() {
             limit: 500,
             page: 250,
             seconds: TIME_LIMIT,
+            values: MAX_VALUES,
         })
         .unwrap();
     assert!(found.is_empty() && more);

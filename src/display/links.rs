@@ -229,6 +229,16 @@ fn named_site(text: &str) -> Option<String> {
         .then_some(host)
 }
 
+/// A domain as people read it: in its own script, unless that could pass
+/// for another name, which shows as its A-labels.
+pub(super) fn shown_domain(domain: &str) -> String {
+    let ascii = crate::sync::auth::a_labels(domain);
+    if confusable(&ascii) {
+        return ascii;
+    }
+    idna::domain_to_unicode(&ascii).0
+}
+
 /// Whether an internationalized name could pass for another (in the
 /// spirit of UTS #39's checks): a label mixing Latin with Cyrillic or
 /// Greek, or one written wholly in Cyrillic or Greek letters that all have

@@ -1048,6 +1048,7 @@ impl MailApp {
                 d.child(icon_el("bell-off", icon, c.muted))
             })
             .children(self.expired_mark(m, icon))
+            .children(self.sender_field_marks(m, icon))
             .when(self.org.is_watched(m), |d| {
                 let selector = format!("watch-mark-{}", m.id);
                 d.child(

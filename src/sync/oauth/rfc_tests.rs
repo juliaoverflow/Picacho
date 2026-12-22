@@ -153,6 +153,7 @@ fn token_requests_carry_proofs_and_take_the_servers_nonce() {
         secret: "",
         auth: ClientAuth::Basic,
         issuer: "",
+        keys: &mtls::UNKNOWN,
         dpop: Some(&key),
     };
     let (secret, _) = exchange(&format!("{origin}/token"), &[("grant_type", "x")], &client)
@@ -237,6 +238,7 @@ fn authorization_requests_are_pushed_where_the_server_takes_them() {
         secret: "",
         auth: ClientAuth::Basic,
         issuer: "",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     };
     let params = [("state", "s1"), ("code_challenge_method", "S256")];
@@ -294,16 +296,16 @@ fn key_files_are_told_from_secrets() {
 #[test]
 fn a_private_key_signs_the_clients_assertion() {
     let (pem, sha256) = key_and_certificate();
-    let http = reqwest::blocking::Client::new();
     let client = TokenClient {
         id: "app-id",
         secret: &pem,
         auth: ClientAuth::Basic,
         issuer: "https://id.example/tenant/",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     };
     let request = token_request(
-        &http,
+        &mtls::Way::InRequest,
         "https://id.example/token",
         &[("grant_type", "refresh_token")],
         &client,
@@ -376,6 +378,7 @@ fn every_client_assertion_is_for_the_issuer() {
         secret: &pem,
         auth: ClientAuth::Basic,
         issuer: "https://id.example",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     };
     authorization_url(&metadata, &[("state", "s1")], &client).unwrap();
@@ -385,7 +388,7 @@ fn every_client_assertion_is_for_the_issuer() {
     token_exchange::exchange_for(
         &format!("{origin}/exchange"),
         "https://id.example",
-        ClientAuth::Basic,
+        (ClientAuth::Basic, &mtls::UNKNOWN),
         &token_exchange::Subject {
             account: "a".into(),
             access_token: "mail".into(),
@@ -551,8 +554,11 @@ fn revoking_with_a_key_sends_an_assertion() {
         json(200, serde_json::json!({}))
     });
     revoke(
-        &format!("{origin}/revoke"),
-        "https://id.example",
+        &Revocation {
+            endpoint: format!("{origin}/revoke"),
+            issuer: "https://id.example".into(),
+            ..Default::default()
+        },
         "app",
         &Secret {
             refresh_token: "rt".into(),

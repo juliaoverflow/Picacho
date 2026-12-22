@@ -142,6 +142,16 @@ pub(crate) fn import(der: &[u8], password: &str) -> Result<Imported> {
     Ok(Imported { saved, label })
 }
 
+/// A certificate, with its chain, and its key (PKCS#8), all in PEM and kept
+/// elsewhere: an app's own registration's (`oauth::mtls`).
+pub(crate) fn from_pem(chain: &str, key: &str) -> Result<Arc<ClientCert>> {
+    let saved = Saved {
+        chain: chain.to_owned(),
+        key: key.to_owned(),
+    };
+    Ok(Arc::new(client_cert(saved.identity()?)))
+}
+
 /// The certificate presenting `identity`.
 fn client_cert(identity: native_tls::Identity) -> ClientCert {
     #[cfg(test)]

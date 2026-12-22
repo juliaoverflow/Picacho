@@ -15,7 +15,8 @@ use crate::sync::proton::mail_extras::{
     self as px, FILTER_NAME, ImportReport, ImportRunning, MailSettingsShown, Newsletter,
     ProtonAddress, ProtonDomain,
 };
-use crate::sync::sieve::{Act, Filters, State, Vacation};
+use crate::sync::sieve::{Act, Field, Filters, Match, State, Test, Vacation};
+use crate::sync::sieve_lists;
 use protected_email_bridge::manage::mail_settings::{AutoResponder, MailSettingChange, repeat};
 
 /// What the filter editor offers for Proton (as Sieve extensions). Folders
@@ -31,6 +32,7 @@ const PROTON_SIEVE: &[&str] = &[
     "spamtest",
     "variables",
     "environment",
+    "extlists",
 ];
 /// The most messages relabelled after a label is renamed or deleted.
 const MAX_RELABELLED: usize = 20_000;
@@ -72,7 +74,8 @@ pub enum ProtonSetting {
 
 /// Picacho's filters in Proton's terms: what Proton's Sieve files into is
 /// a label or folder's name (`fileinto "Receipts"`, its standard folders
-/// `"archive"`, `"spam"`, `"trash"`), and the away reply is kept apart.
+/// `"archive"`, `"spam"`, `"trash"`), its contacts are the address book
+/// `:addrbook:personal`, and the away reply is kept apart.
 pub(super) fn proton_run(filters: &Filters) -> Result<Filters> {
     let act = |a: &Act| -> Result<Act> {
         Ok(match a {
@@ -102,8 +105,31 @@ pub(super) fn proton_run(filters: &Filters) -> Result<Filters> {
     for rule in &mut run.rules {
         let acts = rule.acts().map(act).collect::<Result<Vec<_>>>()?;
         rule.set_acts(acts);
+        let tests = rule.tests().into_iter().map(proton_test).collect();
+        rule.set_tests(tests);
     }
     Ok(run)
+}
+
+/// A test in Proton's terms: it has no `:addrbook:default`, and documents
+/// lists for `header` tests alone.
+fn proton_test(mut test: Test) -> Test {
+    if test.matching != Match::List {
+        return test;
+    }
+    if sieve_lists::is_default_book(&test.value) {
+        test.value = sieve_lists::PROTON_BOOK.to_owned();
+    }
+    let header = match test.field {
+        Field::From => "From",
+        Field::To => "To",
+        Field::Cc => "Cc",
+        Field::Bcc => "Bcc",
+        _ => return test,
+    };
+    test.field = Field::Header;
+    test.header = header.to_owned();
+    test
 }
 
 /// Whether `filters` have nothing for Proton's filter to run.

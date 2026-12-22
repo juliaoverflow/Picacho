@@ -343,8 +343,19 @@ reader-feedback-envelope-to = エンベロープ受信者
 reader-feedback-arrived = 受信日時
 
 reader-feedback-failed-check = 失敗した確認
+reader-feedback-check = { $check ->
+        [adsp] ドメインはすべてのメールに署名するとしています（ADSP）
+        [bodyhash] DKIM：署名後に本文が変更されました
+        [revoked] DKIM：鍵が失効しています
+        [signature] DKIM：署名を検証できません
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] その他
+    }
 reader-feedback-unaligned = アライメント不一致
 reader-feedback-dkim-signature = DKIM 署名
+reader-feedback-requested = レポートの要求元
+reader-feedback-requested-by-signature = DKIM 署名（r=y）
 reader-feedback-spf-record = SPF レコード
 reader-feedback-delivery = 配信
 

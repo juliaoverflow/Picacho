@@ -23,6 +23,7 @@
 //! Asked to, a move copies the server filters last
 //! (`mail_move_filters.rs`), into the folders the mail went to.
 use super::archive::{Imported, MAX_IMPORT, ServerMarks, into_crlf};
+use super::changed_uids::Followed;
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicUsize;
@@ -809,20 +810,22 @@ impl Backend {
         let from = run.from;
         let remote = job.folders[i].folder.remote.clone();
         let after = job.folders[i].after;
-        let (validity, total, mut uids) = paced(run.cancel, run.pace, || {
+        let (validity, total, mut uids, followed) = paced(run.cancel, run.pace, || {
             let lock = self.account_lock(&from.id);
             let _operation = lock.lock().unwrap();
             self.with_imap(from, |c| {
                 let selected = c.select(&remote)?;
                 if selected.exists == 0 {
-                    return Ok((selected.validity, 0, Vec::new()));
+                    return Ok((selected.validity, 0, Vec::new(), Followed::default()));
                 }
+                let followed = Followed::new(c, &selected)?;
+                let after = if selected.uids_change { 0 } else { after };
                 let all = c.uid_search("ALL")?.len();
                 let uids: Vec<u32> = c
                     .uid_search(&format!("UID {}:*", after.saturating_add(1)))?
                     .into_iter()
                     .collect();
-                Ok((selected.validity, all, uids))
+                Ok((selected.validity, all, uids, followed))
             })
         })?;
         let state = &mut job.folders[i];
@@ -839,17 +842,29 @@ impl Backend {
         run.progress
             .handled
             .store(total.saturating_sub(uids.len()), Ordering::Relaxed);
-        let fetch = |set: &str, items: &str| {
+        // Other work on the account may select other folders in between,
+        // which gives some folders' messages other UIDs.
+        let followed = std::cell::RefCell::new(followed);
+        let fetch = |uids: &[u32], items: &str| {
             paced(run.cancel, run.pace, || {
                 let lock = self.account_lock(&from.id);
                 let _operation = lock.lock().unwrap();
                 self.with_imap(from, |c| {
                     let selected = c.selected(&remote)?;
-                    ensure!(
-                        selected.validity == validity,
-                        t!("manage-connection-the-server-reset-this-mailboxs-message")
-                    );
-                    c.fetch_rows(set, items)
+                    let now = followed.borrow_mut().now(c, &selected, uids)?;
+                    if now.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let there: Vec<u32> = now.iter().map(|(_, uid)| *uid).collect();
+                    let listed: HashMap<u32, u32> =
+                        now.into_iter().map(|(listed, uid)| (uid, listed)).collect();
+                    let mut rows = c.fetch_rows(&uid_ranges(&there), items)?;
+                    rows.retain_mut(|r| {
+                        let uid = listed.get(&r.uid);
+                        r.uid = uid.copied().unwrap_or_default();
+                        uid.is_some()
+                    });
+                    Ok(rows)
                 })
             })
         };
@@ -858,7 +873,7 @@ impl Backend {
                 return Err(Stopped.into());
             }
             let rows = fetch(
-                &uid_ranges(chunk),
+                chunk,
                 &format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KEY_FIELDS})"),
             )?;
             let mut rows: HashMap<u32, crate::sync::transport::Row> =
@@ -889,7 +904,7 @@ impl Backend {
             let handled =
                 self.move_listed(run, job, i, &listed, target, elsewhere, &mut |wanted| {
                     let uids: Vec<u32> = wanted.iter().filter_map(|l| l.id.parse().ok()).collect();
-                    Ok(fetch(&uid_ranges(&uids), "(UID BODY.PEEK[])")?
+                    Ok(fetch(&uids, "(UID BODY.PEEK[])")?
                         .into_iter()
                         .filter_map(|r| Some((r.uid.to_string(), r.header?)))
                         .collect())
@@ -898,7 +913,7 @@ impl Backend {
                 let folder = job.folders[i].folder.clone();
                 let uids: Vec<u32> = handled.iter().filter_map(|id| id.parse().ok()).collect();
                 paced(run.cancel, run.pace, || {
-                    self.remove_moved(from, &folder, validity, &uids)
+                    self.remove_moved(from, &folder, &mut followed.borrow_mut(), &uids)
                 })?;
             }
             let state = &mut job.folders[i];
@@ -1207,30 +1222,29 @@ impl Backend {
         &self,
         a: &Account,
         folder: &SourceFolder,
-        validity: u32,
+        followed: &mut Followed,
         uids: &[u32],
     ) -> Result<()> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
             let selected = c.selected(&folder.remote)?;
-            ensure!(
-                selected.validity == validity,
-                t!("manage-connection-the-server-reset-this-mailboxs-message")
-            );
+            let there = followed.now(c, &selected, uids)?;
+            let there: Vec<u32> = there.into_iter().map(|(_, uid)| uid).collect();
             c.require_writable(t!("manage-connection-remove-messages"))?;
             if a.provider == Provider::Gmail && folder.standard == Some(Folder::Archive) {
                 let trash = c.standard_folder(a.provider, Folder::Trash)?;
                 let trash = c.mailbox(&trash)?;
                 c.selected(&folder.remote)?;
-                for chunk in uids.chunks(HEADS) {
+                for chunk in there.chunks(HEADS) {
                     c.heard(&format!("UID MOVE {} {trash}", uid_ranges(chunk)))?;
                 }
                 return Ok(());
             }
-            for chunk in uids.chunks(HEADS) {
+            for chunk in there.chunks(HEADS) {
                 c.erase(chunk)?;
             }
+            followed.removed(uids);
             Ok(())
         })
     }

@@ -176,3 +176,32 @@ fn password_protected_links_are_found_in_mail() {
     assert_eq!(eo_link("see https://example.com/eo/abc"), None);
     assert_eq!(eo_link("nothing here"), None);
 }
+
+/// RFC 6134: Proton's contacts under Proton's own name, in the `header`
+/// tests it documents; Picacho still shows the rule as written.
+#[test]
+fn filters_look_in_protons_contacts() -> Result<()> {
+    let known = Rule {
+        value: sieve_lists::DEFAULT_BOOK.into(),
+        matching: Match::List,
+        negate: true,
+        ..rule(Act::Folder("Strangers".into()))
+    };
+    let filters = Filters {
+        rules: vec![known, rule(Act::MarkRead)],
+        ..Filters::default()
+    };
+    let extensions: Vec<String> = PROTON_SIEVE.iter().map(|s| (*s).to_owned()).collect();
+    let text =
+        crate::sync::sieve::script_showing(&proton_run(&filters)?, &filters, &extensions, &[])?;
+    assert!(
+        text.contains("if not header :list \"From\" \":addrbook:personal\" {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("address :contains \"from\" \"shop@example.com\""),
+        "{text}"
+    );
+    assert_eq!(crate::sync::sieve::read_script(&text), Some(filters));
+    Ok(())
+}

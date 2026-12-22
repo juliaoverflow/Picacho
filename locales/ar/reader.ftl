@@ -258,8 +258,19 @@ reader-feedback-envelope-to = مستلم الظرف
 reader-feedback-arrived = وصلت
 
 reader-feedback-failed-check = الفحص الفاشل
+reader-feedback-check = { $check ->
+        [adsp] يقول النطاق إنه يوقّع كل بريده (ADSP)
+        [bodyhash] DKIM: تغيّر النص بعد التوقيع
+        [revoked] DKIM: أُبطل المفتاح
+        [signature] DKIM: تعذّر التحقق من التوقيع
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] غير ذلك
+    }
 reader-feedback-unaligned = غير متوافق
 reader-feedback-dkim-signature = توقيع DKIM
+reader-feedback-requested = طُلب التقرير
+reader-feedback-requested-by-signature = بتوقيع DKIM ‏(r=y)
 reader-feedback-spf-record = سجل SPF
 reader-feedback-delivery = التسليم
 

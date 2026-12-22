@@ -144,6 +144,8 @@ applock-policy-sets-proxy-locked = 連線方式依政策規定（設定 → 網�
 applock-policy-sets-proxy-default = 在你另外選擇之前，連線方式依政策建議（設定 → 網路）。
 applock-policy-sets-authorities = 已信任 { $count } 個憑證機構（設定 → 網路）。
 applock-policy-sets-sso = { $domains } 的位址以 { $issuer } 登入。
+
+applock-policy-sets-security-labels = 撰寫郵件時可選的安全標籤：{ $labels }。
 applock-policy-sets-no-cli-automation = 程式無法透過命令列向 Picacho 查詢郵件。
 applock-policy-sets-no-mcp = AI 代理程式（Model Context Protocol 伺服器）無法向 Picacho 查詢郵件。
 applock-policy-sets-no-automation = 程式無法向 Picacho 查詢郵件。

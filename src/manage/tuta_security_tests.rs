@@ -100,42 +100,7 @@ fn a_mails_sender_check_is_kept_with_it() {
 #[test]
 fn key_codes_are_read_from_pictures() {
     let payload = r#"{"mailAddress":"bo@tuta.com","fingerprint":"0123"}"#;
-    let picture = |texts: &[&str], scale: u32| {
-        let codes: Vec<qrcode::QrCode> = texts
-            .iter()
-            .map(|t| qrcode::QrCode::new(t.as_bytes()).unwrap())
-            .collect();
-        let quiet = 4;
-        let side = codes
-            .iter()
-            .map(|c| c.width() as u32 + 2 * quiet)
-            .max()
-            .unwrap();
-        let width = side * codes.len() as u32;
-        let mut img = image::GrayImage::from_pixel(width * scale, side * scale, image::Luma([255]));
-        for (n, code) in codes.iter().enumerate() {
-            let w = code.width();
-            for (i, c) in code.to_colors().into_iter().enumerate() {
-                if c != qrcode::Color::Dark {
-                    continue;
-                }
-                let (x, y) = (
-                    (i % w) as u32 + quiet + n as u32 * side,
-                    (i / w) as u32 + quiet,
-                );
-                for dy in 0..scale {
-                    for dx in 0..scale {
-                        img.put_pixel(x * scale + dx, y * scale + dy, image::Luma([0]));
-                    }
-                }
-            }
-        }
-        let mut png = Vec::new();
-        image::DynamicImage::ImageLuma8(img)
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        png
-    };
+    use crate::manage::qr::testing::picture;
     assert_eq!(
         qr_text_in_picture(&picture(&[payload], 6)).unwrap(),
         payload

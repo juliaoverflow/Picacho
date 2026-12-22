@@ -1997,8 +1997,19 @@ pub struct BookLimits {
     /// §6.2.1), where it says.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// Its place among the account's, where the server keeps its home in an
+    /// order people chose (RFC 3648).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<usize>,
 }
 impl Server {
+    /// The books in the order the server keeps them, those it keeps in
+    /// none after them by address.
+    pub fn books_in_order(&self) -> Vec<(&String, &BookLimits)> {
+        let mut books: Vec<_> = self.books.iter().collect();
+        books.sort_by_key(|(_, b)| (b.place.is_none(), b.place));
+        books
+    }
     /// The limits of the book `href` is in (a card's href, or a book's),
     /// else those of the book new cards go to.
     pub fn limits_for(&self, href: &str) -> BookLimits {
@@ -2055,6 +2066,7 @@ fn book_limits(b: &dav::Collection) -> BookLimits {
         name: b.name.clone(),
         writable: b.writable,
         description: b.description.clone(),
+        place: None,
     }
 }
 
@@ -2590,7 +2602,12 @@ pub fn fetch_changes(
         max_size: chosen.max_size,
         books: books
             .iter()
-            .map(|b| (b.href.to_string(), book_limits(b)))
+            .enumerate()
+            .map(|(place, b)| {
+                let mut limits = book_limits(b);
+                limits.place = b.ordered_home.as_ref().map(|_| place);
+                (b.href.to_string(), limits)
+            })
             .collect(),
         directories,
     })
@@ -3333,6 +3350,7 @@ mod tests {
             default_alarms: Default::default(),
             shared_in: false,
             order: None,
+            ordered_home: None,
             directory: false,
             description: String::new(),
         };

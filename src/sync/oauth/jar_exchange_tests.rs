@@ -70,6 +70,7 @@ fn a_client_with_a_key_signs_its_authorization_request() {
         secret: &pem,
         auth: ClientAuth::Basic,
         issuer: "",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     };
     let url = authorization_url(&metadata, &PARAMS, &client).unwrap();
@@ -116,6 +117,7 @@ fn a_signed_requests_max_age_is_a_number() {
         secret: &pem,
         auth: ClientAuth::Basic,
         issuer: "https://id.example",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     };
     let params = [("acr_values", "gold silver"), ("max_age", "300")];
@@ -153,6 +155,7 @@ fn a_signed_request_is_pushed() {
         secret: &pem,
         auth: ClientAuth::Basic,
         issuer: "https://id.example",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     };
     let url = authorization_url(&metadata, &PARAMS, &client).unwrap();
@@ -178,6 +181,7 @@ fn signed_requests_required_need_a_key() {
             secret,
             auth: ClientAuth::Basic,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         };
         assert!(authorization_url(&metadata, &PARAMS, &client).is_err());
@@ -250,7 +254,7 @@ fn an_accounts_token_is_exchanged_for_a_dav_servers() {
     let wrong = token_exchange::exchange_for(
         &format!("{origin}/wrong"),
         "https://id.example/",
-        ClientAuth::Basic,
+        (ClientAuth::Basic, &mtls::UNKNOWN),
         &subject(),
         Some("https://dav.example/dav"),
         "calendars",

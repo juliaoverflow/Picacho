@@ -15,7 +15,8 @@
 use super::*;
 use crate::sync::imap_session::ImapError;
 use crate::sync::transport::imap_context::{self, Applied};
-use std::{net::TcpStream, sync::atomic::Ordering, time::Duration};
+use crate::sync::wire::Interrupter;
+use std::{sync::atomic::Ordering, time::Duration};
 
 /// Renewed as the inbox watcher's IDLE is (`watch::RENEW_IDLE`).
 const RENEW_IDLE: Duration = Duration::from_secs(9 * 60);
@@ -60,7 +61,7 @@ pub(super) struct Live {
     query: LiveQuery,
     stop: Arc<AtomicBool>,
     /// The connection's socket, to end its IDLE at once.
-    socket: Arc<Mutex<Option<TcpStream>>>,
+    socket: Arc<Mutex<Option<Interrupter>>>,
     thread: Option<std::thread::Thread>,
 }
 
@@ -71,7 +72,7 @@ impl Live {
             thread.unpark();
         }
         if let Some(socket) = self.socket.lock().unwrap().take() {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            socket.stop();
         }
     }
 }
@@ -143,6 +144,7 @@ impl Backend {
                         }
                         Err(_) if thread_stop.load(Ordering::Acquire) => break,
                         Err(error) => {
+                            backend.tell_alerts(&account);
                             if worked {
                                 failures = 0;
                                 retry = FIRST_RETRY;
@@ -205,7 +207,7 @@ impl Backend {
         mailbox: &Mailbox,
         query: &LiveQuery,
         stop: &AtomicBool,
-        socket: &Mutex<Option<TcpStream>>,
+        socket: &Mutex<Option<Interrupter>>,
         tell: &(dyn Fn(LiveEvent) + Send + Sync),
         worked: &mut bool,
     ) -> Result<Ended> {
@@ -217,7 +219,7 @@ impl Backend {
         // Tapped: a search's text may go as literals, which the tap sends.
         let mut c = Connection::open_tapped(session, Some(tap.clone()))?;
         if stop.load(Ordering::Acquire) {
-            let _ = c.session.logout();
+            c.session.sign_off();
             return Ok(Ended::Stopped);
         }
         let ext = c.extensions()?;
@@ -225,19 +227,19 @@ impl Backend {
         let order = match query {
             LiveQuery::Order { by, descending } => {
                 if !ext.context_sort || (by.needs_display() && !ext.sort_display) {
-                    let _ = c.session.logout();
+                    c.session.sign_off();
                     return Ok(Ended::Unsupported);
                 }
                 Some(sort_order(*by, *descending))
             }
             LiveQuery::Search { .. } if !ext.context_search => {
-                let _ = c.session.logout();
+                c.session.sign_off();
                 return Ok(Ended::Unsupported);
             }
             LiveQuery::Search { .. } => None,
         };
         if !ext.idle {
-            let _ = c.session.logout();
+            c.session.sign_off();
             return Ok(Ended::Unsupported);
         }
         let names = c.names(false)?.to_vec();
@@ -274,7 +276,7 @@ impl Backend {
         let mut context = match open(&mut c) {
             Ok(context) => context,
             Err(e) if refused(&e) => {
-                let _ = c.session.logout();
+                c.session.sign_off();
                 return Ok(Ended::Unsupported);
             }
             Err(e) => return Err(e),
@@ -292,7 +294,7 @@ impl Backend {
             tell(ordered(&context));
         }
         if context.refused {
-            let _ = c.session.logout();
+            c.session.sign_off();
             return Ok(Ended::Unsupported);
         }
         *worked = true;
@@ -301,6 +303,7 @@ impl Backend {
             tap.start();
             let outcome = c.session.idle_wait(RENEW_IDLE)?;
             let heard = tap.take();
+            self.tell_alerts(a);
             if stop.load(Ordering::Acquire) {
                 break;
             }
@@ -325,20 +328,20 @@ impl Backend {
                     reloads += 1;
                     if reloads > MOST_RELOADS {
                         let _ = imap_context::cancel(&mut c.session, &context.tag);
-                        let _ = c.session.logout();
+                        c.session.sign_off();
                         return Ok(Ended::Unsupported);
                     }
                     let _ = imap_context::cancel(&mut c.session, &context.tag);
                     context = match open(&mut c) {
                         Ok(context) => context,
                         Err(e) if refused(&e) => {
-                            let _ = c.session.logout();
+                            c.session.sign_off();
                             return Ok(Ended::Unsupported);
                         }
                         Err(e) => return Err(e),
                     };
                     if context.refused {
-                        let _ = c.session.logout();
+                        c.session.sign_off();
                         return Ok(Ended::Unsupported);
                     }
                 }
@@ -349,8 +352,8 @@ impl Backend {
                 LiveEvent::Matches
             });
         }
-        let _ = imap_context::cancel(&mut c.session, &context.tag);
-        let _ = c.session.logout();
+        // The context goes with the session.
+        c.session.sign_off();
         Ok(Ended::Stopped)
     }
 }

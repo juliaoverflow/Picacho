@@ -188,5 +188,14 @@
         <text id="SsoScope" valueName="Scope" maxLength="1024" />
       </elements>
     </policy>
+    <policy name="SecurityLabels" class="Both" displayName="$(string.SecurityLabels)"
+            explainText="$(string.SecurityLabels_Explain)"
+            key="Software\Policies\PinalTech\Picacho\SecurityLabels" presentation="$(presentation.SecurityLabels)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <list id="SecurityLabelsList" key="Software\Policies\PinalTech\Picacho\SecurityLabels" valuePrefix="" />
+      </elements>
+    </policy>
   </policies>
 </policyDefinitions>

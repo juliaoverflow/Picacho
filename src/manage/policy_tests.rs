@@ -719,3 +719,38 @@ fn model_servers_reach_only_as_far_as_allowed() {
     let lines = read(json!({ "ModelServers": "loopback" })).summary();
     assert_eq!(lines.len(), 1);
 }
+
+/// RFC 7444 §3: the sensitivities offered, each written as the header is,
+/// in a list, or a line each where a source has only text.
+#[test]
+fn security_labels_are_offered_in_order() {
+    let titles = |v: Value| -> (Vec<String>, usize) {
+        let p = parse(json!({ "SecurityLabels": v }), &no_files);
+        (
+            p.security_labels.iter().map(|l| l.title()).collect(),
+            p.problems.len(),
+        )
+    };
+    let secret =
+        "marking=\"SECRET\"; fgcolor=white; bgcolor=red; type=\":ess\"; label=\"MQYGASkCAQQ=\"";
+    let both = (vec!["PUBLIC".to_owned(), "SECRET".to_owned()], 0);
+    assert_eq!(titles(json!(["marking=PUBLIC", secret, secret])), both);
+    assert_eq!(titles(json!(format!("marking=PUBLIC\n{secret}\n"))), both);
+    // Group Policy's list.
+    assert_eq!(titles(json!({ "2": secret, "1": "marking=PUBLIC" })), both);
+    // What can't be read is named; the rest still offered.
+    assert_eq!(
+        titles(json!(["marking=PUBLIC", "SECRET", 7])),
+        (vec!["PUBLIC".to_owned()], 1)
+    );
+    let many: Vec<String> = (0..100).map(|i| format!("marking=L{i}")).collect();
+    let (labels, problems) = titles(json!(many));
+    assert_eq!(labels.len(), crate::manage::security_label::MAX_CONFIGURED);
+    assert_eq!(problems, 1);
+    let p = parse(json!({ "securitylabels": [secret] }), &no_files);
+    assert!(p.sets_anything());
+    assert_eq!(
+        p.summary(),
+        ["Security labels offered when writing: SECRET."]
+    );
+}

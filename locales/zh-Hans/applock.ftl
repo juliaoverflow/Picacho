@@ -163,6 +163,8 @@ applock-policy-sets-authorities = 已信任 { $count } 个凭证机构（设置 
 
 applock-policy-sets-sso = { $domains } 的地址使用 { $issuer } 登录。
 
+applock-policy-sets-security-labels = 写邮件时可选的安全标签：{ $labels }。
+
 applock-policy-sets-no-cli-automation = 程序无法通过命令行向 Picacho 查询邮件。
 
 applock-policy-sets-no-mcp = AI 代理（Model Context Protocol 服务器）无法向 Picacho 查询邮件。

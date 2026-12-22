@@ -77,7 +77,6 @@ manage-backend-the-server-omitted-requested-headers-cached = Сервер не �
 
 manage-backend-the-server-reset-this-mailboxs-message = Сервер сбросил идентификаторы сообщений этого почтового ящика. Обновите этот почтовый ящик.
 
-manage-backend-duplicate-imap-flags-response = Повторный ответ IMAP с флагами
 
 manage-backend-duplicate-imap-header-response = Повторный ответ IMAP с заголовками
 

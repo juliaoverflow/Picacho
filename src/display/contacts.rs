@@ -6,6 +6,9 @@ use super::item_editors::{ContactPgpChoice, ItemAction, ItemForm, ItemKind, Item
 use super::multi_input::MultiField;
 use super::*;
 
+#[path = "ldap_password.rs"]
+pub(super) mod ldap_password;
+
 /// The widest the Contacts view's list grows: its people are edited in a
 /// panel or a window, not beside it.
 const CONTACTS_WIDTH: f32 = 760.;
@@ -262,7 +265,7 @@ impl MailApp {
                 )
                 // A directory is read-only: no books to make or rename.
                 .when_some(directory.as_ref(), |rows, dir| {
-                    rows.row(self.ldap_rows("", dir, cx))
+                    rows.row(self.ldap_rows("", &server, dir, cx))
                 })
                 .when_some(self.carddav_directory_row("", &server, cx), |rows, row| {
                     rows.row(row)
@@ -633,7 +636,7 @@ impl MailApp {
                 ),
             );
             if let Some(dir) = &server.ldap {
-                rows = rows.row(self.ldap_rows(&id, dir, cx));
+                rows = rows.row(self.ldap_rows(&id, &server, dir, cx));
             }
             if let Some(row) = self.carddav_directory_row(&id, &server, cx) {
                 rows = rows.row(row);
@@ -1183,13 +1186,21 @@ impl MailApp {
         })
     }
 
-    /// A directory's settings: how many of its people are kept here, and
-    /// whether it's asked as recipients are typed.
-    fn ldap_rows(&self, id: &str, dir: &crate::sync::ldap::Directory, cx: &Context<Self>) -> Div {
+    /// A directory's settings: who it takes the sign-in for, how many of
+    /// its people are kept here, whether it's asked as recipients are
+    /// typed, and its password.
+    fn ldap_rows(
+        &self,
+        id: &str,
+        server: &crate::sync::carddav::Server,
+        dir: &crate::sync::ldap::Directory,
+        cx: &Context<Self>,
+    ) -> Div {
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .children(self.ldap_identity(server))
             .child(self.ldap_offline_row(id, dir.offline, cx))
             .child(self.switch_setting(
                 t!("contacts-ldap-live"),
@@ -1199,6 +1210,7 @@ impl MailApp {
                 Action::LdapLive(id.to_owned(), !dir.live),
                 cx,
             ))
+            .children(self.ldap_password_row(id, server, cx))
     }
 
     /// A CardDAV server's directories (`carddav::directory`): whether
@@ -1465,6 +1477,7 @@ impl MailApp {
             this.contacts_busy = false;
             // Suggestions are gathered again with the new address book.
             this.contacts_cache.borrow_mut().take();
+            this.watch_directories();
             match result {
                 Ok(done) => this.notice(done, false, cx),
                 Err(e) => this.contacts_error = Some(format!("{e:#}")),

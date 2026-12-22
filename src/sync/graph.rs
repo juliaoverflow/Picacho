@@ -33,8 +33,10 @@ const SELECT: &str = "id,conversationId,parentFolderId,subject,from,toRecipients
 /// Its size (PR_MESSAGE_SIZE) and what was last done with it
 /// (PR_LAST_VERB_EXECUTED: replied, replied to all, forwarded).
 /// Its size, last verb (replied, forwarded), message class (which tells
-/// out-of-office replies and reports) and Exchange's pin (`PIN_PROPERTY`).
-const EXPAND: &str = "singleValueExtendedProperties($filter=id eq 'Integer 0x0E08' or id eq 'Integer 0x1081' or id eq 'String 0x001A' or id eq 'SystemTime 0x0F02')";
+/// out-of-office replies and reports) and Exchange's pin (`PIN_PROPERTY`),
+/// and the headers `mime::sender_fields` reads, where Exchange keeps them
+/// as named properties of internet headers (PS_INTERNET_HEADERS).
+const EXPAND: &str = "singleValueExtendedProperties($filter=id eq 'Integer 0x0E08' or id eq 'Integer 0x1081' or id eq 'String 0x001A' or id eq 'SystemTime 0x0F02' or id eq 'String {00020386-0000-0000-C000-000000000046} Name Author' or id eq 'String {00020386-0000-0000-C000-000000000046} Name SIO-Label' or id eq 'String {00020386-0000-0000-C000-000000000046} Name Message-Context')";
 /// Exchange's pin, as Outlook pins a message to the top of its folder:
 /// PR_RENEW_TIME (PidTagRenewTime) set far in the future (`PIN_TIME`),
 /// which Outlook sorts its lists by (PR_RECEIVED_OR_RENEW_TIME). EWS
@@ -64,6 +66,14 @@ fn property_id(id: &str) -> Option<(String, u32)> {
         kind.to_ascii_lowercase(),
         u32::from_str_radix(hex, 16).ok()?,
     ))
+}
+/// The header an extended property's id names, where it is one of
+/// Exchange's internet headers.
+fn internet_header(id: &str) -> Option<&str> {
+    let (set, name) = id.split_once(" Name ")?;
+    set.to_ascii_lowercase()
+        .contains("{00020386-0000-0000-c000-000000000046}")
+        .then_some(name.trim())
 }
 /// The largest message read whole (`$value`): no answer is read past
 /// `rest::MOST`.
@@ -175,6 +185,8 @@ pub struct Message {
     pub item_class: String,
     /// How urgent its sender marked it: "low", "normal" or "high".
     pub importance: String,
+    /// The headers Exchange keeps as properties, by name.
+    pub headers: Vec<(String, String)>,
 }
 impl Message {
     pub fn from_json(v: &Value) -> Self {
@@ -182,6 +194,7 @@ impl Message {
         let mut last_verb = None;
         let mut item_class = String::new();
         let mut pinned = false;
+        let mut headers = Vec::new();
         for p in v["singleValueExtendedProperties"]
             .as_array()
             .into_iter()
@@ -189,7 +202,11 @@ impl Message {
         {
             let text = p["value"].as_str().unwrap_or_default();
             let value = text.parse::<i64>().ok();
-            let Some((kind, tag)) = property_id(p["id"].as_str().unwrap_or_default()) else {
+            let id = p["id"].as_str().unwrap_or_default();
+            if let Some(name) = internet_header(id) {
+                headers.push((name.to_owned(), text.to_owned()));
+            }
+            let Some((kind, tag)) = property_id(id) else {
                 continue;
             };
             match (kind.as_str(), tag) {
@@ -232,6 +249,7 @@ impl Message {
             classification: text(&v["inferenceClassification"]),
             item_class,
             importance: text(&v["importance"]),
+            headers,
         }
     }
 }

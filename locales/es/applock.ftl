@@ -245,6 +245,8 @@ applock-policy-sets-authorities = { $count ->
 
 applock-policy-sets-sso = Las direcciones de { $domains } inician sesión con { $issuer }.
 
+applock-policy-sets-security-labels = Etiquetas de seguridad disponibles al escribir: { $labels }.
+
 applock-policy-sets-no-cli-automation = Los programas no pueden preguntar a Picacho por el correo mediante su línea de comandos.
 
 applock-policy-sets-no-mcp = Los agentes de IA (servidores del Protocolo de Contexto de Modelos) no pueden preguntar a Picacho por el correo.

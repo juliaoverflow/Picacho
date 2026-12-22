@@ -176,6 +176,8 @@ applock-policy-sets-authorities = { $count ->
 
 applock-policy-sets-sso = כתובות ב-{ $domains } נכנסות דרך { $issuer }.
 
+applock-policy-sets-security-labels = תוויות אבטחה שמוצעות בכתיבה: { $labels }.
+
 applock-policy-sets-no-cli-automation = תוכניות אינן יכולות לשאול את Picacho על דואר דרך שורת הפקודה שלו.
 
 applock-policy-sets-no-mcp = סוכני בינה מלאכותית (שרתי Model Context Protocol) אינם יכולים לשאול את Picacho על דואר.

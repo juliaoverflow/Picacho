@@ -865,6 +865,18 @@ sync-sieve-contains = يحتوي على
 sync-sieve-is = يساوي
 sync-sieve-matches = يطابق
 sync-sieve-matches-the-pattern = يطابق النمط
+
+sync-sieve-address-book = دفتر العناوين
+
+sync-sieve-this-server-cant-look-in-lists = لا يستطيع هذا الخادم البحث في دفاتر العناوين أو القوائم بعامل التصفية هذا.
+
+sync-sieve-isnt-a-list-filters-can-use = «{ $list }» ليست قائمة يمكن لعوامل التصفية استخدامها.
+
+sync-sieve-this-server-cant-notify = لا يستطيع هذا الخادم إشعار أحد من عامل تصفية.
+
+sync-sieve-this-server-cant-leave-out-failure-notices = لا يستطيع هذا الخادم إيقاف إشعارات الفشل للبريد الذي يمرره عامل تصفية.
+
+sync-sieve-enter-the-address-notified = أدخل العنوان الوحيد المراد إشعاره.
 sync-sieve-the-account-has-no-room-for = ليس للحساب مساحة لمزيد من عوامل التصفية
 sync-sieve-the-server-is-busy-try-again = الخادم مشغول؛ حاول مرة أخرى لاحقًا
 sync-sieve-the-script-doesnt-exist = السكربت غير موجود
@@ -884,6 +896,22 @@ sync-sieve-parse-this-server-doesnt-have = ليس لدى هذا الخادم ا�
 sync-sieve-parse-comes-only-after-an-if = يأتي «{ $command }» فقط مباشرة بعد «if» أو «elsif».
 sync-sieve-parse-needs-a-test-and-a-block = «{ $command }» غير مكتوب كما يريده Sieve: يأخذ «if» و«elsif» اختبارًا وكتلة، أما «else» فكتلة وحدها.
 sync-sieve-parse-takes-no-test = لا يأخذ «{ $command }» اختبارًا: هل نقص «;» في نهايته؟
+
+sync-sieve-parse-needs-the-extension = يحتاج «{ $command }» إلى الامتداد «{ $extension }» في «require».
+
+sync-sieve-parse-ihave-names-extensions = يأخذ «ihave» أسماء امتدادات، كسلسلة نصية أو قائمة سلاسل نصية.
+
+sync-sieve-parse-error-takes-a-message = يأخذ «error» رسالة واحدة.
+
+sync-sieve-parse-environment-takes = يأخذ «environment» اسم عنصر والقيم التي يُقارَن بها.
+
+sync-sieve-parse-convert-takes = يأخذ «convert» النوع المراد تحويله والنوع الناتج وقائمة معاملات.
+
+sync-sieve-parse-argument-doesnt-fit = لا يمكن أن يأخذ «{ $command }» الوسم «{ $argument }» هنا.
+
+sync-sieve-parse-write-it-like = اكتب «{ $argument }» هكذا: { $example }
+
+sync-sieve-parse-needs-a-time-limit = يحتاج «{ $argument }» أيضًا إلى «:bytimerelative» أو «:bytimeabsolute».
 sync-sieve-the-script-is-too-long = السكربت طويل جدًا: يرفع Picacho سكربتات تصل إلى { $kb } كيلوبايت.
 sync-sieve-the-script-has-a-control-character = في السكربت حرف تحكم، وهو ما لا يسمح به Sieve.
 sync-sieve-parse-the-script-has-something-where-a = في السكربت شيء حيث ينبغي أن يكون أمر.
@@ -1165,6 +1193,16 @@ sync-ldap-the-directory-didnt-say-where-its = لم يذكر الدليل أين 
 sync-ldap-type-part-of-a-name-or-address = اكتب جزءًا من اسم أو عنوان للبحث عنه في الدليل.
 sync-ldap-no-directory-server-was-found = لم يُعثر على خادم دليل.
 sync-ldap-name-the-directorys-server-or-its = سمِّ خادم الدليل (ldaps://ldap.example.com)، أو أعطِ DN أساسيًا بنطاقه (ldap:///dc=example,dc=com) أو سجّل الدخول بـ user@domain ليُعثر عليه.
+sync-ldap-the-current-password-is-wrong = كلمة المرور الحالية غير صحيحة.
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] رفض الدليل كلمة المرور الجديدة.
+       *[why] رفض الدليل كلمة المرور الجديدة: { $message }
+    }
+sync-ldap-the-directory-doesnt-let-you-change = لا يتيح لك الدليل تغيير كلمة المرور هذه.
+sync-ldap-changing-the-password-needs-encryption = لا يمكن تغيير كلمة المرور إلا عبر اتصال مشفّر.
+sync-ldap-the-directory-doesnt-change-passwords = لا يتيح الدليل تغيير كلمات المرور.
+sync-ldap-the-directory-didnt-say-whether-the-password = لم يذكر الدليل هل تغيّرت كلمة المرور. إن توقفت القديمة عن العمل، فاستخدم الجديدة.
+sync-ldap-write-a-new-password = اكتب كلمة مرور جديدة.
 sync-google-share-not-someone-to-share-with = ذلك ليس شخصًا يُشارَك معه: اكتب عنوانه.
 sync-google-share-its-yours-already = إنه لك بالفعل؛ شاركه مع شخص آخر.
 sync-google-share-anyone = أي شخص (عام)
@@ -1741,6 +1779,14 @@ sync-dns-address-not-tls = أدخل اسم الخدمة، مثل dns.example، �
 
 sync-dns-tls-address-invalid = هذا ليس عنوان DNS عبر TLS.
 
+sync-dns-address-not-quic = أدخل اسم الخدمة، مثل dns.example، أو عنوان quic://.
+
+sync-dns-quic-address-invalid = هذا ليس عنوان DNS عبر QUIC.
+
+sync-dns-quic-port-refused = لا يمكن لـ DNS عبر QUIC استخدام المنفذ 53.
+
+sync-dns-service-without-quic = لا تتيح هذه الخدمة DNS عبر QUIC.
+
 sync-dns-encrypted-unavailable = لا يمكن استخدام خدمة DNS المشفّر.
 
 sync-dns-encrypted-timed-out = لم تستجب خدمة DNS المشفّر في الوقت المحدد.
@@ -1750,7 +1796,11 @@ sync-oauth-signed-request-needs-key = تسجيل الدخول هذا يقبل ا
 
 sync-oauth-exchange-not-an-access-token = لم يمنح خادم تسجيل الدخول رمز وصول لهذا الخادم.
 
-sync-oauth-key-unsupported = يقبل Picacho مفاتيح RSA بطول 2048 بت أو أكثر، أو مفاتيح P-256.
+sync-oauth-key-kind-unsupported = يقبل Picacho مفاتيح RSA بطول 2048 بت أو أكثر، ومفاتيح P-256 وEd25519 وEd448.
+
+sync-oauth-key-alg-not-taken = خدمة تسجيل الدخول لا تقبل مفاتيح { $alg }. اطلب من المسؤول مفتاح RSA أو P-256.
+
+sync-oauth-token-bound-to-another-certificate = ربطت خدمة تسجيل الدخول رمزها بشهادة أخرى.
 
 sync-oauth-key-unreadable = لا يحتوي الملف على مفتاح خاص يستطيع Picacho قراءته. المفاتيح المحمية بعبارة مرور غير مدعومة.
 

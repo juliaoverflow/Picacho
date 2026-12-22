@@ -22,7 +22,7 @@
 //! IMAP, POP3, SMTP, ManageSieve or LDAP (§2.4.3 has each protocol define
 //! its own), so those servers are never asked about.
 use super::*;
-use hickory_resolver::net::{DnsError, NetError};
+use hickory_resolver::net::DnsError;
 use hickory_resolver::proto::op::ResponseCode;
 use hickory_resolver::proto::rr::{
     RData, RecordType,
@@ -31,7 +31,7 @@ use hickory_resolver::proto::rr::{
 
 /// The most aliases followed (§2.4.2 asks for a limit; 8 is what
 /// resolvers allow CNAME chains).
-const MAX_ALIASES: usize = 8;
+pub(super) const MAX_ALIASES: usize = 8;
 /// The most service endpoints reached for, of a name's records.
 const MAX_ENDPOINTS: usize = 4;
 /// How long the records are waited for: their lookup comes before the
@@ -39,7 +39,7 @@ const MAX_ENDPOINTS: usize = 4;
 /// used.
 const RECORD_TIMEOUT: Duration = Duration::from_secs(3);
 /// The keys Picacho reads (§7), which a record may make mandatory.
-const KNOWN: [SvcParamKey; 5] = [
+pub(super) const KNOWN: [SvcParamKey; 5] = [
     SvcParamKey::Alpn,
     SvcParamKey::NoDefaultAlpn,
     SvcParamKey::Port,
@@ -76,7 +76,7 @@ enum Found {
 #[derive(Debug, PartialEq, Eq)]
 struct Unresolved;
 
-fn name_text(name: &hickory_resolver::proto::rr::Name) -> String {
+pub(super) fn name_text(name: &hickory_resolver::proto::rr::Name) -> String {
     name.to_ascii().trim_end_matches('.').to_ascii_lowercase()
 }
 
@@ -108,15 +108,7 @@ fn read(records: &[(String, SVCB)], port: u16) -> Found {
             } else {
                 name_text(&r.target_name)
             },
-            hints: r
-                .svc_params
-                .iter()
-                .flat_map(|(_, value)| match value {
-                    SvcParamValue::Ipv4Hint(h) => h.0.iter().map(|a| IpAddr::V4(a.0)).collect(),
-                    SvcParamValue::Ipv6Hint(h) => h.0.iter().map(|a| IpAddr::V6(a.0)).collect(),
-                    _ => Vec::new(),
-                })
-                .collect(),
+            hints: hints(r),
             ech: ech(r).map(<[u8]>::to_vec),
         })
         .collect();
@@ -125,6 +117,19 @@ fn read(records: &[(String, SVCB)], port: u16) -> Found {
     } else {
         Found::Service(endpoints)
     }
+}
+
+/// The addresses a record hints at (§7.3).
+pub(super) fn hints(record: &SVCB) -> Vec<IpAddr> {
+    record
+        .svc_params
+        .iter()
+        .flat_map(|(_, value)| match value {
+            SvcParamValue::Ipv4Hint(h) => h.0.iter().map(|a| IpAddr::V4(a.0)).collect(),
+            SvcParamValue::Ipv6Hint(h) => h.0.iter().map(|a| IpAddr::V6(a.0)).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 fn ech(record: &SVCB) -> Option<&[u8]> {
@@ -185,7 +190,7 @@ fn records(resolver: &TokioResolver, name: &str) -> Result<Vec<(String, SVCB)>, 
 /// Whether a lookup's error is an answer: that there are no such records,
 /// or that the resolver doesn't answer such questions. §3.1 names what
 /// isn't one: SERVFAIL, bogus DNSSEC, a lost connection and a timeout.
-fn says_none(error: &NetError) -> bool {
+pub(super) fn says_none(error: &NetError) -> bool {
     match error {
         NetError::Dns(DnsError::NoRecordsFound(none)) => {
             none.response_code != ResponseCode::ServFail
@@ -236,12 +241,13 @@ fn endpoints(
 }
 
 /// Whether `host` is looked up here at all, and may have such records.
-fn asked_about(host: &str) -> bool {
+pub(super) fn asked_about(host: &str) -> bool {
     host.trim_start_matches('[')
         .trim_end_matches(']')
         .parse::<IpAddr>()
         .is_err()
         && !stays_local(host)
+        && !describes_resolvers(host)
         && crate::sync::proxy::local_dns_allowed()
 }
 
@@ -322,7 +328,7 @@ pub(crate) fn ways(host: &str, port: u16) -> io::Result<Vec<Way>> {
         .and_then(|resolver| endpoints(host, port, |name| records(&resolver, name)));
     match found {
         Ok(endpoints) => Ok(in_ways(endpoints, host)),
-        Err(Unresolved) if choice().is_on() => Err(io::Error::other(t!(
+        Err(Unresolved) if strict() => Err(io::Error::other(t!(
             "sync-dns-service-records-unavailable",
             host = host
         ))),

@@ -197,3 +197,31 @@ filters-calendar-public-events = 也包括没有邀请的活动
 filters-calendar-delete-cancelled = 移除已取消的活动
 
 filters-calendar-caption = 仅用于你信任的发件人：服务器会直接更改你的日历，不会询问。
+
+filters-test-address-book = { $negate ->
+        [yes] { $field }不在通讯录中
+       *[no] { $field }在通讯录中
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field }不在列表“{ $list }”中
+       *[no] { $field }在列表“{ $list }”中
+    }
+
+filters-address-book-caption = 邮件服务器为此账号保存的通讯录，可能与 Picacho 的联系人不同。
+
+filters-notify = 通知
+
+filters-act-notify = 通知 { $to }
+
+filters-act-notify-with = 通知 { $to }，主题为“{ $text }”
+
+filters-notify-subject = 主题（选填）
+
+filters-notify-caption = 每收到一封邮件，服务器就会向此地址发送一封简短邮件。未填写主题时，使用原邮件的主题。
+
+filters-no-failure-notices = 不发送失败通知
+
+filters-no-failure-notices-caption = 如果邮件无法送达此地址，不会通知任何人。
+
+filters-act-without-failure-notices = { $action }，不发送失败通知

@@ -43,7 +43,8 @@
 //!                     "SMIMEAuthorities": ["-----BEGIN CERTIFICATE-----…"] },
 //!   "SingleSignOn": { "Domains": ["corp.example"],
 //!                     "Issuer": "https://login.corp.example/realms/mail",
-//!                     "ClientId": "picacho", "Scope": "" }
+//!                     "ClientId": "picacho", "Scope": "" },
+//!   "SecurityLabels": ["marking=\"SECRET\"; fgcolor=white; bgcolor=red"]
 //! }
 //! ```
 //!
@@ -203,6 +204,8 @@ pub struct Policy {
     /// Authorities trusted beside the profile's.
     pub authorities: Vec<crate::sync::trust::Authority>,
     pub sso: Option<Sso>,
+    /// The security labels the composer offers (RFC 7444), in this order.
+    pub security_labels: Vec<crate::manage::security_label::SecurityLabel>,
     pub problems: Vec<Problem>,
 }
 
@@ -224,6 +227,7 @@ impl Policy {
             || self.proxy.is_some()
             || !self.authorities.is_empty()
             || self.sso.is_some()
+            || !self.security_labels.is_empty()
     }
 
     /// Whether large attachments may be shared from storage of `kind`.
@@ -397,6 +401,13 @@ impl Policy {
                 "applock-policy-sets-sso",
                 domains = sso.domains.join(", "),
                 issuer = sso.issuer.as_str()
+            ));
+        }
+        if !self.security_labels.is_empty() {
+            let titles: Vec<String> = self.security_labels.iter().map(|l| l.title()).collect();
+            lines.push(t!(
+                "applock-policy-sets-security-labels",
+                labels = titles.join(", ")
             ));
         }
         lines
@@ -834,6 +845,13 @@ pub fn parse(document: Value, read_file: &dyn Fn(&Path) -> Result<Vec<u8>, Probl
             None => invalid!(keys, "SingleSignOn"),
         }
     }
+    if let Some(v) = keys.take("SecurityLabels") {
+        let (labels, all_read) = parse_security_labels(v);
+        policy.security_labels = labels;
+        if !all_read {
+            invalid!(keys, "SecurityLabels");
+        }
+    }
     keys.finish(&mut policy);
     policy
 }
@@ -960,6 +978,35 @@ fn parse_sso(keys: &mut Keys) -> Result<Sso, &'static str> {
         client_id,
         scope,
     })
+}
+
+/// The security labels a policy offers, each written as an SIO-Label header
+/// is (RFC 7444 §4), so every source can hold one as text: a list, or lines
+/// where it has only text. Whether every one could be read.
+fn parse_security_labels(v: Value) -> (Vec<crate::manage::security_label::SecurityLabel>, bool) {
+    use crate::manage::security_label::{MAX_CONFIGURED, SecurityLabel};
+    let Some(list) = as_list(v) else {
+        return (Vec::new(), false);
+    };
+    let mut labels: Vec<SecurityLabel> = Vec::new();
+    let mut all_read = true;
+    for item in &list {
+        let Some(text) = as_text(item, MAX_POLICY_BYTES as usize, true) else {
+            all_read = false;
+            continue;
+        };
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            match SecurityLabel::parse(line.as_bytes()) {
+                Some(label) if labels.len() < MAX_CONFIGURED => {
+                    if !labels.contains(&label) {
+                        labels.push(label);
+                    }
+                }
+                _ => all_read = false,
+            }
+        }
+    }
+    (labels, all_read)
 }
 
 /// Joins sources, the first setting a key winning (keys compared without

@@ -139,8 +139,6 @@ pub const LIST_PROPERTIES: &[&str] = &[
     "header:Priority:asText",
     "header:X-MSMail-Priority:asText",
     "header:MT-Priority:asText",
-    // When it loses its validity (RFC 10080), as UTC (`asDate`, §4.1.2.6).
-    "header:Expires:asDate",
     // RFC 9228: the address it was delivered to (the newest, first).
     "header:Delivered-To:asText",
     // The receiving server's spam filter's verdict (`junk::headers`):
@@ -335,8 +333,8 @@ pub struct Email {
     pub x_msmail_priority: Option<String>,
     #[serde(default, rename = "header:MT-Priority:asText")]
     pub mt_priority: Option<String>,
-    #[serde(default, rename = "header:Expires:asDate")]
-    pub expires: Option<String>,
+    #[serde(flatten)]
+    pub sender_fields: email_headers::SenderFields,
     #[serde(default, rename = "header:Delivered-To:asText")]
     pub delivered_to: Option<String>,
     #[serde(default, rename = "header:X-Spam-Status:asText:all")]
@@ -630,6 +628,8 @@ pub struct Session {
     /// The Sieve extensions of the account's filters, where it has JMAP
     /// for Sieve Scripts.
     sieve: Option<Vec<String>>,
+    /// How its filters can notify (RFC 9661's `notificationMethods`).
+    pub(crate) notify_methods: Option<Vec<String>>,
     /// RFC 9404 §4.1: the largest blob Blob/upload makes (`maxSizeBlobSet`,
     /// `None` for no limit), and the digest algorithms Blob/get offers
     /// (`supportedDigestAlgorithms`).
@@ -1310,6 +1310,7 @@ impl Session {
                     .filter_map(|e| e.as_str().map(str::to_owned))
                     .collect()
             }),
+            notify_methods: parts::strings(&account[SIEVE]["notificationMethods"]),
             blob_max_set: account[BLOB]["maxSizeBlobSet"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok()),
@@ -3939,7 +3940,7 @@ impl Session {
     /// What a listing asks of each message (`LIST_PROPERTIES`, and the
     /// server's S/MIME verdict where it gives one, RFC 9219).
     pub fn list_properties(&self) -> Vec<&'static str> {
-        let mut out = LIST_PROPERTIES.to_vec();
+        let mut out = [LIST_PROPERTIES, email_headers::SENDER_PROPERTIES].concat();
         if self.smime_verify {
             out.extend_from_slice(SMIME_PROPERTIES);
         }

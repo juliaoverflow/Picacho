@@ -98,10 +98,19 @@ impl Backend {
                         .context(crate::manage::status::AccessFailure::Authentication)
                 })
         };
+        // The certificate a token is bound to stays with the account's.
+        let bind = |tokens: &crate::sync::oauth::dav::DavTokens| {
+            let client_secret = if tokens.certificate_bound {
+                self.exchange_subject(&tokens.exchanged_from)?.client_secret
+            } else {
+                String::new()
+            };
+            tokens.bind_as(&client_secret)
+        };
         // A token still good is used without waiting for another renewal.
         let tokens = read()?;
         if !tokens.expiring(chrono::Utc::now().timestamp()) {
-            tokens.bind();
+            bind(&tokens)?;
             return Ok(tokens.access_token);
         }
         let _one = RENEWING.lock().unwrap_or_else(|e| e.into_inner());
@@ -116,7 +125,7 @@ impl Backend {
         if renewed {
             store::write_secret_text(entry, &tokens.to_text()?)?;
         }
-        tokens.bind();
+        bind(&tokens)?;
         Ok(tokens.access_token)
     }
 

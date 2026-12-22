@@ -55,6 +55,10 @@ pub struct DavTokens {
     pub dpop_key: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dpop: bool,
+    /// The access token is bound to the certificate the account it was
+    /// exchanged for signs in with (RFC 8705 §3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub certificate_bound: bool,
     /// The account whose access token these were exchanged for (RFC 8693,
     /// `token_exchange`), and the scope asked for: exchanged again with
     /// its token where no refresh token renews them.
@@ -99,6 +103,19 @@ impl DavTokens {
         if self.dpop {
             dpop::remember(&self.access_token, &self.dpop_key);
         }
+    }
+}
+
+impl DavTokens {
+    /// `bind`, with the client secret of the account the tokens were
+    /// exchanged for: its certificate, where the access token is bound to
+    /// one, goes with it.
+    pub fn bind_as(&self, client_secret: &str) -> Result<()> {
+        if self.certificate_bound {
+            mtls::remember(&self.access_token, client_secret)?;
+        }
+        self.bind();
+        Ok(())
     }
 }
 
@@ -386,6 +403,7 @@ pub fn sign_in(
         secret: "",
         auth: metadata.client_auth,
         issuer: metadata.issuer.as_deref().unwrap_or_default(),
+        keys: &metadata.keys,
         dpop: dpop.as_ref(),
     };
     let url = authorization_url(metadata, &params, &client)?;
@@ -439,7 +457,7 @@ pub(super) fn exchanged(
         let secret = token_exchange::exchange_for(
             &metadata.token,
             issuer,
-            metadata.client_auth,
+            (metadata.client_auth, &metadata.keys),
             &subject,
             found.resource.as_deref(),
             &scope,
@@ -447,6 +465,7 @@ pub(super) fn exchanged(
         .ok()?;
         let tokens = DavTokens {
             access_token: secret.access_token,
+            certificate_bound: secret.certificate_bound,
             refresh_token: secret.refresh_token,
             expires_at: secret.expires_at,
             token_endpoint: metadata.token.clone(),
@@ -458,7 +477,7 @@ pub(super) fn exchanged(
             ..Default::default()
         };
         check_lengths(&tokens).ok()?;
-        tokens.bind();
+        tokens.bind_as(&subject.client_secret).ok()?;
         Some(tokens)
     })
 }
@@ -471,15 +490,18 @@ pub fn renew_exchanged(tokens: &mut DavTokens, subject: &token_exchange::Subject
     if !tokens.expiring(chrono::Utc::now().timestamp()) {
         return Ok(false);
     }
-    // Only an assertion names the issuer; found again from the account's.
-    let issuer = match assertion::Credential::of(&subject.client_secret) {
-        assertion::Credential::Key => sso_metadata(&subject.issuer)?.issuer,
-        _ => None,
+    // Only a client with a key needs them; found again from the account's.
+    let (issuer, keys) = match assertion::Credential::of(&subject.client_secret) {
+        assertion::Credential::Key => {
+            let metadata = sso_metadata(&subject.issuer)?;
+            (metadata.issuer, metadata.keys)
+        }
+        _ => Default::default(),
     };
     let secret = token_exchange::exchange_for(
         &tokens.token_endpoint,
         issuer.as_deref().unwrap_or_default(),
-        ClientAuth::Basic,
+        (ClientAuth::Basic, &keys),
         subject,
         Some(tokens.resource.as_str()),
         &tokens.scope,
@@ -489,6 +511,7 @@ pub fn renew_exchanged(tokens: &mut DavTokens, subject: &token_exchange::Subject
         expires_at: secret.expires_at,
         refresh_token: secret.refresh_token,
         dpop: false,
+        certificate_bound: secret.certificate_bound,
         ..tokens.clone()
     };
     check_lengths(&renewed)?;
@@ -540,6 +563,7 @@ pub fn renew(tokens: &mut DavTokens) -> Result<bool> {
         secret: "",
         auth: ClientAuth::Basic,
         issuer: "",
+        keys: &mtls::UNKNOWN,
         dpop: dpop.as_ref(),
     };
     let (next, _) = exchange(&tokens.token_endpoint, &fields, &client)?;
@@ -547,6 +571,7 @@ pub fn renew(tokens: &mut DavTokens) -> Result<bool> {
         access_token: next.access_token,
         expires_at: next.expires_at,
         dpop: next.dpop,
+        certificate_bound: next.certificate_bound,
         ..tokens.clone()
     };
     // RFC 6749 §6: a new refresh token replaces the old; else it stays.
@@ -568,8 +593,10 @@ pub fn give_up(tokens: &DavTokens) -> Result<()> {
         return Ok(());
     }
     revoke(
-        &tokens.revocation_endpoint,
-        "",
+        &Revocation {
+            endpoint: tokens.revocation_endpoint.clone(),
+            ..Default::default()
+        },
         &tokens.client_id,
         &Secret {
             access_token: tokens.access_token.clone(),

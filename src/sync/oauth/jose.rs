@@ -1,7 +1,12 @@
 //! Signed JSON Web Tokens (RFC 7515, RFC 7519) for OAuth: DPoP proofs
-//! (RFC 9449) and JWT assertions (RFC 7523), signed with OpenSSL. Only
-//! ES256 (P-256) and RS256 (RSA, 2048 bits or more): what every
-//! authorization server that takes these accepts.
+//! (RFC 9449) and JWT assertions (RFC 7523), signed with OpenSSL: ES256
+//! (P-256) and RS256 (RSA, 2048 bits or more), what every authorization
+//! server that takes these accepts, and Ed25519 and Ed448 for people whose
+//! key is one, by the names RFC 9864 gives them.
+//!
+//! `EdDSA`, the name both went by (RFC 8037), is deprecated: it doesn't say
+//! which curve. It's never written, and a server listing only it isn't
+//! known to take either key (`takes`).
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use openssl::{
@@ -24,6 +29,15 @@ pub(crate) const MAX_KEY_FILE: usize = 64 * 1024;
 enum Alg {
     Es256,
     Rs256,
+    Ed25519,
+    Ed448,
+}
+
+/// Whether a server's listed algorithms (`*_alg_values_supported`) include
+/// `alg`. Names are compared exactly (RFC 7515 §4.1.1), so `EdDSA` covers
+/// neither Ed25519 nor Ed448.
+pub(crate) fn takes(listed: &[String], alg: &str) -> bool {
+    listed.iter().any(|a| a == alg)
 }
 
 pub(crate) struct SigningKey {
@@ -44,18 +58,20 @@ impl SigningKey {
                 let ec = key.ec_key()?;
                 ensure!(
                     ec.group().curve_name() == Some(Nid::X9_62_PRIME256V1),
-                    t!("sync-oauth-key-unsupported")
+                    t!("sync-oauth-key-kind-unsupported")
                 );
                 Alg::Es256
             }
             Id::RSA => {
                 ensure!(
                     key.rsa()?.size() * 8 >= MIN_RSA_BITS,
-                    t!("sync-oauth-key-unsupported")
+                    t!("sync-oauth-key-kind-unsupported")
                 );
                 Alg::Rs256
             }
-            _ => bail!(t!("sync-oauth-key-unsupported")),
+            Id::ED25519 => Alg::Ed25519,
+            Id::ED448 => Alg::Ed448,
+            _ => bail!(t!("sync-oauth-key-kind-unsupported")),
         };
         Ok(Self { key, alg })
     }
@@ -67,6 +83,13 @@ impl SigningKey {
 
     pub(crate) fn to_der(&self) -> Result<zeroize::Zeroizing<Vec<u8>>> {
         Ok(zeroize::Zeroizing::new(self.key.private_key_to_pkcs8()?))
+    }
+
+    /// The key as PKCS #8 in PEM.
+    pub(super) fn to_pem(&self) -> Result<zeroize::Zeroizing<String>> {
+        Ok(zeroize::Zeroizing::new(String::from_utf8(
+            self.key.private_key_to_pem_pkcs8()?,
+        )?))
     }
 
     /// The first private key in PEM text (PKCS #8, or PKCS #1 and SEC 1's
@@ -83,7 +106,15 @@ impl SigningKey {
         match self.alg {
             Alg::Es256 => "ES256",
             Alg::Rs256 => "RS256",
+            Alg::Ed25519 => "Ed25519",
+            Alg::Ed448 => "Ed448",
         }
+    }
+
+    /// Whether it's an Edwards-curve key, whose algorithm fewer servers
+    /// take.
+    pub(crate) fn edwards(&self) -> bool {
+        matches!(self.alg, Alg::Ed25519 | Alg::Ed448)
     }
 
     /// The public key as a JWK (RFC 7517), with only its required members.
@@ -97,6 +128,11 @@ impl SigningKey {
             Alg::Rs256 => {
                 let rsa = self.key.rsa()?;
                 serde_json::json!({ "e": b64(&rsa.e().to_vec()), "kty": "RSA", "n": b64(&rsa.n().to_vec()) })
+            }
+            // RFC 8037 §2; the curves are named as the algorithms are.
+            Alg::Ed25519 | Alg::Ed448 => {
+                let x = self.key.raw_public_key()?;
+                serde_json::json!({ "crv": self.alg(), "kty": "OKP", "x": b64(&x) })
             }
         })
     }
@@ -122,6 +158,11 @@ impl SigningKey {
                 text("y")
             ),
             Alg::Rs256 => format!(r#"{{"e":"{}","kty":"RSA","n":"{}"}}"#, text("e"), text("n")),
+            Alg::Ed25519 | Alg::Ed448 => format!(
+                r#"{{"crv":"{}","kty":"OKP","x":"{}"}}"#,
+                self.alg(),
+                text("x")
+            ),
         };
         Ok(URL_SAFE_NO_PAD.encode(openssl::sha::sha256(canonical.as_bytes())))
     }
@@ -144,20 +185,27 @@ impl SigningKey {
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header)?),
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims)?)
         );
-        let mut signer = Signer::new(MessageDigest::sha256(), &self.key)?;
-        let signature = signer.sign_oneshot_to_vec(input.as_bytes())?;
+        let signature = self.signature(input.as_bytes())?;
+        Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
+    }
+
+    /// The JWS signature of `input` (RFC 7518 §3, RFC 8037 §3.1).
+    pub(super) fn signature(&self, input: &[u8]) -> Result<Vec<u8>> {
+        let mut signer = if self.edwards() {
+            Signer::new_without_digest(&self.key)?
+        } else {
+            Signer::new(MessageDigest::sha256(), &self.key)?
+        };
+        let signature = signer.sign_oneshot_to_vec(input)?;
+        if self.alg != Alg::Es256 {
+            return Ok(signature);
+        }
         // RFC 7518 §3.4: ES256's signature is R and S, 32 bytes each, not
         // the DER OpenSSL writes.
-        let signature = match self.alg {
-            Alg::Es256 => {
-                let sig = EcdsaSig::from_der(&signature)?;
-                let mut raw = sig.r().to_vec_padded(32)?;
-                raw.extend(sig.s().to_vec_padded(32)?);
-                raw
-            }
-            Alg::Rs256 => signature,
-        };
-        Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
+        let sig = EcdsaSig::from_der(&signature)?;
+        let mut raw = sig.r().to_vec_padded(32)?;
+        raw.extend(sig.s().to_vec_padded(32)?);
+        Ok(raw)
     }
 }
 
@@ -174,6 +222,19 @@ pub(crate) fn verifies(jws: &str, jwk: &serde_json::Value) -> bool {
         return false;
     };
     let sig = decode(sig);
+    if jwk["kty"] == "OKP" {
+        let id = if jwk["crv"] == "Ed25519" {
+            Id::ED25519
+        } else {
+            Id::ED448
+        };
+        let x = decode(jwk["x"].as_str().unwrap());
+        let key = PKey::public_key_from_raw_bytes(&x, id).unwrap();
+        let mut verifier = Verifier::new_without_digest(&key).unwrap();
+        return verifier
+            .verify_oneshot(&sig, input.as_bytes())
+            .unwrap_or(false);
+    }
     let n = |k: &str| BigNum::from_slice(&decode(jwk[k].as_str().unwrap())).unwrap();
     let (key, der) = if jwk["kty"] == "EC" {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();

@@ -178,7 +178,7 @@ impl Backend {
     /// headers, the first plain and HTML text, and a list of attachments
     /// that download when saved.
     pub(super) fn read_parts(&self, c: &mut Connection, a: &Account, m: &Mail) -> Result<Mail> {
-        c.select_for(m)?;
+        let (_, m) = &c.here(m)?;
         let leaves = structure(&mut c.session, m.uid)?;
         self.read_parts_of(c, a, m, &leaves, true)
     }
@@ -202,10 +202,11 @@ impl Backend {
         )?;
         let header = rows
             .into_iter()
-            .find(|r| r.uid == m.uid)
-            .and_then(|r| r.header)
+            .filter(|r| r.uid == m.uid)
+            .find_map(|r| r.header)
             .with_context(|| t!("manage-large-message-no-longer-exists-on-the"))?;
-        let mut next = parse_message(&header, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
+        let parsed = parse_message(&header, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
+        let mut next = as_cached(parsed);
         let mut body = None;
         let mut html = None;
         let mut attachments = Vec::new();
@@ -387,8 +388,8 @@ impl Backend {
             )?;
             let piece = rows
                 .into_iter()
-                .find(|r| r.uid == m.uid)
-                .and_then(|r| r.header)
+                .filter(|r| r.uid == m.uid)
+                .find_map(|r| r.header)
                 .with_context(|| t!("manage-large-the-message-no-longer-exists-on"))?;
             let done = piece.len() < CHUNK;
             offset += piece.len();

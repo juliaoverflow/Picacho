@@ -6,7 +6,7 @@
 Every RFC 9979 keyword is a system keyword in `sync/imap.rs` (`system_keyword`): never a label, and refused as a label's name.
 
 Reading: IMAP's FETCH rows (`Row::keywords`, `keywords::read_row`, `store_keywords.rs`'s `FlagUpdate`), JMAP's Email `keywords` (`manage/jmap.rs`) and zero-access mail's flags (`manage/zero_access.rs`).
-Writing: `Change::Keywords { add, remove }` (`manage/changes.rs`, where `Change` now lives): IMAP's UID STORE (`keywords::stores`; added only where PERMANENTFLAGS has `\*`), a JMAP patch (`keywords::jmap_patch`), zero-access flags.
+Writing: `Change::Keywords { add, remove }` (`manage/changes.rs`, where `Change` now lives): IMAP's UID STORE (`keywords::stores`; added only where the mailbox keeps them, `Selected::kept_keywords`), a JMAP patch (`keywords::jmap_patch`), zero-access flags.
 Gmail, Graph, EWS, ActiveSync, Proton and Tuta keep them on this computer only (`keywords::kept_by` says where the window sets them at all).
 `Change::Star(false)` also clears the three flag color keywords (§3.2) on every one of these.
 

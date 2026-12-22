@@ -60,7 +60,7 @@ pub type SharedPinRows = Vec<(String, String, i64)>;
 /// by the triggers aren't counted: their rows are gone from that folder.
 static PINS_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn pins_changed() {
+pub(super) fn pins_changed() {
     PINS_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 

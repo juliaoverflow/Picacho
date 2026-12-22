@@ -7,9 +7,9 @@ use super::*;
 /// Messages remembered; all are forgotten past it.
 const MAX_CHECKED: usize = 2_000;
 
-/// The message's body and HTML lengths, which change as it downloads or is
-/// decrypted.
-type Read = (usize, usize);
+/// The lengths of the message's body, HTML and shown pictures, which change
+/// as it downloads or is decrypted.
+type Read = (usize, usize, usize);
 
 #[derive(Default)]
 pub(super) struct DeviceCodes {
@@ -22,7 +22,13 @@ fn read_of(m: &Mail) -> Option<Read> {
         return None;
     }
     let (body, html) = (m.body.as_deref(), m.html.as_deref());
-    (body.is_some() || html.is_some()).then(|| (body.map_or(0, str::len), html.map_or(0, str::len)))
+    (body.is_some() || html.is_some()).then(|| {
+        (
+            body.map_or(0, str::len),
+            html.map_or(0, str::len),
+            m.inline.bytes(),
+        )
+    })
 }
 
 impl MailApp {
@@ -59,17 +65,23 @@ impl MailApp {
             *checked = HashMap::new();
         }
         // Noted before it's known, so it isn't asked for again each frame.
-        checked.insert(m.id.clone(), (read, None));
-        let id = m.id.clone();
-        let (subject, body, html) = (m.subject.to_string(), m.body.clone(), m.html.clone());
+        // Its pictures come after its text: a warning stays while they're read.
+        let known = checked
+            .remove(&m.id)
+            .filter(|((body, html, _), _)| (*body, *html) == (read.0, read.1))
+            .and_then(|(_, site)| site);
+        checked.insert(m.id.clone(), (read, known));
+        let (id, m, backend) = (m.id.clone(), m.clone(), self.backend.clone());
         cx.spawn(async move |this, cx| {
             let site = cx
                 .background_executor()
                 .spawn(async move {
                     crate::manage::device_codes::asked_for(
-                        &subject,
-                        body.as_deref().unwrap_or_default(),
-                        html.as_deref(),
+                        &m.subject,
+                        m.body.as_deref().unwrap_or_default(),
+                        m.html.as_deref(),
+                        &m.inline,
+                        || backend.attached_pictures(&m),
                     )
                 })
                 .await;
@@ -121,6 +133,7 @@ impl MailApp {
 
     /// The dev driver's `codemail`: the open message warned about, in memory
     /// only.
+    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
     pub(in crate::display) fn stage_device_code_mail(&mut self) {
         if let Some((id, read)) = self
             .selected_ref()

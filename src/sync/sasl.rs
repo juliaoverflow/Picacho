@@ -8,7 +8,9 @@
 //!   forms also bind the exchange to the TLS connection (`sasl_binding`:
 //!   RFC 9266's tls-exporter, or RFC 5929's tls-server-end-point, a hash
 //!   of the server's certificate), so a machine in the middle with a
-//!   certificate of its own can't relay it.
+//!   certificate of its own can't relay it. The password is prepared with
+//!   PRECIS's OpaqueString (RFC 8265), or with SASLprep where the server
+//!   kept it so (`sync::precis`, `signing_in`).
 //! - PLAIN (RFC 4616) and LOGIN: the password, inside TLS.
 //! - CRAM-MD5 (RFC 2195): a keyed hash of a challenge; only where nothing
 //!   better is offered, since it needs the server to keep the password.
@@ -573,8 +575,17 @@ impl Exchange {
             ) if m.scram().is_some() => {
                 let hash = m.scram().expect("a SCRAM mechanism");
                 let binding = [header.as_bytes(), self.bound_data()].concat();
-                let (answer, signature) =
-                    scram_proof(hash, secret, &bare, &nonce, challenge, &binding)?;
+                let passwords = crate::sync::precis::Passwords::of(secret)?;
+                let form = channel::password_form(&self.server(), user, passwords.differ());
+                let (answer, signature) = scram_proof(
+                    hash,
+                    passwords.get(form),
+                    &bare,
+                    &nonce,
+                    challenge,
+                    &binding,
+                )?;
+                channel::proven();
                 (answer.into_bytes(), State::ScramFinal { signature })
             }
             (m, State::ScramFinal { signature }) if m.scram().is_some() => {
@@ -592,6 +603,7 @@ impl Exchange {
                     .iter()
                     .find(|(k, _)| *k == 'v')
                     .with_context(|| t!("sync-sasl-the-servers-scram-reply-has-no"))?;
+                channel::proof_taken();
                 let theirs = STANDARD
                     .decode(v.1)
                     .with_context(|| t!("sync-sasl-the-servers-scram-signature-isnt-base64"))?;
@@ -785,7 +797,7 @@ fn scram_fields(text: &str) -> Vec<(char, &str)> {
 /// signature to expect back.
 fn scram_proof(
     hash: Hash,
-    password: &str,
+    prepared: &str,
     client_first_bare: &str,
     nonce: &str,
     server_first: &[u8],
@@ -826,11 +838,7 @@ fn scram_proof(
             max_iterations = MAX_ITERATIONS
         )
     );
-    // SASLprep (RFC 4013): non-ASCII spaces as a space, characters mapped
-    // to nothing (soft hyphens, joiners) left out, then NFKC; prohibited
-    // characters (controls) refused.
-    let password: String = saslprep(password)?;
-    let salted = hash.hi(password.as_bytes(), &salt, iterations);
+    let salted = hash.hi(prepared.as_bytes(), &salt, iterations);
     let client_key = hash.hmac(&salted, b"Client Key");
     let stored_key = hash.digest(&client_key);
     // The GS2 header and, for -PLUS, the binding data ("biws" is "n,,").
@@ -848,27 +856,6 @@ fn scram_proof(
         format!("{without_proof},p={}", STANDARD.encode(proof)),
         server_signature,
     ))
-}
-
-/// SASLprep (RFC 4013 §2) of a password: mapping, NFKC, and the
-/// prohibited characters refused.
-fn saslprep(text: &str) -> Result<String> {
-    use unicode_normalization::UnicodeNormalization as _;
-    let mapped: String = text
-        .chars()
-        // B.1: mapped to nothing.
-        .filter(|c| !matches!(*c, '\u{00AD}' | '\u{034F}' | '\u{1806}' | '\u{180B}'..='\u{180D}' | '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'))
-        // C.1.2: non-ASCII spaces as a space.
-        .map(|c| if c != ' ' && c.is_whitespace() && !c.is_ascii() { ' ' } else { c })
-        .collect();
-    let normalized: String = mapped.nfkc().collect();
-    ensure!(
-        !normalized.chars().any(|c| c.is_control()
-            || ('\u{E000}'..='\u{F8FF}').contains(&c)
-            || ('\u{FFF9}'..='\u{FFFD}').contains(&c)),
-        t!("sync-sasl-the-password-has-a-character-scram")
-    );
-    Ok(normalized)
 }
 
 /// The reason in an OAUTHBEARER/XOAUTH2 error challenge, which is JSON

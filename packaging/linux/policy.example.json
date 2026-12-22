@@ -21,5 +21,9 @@
     "Domains": ["corp.example"],
     "Issuer": "https://login.corp.example/realms/mail",
     "ClientId": "picacho"
-  }
+  },
+  "SecurityLabels": [
+    "marking=\"UNCLASSIFIED\"; fgcolor=white; bgcolor=green",
+    "marking=\"SECRET\"; fgcolor=white; bgcolor=red; type=\":ess\"; label=\"MQYGASkCAQQ=\""
+  ]
 }

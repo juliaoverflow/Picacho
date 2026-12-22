@@ -16,7 +16,7 @@ use std::path::PathBuf;
 /// sends what it likes and says whether it sent the tagged reply itself.
 /// Returns what the backend needs, and the commands seen (but LOGIN,
 /// CAPABILITY and LOGOUT) on its one connection.
-fn fixture(
+pub(super) fn fixture(
     caps: &'static str,
     mut reply: impl FnMut(&mut Peer, &str, &str, Vec<u8>) -> bool + Send + 'static,
 ) -> Result<(

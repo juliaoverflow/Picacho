@@ -404,6 +404,10 @@ impl Render for MessageWindow {
             Some(k) => crate::manage::forwarding::unreverse(list, &k.contacts).into_owned(),
             None => list.to_owned(),
         };
+        let author = super::reader::sender_fields::author_text(m).map(|said| match &mask {
+            Some(k) => k.apply(&said).into_owned(),
+            None => said,
+        });
         let to = super::thread::short_names(&unreversed(&m.to), &self.own);
         let cc = super::thread::short_names(&unreversed(m.cc()), &self.own);
         // A sender who could pass for someone else, as the reader warns.
@@ -607,6 +611,7 @@ impl Render for MessageWindow {
                 .when(self.embedded, |d| d.px_4().pt_4())
                 .when(!self.embedded, |d| d.px_8().pt_6())
                 .pb_10()
+                .children(super::reader::sender_fields::security_label_banner(m, c))
                 .child(
                     div()
                         .mb_5()
@@ -661,6 +666,7 @@ impl Render for MessageWindow {
                                                 .child(format!("<{from}>")),
                                         ),
                                 )
+                                .children(super::reader::sender_fields::author_line(author, c))
                                 .child(div().text_size(px(11.)).text_color(rgb(c.muted)).child(
                                     if cc.is_empty() {
                                         t!("message-window-to", to = to.join(", "))

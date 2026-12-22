@@ -55,6 +55,8 @@ Manual needs the server and port; Proxy auto-configuration needs the PAC file's 
       <string id="SMIMEAuthorities_Explain">Certificate authorities Picacho trusts for S/MIME signatures, each a full path to a certificate file, or the certificate itself in PEM.</string>
       <string id="SingleSignOn">Single sign-on</string>
       <string id="SingleSignOn_Explain">The organization's identity provider (OpenID Connect or OAuth 2.0) for addresses at its domains: setting up such an account signs in with it in the browser. Domains are separated by commas. The issuer is an https:// address. The client ID is the registration for Picacho (a public client, PKCE, redirect http://127.0.0.1); left empty, the provider registers Picacho itself where it allows that. The scope, left empty, is openid email offline_access.</string>
+      <string id="SecurityLabels">Security labels offered when writing mail</string>
+      <string id="SecurityLabels_Explain">The security labels (RFC 7444) people can put on a message, in this order. Each is written as the SIO-Label header it sends, for example: marking="SECRET"; fgcolor=white; bgcolor=red. A label for software follows as type=":ess"; label="...". Not configured: no labels are offered.</string>
     </stringTable>
     <presentationTable>
       <presentation id="AppLockMaxTimeout">
@@ -94,6 +96,9 @@ Manual needs the server and port; Proxy auto-configuration needs the PAC file's 
         <textBox refId="SsoIssuer"><label>Issuer:</label></textBox>
         <textBox refId="SsoClientId"><label>Client ID:</label></textBox>
         <textBox refId="SsoScope"><label>Scope:</label></textBox>
+      </presentation>
+      <presentation id="SecurityLabels">
+        <listBox refId="SecurityLabelsList">Labels:</listBox>
       </presentation>
     </presentationTable>
   </resources>

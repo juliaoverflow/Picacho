@@ -31,8 +31,8 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   The fake (`sync/ews/tests.rs`) checks NTLMv2 answers against its password and serves `manage/ews_tests.rs`.
 - [Exchange ActiveSync (`Account::activesync`, an Exchange account whose `ews_url` is `/Microsoft-Server-ActiveSync`)](architecture/exchange-activesync.md): `sync/ews/activesync.rs`, `sync/ews/activesync/wbxml.rs`, `manage/activesync.rs`
 - [Proxies (Settings → Network)](architecture/proxies.md): `sync/proxy/`, `proxy/eyeballs.rs` (Happy Eyeballs), `proxy/tunnel.rs`, `proxy/pac.rs`
-- [Name lookups (Settings → Network → Encrypted DNS)](architecture/dns.md): `sync/dns.rs`, `sync/dns_svcb.rs`, `sync/trust/ech.rs`, `display/network.rs`, `auth.rs`
-- [OAuth beyond the browser (`sync/oauth/`)](architecture/oauth.md): `sync/oauth/`, `jose.rs`, `dpop.rs`
+- [Name lookups (Settings → Network → Encrypted DNS)](architecture/dns.md): `sync/dns.rs`, `sync/dns_ddr.rs`, `sync/dns_gateway.rs`, `sync/dns_svcb.rs`, `sync/dns_ede.rs`, `sync/trust/ech.rs`, `display/network.rs`, `auth.rs`
+- [OAuth beyond the browser (`sync/oauth/`)](architecture/oauth.md): `sync/oauth/`, `jose.rs`, `dpop.rs`, `mtls.rs`
 - [Certificate trust (Settings → Network → Certificates)](architecture/certificate-trust.md): `sync/trust/`, `manage/smime.rs`, `trust/http.rs`
 - [IMAP extensions and the session stream (COMPRESS, IDLE waits)](architecture/imap-extensions.md): `sync/imap.rs`, `sync/stream.rs`, `sync/imap_session.rs`
 - [Running without a window](architecture/background-monitor.md): `manage/background.rs`, `manage/follow_up.rs`, `manage/shared.rs`
@@ -56,7 +56,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Shared and delegated mailboxes](architecture/delegated-mailboxes.md): `manage/model.rs`, `display/settings.rs`, `sync/smtp.rs`
 - [Recipient rules (Settings → Composing → Recipient rules)](architecture/recipient-rules.md): `manage/compose_rules.rs`, `manage/rules_enforcement.rs`, `crl_files.rs`
 - [Patch series](architecture/patch-series.md): `manage/patch_series.rs`, `patch_series_tests.rs`, `display/patch_series.rs`
-- [Contacts and calendars](architecture/contacts-and-calendars.md): `sync/dav.rs`, `sync/dav/expand.rs`, `sync/caldav/expansion.rs`
+- [Contacts and calendars](architecture/contacts-and-calendars.md): `sync/dav.rs`, `sync/dav/expand.rs`, `sync/dav/ordered.rs`, `sync/caldav/expansion.rs`
 - [Security keys](architecture/security-keys.md): `manage/hardware.rs`, `manage/openpgp/card.rs`, `sync/pcsc.rs`
 - Brand logos (BIMI): `sync/bimi.rs` reads the record (`default` selector only), fetches and verifies the mark certificate against `assets/bimi/roots.pem` (the Mark Verifying Authorities' roots, with their sources and fingerprints) and draws the certificate's embedded SVG;
   `manage/bimi.rs` keeps each domain's logo (PNG in `bimi/`, rechecked weekly, revocation through `smime::revocation`) and which checked messages showed it, so a row never shows a logo for a message that wasn't itself checked.
@@ -66,8 +66,12 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   DuckDuckGo's Duck Addresses go through `sync/forwarding.rs`'s REST client, kept here since its API can't list them (`ForwardingService::lists_aliases`).
   iCloud Hide My Email has no API for other apps (only Apple's own, behind an Apple ID session), so it isn't offered.
 - Reports that arrive as mail are read by `sync/dsn.rs` (delivery, RFC 3464), `sync/tls_rpt.rs` (TLS-RPT, RFC 8460), `sync/dmarc_report.rs` (DMARC aggregate, RFC 9990, and RFC 7489's) and `sync/arf.rs` (feedback reports, ARF, RFC 5965 with RFC 6430, RFC 6591, RFC 6692 and RFC 9991), once per message in `Backend::reports` (`manage/message_reports.rs`), and drawn above the text by `display/report_cards.rs`.
+- Whether a DKIM signature asked for reports of its failure, and a domain's reporting record (RFC 6651): `sync/dkim_reports.rs`, for the report card and domain health.
+- Server filters that look in an address book (`sync/sieve_lists.rs`, RFC 6134), notify by mail (`sync/sieve_notify.rs`, RFC 5436) or send mail on without failure notices (`sync/sieve_delivery.rs`, RFC 6009), beside `sync/sieve.rs` (writing) and `sync/sieve_parse.rs` (reading, and checking a script written by hand).
+  The check follows which extensions a script may use where (`sync/sieve_ihave.rs`, RFC 5463; `sync/sieve_needs.rs` says what needs which) and the arguments of `environment` (`sync/sieve_environment.rs`, RFC 5183) and `convert` (`sync/sieve_convert.rs`, RFC 6558).
 - Report Abuse sends such a report: `manage/abuse_reports.rs` (whom to, from Picacho's own sender checks), `sync/arf/compose.rs` (RFC 5965's parts, as `Draft::abuse_report`) and `display/abuse_report.rs` (the dialog).
 - Sign-ins' TLS channel bindings (`tls-exporter`, `tls-server-end-point`) and which one a server takes: `sync/sasl_binding.rs`, used by `sync/sasl.rs`; sign-ins run in `sasl::signing_in`.
+- Passwords as SCRAM hashes them: `sync/precis.rs` (OpaqueString, RFC 8265, on RFC 8264's FreeformClass; and SASLprep), tried in turn by `sasl::signing_in`.
 - OpenPGP key discovery (WKD, keys.openpgp.org, Autocrypt) is `sync/keys.rs`; S/MIME is `manage/smime.rs`, on the OpenSSL already linked for TLS. Both are read in `Backend::plaintext_of` and written in `smtp::protected`; sealed drafts are `Backend::draft_upload` and `draft_from`.
   S/MIME certificate handling (RFC 8550, RFC 9598): addresses and comparing them in `smime/address.rs`, key usage and weak keys in `smime/profile.rs`, signingCertificate attributes in `smime/ess.rs`, CRLs carried in mail in `smime/revocation.rs` (kept by `Backend::keep_carried_crls`).
   Name constraints over SmtpUTF8Mailbox, which OpenSSL misreads, are checked in `smime/constraints.rs` (through a libcrypto verify callback); keeping correspondents' certificates, with SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3), is `smime/learning.rs`.
@@ -86,6 +90,11 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Secondary colors](architecture/hues.md): `display/hues.rs`
 - [Label colors](architecture/label-colors.md): `manage/label_colors.rs`, `display/label_colors.rs`
 - Expires (RFC 10080): `manage/expiry.rs` reads the header's date and offers the composer's choices; `Mail::expires` keeps it, `display/expiry.rs` draws the row's mark and the reader's banner, `display/composer/expiry.rs` sets `Draft::expires_at`, which `smtp::build` writes; `is:expired` is in `manage/search.rs`.
+- What senders say of a message, read by `sync/mime/sender_fields.rs` for a source and for every listing, kept by `Mail::authors`, `security_label` and `context`, and drawn by `display/sender_fields.rs`:
+  - Author (RFC 9057): `manage/author.rs` parses it and tells mail a list seems to have sent on (`sent_by_its_list`). Only shown, beside From, which every check stays with; `SenderChecks::author_clear` decides whether a row may use its name; `sync/smtp/sender_fields.rs` writes it on mail to a known list (`Backend::writes_to_list`).
+  - SIO-Label (RFC 7444): `manage/security_label.rs` (marking, colors, classification, history), `sync/mime/parameters.rs` (RFC 2231 parameters read and written), `display/composer/security_label.rs` (the choice, from `Policy::security_labels`), `manage/decrypted_rows.rs` (labels hidden by encryption, and answers' labels).
+  - Message-Context (RFC 3458): `manage/message_context.rs`; `has:voice-message` and the like are in `manage/search.rs`.
+  - `manage/store_sender_fields.rs` reads all three once from mail downloaded before they were kept.
 - multipart/multilingual (RFC 8255): `sync/mime/multilingual.rs` finds the part, ranks its languages against `i18n::reading_languages` (`order`) and reads the chosen one (`read_language`), whose files get numbers past the message's leaves (`mime::nested_part`, found again by `mime::with_part`/`part_bytes`); `Mail::languages` lists the versions.
   `manage/multilingual.rs` keeps a message's chosen language (`Backend::chosen_language`, chosen from `display/reading_choices.rs`) and reads kept mail again when the person's languages change (`follow_reading_languages`); read-ahead paths send it to a whole download (`Leaf::multilingual`, `sync/jmap/multilingual.rs`, Gmail's `full_parts`, `text_only_row`).
 - Archived-At (RFC 5064): `list_headers::archived_at` reads it (and X-Archived-At) in `sync/mime.rs`; `Mail::archived_at` keeps it, and the reader's mailing-list row (`display/reader.rs`, `mailing_list_row`) shows **View in archive**.

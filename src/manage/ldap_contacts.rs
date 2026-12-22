@@ -5,6 +5,9 @@
 //! are kept here for suggestions as you type, up to `Directory::offline`
 //! of them; anyone else is found by searching (`search_server_contacts`)
 //! and, while a recipient is typed, asked for (`directory_suggestions`).
+//! Where the server can say what changed since the last read, only that is
+//! read (`ldap::refresh`; `STATE` is where it left off), and on a desktop
+//! heard of as it changes (`ldap_watch`).
 //! A card from it edited here becomes a copy kept on this computer; the
 //! directory itself is never written to. A CardDAV server's directories
 //! (`carddav::directory`) are asked while typing the same way.
@@ -12,6 +15,10 @@ use super::*;
 use crate::sync::ldap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+/// Where the last read of a directory left off (`ldap::State`), as JSON.
+/// By its name it stays out of backups, as `contacts_synced` does.
+pub(in crate::manage) const STATE: &str = "contacts_synced_ldap";
 
 /// How long an answer to a lookup while typing is reused, and how many
 /// are kept.
@@ -63,16 +70,87 @@ impl Backend {
             external: tls.presents(),
         };
         let dir = ldap::connect(url, &login, &tls)?;
-        let (cards, _) = ldap::people(url, &dir, &login, &tls)?;
+        let lock = self.directory_lock();
+        let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let known = self.directory_cards();
+        let read = ldap::refresh(url, &dir, &login, &tls, &known, &ldap::State::default())?;
         server.ldap = Some(dir);
+        self.stop_directory_watch();
+        let kept = self.kept_lock();
+        let _kept = kept.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(not(test))]
         if password.is_empty() {
             store::delete_secret(&key(PASSWORD))?;
         } else {
             store::write_secret_text(&key(PASSWORD), password)?;
         }
+        self.forget_unsaved_password();
         self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
-        self.replace_server_cards(cards)
+        self.keep_directory(read)
+    }
+
+    /// Held while the directory of the contacts source worked in is read
+    /// and what came of it saved, or its password changed: one at a time.
+    pub(super) fn directory_lock(&self) -> Arc<Mutex<()>> {
+        self.account_lock(&key(STATE))
+    }
+
+    /// The directory's people kept here.
+    pub(super) fn directory_cards(&self) -> Vec<Card> {
+        self.contacts().into_iter().filter(from_server).collect()
+    }
+
+    /// Where the last read of the directory left off.
+    pub(super) fn directory_state(&self) -> ldap::State {
+        self.card_pref(STATE)
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// Saves what was read of the directory, and what it said of itself, if
+    /// the contacts source worked in is still the one read: `same` as it is
+    /// now.
+    pub(super) fn keep_directory_read(
+        &self,
+        read: ldap::Reading,
+        same: impl FnOnce(&carddav::Server) -> bool,
+    ) -> Result<usize> {
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut server = self
+            .contacts_server()
+            .filter(same)
+            .with_context(|| t!("manage-contacts-no-directory-is-set-up"))?;
+        let identity = read.identity.clone();
+        let changes_passwords = read.changes_passwords;
+        let count = self.keep_directory(read)?;
+        if let Some(dir) = &mut server.ldap {
+            let before = dir.clone();
+            dir.identity = identity.or_else(|| dir.identity.take());
+            dir.changes_passwords = changes_passwords.unwrap_or(dir.changes_passwords);
+            if *dir != before {
+                self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+            }
+        }
+        Ok(count)
+    }
+
+    /// Saves what was read of the directory, with `kept_lock` held. The
+    /// people before the cookie: cut short, the next read gets again what
+    /// it already has. Where they weren't built from those kept before, the
+    /// old cookie goes first, so it's never beside people it doesn't
+    /// describe.
+    fn keep_directory(&self, read: ldap::Reading) -> Result<usize> {
+        if !read.continued {
+            self.set_card_pref(STATE, "")?;
+        }
+        let count = self.replace_server_cards_held(read.cards)?;
+        self.keep_directory_state(&read.state)?;
+        Ok(count)
+    }
+
+    pub(super) fn keep_directory_state(&self, state: &ldap::State) -> Result<()> {
+        self.set_card_pref(STATE, &serde_json::to_string(state)?)
     }
 
     /// The password `server` (a directory) signs in with: none with
@@ -80,6 +158,8 @@ impl Backend {
     fn ldap_password(&self, server: &carddav::Server, dir: &ldap::Directory) -> Result<String> {
         if dir.kerberos || server.user.is_empty() {
             Ok(String::new())
+        } else if let Some(password) = self.unsaved_password() {
+            Ok(password)
         } else {
             self.contacts_password()
         }
@@ -105,7 +185,17 @@ impl Backend {
         tls: crate::sync::trust::Tls,
         work: impl FnOnce(&ldap::Login<'_>, &crate::sync::trust::Tls) -> Result<T>,
     ) -> Result<T> {
-        let mut password = self.ldap_password(server, dir)?;
+        let mut password = {
+            let lock = self.kept_lock();
+            let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
+            // Another directory set up here since has another password.
+            ensure!(
+                self.contacts_server()
+                    .is_some_and(|now| now.url == server.url && now.user == server.user),
+                t!("manage-contacts-no-directory-is-set-up")
+            );
+            self.ldap_password(server, dir)?
+        };
         let login = ldap::Login {
             user: &server.user,
             password: &password,
@@ -117,16 +207,38 @@ impl Backend {
         result
     }
 
-    /// Reads the directory's people again, replacing those kept before.
+    /// Reads the directory's people again: what changed since the last
+    /// read where the server can say, else all of them, replacing those
+    /// kept before.
     pub(super) fn ldap_sync(
         &self,
         server: &carddav::Server,
         dir: &ldap::Directory,
     ) -> Result<usize> {
-        let (cards, _) = self.with_ldap_login(server, dir, |login, tls| {
-            ldap::people(&server.url, dir, login, tls)
-        })?;
-        self.replace_server_cards(cards)
+        let lock = self.directory_lock();
+        let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let same = |now: &carddav::Server| {
+            now.url == server.url && now.user == server.user && now.ldap.is_some()
+        };
+        let known = self.directory_cards();
+        if dir.offline == 0 && !known.is_empty() {
+            // Gone at once, whether or not the server can be reached.
+            let none = ldap::Reading::default();
+            self.keep_directory_read(none, same)?;
+        }
+        let state = self.directory_state();
+        let read = self.with_ldap_login(server, dir, |login, tls| {
+            ldap::refresh(&server.url, dir, login, tls, &known, &state)
+        });
+        let read = match read {
+            // Such as a password the keychain won't give: searching says so.
+            Err(_) if dir.offline == 0 => ldap::Reading::default(),
+            read => read?,
+        };
+        let synchronizes = read.state.continues();
+        let count = self.keep_directory_read(read, same)?;
+        self.directory_answered(synchronizes);
+        Ok(count)
     }
 
     /// The directory's people matching `text`, at most `most`.
@@ -144,7 +256,9 @@ impl Backend {
 
     /// Changes the settings of the directory of the contacts source worked
     /// in, with `change`.
-    fn change_directory(&self, change: impl FnOnce(&mut ldap::Directory)) -> Result<()> {
+    pub(super) fn change_directory(&self, change: impl FnOnce(&mut ldap::Directory)) -> Result<()> {
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut server = self
             .contacts_server()
             .filter(|s| s.ldap.is_some())
@@ -162,6 +276,7 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.set_ldap_offline(count));
         }
+        self.stop_directory_watch();
         self.change_directory(|dir| dir.offline = count.min(ldap::MAX_OFFLINE))?;
         self.sync_contacts()
     }

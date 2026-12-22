@@ -114,7 +114,6 @@ manage-backend-the-server-omitted-requested-headers-cached = The server left out
 
 manage-backend-the-server-reset-this-mailboxs-message = The server reset this mailbox's message identities. Refresh this mailbox.
 
-manage-backend-duplicate-imap-flags-response = Duplicate IMAP flags response
 
 manage-backend-duplicate-imap-header-response = Duplicate IMAP header response
 

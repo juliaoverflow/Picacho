@@ -430,6 +430,21 @@ impl Familiar {
             .or_else(|| self.domain_check(&domain))
     }
 
+    /// What makes the writer `name`, named in a message from `from` (its
+    /// Author, RFC 9057), pass for someone else: `from`'s owner wrote that
+    /// name, whatever address it came with.
+    pub fn check_author(&self, name: &str, from: &str) -> Option<Impersonation> {
+        // "Ana via Team" is how a list names itself, never a writer.
+        let name = name
+            .to_lowercase()
+            .find(" via ")
+            .map_or(name, |at| name.get(..at).unwrap_or(name));
+        if name.trim().is_empty() {
+            return None;
+        }
+        self.check(name, from)
+    }
+
     fn name_check(&self, name: &str, address: &str, domain: &str) -> Option<Impersonation> {
         let flag = |usual: &str| Impersonation::Name {
             name: name.chars().take(MAX_NAME_CHARS).collect(),

@@ -187,12 +187,13 @@ impl Backend {
         if selected.validity != validity {
             return Ok(());
         }
-        let keeps = selected.keywords && !selected.read_only && c.has_rights(home, "w")?;
+        let keeps =
+            selected.keeps(PINNED_KEYWORD) && !selected.read_only && c.has_rights(home, "w")?;
         if m.before.pinned() && keeps {
             // Its next listing shows it pinned; failing that, it's unpinned.
             let _ = c.session.uid_store(
                 uid_ranges(&new),
-                format!("+FLAGS.SILENT ({})", crate::sync::transport::PINNED_KEYWORD),
+                format!("+FLAGS.SILENT ({})", PINNED_KEYWORD),
             );
         } else {
             let rows: Vec<Mail> = new

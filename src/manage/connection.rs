@@ -66,8 +66,15 @@ pub(super) struct Connection {
     pub(super) enabled: crate::sync::transport::Enabled,
     /// A copy of what the server sends, when asked (`heard`).
     tap: Option<crate::sync::stream::Tap>,
-    /// `[ALERT]`s the server sent that haven't been shown yet.
-    pub(super) alerts: Vec<String>,
+}
+impl Drop for Connection {
+    /// However a connection ends (an operation failing, a watch stopping),
+    /// the server is told while it can be.
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.session.sign_off();
+        }
+    }
 }
 impl Connection {
     pub(super) fn new(session: ImapSession) -> Self {
@@ -84,7 +91,6 @@ impl Connection {
             used: Instant::now(),
             enabled: Default::default(),
             tap: None,
-            alerts: Vec::new(),
         }
     }
     /// How many messages one command names at most: `wanted`, or fewer
@@ -145,8 +151,6 @@ impl Connection {
                 .run_command_and_read_response(format!("UID FETCH {set} {items}"));
             let tagged = tap.last_line();
             tap.take();
-            self.alerts
-                .extend(crate::sync::transport::alerts_in(&tagged));
             each(&result?)?;
             match crate::sync::transport::message_limit_code(&tagged) {
                 // A server saying the same again isn't asked again.
@@ -196,7 +200,6 @@ impl Connection {
         }
         let result = self.session.run_command_and_check_ok(command);
         let copy = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
-        self.alerts.extend(crate::sync::transport::alerts_in(&copy));
         result.map(|()| copy)
     }
     /// Appends a message with `flags` to `mailbox` (a wire name), returning
@@ -611,12 +614,8 @@ impl Connection {
                 Err(e) => return Err(e),
             };
         // Only by its mark: a folder found by its name needs every folder.
-        let marked: Vec<crate::sync::transport::Name> = listed
-            .into_iter()
-            .filter(|n| !n.has("NonExistent") && !n.has("Noselect"))
-            .collect();
         Ok(crate::sync::transport::resolve_marked(
-            &marked, provider, folder,
+            &listed, provider, folder,
         ))
     }
     /// The largest message `mailbox` takes (RFC 7889): its own APPENDLIMIT
@@ -657,7 +656,8 @@ impl Connection {
     /// cache names them, with how much of it is marked deleted where the
     /// server says (STATUS DELETED and DELETED-STORAGE, RFC 9208 §4.2): at
     /// most `most` mailboxes asked (one round trip each), the rest left
-    /// out. `None` where the server can't say.
+    /// out, as are those the server won't say it of. `None` where the server
+    /// can't say.
     pub(super) fn folder_sizes(&mut self, most: usize) -> Result<Option<Vec<FolderSize>>> {
         let ext = self.extensions()?;
         if !ext.status_size || !crate::sync::transport::reads_status_size() {
@@ -669,11 +669,12 @@ impl Connection {
         let names: Vec<String> = self
             .names(false)?
             .iter()
-            .filter(|n| !n.has("Noselect") && !n.has("NonExistent"))
+            .filter(|n| n.selectable())
             .map(|n| n.name.clone())
             .take(most)
             .collect();
-        let mut sizes = Vec::with_capacity(names.len());
+        let asked = names.len();
+        let mut sizes = Vec::with_capacity(asked);
         for name in names {
             let wire = self.mailbox(&name)?;
             let items = format!(
@@ -689,9 +690,15 @@ impl Connection {
                 // A server that lists them but won't say: not asked again.
                 Err(ImapError::Bad(_)) if deleted || deleted_storage => {
                     (deleted, deleted_storage) = (false, false);
-                    self.heard(&format!("STATUS {wire} (SIZE)"))?
+                    self.heard(&format!("STATUS {wire} (SIZE)"))
                 }
-                result => result?,
+                result => result,
+            };
+            let heard = match heard {
+                Ok(heard) => heard,
+                // One folder refused (no right to it, or gone meanwhile).
+                Err(ImapError::No(_) | ImapError::Bad(_)) => continue,
+                Err(e) => return Err(e.into()),
             };
             sizes.push(FolderSize {
                 name,
@@ -700,7 +707,7 @@ impl Connection {
                 deleted_kib: status_value(&heard, "DELETED-STORAGE").filter(|_| deleted_storage),
             });
         }
-        Ok(Some(sizes))
+        Ok(Some(sizes).filter(|s| asked == 0 || !s.is_empty()))
     }
     /// A new session, with QRESYNC, UTF8=ACCEPT and UIDONLY turned on
     /// where the server has them (ENABLE comes before any SELECT).
@@ -849,7 +856,7 @@ impl Connection {
             return Ok(Default::default());
         }
         match crate::sync::transport::namespaces(&mut self.session) {
-            Ok(found) => Ok(found),
+            Ok(found) => Ok(found.cached(self.enabled.utf8)),
             // A broken connection is no answer about namespaces.
             Err(e) if connection_failed(&e) => Err(e),
             Err(e) => {
@@ -981,6 +988,35 @@ impl Connection {
         }
         Ok(())
     }
+    /// Takes `$Junk` and `$NotJunk` off the messages of `rows` (the selected
+    /// mailbox's) that have both, which together say nothing (RFC 9051
+    /// §2.3.2), where that may be done there.
+    pub(super) fn settle_junk(&mut self, rows: &[crate::sync::transport::Row]) -> Result<()> {
+        let both: Vec<u32> = rows
+            .iter()
+            .filter(|r| r.junk_unclear())
+            .map(|r| r.uid)
+            .collect();
+        let Some(name) = self
+            .selected
+            .as_ref()
+            .filter(|s| !both.is_empty() && !s.read_only)
+            .map(|s| s.name.clone())
+        else {
+            return Ok(());
+        };
+        if !self.has_rights(&name, "w")? {
+            return Ok(());
+        }
+        for chunk in both.chunks(self.batch(500, false)) {
+            let set = crate::sync::transport::uid_ranges(chunk);
+            crate::sync::transport::optional(
+                self.session
+                    .uid_store(set, "-FLAGS.SILENT ($Junk $NotJunk)"),
+            )?;
+        }
+        Ok(())
+    }
     /// SELECT, always asking the server again: for when the counts matter.
     pub(super) fn select(&mut self, name: &str) -> Result<Selected> {
         let condstore = self.extensions()?.condstore;
@@ -1004,7 +1040,6 @@ impl Connection {
         // RFC 9051 §6.3.2: `[READ-ONLY]` comes in the tagged OK, which
         // isn't among the reply's untagged data.
         selected.read_only |= crate::sync::transport::opened_read_only(&heard);
-        self.alerts.extend(selected.alerts.iter().cloned());
         self.selected = Some(selected.clone());
         Ok(selected)
     }
@@ -1037,7 +1072,6 @@ impl Connection {
         let heard = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
         let (mut selected, resync) = result?;
         selected.read_only |= crate::sync::transport::opened_read_only(&heard);
-        self.alerts.extend(selected.alerts.iter().cloned());
         self.selected = Some(selected.clone());
         Ok((selected, resync))
     }
@@ -1058,30 +1092,16 @@ impl Connection {
     pub(super) fn leave(&mut self, name: &str) -> Result<()> {
         if self.selected.as_ref().is_some_and(|s| s.name == name) {
             self.selected = None;
-            // UNSELECT leaves without expunging; CLOSE would remove messages
-            // another app marked \Deleted but meant to keep for now.
+            // Never a plain CLOSE: it would remove messages another app
+            // marked \Deleted but meant to keep for now.
             if self.extensions()?.unselect {
                 self.session.run_command_and_check_ok("UNSELECT")?;
             } else {
-                self.session.close()?;
+                let wire = self.wire(name);
+                self.session.close_unchanged(&wire)?;
             }
         }
         Ok(())
-    }
-    /// Selects a cached message's mailbox and checks its generation.
-    pub(super) fn select_for(&mut self, mail: &Mail) -> Result<Selected> {
-        let selected = self.selected(&mail.remote_folder)?;
-        let expected = mail
-            .id
-            .rsplit(':')
-            .nth(1)
-            .and_then(|s| s.parse::<u32>().ok())
-            .with_context(|| t!("manage-connection-cached-message-identity-is-invalid-refresh"))?;
-        ensure!(
-            expected > 0 && selected.validity == expected,
-            t!("manage-connection-the-server-reset-this-mailboxs-message")
-        );
-        Ok(selected)
     }
 }
 
@@ -1100,6 +1120,15 @@ impl Backend {
     /// Runs `work` on the account's connection, signing in only if there is
     /// no usable one. Callers hold the account lock.
     pub(super) fn with_imap<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&mut Connection) -> Result<T>,
+    ) -> Result<T> {
+        let result = self.on_connection(a, work);
+        self.tell_alerts(a);
+        result
+    }
+    fn on_connection<T>(
         &self,
         a: &Account,
         work: impl FnOnce(&mut Connection) -> Result<T>,
@@ -1133,20 +1162,6 @@ impl Backend {
         if let Some(ext) = connection.extensions {
             self.note_acl_offer(a, ext.acl);
             self.note_convert_offer(a, ext.convert);
-        }
-        // The server's [ALERT]s are shown to the person (RFC 3501 §7.1).
-        let alerts = std::mem::take(&mut connection.alerts);
-        if !alerts.is_empty()
-            && let Some(hear) = self.proton_notice.lock().unwrap().clone()
-        {
-            let mut seen = std::collections::HashSet::new();
-            for alert in alerts.iter().filter(|t| seen.insert(t.as_str())) {
-                hear(
-                    a,
-                    t!("manage-connection-message-from-your-mail-server"),
-                    alert,
-                );
-            }
         }
         match &result {
             Ok(_) => {
@@ -1340,7 +1355,7 @@ impl Backend {
 
 /// Whether `error` is the connection failing (rather than the server
 /// refusing or saying something unreadable): nothing more can be asked on it.
-fn connection_failed(error: &anyhow::Error) -> bool {
+pub(super) fn connection_failed(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ImapError>()
         .is_some_and(ImapError::broken)

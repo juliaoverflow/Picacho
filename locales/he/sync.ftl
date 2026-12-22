@@ -900,6 +900,18 @@ sync-sieve-is = הוא
 
 sync-sieve-matches = תואם
 sync-sieve-matches-the-pattern = תואם לתבנית
+
+sync-sieve-address-book = פנקס הכתובות
+
+sync-sieve-this-server-cant-look-in-lists = השרת הזה אינו יכול לחפש בפנקסי כתובות או ברשימות במסנן הזה.
+
+sync-sieve-isnt-a-list-filters-can-use = “{ $list }” אינה רשימה שמסננים יכולים להשתמש בה.
+
+sync-sieve-this-server-cant-notify = השרת הזה אינו יכול להודיע לאיש ממסנן.
+
+sync-sieve-this-server-cant-leave-out-failure-notices = השרת הזה אינו יכול לבטל הודעות כשל על דואר שמסנן מעביר הלאה.
+
+sync-sieve-enter-the-address-notified = הזינו את הכתובת האחת שאליה תישלח ההתראה.
 sync-sieve-the-account-has-no-room-for = בחשבון אין מקום לעוד מסננים
 sync-sieve-the-server-is-busy-try-again = השרת עסוק; נסו שוב מאוחר יותר
 sync-sieve-the-script-doesnt-exist = הסקריפט אינו קיים
@@ -920,6 +932,22 @@ sync-sieve-parse-this-server-doesnt-have = לשרת הזה אין את ההרח�
 sync-sieve-parse-comes-only-after-an-if = “{ $command }” בא רק מיד אחרי “if” או “elsif”.
 sync-sieve-parse-needs-a-test-and-a-block = “{ $command }” אינו כתוב כפי ש-Sieve מכיר אותו: “if” ו-“elsif” מקבלים בדיקה ובלוק, “else” בלוק בלבד.
 sync-sieve-parse-takes-no-test = “{ $command }” אינו מקבל בדיקה: האם חסר “;” בסופו?
+
+sync-sieve-parse-needs-the-extension = “{ $command }” צריך את ההרחבה “{ $extension }” בתוך “require”.
+
+sync-sieve-parse-ihave-names-extensions = “ihave” מקבל שמות של הרחבות, כמחרוזת או כרשימת מחרוזות.
+
+sync-sieve-parse-error-takes-a-message = “error” מקבל הודעה אחת.
+
+sync-sieve-parse-environment-takes = “environment” מקבל שם של פריט ואת הערכים להשוואה.
+
+sync-sieve-parse-convert-takes = “convert” מקבל את הסוג להמרה, את הסוג המבוקש ורשימת פרמטרים.
+
+sync-sieve-parse-argument-doesnt-fit = “{ $command }” אינו יכול לקבל כאן “{ $argument }”.
+
+sync-sieve-parse-write-it-like = יש לכתוב את “{ $argument }” כך: { $example }
+
+sync-sieve-parse-needs-a-time-limit = “{ $argument }” צריך גם “:bytimerelative” או “:bytimeabsolute”.
 sync-sieve-the-script-is-too-long = הסקריפט ארוך מדי: Picacho מעלה סקריפטים של עד { $kb } KB.
 sync-sieve-the-script-has-a-control-character = בסקריפט יש תו בקרה, ש-Sieve אינו מתיר.
 sync-sieve-parse-the-script-has-something-where-a = בסקריפט יש משהו במקום שבו אמורה להיות פקודה.
@@ -1233,6 +1261,16 @@ sync-ldap-the-directory-didnt-say-where-its = הספרייה לא אמרה הי�
 sync-ldap-type-part-of-a-name-or-address = הקלידו חלק משם או מכתובת כדי לחפש בספרייה.
 sync-ldap-no-directory-server-was-found = לא נמצא שרת ספרייה.
 sync-ldap-name-the-directorys-server-or-its = ציינו את השרת של הספרייה (ldaps://ldap.example.com), או תנו base DN עם הדומיין שלה (ldap:///dc=example,dc=com) או היכנסו כ-user@domain כדי שאפשר יהיה למצוא אותה.
+sync-ldap-the-current-password-is-wrong = הסיסמה הנוכחית שגויה.
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] הספרייה דחתה את הסיסמה החדשה.
+       *[why] הספרייה דחתה את הסיסמה החדשה: { $message }
+    }
+sync-ldap-the-directory-doesnt-let-you-change = הספרייה אינה מאפשרת לכם לשנות את הסיסמה הזו.
+sync-ldap-changing-the-password-needs-encryption = אפשר לשנות את הסיסמה רק בחיבור מוצפן.
+sync-ldap-the-directory-doesnt-change-passwords = הספרייה אינה מציעה שינוי סיסמאות.
+sync-ldap-the-directory-didnt-say-whether-the-password = הספרייה לא אמרה אם הסיסמה שונתה. אם הישנה מפסיקה לעבוד, השתמשו בחדשה.
+sync-ldap-write-a-new-password = כתבו סיסמה חדשה.
 
 sync-google-share-not-someone-to-share-with = זה אינו מישהו לשתף איתו: הקלידו את הכתובת שלו.
 sync-google-share-its-yours-already = הוא כבר שלכם; שתפו אותו עם מישהו אחר.
@@ -1813,6 +1851,14 @@ sync-dns-address-not-tls = יש לתת את שם השירות, כמו dns.exampl
 
 sync-dns-tls-address-invalid = זו לא כתובת DNS על גבי TLS.
 
+sync-dns-address-not-quic = יש לתת את שם השירות, כמו dns.example, או כתובת quic://.
+
+sync-dns-quic-address-invalid = זו לא כתובת DNS על גבי QUIC.
+
+sync-dns-quic-port-refused = DNS על גבי QUIC לא יכול להשתמש בפורט 53.
+
+sync-dns-service-without-quic = השירות הזה לא מציע DNS על גבי QUIC.
+
 sync-dns-encrypted-unavailable = אי אפשר להשתמש בשירות ה-DNS המוצפן.
 
 sync-dns-encrypted-timed-out = שירות ה-DNS המוצפן לא ענה בזמן.
@@ -1822,7 +1868,11 @@ sync-oauth-signed-request-needs-key = הכניסה הזו מקבלת רק בקש
 
 sync-oauth-exchange-not-an-access-token = שרת הכניסה לא נתן אסימון גישה לשרת הזה.
 
-sync-oauth-key-unsupported = Picacho מקבל מפתחות RSA של 2048 סיביות ומעלה, או מפתחות P-256.
+sync-oauth-key-kind-unsupported = Picacho מקבל מפתחות RSA של 2048 סיביות ומעלה, ומפתחות P-256,‏ Ed25519 ו-Ed448.
+
+sync-oauth-key-alg-not-taken = שירות הכניסה לא מקבל מפתחות { $alg }. יש לבקש ממנהל המערכת מפתח RSA או P-256.
+
+sync-oauth-token-bound-to-another-certificate = שירות הכניסה קשר את האסימון שלו לתעודה אחרת.
 
 sync-oauth-key-unreadable = בקובץ אין מפתח פרטי ש-Picacho יכול לקרוא. מפתחות המוגנים בביטוי סיסמה אינם נתמכים.
 

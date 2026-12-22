@@ -239,3 +239,19 @@ network-dns-over-https = DNS поверх HTTPS
 network-dns-over-tls = DNS поверх TLS
 
 network-dot-address-caption = Имя сервиса и порт, если он не 853, например dns.example или dns.example:853.
+
+network-dns-over-quic = DNS поверх QUIC
+
+network-doh-network = DNS-сервер моей сети
+
+network-doh-network-caption = Шифруется, если DNS-сервер вашей сети это поддерживает, иначе имена ищутся как при выключенном.
+
+network-dns-now-checking = Проверяем, что поддерживает ваша сеть…
+
+network-dns-now-encrypted = Сейчас шифруется: { $protocol }, DNS-сервер вашей сети ({ $resolver }).
+
+network-dns-now-not-offered = Сейчас не шифруется: DNS-сервер вашей сети не предлагает зашифрованного подключения, подходящего для Picacho.
+
+network-dns-now-unverified = Сейчас не шифруется: DNS-сервер вашей сети предлагает шифрование, но Picacho не удалось подтвердить, что сервер принадлежит ему.
+
+network-dns-now-local = Сейчас Picacho не шифрует: отвечает DNS-сервер на этом компьютере, и Picacho не может узнать, шифрует ли он.

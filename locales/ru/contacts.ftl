@@ -312,6 +312,38 @@ contacts-ldap-live-on = Каталог опрашивается при ввод�
 
 contacts-ldap-live-off = Каталог больше не опрашивается при вводе.
 
+contacts-ldap-signed-in-as = Вход выполнен как { $who }
+
+contacts-ldap-signed-in-as-no-one = Каталог считает вас анонимным пользователем.
+
+contacts-ldap-password = Пароль каталога
+
+contacts-ldap-password-hint = Меняет его в каталоге, для всего, где он используется.
+
+contacts-ldap-change-password = Сменить пароль
+
+contacts-ldap-current-password = Текущий пароль
+
+contacts-ldap-new-password = Новый пароль
+
+contacts-ldap-new-password-again = Новый пароль ещё раз
+
+contacts-ldap-passwords-differ = Новые пароли не совпадают.
+
+contacts-ldap-password-changed = Пароль изменён
+
+contacts-ldap-password-not-saved = Пароль изменён, но это устройство не смогло его сохранить. Запишите его: Picacho забудет его при выходе. { $error }
+
+contacts-ldap-password-not-saved-for = Не удалось сохранить новый пароль для { $directory } с тем же входом. Запишите его: Picacho забудет его при выходе. { $error }
+
+contacts-ldap-password-chosen = Каталог выбрал другой пароль
+
+contacts-ldap-password-chosen-hint = Теперь это ваш пароль. Он показан только здесь.
+
+contacts-ldap-password-copy = Копировать
+
+contacts-ldap-password-done = Готово
+
 crm-people = Люди
 crm-companies = Компании
 crm-keep-in-touch = Поддерживать связь

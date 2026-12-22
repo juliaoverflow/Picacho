@@ -74,7 +74,6 @@ manage-backend-this-accounts-mail-is-not-encrypted = بريد هذا الحسا�
 manage-backend-this-message-is-encrypted-remove-this = هذه الرسالة مشفّرة. أزل حساب Pinal هذا وأضفه مرة أخرى ليتلقى Picacho مفاتيح تشفيرك.
 manage-backend-the-server-omitted-requested-headers-cached = أغفل الخادم بعض الترويسات؛ والبريد هنا محفوظ. حدّث لإعادة المحاولة.
 manage-backend-the-server-reset-this-mailboxs-message = أعاد الخادم ضبط هويات رسائل صندوق البريد هذا. حدّث صندوق البريد هذا.
-manage-backend-duplicate-imap-flags-response = رد مكرر لعلامات IMAP
 manage-backend-duplicate-imap-header-response = رد مكرر لترويسة IMAP
 manage-backend-this-message-isnt-from-this-pop3 = هذه الرسالة ليست من حساب POP3 هذا.
 manage-backend-this-message-is-no-longer-on = لم تعد هذه الرسالة على خادم POP3.

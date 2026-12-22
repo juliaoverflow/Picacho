@@ -158,3 +158,21 @@ network-dns-over-https = DNS over HTTPS
 network-dns-over-tls = DNS over TLS
 
 network-dot-address-caption = The service's name, with its port if it isn't 853, such as dns.example or dns.example:853.
+
+network-dns-over-quic = DNS over QUIC
+
+# A choice under Service: the DNS resolver the network gives this device
+network-doh-network = My network's resolver
+
+network-doh-network-caption = Encrypted where your network's resolver offers it, otherwise looked up as with Off.
+
+network-dns-now-checking = Checking what your network offers…
+
+# $protocol: network-dns-over-https, -tls or -quic; $resolver: its IP address
+network-dns-now-encrypted = Encrypted now, with { $protocol }, by your network's resolver ({ $resolver }).
+
+network-dns-now-not-offered = Not encrypted now: your network's resolver offers no encrypted connection Picacho can use.
+
+network-dns-now-unverified = Not encrypted now: your network's resolver offers it, but Picacho couldn't confirm the server is its own.
+
+network-dns-now-local = Not encrypted by Picacho now: a resolver on this computer answers, and Picacho can't tell whether it encrypts.

@@ -86,7 +86,6 @@ manage-backend-the-server-omitted-requested-headers-cached = 服务器漏掉了�
 
 manage-backend-the-server-reset-this-mailboxs-message = 服务器重设了此邮箱的邮件识别信息。请刷新此邮箱。
 
-manage-backend-duplicate-imap-flags-response = 重复的 IMAP 旗标回应
 
 manage-backend-duplicate-imap-header-response = 重复的 IMAP 标头回应
 

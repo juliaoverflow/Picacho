@@ -170,65 +170,26 @@ impl Backend {
 
 /// The largest picture a key code is read from.
 pub const MAX_PICTURE: u64 = 32 * 1024 * 1024;
-/// A picture is scaled down to this many pixels a side before it's
-/// searched: a code from a screen or a phone's camera still reads.
-const SEARCHED_SIDE: u32 = 1600;
-/// The most codes in one picture tried.
-const MOST_CODES: usize = 8;
 
 /// The text of the QR code in a picture (a screenshot or photo of a
 /// contact's key code): one naming an address where there are several.
 pub fn qr_text_in_picture(bytes: &[u8]) -> Result<String> {
     use crate::sync::tuta::verification::MAX_QR;
-    let none = || anyhow::anyhow!(t!("tuta-keys-no-code-in-picture"));
     ensure!(
         bytes.len() as u64 <= MAX_PICTURE,
         t!("tuta-keys-picture-too-large")
     );
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| none())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(512 * 1024 * 1024);
-    reader.limits(limits);
-    let picture = reader.decode().map_err(|_| none())?;
-    let picture = if picture.width().max(picture.height()) > SEARCHED_SIDE {
-        picture.resize(
-            SEARCHED_SIDE,
-            SEARCHED_SIDE,
-            image::imageops::FilterType::Triangle,
-        )
-    } else {
-        picture
+    let limits = crate::manage::qr::Limits {
+        side: 16_384,
+        memory: 512 * 1024 * 1024,
     };
-    let grey = picture.into_luma8();
-    // The decoder reads what the picture says: a panic in it is no code.
-    let found = std::panic::catch_unwind(|| {
-        let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(
-            grey.width() as usize,
-            grey.height() as usize,
-            |x, y| grey.get_pixel(x as u32, y as u32)[0],
-        );
-        let mut first = None;
-        for grid in prepared.detect_grids().into_iter().take(MOST_CODES) {
-            let Ok((_, text)) = grid.decode() else {
-                continue;
-            };
-            if text.len() > MAX_QR {
-                continue;
-            }
-            if text.contains("\"mailAddress\"") {
-                return Some(text);
-            }
-            first.get_or_insert(text);
-        }
-        first
-    })
-    .ok()
-    .flatten();
-    found.ok_or_else(none)
+    let mut found = crate::manage::qr::texts(bytes, limits).unwrap_or_default();
+    found.retain(|text| text.len() <= MAX_QR);
+    let named = found.iter().position(|t| t.contains("\"mailAddress\""));
+    found
+        .into_iter()
+        .nth(named.unwrap_or(0))
+        .with_context(|| t!("tuta-keys-no-code-in-picture"))
 }
 
 /// A picture's bytes from `path`, at most `MAX_PICTURE`.

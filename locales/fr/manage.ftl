@@ -103,7 +103,6 @@ manage-backend-the-server-omitted-requested-headers-cached = Le serveur n'a pas 
 
 manage-backend-the-server-reset-this-mailboxs-message = Le serveur a réinitialisé les identités des messages de cette boîte aux lettres. Actualisez cette boîte aux lettres.
 
-manage-backend-duplicate-imap-flags-response = Réponse IMAP de drapeaux en double
 
 manage-backend-duplicate-imap-header-response = Réponse IMAP d'en-têtes en double
 

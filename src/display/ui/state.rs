@@ -682,6 +682,8 @@ pub struct MailApp {
     /// Watchers (IDLE, NOTIFY) send their account's id and the mailbox
     /// here when the server reports a change.
     pub(super) pushed: futures::channel::mpsc::UnboundedSender<(String, Mailbox)>,
+    /// Told when a directory's people changed (`watch_directories`).
+    pub(super) directories_changed: futures::channel::mpsc::UnboundedSender<()>,
     /// When each account's drafts were last synced.
     pub(super) draft_synced: HashMap<String, std::time::Instant>,
     /// The name in the new label dialog.
@@ -1017,6 +1019,8 @@ pub struct MailApp {
     /// A directory set up in Contacts settings signs in with Kerberos.
     pub(super) contacts_kerberos: bool,
     pub(super) contacts_password: Entity<InputState>,
+    /// Changing a directory's password.
+    pub(super) ldap_password: contacts::ldap_password::LdapPasswordUi,
     pub(super) contacts_busy: bool,
     /// The contacts server's address books, once listed: (href, name,
     /// writable).

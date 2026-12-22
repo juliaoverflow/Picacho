@@ -822,6 +822,7 @@ fn sieve_rfc(upper: &str, name: &str, full: &str) -> Option<u16> {
         "mailboxid" => 9042,
         "extlists" => 6134,
         "convert" => 6558,
+        "envelope-dsn" | "envelope-deliverby" | "redirect-dsn" | "redirect-deliverby" => 6009,
         "imapsieve" => 6785,
         e if e.starts_with("comparator-i;ascii-numeric") => 4790,
         _ => return None,
@@ -903,6 +904,21 @@ mod tests {
         let list = bounded_list(&many);
         assert_eq!(list.len(), MAX_CAPABILITIES);
         assert_eq!(bounded_list(["A", "A", "", "B"]), vec!["A", "B"]);
+    }
+
+    #[test]
+    fn sieve_extensions_name_their_rfcs() {
+        for (extension, rfc) in [
+            ("ihave", 5463),
+            ("environment", 5183),
+            ("envelope-dsn", 6009),
+            ("redirect-dsn", 6009),
+            ("envelope-deliverby", 6009),
+            ("redirect-deliverby", 6009),
+            ("convert", 6558),
+        ] {
+            assert_eq!(super::rfc(Protocol::ManageSieve, extension), Some(rfc));
+        }
     }
 
     #[test]

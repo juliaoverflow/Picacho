@@ -2522,6 +2522,35 @@ fn exchange_pins_are_written_and_read() {
     assert!(m.pinned && m.flagged);
 }
 
+/// Author, SIO-Label and Message-Context are asked for as the internet
+/// headers Exchange keeps as properties, and read from them alone.
+#[test]
+fn listings_read_what_senders_say() {
+    let property = |set: &str, name: &str, value: &str| {
+        format!(
+            r#"<t:ExtendedProperty><t:ExtendedFieldURI DistinguishedPropertySetId="{set}" PropertyName="{name}" PropertyType="String"/><t:Value>{value}</t:Value></t:ExtendedProperty>"#
+        )
+    };
+    for name in crate::sync::mime::sender_fields::NAMES {
+        let asked = format!(
+            r#"DistinguishedPropertySetId="InternetHeaders" PropertyName="{name}" PropertyType="String"/>"#
+        );
+        assert!(ITEM_PROPERTIES.contains(&asked), "{name}");
+    }
+    let item = format!(
+        r#"<t:Message xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><t:ItemId Id="i1"/>{}{}{}</t:Message>"#,
+        property("PublicStrings", "SIO-Label", "marking=OTHER"),
+        property("InternetHeaders", "SIO-Label", "marking=SECRET"),
+        property("InternetHeaders", "Message-Context", "fax-message"),
+    );
+    let doc = roxmltree::Document::parse(&item).unwrap();
+    let m = Message::of(doc.root_element());
+    let mut mail = crate::manage::model::Mail::default();
+    crate::sync::mime::sender_fields::set_listed(&mut mail, &m.headers);
+    assert_eq!(mail.security_label().unwrap().marking, "SECRET");
+    assert_eq!(mail.context().header_value(), Some("fax-message"));
+}
+
 /// The server's version is read from an answer's SOAP header, for
 /// Settings → Developer → Sync Diagnostics: its plain attributes only, each cut short.
 #[test]

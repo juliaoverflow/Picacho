@@ -27,6 +27,9 @@
 //! - `has:receipt` — a receipt or a refund's (`has:receipts`,
 //!   `has:invoice`, `has:purchase`). Which mail is which kind is in
 //!   `mail_kinds`.
+//! - `has:voice-message`, `has:fax`, `has:pager`, `has:multimedia` — what
+//!   its sender says it is (Message-Context, RFC 3458; `has:voicemail`,
+//!   `has:sms`, `has:mms` too). Servers that search headers are asked.
 //! - `category:promotions` — mail the inbox sorts into a category
 //!   (`primary`, `transactions`, `updates`, `promotions`, `social`,
 //!   `forums`; see `categories`).
@@ -110,6 +113,9 @@ enum Field {
     Verified,
     /// Past its Expires (RFC 10080), by this computer's clock.
     Expired,
+    /// The kind of message its sender says it is (Message-Context, RFC
+    /// 3458): `value`, as the header writes it.
+    Context,
     /// A sign-in or verification code.
     Code,
     /// News of where a package is.
@@ -359,6 +365,8 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("has:otp", "Sign-in and verification codes"),
     ("has:package-update", "News of where a package is"),
     ("has:receipt", "Receipts and refunds"),
+    ("has:voice-message", "Voice mail, as its sender marked it"),
+    ("has:fax", "Faxes, as their sender marked them"),
     ("category:", "An inbox category (primary, social…)"),
     ("folder:", "Mail in a folder (sent, trash, Projects…)"),
     ("account:", "Mail of an account, by address or name"),
@@ -1428,6 +1436,7 @@ fn imap_term(
             }
             // Mail with the header; its date is compared here.
             Field::Expired => return wider("HEADER Expires \"\"".into()),
+            Field::Context => format!("HEADER Message-Context {}", v()?),
             // Servers know no such thing: mail whose subject may be it,
             // narrowed down locally (`matches_kinds`).
             Field::Code => return wider(any_subject(CODE_SUBJECT_WORDS, string)?),
@@ -1520,6 +1529,7 @@ fn jmap_term(t: &Term, smime_verify: bool) -> Option<Asked<serde_json::Value>> {
             Field::Verified => return wider(signed_header()),
             // RFC 8621 §4.4.1: mail with the header; its date is compared here.
             Field::Expired => return wider(json!({ "header": ["Expires"] })),
+            Field::Context => json!({ "header": ["Message-Context", v] }),
             Field::Newer => json!({ "after": utc_date(ago(t.number())) }),
             Field::Older => json!({ "before": utc_date(ago(t.number())) }),
             Field::After => json!({ "after": utc_date(t.number()) }),
@@ -1794,6 +1804,7 @@ impl Term {
                 )
             }
             Field::Expired => m.expired(chrono::Utc::now().timestamp()),
+            Field::Context => m.context().header_value() == Some(self.value.as_str()),
             Field::Code => Kinds::code(kinds, m),
             Field::Package => Kinds::package(kinds, m),
             Field::Receipt => Kinds::receipt(kinds, m),
@@ -2221,7 +2232,14 @@ fn term(raw: &str, phrase: bool) -> Option<Node> {
                 | "shipping" => Field::Package,
                 "receipt" | "receipts" | "invoice" | "invoices" | "purchase" | "purchases"
                 | "refund" | "refunds" => Field::Receipt,
-                _ => return any(),
+                word => {
+                    return match crate::manage::message_context::MessageContext::searched(word)
+                        .and_then(|c| c.header_value())
+                    {
+                        Some(kind) => sign(leaf(Field::Context, kind.to_owned())),
+                        None => any(),
+                    };
+                }
             };
             return sign(leaf(field, String::new()));
         }
@@ -2644,6 +2662,37 @@ mod tests {
             "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"";
         assert_eq!(signed.imap_criteria(&quote).unwrap(), imap);
         assert_eq!(verified.imap_criteria(&quote).unwrap(), imap);
+    }
+
+    /// RFC 3458: what its sender said it is, told by its row and asked of
+    /// servers that search headers.
+    #[test]
+    fn kinds_of_message() {
+        use crate::manage::message_context::MessageContext;
+        use serde_json::json;
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        let mut m = mail();
+        m.set_context(MessageContext::Voice);
+        for query in ["has:voice-message", "has:voice", "has:VOICEMAIL"] {
+            let s = Search::parse(query);
+            assert!(s.matches(&m) && !s.matches(&mail()), "{query}");
+        }
+        let fax = Search::parse("has:fax");
+        assert!(!fax.matches(&m) && Search::parse("-has:fax").matches(&m));
+        assert_eq!(
+            fax.imap_criteria(&quote).unwrap(),
+            "HEADER Message-Context \"fax-message\""
+        );
+        assert_eq!(
+            fax.jmap_conditions(false),
+            [json!({ "header": ["Message-Context", "fax-message"] })]
+        );
+        // Gmail and Exchange can't be asked: checked here on what they find.
+        assert_eq!(fax.gmail_raw(), None);
+        assert!(fax.narrows(Dialect::Gmail) && !fax.keeps(&m, Dialect::Gmail));
+        assert!(!fax.narrows(Dialect::Jmap));
+        // A word that is no kind of message is searched for as written.
+        assert!(!Search::parse("has:text-message").matches(&m));
     }
 
     /// RFC 10080: past its Expires by this computer's clock; servers are

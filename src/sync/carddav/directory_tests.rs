@@ -170,6 +170,7 @@ fn gateways_and_marked_books_are_listed_once() -> Result<()> {
             default_alarms: Default::default(),
             shared_in: false,
             order: None,
+            ordered_home: None,
             directory,
             description: String::new(),
         })

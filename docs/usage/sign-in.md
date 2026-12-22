@@ -13,6 +13,9 @@ Where the domain's autoconfig file says its servers take OAuth2 tokens and names
 Otherwise turn on **Sign in with your organization** under **Server settings** and enter the sign-in service's address (its issuer URL), and the client id your administrator registered for Picacho where the provider doesn't let apps register themselves (a public client, PKCE, redirect `http://127.0.0.1`).
 The mail servers have to accept the provider's tokens (OAUTHBEARER or XOAUTH2).
 Where the administrator registered Picacho with a key instead of a client secret, **Choose key file…** under the client id takes the private key in PEM (with its certificate in the same file, which Microsoft Entra asks for): Picacho signs a short-lived assertion with it at each token request (RFC 7523, `private_key_jwt`), addressed to that sign-in service alone (RFC 10070).
+RSA keys of 2048 bits or more, P-256, Ed25519 and Ed448 keys work; for the last two the sign-in service has to list them by those names (RFC 9864).
+Where Picacho was registered with a certificate instead (mutual TLS, RFC 8705), choose a file with both the key and the certificate, and any intermediate ones: Picacho shows the certificate to the sign-in service, and to your Exchange server when the service ties its tokens to it.
+IMAP, POP3 and SMTP servers aren't shown it, so for those the tokens must work without.
 The key is kept in the system keychain, never in the database.
 
 **Sign in on another device.** Microsoft accounts, JMAP servers and organizations' sign-ins whose identity provider offers it can sign in without a browser on this computer (a server, a remote session, a computer without a browser): **Sign in on another device** under the sign-in button, or **Sign in again** on an account, shows an address and a code.
@@ -187,6 +190,7 @@ A check that can't be made then (offline, or Tuta not answering) is made again w
 Passwords sign in with the strongest method the server offers. IMAP, POP3 and SMTP use SCRAM-SHA-256 or SCRAM-SHA-1 where offered: the password never crosses the wire, and the server has to prove it knows the password too.
 Where the server takes it (the `-PLUS` methods), the sign-in is also bound to the TLS connection, so it can't be passed on by someone in between.
 The first time, a server may be asked twice, once for each kind of binding, so a wrong password can count as two tries.
+A password with characters such as ½, ﬁ or full-width letters can be stored in two ways (RFC 8265's and the older SASLprep's): Picacho tries the newer first, then the older, so a wrong one can count as one more try, three at most.
 Otherwise IMAP uses `LOGIN` and POP3 `USER`/`PASS`, SMTP uses `PLAIN` or `LOGIN`, all inside TLS.
 An IMAP server that refuses `LOGIN` gets `PLAIN` or `LOGIN`, then NTLM (NTLMv2 only, bound to the TLS connection and to the server, as Exchange's IMAP takes it), then CRAM-MD5, which is used only where nothing else is offered.
 A public IMAP server offering anonymous access (SASL ANONYMOUS) is signed in to anonymously when the account's user name is `anonymous`: its password field is sent as the trace the server may log (an address, or anything;

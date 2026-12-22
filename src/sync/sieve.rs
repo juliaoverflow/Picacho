@@ -1,6 +1,8 @@
 //! Server-side filters and vacation replies: a ManageSieve client (RFC
 //! 5804) and the Sieve script (RFC 5228, vacation RFC 5230, imap4flags RFC
-//! 5232, mailboxid RFC 9042, processcalendar RFC 9671) that Picacho writes
+//! 5232, mailboxid RFC 9042, processcalendar RFC 9671, extlists RFC 6134 in
+//! `sieve_lists`, enotify RFC 5435 in `sieve_notify`, redirect-dsn RFC 6009
+//! in `sieve_delivery`) that Picacho writes
 //! for its rules.
 //!
 //! Picacho keeps its rules in a script of its own, `picacho`, whose first
@@ -17,6 +19,7 @@
 //! is uploaded as written, after Picacho checks its grammar and the
 //! extensions it requires (`sieve_parse::check`) and the server checks
 //! the rest (CHECKSCRIPT).
+pub use super::sieve_notify::Notice;
 use crate::sync::{sasl, wire::Wire};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -121,6 +124,13 @@ impl Field {
     pub fn is_size(self) -> bool {
         matches!(self, Self::LargerThan | Self::SmallerThan)
     }
+    /// Whether it holds addresses, to look for in an address book.
+    pub fn is_address(self) -> bool {
+        matches!(
+            self,
+            Self::From | Self::To | Self::Cc | Self::Bcc | Self::Recipients | Self::DeliveredTo
+        )
+    }
 }
 /// How a rule's value is compared (RFC 5228 §2.7.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,15 +143,25 @@ pub enum Match {
     Matches,
     /// A regular expression (the `regex` extension).
     Regex,
+    /// In a list the server has, named by the value: an address book, as a
+    /// rule (the `extlists` extension, RFC 6134).
+    List,
 }
 impl Match {
-    pub const ALL: [Self; 4] = [Self::Contains, Self::Is, Self::Matches, Self::Regex];
+    pub const ALL: [Self; 5] = [
+        Self::Contains,
+        Self::Is,
+        Self::Matches,
+        Self::Regex,
+        Self::List,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Contains => t!("sync-sieve-contains"),
             Self::Is => t!("sync-sieve-is"),
             Self::Matches => t!("sync-sieve-matches"),
             Self::Regex => t!("sync-sieve-matches-the-pattern"),
+            Self::List => t!("sync-sieve-address-book"),
         }
     }
     /// Its name in messages that choose words by it (`filters-rule`).
@@ -151,6 +171,7 @@ impl Match {
             Self::Is => "is",
             Self::Matches => "matches",
             Self::Regex => "pattern",
+            Self::List => "list",
         }
     }
     fn tag(self) -> &'static str {
@@ -159,6 +180,7 @@ impl Match {
             Self::Is => ":is",
             Self::Matches => ":matches",
             Self::Regex => ":regex",
+            Self::List => ":list",
         }
     }
 }
@@ -184,6 +206,8 @@ pub enum Act {
     /// The invitations, updates and cancellations it carries change the
     /// person's calendar on the server (`processcalendar`, RFC 9671).
     Calendar(CalendarOptions),
+    /// Another address is told of it by mail (`notify`, RFC 5436).
+    Notify(Notice),
 }
 /// How `Act::Calendar` treats what it reads (RFC 9671 §4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +267,10 @@ pub struct Rule {
     /// With `Act::Redirect`, the message is also kept (`:copy`, RFC 3894).
     #[serde(default)]
     pub keep_copy: bool,
+    /// With `Act::Redirect`, nobody is told if the message can't be
+    /// delivered there (`:notify "NEVER"`, RFC 6009).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_failure_notices: bool,
     /// No later rule applies to mail this one matched.
     #[serde(default)]
     pub stop: bool,
@@ -442,12 +470,19 @@ pub struct State {
     /// filters (Proton's auto-responder, Tuta's out-of-office reply),
     /// which decides itself how often each sender is answered.
     pub reply_apart: bool,
+    /// How the server's filters can notify, as URI schemes (`mailto`), where
+    /// it says (ManageSieve's NOTIFY, RFC 9661's `notificationMethods`).
+    pub notify_methods: Option<Vec<String>>,
 }
 impl State {
     pub fn has(&self, extension: &str) -> bool {
         self.extensions
             .iter()
             .any(|e| e.eq_ignore_ascii_case(extension))
+    }
+    /// Whether a filter can notify another address by mail.
+    pub fn notifies_by_mail(&self) -> bool {
+        self.has("enotify") && super::sieve_notify::by_mail(self.notify_methods.as_deref())
     }
 }
 
@@ -631,13 +666,7 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
         };
         let mut actions = Vec::new();
         for act in rule.acts() {
-            actions.push(sieve_action(
-                act,
-                rule.keep_copy,
-                &context,
-                &has,
-                &mut require,
-            )?);
+            actions.push(sieve_action(act, rule, &context, &has, &mut require)?);
         }
         body.push_str(&format!(
             "if {test} {{\r\n  {}{}\r\n}}\r\n",
@@ -753,6 +782,18 @@ fn sieve_test(
             t!("sync-sieve-this-server-cant-match-patterns-in")
         );
         require.push("regex");
+    }
+    if rule.matching == Match::List && rule.field.has_value() && !rule.field.is_size() {
+        // RFC 6134 §2.2: address, envelope and header tests alone.
+        ensure!(
+            has("extlists") && rule.field != Field::Body,
+            t!("sync-sieve-this-server-cant-look-in-lists")
+        );
+        ensure!(
+            super::sieve_lists::is_name(value),
+            t!("sync-sieve-isnt-a-list-filters-can-use", list = value)
+        );
+        require.push("extlists");
     }
     if let Some(ext) = rule.field.needs() {
         ensure!(
@@ -895,7 +936,7 @@ fn folders_named(filters: &Filters) -> Vec<String> {
 /// One action of a rule, in Sieve, noting the extensions it needs.
 fn sieve_action(
     act: &Act,
-    keep_copy: bool,
+    rule: &Rule,
     context: &ActContext,
     has: &impl Fn(&str) -> bool,
     require: &mut Vec<&'static str>,
@@ -976,13 +1017,8 @@ fn sieve_action(
                 to.contains('@') && !to.contains(|c: char| c.is_whitespace() || c == ','),
                 t!("sync-sieve-enter-the-one-address-mail-is")
             );
-            if keep_copy {
-                ensure!(has("copy"), t!("sync-sieve-this-server-cant-send-a-copy"));
-                require.push("copy");
-                format!("redirect :copy {};", string(to))
-            } else {
-                format!("redirect {};", string(to))
-            }
+            let tags = super::sieve_delivery::redirect_tags(rule, has, require)?;
+            format!("redirect{tags} {};", string(to))
         }
         Act::Reject(reason) => {
             ensure!(
@@ -1025,6 +1061,15 @@ fn sieve_action(
             }
             out.push(';');
             out
+        }
+        Act::Notify(notice) => {
+            ensure!(has("enotify"), t!("sync-sieve-this-server-cant-notify"));
+            require.push("enotify");
+            let method = string(&notice.method()?);
+            match notice.subject() {
+                Some(text) => format!("notify :message {} {method};", string(&text)),
+                None => format!("notify {method};"),
+            }
         }
     })
 }
@@ -1297,6 +1342,8 @@ fn words(line: &str) -> Vec<String> {
 struct Capabilities {
     sasl: Vec<String>,
     sieve: Vec<String>,
+    /// NOTIFY (RFC 5804 §1.7): how its scripts can notify, as URI schemes.
+    notify: Option<Vec<String>>,
     starttls: bool,
     /// `VERSION "1.0"`: RFC 5804 itself, so CHECKSCRIPT, RENAMESCRIPT and
     /// NOOP are there (servers from before it lack them).
@@ -1313,6 +1360,9 @@ fn capabilities(lines: &[Vec<String>]) -> Capabilities {
             }
             (Some(k), Some(v)) if k == "SIEVE" => {
                 caps.sieve = v.split_whitespace().map(str::to_owned).collect()
+            }
+            (Some(k), Some(v)) if k == "NOTIFY" => {
+                caps.notify = Some(v.split_whitespace().map(str::to_owned).collect())
             }
             (Some(k), _) if k == "STARTTLS" => caps.starttls = true,
             (Some(k), Some(_)) if k == "VERSION" => caps.rfc5804 = true,
@@ -1547,6 +1597,7 @@ fn open(
         let after = capabilities(&lines);
         if !after.sieve.is_empty() {
             caps.sieve = after.sieve;
+            caps.notify = after.notify;
         }
     }
     // What it can do, for Settings → Developer → Sync Diagnostics: ManageSieve's own
@@ -1570,12 +1621,14 @@ fn open(
         session,
         Opened {
             extensions: caps.sieve,
+            notify: caps.notify,
         },
     ))
 }
 /// What `open` learned of the server.
 struct Opened {
     extensions: Vec<String>,
+    notify: Option<Vec<String>>,
 }
 /// A refusal that is a REFERRAL: where the account's filters are.
 fn referral(reply: &Reply, endpoint: &Endpoint) -> Option<anyhow::Error> {
@@ -1662,6 +1715,7 @@ pub fn load(endpoint: &Endpoint, secret: &str, tls: &native_tls::TlsConnector) -
         });
     let _ = session.command("LOGOUT");
     let mut state = loaded(extensions, &listed, own.as_deref());
+    state.notify_methods = opened.notify;
     state.other_rules = other
         .as_deref()
         .and_then(|text| super::sieve_parse::read(text).ok());
@@ -1786,6 +1840,7 @@ pub fn save(
         vacation_only: false,
         scripted: true,
         warnings,
+        notify_methods: opened.notify,
         ..Default::default()
     })
 }
@@ -2051,6 +2106,19 @@ mod tests {
         // Structured scripts still read as rules.
         let out = script(&filters, &ext, &[]).unwrap();
         assert_eq!(read_script(&out), Some(filters));
+    }
+
+    /// RFC 5804 §1.7: NOTIFY names how scripts can notify.
+    #[test]
+    fn capabilities_say_how_scripts_notify() {
+        let caps = capabilities(&[
+            words("\"SIEVE\" \"fileinto enotify extlists\""),
+            words("\"NOTIFY\" \"xmpp mailto\""),
+            words("\"EXTLISTS\" \"urn tag\""),
+        ]);
+        assert_eq!(caps.notify.unwrap(), ["xmpp", "mailto"]);
+        assert_eq!(caps.sieve.len(), 3);
+        assert_eq!(capabilities(&[words("\"SIEVE\" \"\"")]).notify, None);
     }
 
     #[test]

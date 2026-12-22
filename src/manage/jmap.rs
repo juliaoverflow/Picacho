@@ -636,7 +636,7 @@ impl Backend {
                     &secret.access_token,
                     secret.dpop_key(),
                     &a.jmap_account,
-                    self.account_tls(a)?,
+                    self.token_tls(a, secret)?,
                 )
             } else {
                 Session::open_at(
@@ -986,7 +986,7 @@ impl Backend {
                 m.set_priority(crate::sync::mime::priority_of(&|name| {
                     e.priority_header(name)
                 }));
-                m.set_expires(e.expires_at());
+                e.set_sender_fields(&mut m);
                 let references = e.references.as_ref().or(e.in_reply_to.as_ref());
                 if let Some(refs) = references {
                     m.set_references(
@@ -2880,6 +2880,7 @@ impl Backend {
             };
             let extensions = s.sieve_extensions().unwrap_or_default().to_vec();
             let mut state = sieve::loaded(extensions, &listed, own.as_deref());
+            state.notify_methods = s.notify_methods.clone();
             // RFC 9042: rules follow mailboxes renamed since they were saved.
             if !state.filters.mailbox_ids.is_empty() {
                 sieve::follow_renames(
@@ -2994,6 +2995,7 @@ impl Backend {
                 vacation_only: false,
                 scripted: true,
                 server_reply,
+                notify_methods: s.notify_methods.clone(),
                 ..Default::default()
             })
         })

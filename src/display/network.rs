@@ -4,10 +4,11 @@
 //! go through it too. The profile's settings, or one account's own instead
 //! (a personal account through Tor beside a work account that goes
 //! straight to its servers), chosen at the top. Then how names are looked
-//! up (`sync::dns`: the system's resolver, or DNS over HTTPS or TLS), and the
+//! up (`sync::dns`: the system's resolver, the network's own encrypted where
+//! it can be, or a service over HTTPS, TLS or QUIC), and the
 //! certificates trusted beyond the system's (`certificates`).
 use super::*;
-use crate::sync::dns::{Choice as DnsChoice, Doh, Over};
+use crate::sync::dns::{Choice as DnsChoice, Doh, Now, Over};
 use crate::sync::proxy::{self, Kind, Mode, PasswordChange, Settings as ProxySettings};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
@@ -31,7 +32,7 @@ pub(super) enum NetworkAction {
     /// Encrypted DNS: the service chosen, saved at once but for a custom
     /// one, which `SaveDoh` saves with its address.
     Doh(DohChoice),
-    /// Encrypted DNS over HTTPS or TLS, saved at once as `Doh` is.
+    /// Encrypted DNS over HTTPS, TLS or QUIC, saved at once as `Doh` is.
     DnsOver(Over),
     SaveDoh,
 }
@@ -40,6 +41,7 @@ pub(super) enum NetworkAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DohChoice {
     Off,
+    Network,
     Cloudflare,
     Google,
     Quad9,
@@ -49,20 +51,59 @@ impl DohChoice {
     fn of(doh: &Doh) -> Self {
         match doh {
             Doh::Off => Self::Off,
+            Doh::Network => Self::Network,
             Doh::Cloudflare => Self::Cloudflare,
             Doh::Google => Self::Google,
             Doh::Quad9 => Self::Quad9,
             Doh::Custom { .. } => Self::Custom,
         }
     }
+    /// The service, `url` being a custom one's address.
+    fn service(self, url: String) -> Doh {
+        match self {
+            Self::Off => Doh::Off,
+            Self::Network => Doh::Network,
+            Self::Cloudflare => Doh::Cloudflare,
+            Self::Google => Doh::Google,
+            Self::Quad9 => Doh::Quad9,
+            Self::Custom => Doh::Custom { url },
+        }
+    }
+    /// Whether it's asked by a protocol chosen here.
+    fn has_protocol(self) -> bool {
+        !matches!(self, Self::Off | Self::Network)
+    }
+    fn offers(self, over: Over) -> bool {
+        self.service(String::new()).offers(over)
+    }
     fn name(self) -> &'static str {
         match self {
             Self::Off => t!("network-doh-off"),
+            Self::Network => t!("network-doh-network"),
             Self::Cloudflare => "Cloudflare",
             Self::Google => "Google",
             Self::Quad9 => "Quad9",
             Self::Custom => t!("network-doh-custom"),
         }
+    }
+}
+
+/// Whether the network's own resolver is asked encrypted now.
+fn now_said(now: Option<&Now>) -> String {
+    match now {
+        None => t!("network-dns-now-checking").into(),
+        Some(Now::Encrypted { resolver, over }) => t!(
+            "network-dns-now-encrypted",
+            protocol = match over {
+                Over::Https => t!("network-dns-over-https"),
+                Over::Tls => t!("network-dns-over-tls"),
+                Over::Quic => t!("network-dns-over-quic"),
+            },
+            resolver = resolver.to_string()
+        ),
+        Some(Now::NotOffered) => t!("network-dns-now-not-offered").into(),
+        Some(Now::Unverified) => t!("network-dns-now-unverified").into(),
+        Some(Now::Local) => t!("network-dns-now-local").into(),
     }
 }
 
@@ -499,6 +540,9 @@ impl MailApp {
             NetworkAction::Doh(choice) => {
                 self.network.doh_choice = choice;
                 self.network.doh_status = None;
+                if !choice.offers(self.network.doh_over) {
+                    self.network.doh_over = Over::default();
+                }
                 if choice != DohChoice::Custom {
                     self.save_doh(cx);
                 }
@@ -506,7 +550,8 @@ impl MailApp {
             NetworkAction::DnsOver(over) => {
                 self.network.doh_over = over;
                 self.network.doh_status = None;
-                if !matches!(self.network.doh_choice, DohChoice::Custom | DohChoice::Off) {
+                let choice = self.network.doh_choice;
+                if choice.has_protocol() && choice != DohChoice::Custom {
                     self.save_doh(cx);
                 }
             }
@@ -547,22 +592,14 @@ impl MailApp {
         if self.network.doh_saving {
             return;
         }
-        let service = match self.network.doh_choice {
-            DohChoice::Off => Doh::Off,
-            DohChoice::Cloudflare => Doh::Cloudflare,
-            DohChoice::Google => Doh::Google,
-            DohChoice::Quad9 => Doh::Quad9,
-            DohChoice::Custom => Doh::Custom {
-                url: Self::value(&self.network.doh_url, cx).trim().to_owned(),
-            },
-        };
+        let shown = self.network.doh_choice;
         let choice = DnsChoice {
-            over: if service.is_on() {
+            over: if shown.has_protocol() {
                 self.network.doh_over
             } else {
-                Over::Https
+                Over::default()
             },
-            service,
+            service: shown.service(Self::value(&self.network.doh_url, cx).trim().to_owned()),
         };
         if let Err(problem) = choice.check() {
             self.network.doh_status = Some((false, problem.message().to_owned()));
@@ -575,6 +612,7 @@ impl MailApp {
             cx,
             move |b| {
                 crate::sync::dns::save(&b.store, &choice)?;
+                b.stop_directory_watches();
                 Ok(choice)
             },
             |this, result, cx| {
@@ -588,6 +626,7 @@ impl MailApp {
                         this.notice(t!("network-saved"), false, cx);
                         // Connections made again, their names looked up the new way.
                         this.watch_inboxes();
+                        this.check_network_dns(cx);
                     }
                     Err(e) => this.network.doh_status = Some((false, format!("{e:#}"))),
                 }
@@ -596,8 +635,25 @@ impl MailApp {
         cx.notify();
     }
 
-    /// Settings → Network → Encrypted DNS: the service, and whether it's
-    /// asked over HTTPS or TLS.
+    /// Looks into what the network's own resolver offers, where that's the
+    /// choice, for its row to say. Not with Tor, which looks names up
+    /// itself.
+    pub(super) fn check_network_dns(&mut self, cx: &mut Context<Self>) {
+        if self.network.doh.service != Doh::Network || self.network.profile.mode == Mode::Tor {
+            return;
+        }
+        self.task(
+            cx,
+            |_| {
+                crate::sync::dns::check_network();
+                Ok(())
+            },
+            |_, _, _| {},
+        );
+    }
+
+    /// Settings → Network → Encrypted DNS: the service, and the protocol
+    /// it's asked by.
     fn doh_group(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let ui = &self.network;
@@ -609,6 +665,7 @@ impl MailApp {
         };
         let choices = [
             DohChoice::Off,
+            DohChoice::Network,
             DohChoice::Cloudflare,
             DohChoice::Google,
             DohChoice::Quad9,
@@ -627,14 +684,20 @@ impl MailApp {
             .row(caption(t!("network-doh-explained")))
             .row(self.setting(
                 t!("network-doh-service"),
-                "",
+                if ui.doh_choice == DohChoice::Network {
+                    t!("network-doh-network-caption")
+                } else {
+                    ""
+                },
                 self.dropdown("network-doh", choices, cx),
             ));
         let protocols = [
             (Over::Https, t!("network-dns-over-https")),
             (Over::Tls, t!("network-dns-over-tls")),
+            (Over::Quic, t!("network-dns-over-quic")),
         ]
         .into_iter()
+        .filter(|(over, _)| ui.doh_choice.offers(*over))
         .map(|(over, name)| {
             (
                 name.to_owned(),
@@ -645,7 +708,7 @@ impl MailApp {
         .collect();
         rows = self.shown_with(
             rows,
-            ui.doh_choice != DohChoice::Off,
+            ui.doh_choice.has_protocol(),
             t!("network-doh-service"),
             |rows| {
                 rows.row(
@@ -668,7 +731,7 @@ impl MailApp {
                         t!("network-doh-address"),
                         match ui.doh_over {
                             Over::Https => t!("network-doh-address-caption"),
-                            Over::Tls => t!("network-dot-address-caption"),
+                            Over::Tls | Over::Quic => t!("network-dot-address-caption"),
                         },
                         div()
                             .flex()
@@ -698,6 +761,15 @@ impl MailApp {
         // Tor looks names up itself; nothing is asked here.
         if self.network.profile.mode == Mode::Tor && ui.doh.is_on() {
             rows = rows.row(caption(t!("network-doh-tor")));
+        } else if ui.doh.service == Doh::Network && ui.doh_choice == DohChoice::Network {
+            rows = rows.row(
+                div()
+                    .id("network-dns-now")
+                    .debug_selector(|| "network-dns-now".into())
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(now_said(crate::sync::dns::network_now().as_ref())),
+            );
         }
         if let Some((ok, said)) = &ui.doh_status {
             rows = rows.row(
@@ -1240,6 +1312,79 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(store.preference(crate::sync::dns::PREFERENCE), None);
         assert_eq!(crate::sync::dns::choice(), DnsChoice::default());
+    }
+
+    /// DNS over QUIC is offered only for services that have it, and given up
+    /// for one that doesn't; the network's own resolver has no protocol to
+    /// choose, and says how lookups go now once it's saved.
+    #[gpui::test]
+    fn the_protocols_shown_are_the_services(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _) = two_accounts(cx);
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Network), cx);
+        let show = |cx: &mut gpui::VisualTestContext, choice, over| {
+            // Shown without saving: the choice is the whole process's.
+            view.update(cx, |this, cx| {
+                this.network.doh_choice = choice;
+                this.network.doh_over = over;
+                cx.notify();
+            });
+            frame(cx);
+        };
+        show(cx, DohChoice::Quad9, Over::Quic);
+        assert!(cx.debug_bounds("network-dns-over-2").is_some());
+        show(cx, DohChoice::Google, Over::Https);
+        assert!(cx.debug_bounds("network-dns-over-1").is_some());
+        assert!(cx.debug_bounds("network-dns-over-2").is_none());
+        show(cx, DohChoice::Network, Over::Https);
+        assert!(cx.debug_bounds("network-dns-over-0").is_none());
+        assert!(cx.debug_bounds("network-dns-now").is_none());
+        view.update(cx, |this, cx| {
+            this.network.doh.service = Doh::Network;
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("network-dns-now").is_some());
+        // Custom services aren't saved until asked, but lose no protocol.
+        show(cx, DohChoice::Quad9, Over::Quic);
+        act(
+            &view,
+            Action::Network(NetworkAction::Doh(DohChoice::Custom)),
+            cx,
+        );
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.network.doh_over, Over::Quic);
+        });
+        for (choice, over) in [
+            (DohChoice::Cloudflare, false),
+            (DohChoice::Google, false),
+            (DohChoice::Quad9, true),
+            (DohChoice::Custom, true),
+        ] {
+            assert_eq!(choice.offers(Over::Quic), over);
+        }
+    }
+
+    /// Each outcome is told apart, and only one of them says encrypted.
+    #[test]
+    fn how_lookups_go_now_is_said() {
+        let encrypted = Now::Encrypted {
+            resolver: "9.9.9.9".parse().unwrap(),
+            over: Over::Quic,
+        };
+        let said = now_said(Some(&encrypted));
+        assert!(said.contains("9.9.9.9") && said.contains(t!("network-dns-over-quic")));
+        let all: std::collections::BTreeSet<String> = [
+            None,
+            Some(&encrypted),
+            Some(&Now::NotOffered),
+            Some(&Now::Unverified),
+            Some(&Now::Local),
+        ]
+        .into_iter()
+        .map(now_said)
+        .collect();
+        assert_eq!(all.len(), 5);
     }
 
     /// Every mode's form draws; a bad server name is refused before

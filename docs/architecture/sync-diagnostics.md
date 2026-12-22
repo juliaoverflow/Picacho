@@ -19,6 +19,7 @@ PKIX validity for the PKIX usages through `probe::verifies`) with `dane::verdict
 `diagnostics/checks.rs` runs **Run Checks** (`trust::probe`, whose OpenSSL handshake now reports version and cipher;
 `dane::lookup`; `auth::validated_mx`, `mta_sts::policy`, `tls_rpt::lookup`;
 `sync/dnsbl.rs`'s `check`, RFC 5782 blocklists asked about the domain, its MX hosts' and the outgoing servers' (`outgoing_hosts`) public addresses through `auth::addresses_many`, each list trusted only where its §5 test entries answer rightly, worded as the DNSBL health row by `diagnostics/blocklists.rs`) under the account's proxy route, `AT_ONCE` servers at a time;
+where a server can't be reached, or its or the domain's records fail or are bogus, `sync/dns_ede.rs` adds the resolver's reasons (`EndpointCheck::dns`, `DomainCheck::dns`), which change no grade;
 `diagnostics/redact.rs` scrubs free text for the bundle (credentials, tokens, opaque runs, URL secrets, people as placeholders, IPs, folders) and `diagnostics/bundle.rs` writes the ZIP (0600, removed if it fails).
 Calendar and contacts syncs are recorded per source in `sync_calendar`/`sync_contacts` (`record_pim`, `calendar_source`/`contacts_source`: under the mail account a source uses, else `PIM`, scope `source:<label>`, which the bundle hides as `<source-N>`);
 `pim_endpoints`/`pim_report` make `PIM`'s report (its own servers), and `checks::run_servers` checks them without a domain.

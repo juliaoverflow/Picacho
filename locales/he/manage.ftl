@@ -67,7 +67,6 @@ manage-backend-this-accounts-mail-is-not-encrypted = הדואר של החשבו�
 manage-backend-this-message-is-encrypted-remove-this = ההודעה הזו מוצפנת. הסירו את חשבון Pinal הזה והוסיפו אותו שוב כדי ש-Picacho יקבל את מפתחות ההצפנה שלכם.
 manage-backend-the-server-omitted-requested-headers-cached = השרת השמיט חלק מהכותרות; הדואר כאן נשמר. רעננו כדי לנסות שוב.
 manage-backend-the-server-reset-this-mailboxs-message = השרת איפס את זהויות ההודעות של תיבת הדואר הזו. רעננו את תיבת הדואר הזו.
-manage-backend-duplicate-imap-flags-response = תשובת דגלי IMAP כפולה
 manage-backend-duplicate-imap-header-response = תשובת כותרות IMAP כפולה
 manage-backend-this-message-isnt-from-this-pop3 = ההודעה הזו אינה מחשבון ה-POP3 הזה.
 manage-backend-this-message-is-no-longer-on = ההודעה הזו כבר אינה בשרת ה-POP3.

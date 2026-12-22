@@ -22,6 +22,10 @@
 //! The same domain check, alone, is Settings → the account → Domain
 //! health; `health` words each result as a row of its table.
 //!
+//! Where a lookup fails, or DNSSEC finds it bogus, the resolver's own
+//! reasons are shown beside it (RFC 8914, `sync::dns::ede`): to read, never
+//! to go by.
+//!
 //! Nothing is sent but what reaching TLS takes, DNS questions, and the
 //! domain's policy fetch: no credentials, no mail. Everything goes the
 //! account's way (its proxy, Settings → Network), several servers at once,
@@ -30,6 +34,8 @@ use super::Endpoint;
 use crate::manage::model::Account;
 use crate::sync::auth::Validation;
 use crate::sync::dane;
+use crate::sync::dkim_reports;
+use crate::sync::dns::ede::{self, Reason};
 pub(crate) use crate::sync::domain_audit::Grade;
 use crate::sync::domain_audit::{self, DkimKey, Dmarc, Spf, SpfProblem};
 use crate::sync::health::Certificate;
@@ -131,6 +137,8 @@ pub struct EndpointCheck {
     pub endpoint: Endpoint,
     pub tls: Result<TlsCheck, String>,
     pub dane: Result<DaneCheck, String>,
+    /// What the resolver says of the server's names, where one failed.
+    pub dns: Vec<Reason>,
 }
 
 /// What an MTA-STS policy says.
@@ -200,7 +208,10 @@ pub struct DomainCheck {
     /// The account's address, whose key WKD is asked for.
     pub email: String,
     /// Its MX hosts (preference, host) and what DNSSEC says of them.
-    pub mx: Result<(Vec<(u16, String)>, Dnssec), String>,
+    pub mx: Mx,
+    /// What the resolver says of them, and of their TLSA records, where
+    /// they couldn't be had.
+    pub dns: Vec<Reason>,
     /// `None`: it publishes no MTA-STS record.
     pub mta_sts: Result<Option<MtaSts>, String>,
     /// Where it asks for TLS reports; `None`: it doesn't.
@@ -211,6 +222,9 @@ pub struct DomainCheck {
     /// The keys found, and how many selectors were tried.
     pub dkim: Result<Vec<DkimKey>, String>,
     pub selectors_tried: usize,
+    /// Where it asks for reports of failed signatures (RFC 6651); `None`:
+    /// it doesn't, as most don't.
+    pub dkim_reports: Result<Option<dkim_reports::Record>, String>,
     /// `None`: neither it nor its organizational domain publishes one.
     pub dmarc: Result<Option<Dmarc>, String>,
     /// `None`: it publishes no BIMI record.
@@ -296,6 +310,7 @@ fn check_endpoints(route: Option<&str>, endpoints: &[Endpoint]) -> Vec<EndpointC
                         endpoint: (*endpoint).clone(),
                         tls: Err(t!("ui-something-went-wrong-while-doing-this").to_owned()),
                         dane: Err(t!("ui-something-went-wrong-while-doing-this").to_owned()),
+                        dns: Vec::new(),
                     });
                     *found[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(checked);
                 }
@@ -345,11 +360,35 @@ fn check_endpoint(endpoint: &Endpoint) -> EndpointCheck {
     let dane = dane::lookup(&endpoint.host, endpoint.port)
         .map(|answer| dane_check(&answer, chain.as_ref(), &endpoint.host))
         .map_err(|e| crate::sync::health::clip(&format!("{e:#}"), 600));
+    let mut dns = Vec::new();
+    if tls.is_err() {
+        dns.extend(ede::of_host(&endpoint.host));
+    }
+    if unanswered(&dane, |d: &DaneCheck| d.dnssec) {
+        dns.extend(ede::of_tlsa(&endpoint.host, endpoint.port));
+    }
     EndpointCheck {
         endpoint: endpoint.clone(),
         tls,
         dane,
+        dns: distinct(dns),
     }
+}
+
+/// Whether a lookup gave nothing to go by: it failed, or is bogus.
+fn unanswered<T, E>(found: &Result<T, E>, dnssec: impl Fn(&T) -> Dnssec) -> bool {
+    found.as_ref().map_or(true, |f| dnssec(f) == Dnssec::Bogus)
+}
+
+/// `reasons`, each once: a name's records often fail for the same one.
+fn distinct(reasons: Vec<Reason>) -> Vec<Reason> {
+    let mut out: Vec<Reason> = Vec::new();
+    for reason in reasons {
+        if !out.contains(&reason) {
+            out.push(reason);
+        }
+    }
+    out
 }
 
 /// What `answer` says of the chain `host` showed (and whether it verified
@@ -452,18 +491,22 @@ pub fn check_domain(
     let failed = || t!("ui-something-went-wrong-while-doing-this").to_owned();
     let (mx, mta_sts, tls_rpt, mx_dane) =
         delivery.unwrap_or_else(|| (Err(failed()), Err(failed()), Err(failed()), Vec::new()));
-    let (spf, dkim) = senders.unwrap_or_else(|| (Err(failed()), Err(failed())));
+    let dns = delivery_reasons(domain, &mx, &mx_dane);
+    let (spf, dkim, dkim_reports) =
+        senders.unwrap_or_else(|| (Err(failed()), Err(failed()), Err(failed())));
     let (dmarc, bimi, wkd) =
         extras.unwrap_or_else(|| (Err(failed()), Err(failed()), Err(failed())));
     DomainCheck {
         domain: domain.to_owned(),
         email: email.trim().to_owned(),
         mx,
+        dns,
         mta_sts,
         tls_rpt,
         mx_dane,
         spf,
         dkim,
+        dkim_reports,
         selectors_tried: selectors
             .iter()
             .filter(|s| crate::sync::dmarc_report::is_selector(s))
@@ -491,21 +534,51 @@ fn check_blocklists(
     crate::sync::dnsbl::check(&hosts, &[domain.to_owned()]).map_err(error)
 }
 
+/// The resolver's reasons where `domain`'s MX records couldn't be had, or
+/// aren't there (a blocked name may be said not to exist), or their hosts'
+/// TLSA records couldn't.
+fn delivery_reasons(
+    domain: &str,
+    mx: &Mx,
+    mx_dane: &[Result<MxDane, (String, String)>],
+) -> Vec<Reason> {
+    let mut dns = Vec::new();
+    let none = matches!(mx, Ok((hosts, _)) if hosts.is_empty());
+    if none || unanswered(mx, |(_, dnssec)| *dnssec) {
+        dns.extend(ede::of_mx(domain));
+    }
+    for found in mx_dane {
+        if unanswered(found, |m| m.dnssec) {
+            let host = found.as_ref().map_or_else(|(host, _)| host, |m| &m.host);
+            dns.extend(ede::of_tlsa(host, 25));
+        }
+    }
+    distinct(dns)
+}
+
+/// A domain's MX records and what DNSSEC says of them, or why they couldn't
+/// be had.
+pub type Mx = Result<(Vec<(u16, String)>, Dnssec), String>;
+
 type Delivery = (
-    Result<(Vec<(u16, String)>, Dnssec), String>,
+    Mx,
     Result<Option<MtaSts>, String>,
     Result<Option<Vec<String>>, String>,
     Vec<Result<MxDane, (String, String)>>,
 );
 
-/// SPF and DKIM, at once.
-fn check_senders(
-    domain: &str,
-    selectors: &[String],
-) -> (Result<Option<Spf>, String>, Result<Vec<DkimKey>, String>) {
+type Senders = (
+    Result<Option<Spf>, String>,
+    Result<Vec<DkimKey>, String>,
+    Result<Option<dkim_reports::Record>, String>,
+);
+
+/// SPF, and DKIM's keys and reporting record.
+fn check_senders(domain: &str, selectors: &[String]) -> Senders {
     let spf = domain_audit::spf(domain).map_err(error);
     let dkim = domain_audit::dkim(domain, selectors).map_err(error);
-    (spf, dkim)
+    let reports = dkim_reports::lookup(domain).map_err(error);
+    (spf, dkim, reports)
 }
 
 /// The domain's BIMI record, and its mark certificate checked where it
@@ -668,6 +741,9 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
         ),
         Err(e) => unknown("MX", e),
     });
+    if let Some(mx) = rows.last_mut() {
+        mx.details.extend(d.dns.iter().map(Reason::label));
+    }
     // SPF.
     rows.push(match &d.spf {
         Ok(None) => row(
@@ -752,6 +828,9 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
         }
         Err(e) => unknown("DKIM", e),
     });
+    if let Some(dkim) = rows.last_mut() {
+        dkim.details.extend(dkim_reports_worded(&d.dkim_reports));
+    }
     // DMARC.
     let enforced = matches!(&d.dmarc, Ok(Some(m)) if matches!(m.policy.as_str(), "quarantine" | "reject") && m.percent == 100 && !m.testing);
     rows.push(match &d.dmarc {
@@ -1011,6 +1090,28 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
     rows
 }
 
+/// A domain's DKIM reporting record, where it has one. Optional, so it
+/// doesn't count for the grade.
+fn dkim_reports_worded(found: &Result<Option<dkim_reports::Record>, String>) -> Vec<String> {
+    use dkim_reports::Reporting;
+    match found {
+        Ok(None) => Vec::new(),
+        Ok(Some(record)) => vec![
+            record.text.clone(),
+            match &record.reporting {
+                Reporting::To { address, percent } => t!(
+                    "diagnostics-health-dkim-reports",
+                    to = address.as_str(),
+                    percent = *percent
+                ),
+                Reporting::NoAddress => t!("diagnostics-health-dkim-reports-no-address").to_owned(),
+                Reporting::Unusable => t!("diagnostics-health-dkim-reports-unusable").to_owned(),
+            },
+        ],
+        Err(e) => vec![format!("_report._domainkey: {e}")],
+    }
+}
+
 /// How a connection gets to TLS, as shown.
 pub fn upgrade_label(upgrade: Upgrade) -> &'static str {
     match upgrade {
@@ -1027,6 +1128,7 @@ pub fn sample_domain_check() -> DomainCheck {
         domain: "example.com".into(),
         email: "ana@example.com".into(),
         mx: Ok((vec![(10, "mx1.example.com".into())], Dnssec::Insecure)),
+        dns: Vec::new(),
         mta_sts: Ok(None),
         tls_rpt: Ok(None),
         mx_dane: vec![Ok(MxDane {
@@ -1050,6 +1152,7 @@ pub fn sample_domain_check() -> DomainCheck {
             broken: false,
         }]),
         selectors_tried: 20,
+        dkim_reports: Ok(None),
         dmarc: Ok(
             domain_audit::parse_dmarc("v=DMARC1; p=none; rua=mailto:d@reports.example").map(
                 |mut d| {
@@ -1112,6 +1215,18 @@ mod tests {
         assert_eq!(grade("WKD"), Some(Grade::Absent));
         let dmarc = rows.iter().find(|r| r.name == "DMARC").unwrap();
         assert!(dmarc.details.iter().any(|d| d.contains("hasn't agreed")));
+        // RFC 6651: where DKIM failures are reported, beside the keys.
+        let mut d = sample_domain_check();
+        d.dkim_reports = Ok(Some(dkim_reports::Record {
+            text: "ra=dkim-errors; rp=50".into(),
+            reporting: dkim_reports::Reporting::To {
+                address: "dkim-errors@example.com".into(),
+                percent: 50,
+            },
+        }));
+        let dkim = health(&d).into_iter().find(|r| r.name == "DKIM").unwrap();
+        assert_eq!(dkim.grade, Grade::Weak);
+        assert!(dkim.details.last().unwrap().contains("50% of failed"));
         // Errors are told apart from failures.
         let mut d = sample_domain_check();
         d.spf = Err("timed out".into());
@@ -1120,6 +1235,30 @@ mod tests {
         assert_eq!(rows[0].grade, Grade::Absent);
         assert_eq!(rows[1].grade, Grade::Unknown);
         assert!(!rows.iter().any(|r| r.name == "DANE"), "no mail, no DANE");
+    }
+
+    /// RFC 8914 §6: a resolver's reasons are shown beside the MX records and
+    /// change no result.
+    #[test]
+    fn the_resolvers_reasons_are_shown_and_change_nothing() {
+        let blocked = Reason {
+            code: 15,
+            text: "see https://dns.example/why".into(),
+        };
+        let plain = sample_domain_check();
+        let mut said = plain.clone();
+        said.dns = vec![blocked.clone()];
+        let (plain, said) = (health(&plain), health(&said));
+        assert_eq!(said[0].details.last(), Some(&blocked.label()));
+        assert!(blocked.label().contains("https://dns.example/why"));
+        let grades = |rows: &[HealthRow]| rows.iter().map(|r| r.grade).collect::<Vec<_>>();
+        assert_eq!(grades(&plain), grades(&said));
+        assert_eq!(distinct(vec![blocked.clone(), blocked.clone()]), [blocked]);
+        // Only names whose lookup failed, or is bogus, are asked about.
+        let found = |dnssec| Ok::<_, String>(dnssec);
+        assert!(!unanswered(&found(Dnssec::Insecure), |d| *d));
+        assert!(unanswered(&found(Dnssec::Bogus), |d| *d));
+        assert!(unanswered(&Err::<Dnssec, _>("timed out"), |d| *d));
     }
 
     #[test]

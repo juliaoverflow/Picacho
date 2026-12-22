@@ -24,6 +24,7 @@ pub mod attachment_text;
 /// Attachments across mail (the attachment browser) and what is shared
 /// with one person (the reader's contact panel).
 pub mod attachments;
+pub mod author;
 /// Writing aids: finding text, Markdown shortcuts, emoji and mail merge.
 pub mod authoring;
 /// Automatic Cc and Bcc of each sending address.
@@ -128,6 +129,7 @@ pub mod mcp;
 /// Keeping memory small in the background (desktop).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod memory;
+pub mod message_context;
 pub mod model;
 /// Notes' Markdown, and the links between notes and emails, events,
 /// tasks, contacts and other notes (backlinks).
@@ -171,6 +173,8 @@ pub mod printing;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod profiles;
 pub mod protected_reply;
+/// The QR codes in a picture.
+pub mod qr;
 pub mod receipts;
 /// The formatted composer's document, read from and written as HTML.
 pub mod richtext;
@@ -181,6 +185,7 @@ pub mod rule_effects;
 /// Files beside the database kept encrypted while it is (drafts' attachments).
 pub mod sealed_files;
 pub mod search;
+pub mod security_label;
 /// Searching mail by meaning beside the full-text index (Local AI's
 /// search model), and the time a search names ("last autumn").
 pub mod semantic;

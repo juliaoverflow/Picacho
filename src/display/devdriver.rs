@@ -313,7 +313,11 @@ fn run(
         Some("devicecode") => this.stage_device_code(),
         Some("codemail") => this.stage_device_code_mail(),
         Some("dohcustom") => this.stage_doh_custom(),
-        Some("feedback") => this.stage_feedback_report(),
+        // `feedback dkim`: a DKIM failure's report rather than spam's.
+        Some("feedback") => this.stage_feedback_report(words.get(1) == Some(&"dkim")),
+        // The first account's Settings page with server filters, in memory
+        // only; `filters redirect`: a new one sending mail on.
+        Some("filters") => this.stage_filters(words.get(1) == Some(&"redirect"), w, cx),
         Some("tutakeys") => this.stage_tuta_keys(),
         Some("invite") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {

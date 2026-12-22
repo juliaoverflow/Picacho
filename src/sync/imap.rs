@@ -8,7 +8,7 @@ use super::{
 use crate::manage::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use imap_codec::imap_types::response::Response;
-use std::{borrow::Cow, net::TcpStream, time::Duration};
+use std::{borrow::Cow, time::Duration};
 /// A mail server's connection (`service` on `host`:`port`), through the
 /// proxy Settings → Network names for it (for the work on this thread:
 /// `proxy::Route`), under the bounded `Wire`.
@@ -44,14 +44,27 @@ pub(crate) fn imap_login_tapped(
 ) -> Result<(ImapSession, super::stream::Tap)> {
     imap_login_interruptible(a, s, tls).map(|(session, _, tap)| (session, tap))
 }
+/// What each response code `name` (uppercase) in `text` carries: `7 11` of
+/// `[APPENDUID 7 11]`. Codes are case-insensitive (RFC 9051 §9).
+fn code_data<'a>(text: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
+    let open = format!("[{name} ");
+    // ASCII case alone: every byte keeps its place.
+    let upper = text.to_ascii_uppercase();
+    let starts: Vec<usize> = upper
+        .match_indices(&open)
+        .map(|(at, _)| at + open.len())
+        .collect();
+    starts.into_iter().filter_map(move |start| {
+        let rest = &text[start..];
+        rest.find(']').map(|end| &rest[..end])
+    })
+}
 /// The new UIDs a server gave copied or moved messages (UIDPLUS's
 /// `[COPYUID validity from to]`): the target's UIDVALIDITY, and each
 /// source UID with its new one.
 pub(crate) fn copy_uids(heard: &[u8]) -> Option<(u32, Vec<(u32, u32)>)> {
     let text = String::from_utf8_lossy(heard);
-    let start = text.find("[COPYUID ")? + "[COPYUID ".len();
-    let end = start + text[start..].find(']')?;
-    let mut words = text[start..end].split_ascii_whitespace();
+    let mut words = code_data(&text, "COPYUID").next()?.split_ascii_whitespace();
     let validity = words.next()?.parse().ok()?;
     let from = uid_set_list(words.next()?)?;
     let to = uid_set_list(words.next()?)?;
@@ -60,9 +73,9 @@ pub(crate) fn copy_uids(heard: &[u8]) -> Option<(u32, Vec<(u32, u32)>)> {
 /// The UID a server gave an appended message (`[APPENDUID validity uid]`).
 pub(crate) fn append_uid(heard: &[u8]) -> Option<(u32, u32)> {
     let text = String::from_utf8_lossy(heard);
-    let start = text.find("[APPENDUID ")? + "[APPENDUID ".len();
-    let end = start + text[start..].find(']')?;
-    let mut words = text[start..end].split_ascii_whitespace();
+    let mut words = code_data(&text, "APPENDUID")
+        .next()?
+        .split_ascii_whitespace();
     let validity = words.next()?.parse().ok()?;
     let uid = words.next()?;
     // One message appended: one UID (`append_uids` reads several).
@@ -72,9 +85,9 @@ pub(crate) fn append_uid(heard: &[u8]) -> Option<(u32, u32)> {
 /// `[APPENDUID validity 4:6]`), in order.
 pub(crate) fn append_uids(heard: &[u8]) -> Option<(u32, Vec<u32>)> {
     let text = String::from_utf8_lossy(heard);
-    let start = text.rfind("[APPENDUID ")? + "[APPENDUID ".len();
-    let end = start + text[start..].find(']')?;
-    let mut words = text[start..end].split_ascii_whitespace();
+    let mut words = code_data(&text, "APPENDUID")
+        .last()?
+        .split_ascii_whitespace();
     let validity = words.next()?.parse().ok()?;
     Some((validity, uid_set_list(words.next()?)?))
 }
@@ -103,21 +116,21 @@ fn uid_set_list(set: &str) -> Option<Vec<u32>> {
     }
     Some(out)
 }
-/// Signs in, also returning a handle that closes the connection from
-/// another thread (to end a session waiting in IDLE), and one that copies
+/// Signs in, also returning a handle that ends a wait in IDLE from another
+/// thread (`ImapSession::sign_off` then says goodbye), and one that copies
 /// what the server sends (to see what woke an IDLE).
 pub(crate) fn imap_login_interruptible(
     a: &Account,
     s: &Secret,
     tls: &native_tls::TlsConnector,
-) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
+) -> Result<(ImapSession, super::wire::Interrupter, super::stream::Tap)> {
     sasl::signing_in(|| imap_login_once(a, s, tls))
 }
 fn imap_login_once(
     a: &Account,
     s: &Secret,
     tls: &native_tls::TlsConnector,
-) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
+) -> Result<(ImapSession, super::wire::Interrupter, super::stream::Tap)> {
     // The account's network (its own settings, if any), for the connection
     // and everything signing in asks for (Kerberos).
     let _route = super::proxy::scope(&a.id);
@@ -156,10 +169,11 @@ fn imap_login_once(
     // What the server offers for signing in, read before the session
     // starts. IMAP sends no second greeting after STARTTLS (and `starttls`
     // refuses PREAUTH).
-    let hello = pre_auth_capabilities(&mut stream, !a.incoming_starttls)?;
+    let hello = pre_auth_capabilities(&mut stream, !a.incoming_starttls, &a.id)?;
     let (caps, greeting) = (hello.caps, hello.greeting);
     let binding = stream.binding();
     let mut session = ImapSession::new(stream);
+    session.alerts_for(&a.id);
     // RFC 9051 §7.1.4: signed in already by other means (often the TLS
     // client certificate). Nothing is sent: no password, no token.
     if hello.preauth {
@@ -224,10 +238,13 @@ fn imap_login_once(
                 authzid,
                 initial_response,
             ),
-            None => bail!(t!(
-                "sync-imap-doesnt-offer-kerberos-sign-in-auth",
-                host = a.incoming_host
-            )),
+            None => {
+                session.sign_off();
+                bail!(t!(
+                    "sync-imap-doesnt-offer-kerberos-sign-in-auth",
+                    host = a.incoming_host
+                ))
+            }
         }
     } else if a.oauth {
         // XOAUTH2 when the server lists neither: Gmail and Outlook take it.
@@ -237,7 +254,10 @@ fn imap_login_once(
             offered.iter().map(String::as_str),
         ) {
             Some(mechanism) => mechanism,
-            None if acting => return Err(cant_act()),
+            None if acting => {
+                session.sign_off();
+                return Err(cant_act());
+            }
             None => Mechanism::XOAuth2,
         };
         // An organization's servers may know people by a user name.
@@ -261,14 +281,22 @@ fn imap_login_once(
                 authzid,
                 initial_response,
             ),
-            None if acting => return Err(cant_act()),
-            None => bail!(t!(
-                "sync-imap-offers-no-sign-in-method-picacho",
-                host = a.incoming_host
-            )),
+            None => {
+                session.sign_off();
+                if acting {
+                    return Err(cant_act());
+                }
+                bail!(t!(
+                    "sync-imap-offers-no-sign-in-method-picacho",
+                    host = a.incoming_host
+                ))
+            }
         }
     };
     let heard = tap.take().unwrap_or_default();
+    if signed_in.is_err() {
+        session.sign_off();
+    }
     // RFC 2221: the account is on another server. Followed, once, within
     // the same domain (the password goes along); elsewhere, said.
     if signed_in.is_err()
@@ -430,8 +458,9 @@ pub(crate) enum PasswordSignIn {
 /// How an account signing in as `login` with a password does, of what
 /// a server listing `caps` (uppercase) offers; `bound` where the TLS
 /// channel's binding is known (for the -PLUS forms). ANONYMOUS (RFC 4505)
-/// for the user `anonymous` where offered; then SCRAM; then LOGIN unless
-/// the server disables it; then PLAIN, LOGIN, NTLM and CRAM-MD5. `acting`
+/// for the user `anonymous` where offered; then SCRAM; then PLAIN, which
+/// RFC 9051 §6.2.3 prefers to the LOGIN command; then that command
+/// unless the server disables it; then LOGIN, NTLM and CRAM-MD5. `acting`
 /// for another identity (`Account::act_as`): SCRAM, then PLAIN, the ones
 /// that carry it (IMAP's LOGIN can't). `None` where nothing offered can
 /// be used.
@@ -456,16 +485,14 @@ pub(crate) fn password_sign_in(
     if let Some(m) = Mechanism::choose_bound(&sasl::SCRAM_ORDER, offered(), bound) {
         return Some(PasswordSignIn::Sasl(m));
     }
+    if let Some(m) = Mechanism::choose(&[Mechanism::Plain], offered()) {
+        return Some(PasswordSignIn::Sasl(m));
+    }
     if !caps.iter().any(|c| c == "LOGINDISABLED") {
         return Some(PasswordSignIn::Login);
     }
     Mechanism::choose(
-        &[
-            Mechanism::Plain,
-            Mechanism::Login,
-            Mechanism::Ntlm,
-            Mechanism::CramMd5,
-        ],
+        &[Mechanism::Login, Mechanism::Ntlm, Mechanism::CramMd5],
         offered(),
     )
     .map(PasswordSignIn::Sasl)
@@ -529,7 +556,7 @@ fn authenticate(
     let accepted = result.is_ok();
     if let Err(e) = sasl_end(&auth, result) {
         if accepted {
-            let _ = session.logout();
+            session.sign_off();
         }
         return Err(e);
     }
@@ -633,8 +660,9 @@ fn greeting_kind(hello: &str) -> Option<bool> {
 }
 /// The greeting (unless already read, after STARTTLS) and CAPABILITY,
 /// before signing in, read straight from the stream, a line at a time, so
-/// nothing past them is read before the session starts.
-fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Hello> {
+/// nothing past them is read before the session starts. `[ALERT]`s among
+/// them are `account`'s.
+fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool, account: &str) -> Result<Hello> {
     use std::io::Write;
     let words = |text: &str| -> Vec<String> {
         text.split_ascii_whitespace()
@@ -644,6 +672,7 @@ fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Hell
     let mut out = Hello::default();
     if greeting {
         let hello = read_line(stream)?;
+        super::imap_alerts::note(account, hello.as_bytes());
         out.preauth = greeting_kind(&hello)
             .with_context(|| t!("sync-imap-imap-server-rejected-connection"))?;
         out.greeting = Some(greeting_text(&hello));
@@ -660,6 +689,7 @@ fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Hell
     stream.flush()?;
     loop {
         let reply = read_line(stream)?;
+        super::imap_alerts::note(account, reply.as_bytes());
         if let Some(rest) = reply.strip_prefix("p0 ") {
             ensure!(
                 rest.starts_with("OK"),
@@ -748,6 +778,11 @@ impl Name {
         self.attributes
             .iter()
             .any(|a| a.trim_start_matches('\\').eq_ignore_ascii_case(attribute))
+    }
+    /// Whether it can be opened: not a placeholder in the hierarchy
+    /// (\\Noselect, and \\NonExistent from servers with LIST-EXTENDED).
+    pub(crate) fn selectable(&self) -> bool {
+        !self.has("NoSelect") && !self.has("NonExistent")
     }
     pub(crate) fn delimiter(&self) -> Option<&str> {
         self.delimiter.as_deref().filter(|d| !d.is_empty())
@@ -866,6 +901,7 @@ pub(crate) fn list_full(
         result => result?,
     };
     for prefix in others {
+        let prefix = super::imap_ext::wire_name(prefix, utf8);
         if prefix.is_empty() || names.iter().any(|n| n.name.starts_with(prefix.as_str())) {
             continue;
         }
@@ -1052,7 +1088,7 @@ fn mark_subscribed(names: &mut [Name], subscribed: &std::collections::HashSet<St
 }
 /// Whether `error` is the server answering NO or BAD to the command,
 /// rather than the connection failing: the session can still be used.
-fn refused(error: &anyhow::Error) -> bool {
+pub(crate) fn refused(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ImapError>()
         .is_some_and(|e| matches!(e, ImapError::No(_) | ImapError::Bad(_)))
@@ -1204,7 +1240,7 @@ const STANDARD_NAMES: [&str; 14] = [
 pub(crate) fn marked_folder(names: &[Name], attribute: &str) -> Option<String> {
     names
         .iter()
-        .find(|n| n.has(attribute) && !n.has("NoSelect") && !n.has("NonExistent"))
+        .find(|n| n.has(attribute) && n.selectable())
         .map(|n| n.name.clone())
 }
 /// `custom_folders` without those Only Subscribed Folders leaves out: the
@@ -1229,9 +1265,7 @@ pub(crate) fn shown_folders(names: &[Name]) -> Vec<RemoteFolder> {
 pub(crate) fn custom_folders(names: &[Name]) -> Vec<RemoteFolder> {
     let mut out: Vec<RemoteFolder> = names
         .iter()
-        // Placeholders in the hierarchy can't be opened: \\Noselect, and
-        // \\NonExistent from servers with LIST-EXTENDED.
-        .filter(|n| !n.has("NoSelect") && !n.has("NonExistent"))
+        .filter(|n| n.selectable())
         .filter(|n| !STANDARD_ATTRIBUTES.iter().any(|a| n.has(a)))
         // RFC 9979 §8.3: memos are shown on the messages they annotate,
         // never as a mailbox of mail.
@@ -1778,12 +1812,12 @@ pub(crate) fn encode_name(name: &str) -> String {
 }
 /// The folder among `names` marked with `folder`'s special use (RFC
 /// 6154: `\\Sent`, `\\Drafts`, `\\Trash`, `\\Junk`, `\\Archive`, Gmail's
-/// `\\All`), not looked for by name.
+/// `\\All`), not looked for by name. One that can't be opened isn't it.
 pub(crate) fn resolve_marked(names: &[Name], provider: Provider, folder: Folder) -> Option<String> {
     let special = special_use_of(provider, folder)?;
     names
         .iter()
-        .find(|n| n.has(special))
+        .find(|n| n.has(special) && n.selectable())
         .map(|n| n.name.clone())
 }
 /// The special-use attribute marking `folder`, without its backslash.
@@ -1825,7 +1859,10 @@ pub(crate) fn resolve_in(names: &[Name], provider: Provider, folder: Folder) -> 
         _ => &["INBOX"],
     };
     for c in candidates {
-        if let Some(n) = names.iter().find(|n| n.name.eq_ignore_ascii_case(c)) {
+        if let Some(n) = names
+            .iter()
+            .find(|n| n.name.eq_ignore_ascii_case(c) && n.selectable())
+        {
             return Ok(n.name.clone());
         }
     }
@@ -1887,10 +1924,11 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// answers from people's (a follow-up reminder waits on a person's).
 /// X-Priority, Importance, Priority, X-MSMail-Priority and MT-Priority say
 /// how urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
-/// Expires says when it loses its validity (RFC 10080).
+/// Expires says when it loses its validity (RFC 10080). Author, SIO-Label and
+/// Message-Context are what its sender says of it (`mime::sender_fields`).
 /// The spam filter's headers (`junk::headers::NAMES`) give the server's
 /// verdict, for the junk filter's trust rules, before the body downloads.
-pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY EXPIRES DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT AUTHENTICATION-RESULTS)]";
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY EXPIRES AUTHOR SIO-LABEL MESSAGE-CONTEXT DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT AUTHENTICATION-RESULTS)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2459,6 +2497,19 @@ impl Namespaces {
     pub(crate) fn default_prefix(&self) -> Option<String> {
         self.personal.first().map(|n| n.prefix.clone())
     }
+    /// Its prefixes in the form the cache keeps names, from a session's
+    /// (`cache_name`), as `default_prefix` and `listed_apart` give them.
+    pub(crate) fn cached(mut self, utf8: bool) -> Self {
+        for n in self
+            .personal
+            .iter_mut()
+            .chain(&mut self.other_users)
+            .chain(&mut self.shared)
+        {
+            n.prefix = super::imap_ext::cache_name(&n.prefix, utf8);
+        }
+        self
+    }
     /// The prefixes listed apart from the rest: personal namespaces after
     /// the first, other users' and shared ones.
     pub(crate) fn listed_apart(&self) -> Vec<String> {
@@ -2967,16 +3018,34 @@ pub(crate) struct Selected {
     pub(crate) uid_next: Option<u32>,
     /// HIGHESTMODSEQ, when the server tracks changes for this mailbox.
     pub(crate) modseq: Option<u64>,
-    /// Whether new keywords may be set here (PERMANENTFLAGS has \\*).
-    pub(crate) keywords: bool,
-    /// `[ALERT]` texts the server sent, which must be shown to the person
-    /// (RFC 3501 §7.1).
-    pub(crate) alerts: Vec<String>,
+    /// The flags and keywords that stay set here (PERMANENTFLAGS), `\\*`
+    /// among them where new keywords may be made. `None` where the server
+    /// doesn't say: all of them do (RFC 9051 §7.1).
+    pub(crate) permanent: Option<Vec<String>>,
+    /// `[UIDNOTSTICKY]` (RFC 4315 §3): UIDs don't outlast the selection, and
+    /// UIDVALIDITY is another each time.
+    pub(crate) uids_change: bool,
     /// The mailbox was opened read-only ([READ-ONLY]).
     pub(crate) read_only: bool,
     /// RFC 8474 §4.1: the mailbox's permanent id ([MAILBOXID (...)]),
     /// which a rename keeps; empty where the server has no OBJECTID.
     pub(crate) mailbox_id: String,
+}
+
+impl Selected {
+    /// Whether `keyword` set here stays set.
+    pub(crate) fn keeps(&self, keyword: &str) -> bool {
+        self.permanent.as_ref().is_none_or(|flags| {
+            flags
+                .iter()
+                .any(|f| f == "\\*" || f.eq_ignore_ascii_case(keyword))
+        })
+    }
+    /// Those of RFC 9979's keywords that stay set here.
+    pub(crate) fn kept_keywords(&self) -> crate::manage::keywords::Keywords {
+        use crate::manage::keywords::Keywords;
+        Keywords::from_names(Keywords::ALL.names().filter(|k| self.keeps(k)))
+    }
 }
 
 /// A mailbox name as an IMAP quoted string.
@@ -3021,11 +3090,9 @@ pub(crate) fn selected_from(data: &[u8], name: &str, condstore: bool) -> Result<
         };
         match response {
             Response::Status(Status::Untagged(StatusBody {
-                code: Some(code),
-                text,
-                ..
+                code: Some(code), ..
             })) => match code {
-                Code::Alert => selected.alerts.push(text.inner().trim().to_owned()),
+                Code::UidNotSticky => selected.uids_change = true,
                 Code::ReadOnly => selected.read_only = true,
                 Code::UidValidity(v) => validity = Some(v.get()),
                 Code::UidNext(n) => selected.uid_next = Some(n.get()),
@@ -3033,7 +3100,15 @@ pub(crate) fn selected_from(data: &[u8], name: &str, condstore: bool) -> Result<
                 // parser doesn't take for one.
                 Code::HighestModSeq(m) if condstore => selected.modseq = Some(m.get()),
                 Code::PermanentFlags(flags) => {
-                    selected.keywords = flags.contains(&FlagPerm::Asterisk);
+                    selected.permanent = Some(
+                        flags
+                            .iter()
+                            .map(|f| match f {
+                                FlagPerm::Flag(f) => f.to_string(),
+                                FlagPerm::Asterisk => "\\*".to_owned(),
+                            })
+                            .collect(),
+                    );
                 }
                 _ => {}
             },
@@ -3132,6 +3207,11 @@ impl Row {
     /// A read receipt was sent or declined ($MDNSent, RFC 3503).
     pub(crate) fn mdn_sent(&self) -> bool {
         self.flag("$MDNSent")
+    }
+    /// Marked both junk and not (`$Junk`, `$NotJunk`), which says neither:
+    /// both are to be taken off (RFC 9051 §2.3.2).
+    pub(crate) fn junk_unclear(&self) -> bool {
+        self.flag("$Junk") && self.flag("$NotJunk")
     }
     /// Pinned to the top of its mailbox (`PINNED_KEYWORD`).
     pub(crate) fn pinned(&self) -> bool {
@@ -3321,19 +3401,6 @@ pub(crate) fn uid_ranges(uids: &[u32]) -> String {
     out.join(",")
 }
 
-/// The `[ALERT]` texts in what the server sent (RFC 3501 §7.1: these must
-/// be shown to the person), from lines no reply's data holds (status
-/// responses, the tagged reply).
-pub(crate) fn alerts_in(heard: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(heard)
-        .lines()
-        .filter_map(|line| {
-            let at = line.to_ascii_uppercase().find("[ALERT]")?;
-            let text = line[at + 7..].trim();
-            (!text.is_empty()).then(|| text.to_owned())
-        })
-        .collect()
-}
 /// What an IMAP refusal's response code (RFC 5530, RFC 9051 §7.1) means,
 /// for the codes a person can do something about. `None` for others.
 pub(crate) fn response_code_meaning(error: &anyhow::Error) -> Option<&'static str> {
@@ -3398,6 +3465,15 @@ mod extension_tests {
     #[test]
     fn the_listing_asks_for_every_priority_header() {
         for name in crate::sync::mime::PRIORITY_HEADERS {
+            assert!(
+                LIST_HEADERS.contains(&format!(" {} ", name.to_ascii_uppercase())),
+                "{name}"
+            );
+        }
+    }
+    #[test]
+    fn the_listing_asks_for_what_senders_say() {
+        for name in crate::sync::mime::sender_fields::NAMES {
             assert!(
                 LIST_HEADERS.contains(&format!(" {} ", name.to_ascii_uppercase())),
                 "{name}"
@@ -3617,6 +3693,16 @@ mod extension_tests {
             Some((38505, vec![(304, 3956), (319, 3957), (320, 3958)]))
         );
         assert_eq!(copy_uids(b"a3 OK [COPYUID 9 1:2 5] Odd\r\n"), None);
+        // Codes in any case.
+        assert_eq!(
+            copy_uids(b"a3 OK [CopyUid 9 1 5] Done\r\n"),
+            Some((9, vec![(1, 5)]))
+        );
+        assert_eq!(append_uid(b"a4 OK [appenduid 9 5] Done\r\n"), Some((9, 5)));
+        assert_eq!(
+            append_uids(b"* OK [appenduid 9 5] x\r\na4 OK [AppendUID 9 6:7] Done\r\n"),
+            Some((9, vec![6, 7]))
+        );
         assert_eq!(
             append_uid(b"a4 OK [APPENDUID 38505 3955] APPEND completed\r\n"),
             Some((38505, 3955))
@@ -3743,6 +3829,10 @@ mod extension_tests {
         );
         assert_eq!(
             choose("ana", "IMAP4REV1 AUTH=PLAIN"),
+            Some(sasl(Mechanism::Plain))
+        );
+        assert_eq!(
+            choose("ana", "IMAP4REV1 AUTH=LOGIN AUTH=CRAM-MD5"),
             Some(PasswordSignIn::Login)
         );
         assert_eq!(
@@ -3825,6 +3915,51 @@ mod extension_tests {
             resolve_marked(&names, Provider::Gmail, Folder::Archive).as_deref(),
             Some("[Gmail]/All Mail")
         );
+    }
+    /// A placeholder is passed over for a folder that opens.
+    #[test]
+    fn standard_folders_can_be_opened() {
+        let names = [
+            Name::for_test("Old/Trash", "/", &["\\Trash", "\\NonExistent"]),
+            Name::for_test("Trash", "/", &["\\Noselect"]),
+            Name::for_test("Deleted Items", "/", &[]),
+            Name::for_test("Archive", "/", &["\\NoSelect"]),
+        ];
+        assert_eq!(resolve_marked(&names, Provider::Imap, Folder::Trash), None);
+        assert_eq!(
+            resolve_in(&names, Provider::Imap, Folder::Trash).unwrap(),
+            "Deleted Items"
+        );
+        assert!(resolve_in(&names, Provider::Imap, Folder::Archive).is_err());
+    }
+    /// A UTF8=ACCEPT session names namespaces in UTF-8, where `&` is no
+    /// escape; the cache keeps modified UTF-7.
+    #[test]
+    fn namespace_prefixes_are_kept_as_folder_names_are() {
+        let read = |line: &str, utf8| parse_namespaces(line).cached(utf8);
+        let utf8 = read(r#"(("Büro & Co/" "/")) NIL (("Años/" "/"))"#, true);
+        assert_eq!(utf8.default_prefix().as_deref(), Some("B&APw-ro &- Co/"));
+        assert_eq!(utf8.listed_apart(), ["A&APE-os/"]);
+        let utf7 = read(r#"(("B&APw-ro/" "/")) NIL NIL"#, false);
+        assert_eq!(utf7.default_prefix().as_deref(), Some("B&APw-ro/"));
+    }
+    #[test]
+    fn permanent_flags_say_which_keywords_stay() {
+        use crate::manage::keywords::Keywords;
+        let select = |flags: &str| {
+            let data = format!("* 1 EXISTS\r\n* OK [UIDVALIDITY 4] ok\r\n{flags}");
+            selected_from(data.as_bytes(), "INBOX", false).unwrap()
+        };
+        let silent = select("* FLAGS (\\Seen)\r\n");
+        assert!(silent.keeps("Work") && silent.kept_keywords() == Keywords::ALL);
+        let any = select("* OK [PERMANENTFLAGS (\\Seen \\*)] ok\r\n");
+        assert!(any.keeps("Work") && any.kept_keywords() == Keywords::ALL);
+        let listed = select("* OK [PERMANENTFLAGS (\\Seen Work $Muted)] ok\r\n");
+        assert!(listed.keeps("work") && !listed.keeps("$Pinned"));
+        assert_eq!(listed.kept_keywords(), Keywords::MUTED);
+        assert!(!select("* OK [PERMANENTFLAGS ()] none\r\n").keeps("Work"));
+        assert!(!silent.uids_change);
+        assert!(select("* NO [UIDNOTSTICKY] Non-persistent UIDs\r\n").uids_change);
     }
     /// RFC 9979 §8: the mailboxes marked `\Snoozed` and `\Memos` are
     /// found by their attribute; memos are never a folder of mail, while
@@ -4313,7 +4448,7 @@ mod preauth_tests {
             let _ = BufReader::new(socket).read_line(&mut heard);
             heard
         });
-        let socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let mut wire = Wire::new(socket);
         let error = starttls(&mut wire).unwrap_err();
         assert!(format!("{error:#}").contains("PREAUTH"), "{error:#}");

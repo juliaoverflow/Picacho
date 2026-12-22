@@ -102,7 +102,14 @@ impl Composer {
             let _ = this.update(cx, |t, cx| {
                 t.voice_saving = false;
                 match saved {
-                    Ok(path) => t.add_files(vec![path], cx),
+                    Ok(path) => {
+                        // Sent alone, it makes the message a voice message.
+                        t.draft.voice_note = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        t.add_files(vec![path], cx)
+                    }
                     Err(e) => t.error = Some(format!("{e:#}")),
                 }
                 cx.notify();

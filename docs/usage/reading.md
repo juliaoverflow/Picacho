@@ -14,7 +14,8 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   Trusted senders are listed under the switch, to remove. Names that several organisations use ("Support"), role words, and names relayed by a mailing list ("Ana via Team") aren't compared, and domains under five letters are flagged only for look-alike letters.
 - **Sign-in code warnings**: a banner above a message that has both the address of a page for signing in on another device (`microsoft.com/devicelogin`, `google.com/device`, `github.com/login/device`, Okta's and others) and a code to enter there.
   Such a page is the real one, but a code someone else started signs them in to your account, so only enter codes you asked for yourself.
-  It shows whoever sent the message, except in Sent and Drafts, with **Move to Spam**. Where sign-in codes are hidden, such a message's code stays hidden and isn't offered to copy. Messages are checked on the device; codes in pictures, such as QR codes, aren't read.
+  It shows whoever sent the message, except in Sent and Drafts, with **Move to Spam**. Where sign-in codes are hidden, such a message's code stays hidden and isn't offered to copy.
+  A QR code that leads to such a page gets the warning too, in a picture the message shows or has attached. Messages are checked on the device and nothing is downloaded for it, so QR codes in remote images, PDFs and SVG pictures aren't read, nor in files attached to encrypted mail or not downloaded yet.
 - Tracking removed from links in mail (on by default; Settings → Reading → Remove tracking from links), using [url-sanitize](https://github.com/antonio-orionus/url-sanitize) with its merged ClearURLs, Brave and Firefox rules: campaign and click parameters such as `utm_*`, `fbclid` and `gclid` are dropped, and known redirect wrappers open their real address.
   Opaque click trackers whose destination isn't in the link are left as they are.
   The rule catalog and its licenses are in `assets/url-sanitize`.
@@ -26,6 +27,11 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - **Expired mail** (RFC 10080): a message whose sender gave it an Expires date (an offer that ends, an event that is over) shows that date among its details (**expires:**).
   Once the date has passed, its row's sender and subject turn grey with a struck-through hourglass, screen readers say "Expired", and a banner above the message says since when.
   Nothing is hidden, moved or deleted for it: senders can put any date there. `is:expired` finds such mail, to archive or delete it together.
+- **Security labels** (RFC 7444): where a sender's organization marks mail for its sensitivity, the marking (SECRET, say) stands across the top of the message in the sender's colors, and shorter in its row; it is printed with the message's header.
+  It is the sender's claim, which nothing confirms, and Picacho treats the message like any other. The details name the label's type and classification, and what servers say they changed about it.
+- **Who wrote it** (RFC 9057): a mailing list may send with its own address and name the writer apart. Under the sender the message then says who wrote it, and on a computer the list's row shows the writer's name beside the list's address.
+  Anyone can write any name there: mail that didn't come through a list says **not verified**, a name you know gets the warning about look-alike senders, and replies, blocking and the sender checks go by the address it is from.
+- **Voice mail, faxes, pages and multimedia messages** (RFC 3458) have an icon in their row and beside the sender, where the system that sent them says so. `has:voice-message`, `has:fax`, `has:pager` and `has:multimedia` find them.
 - **Reactions** (RFC 9078, and Gmail's emoji reactions): under a message, the emoji people reacted to it with, each once with how many did; hovering shows who, and yours are outlined.
   Click one you haven't sent to send it too, or the smiling face for a row of emoji (👍 👎 😀 ☹️ 😢 ❤️ 🎉 🙏, and **More emoji** for the whole set).
   A reaction goes to everyone the message went to, from the address it came to, and reads as a reaction in Gmail and in apps that follow RFC 9078; other apps show a short reply with the emoji.
@@ -168,6 +174,7 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   A DMARC aggregate report's card says who sent it and for which days, the domain's policy (in test mode where it says `t=y`, and for subdomains that don't exist where that differs), the totals, and each sending server's messages; DMARCbis reports (RFC 9990) and older ones (RFC 7489) both read.
   A feedback report's card says which kind it is and lists the reported message's From, To, Subject, date and Message ID, the sending server's address (with its port, where the report gives one, as from servers behind a shared address), when it arrived, the domains and links reported, and who reported it;
   a DMARC failure report (RFC 9991) also says which checks weren't aligned, the failed DKIM signature, the SPF record and what the receiver did with the message.
+  A report of a failed DKIM signature says what went wrong (the text changed, the key was revoked, the signature doesn't verify) and whether the signature itself asked for reports (`r=y`, RFC 6651). Domain health shows where your domain asks for them.
 - **Report Abuse…** (a message's menu → Sender) sends a report about spam or fraud to someone who can act on it.
   Picacho first checks who sent the message, which looks the sender's records up in DNS as **Check sender** does, then offers `abuse@` your own mail provider's domain and the domains that provably sent the message (a DKIM signature that verified, or a server SPF allows).
   The From line counts for nothing, so a forged sender is never reported; where nobody can be confirmed, nothing can be sent.

@@ -11,6 +11,7 @@ pub(crate) mod mtqp;
 pub(crate) mod odmr;
 pub(crate) mod pool;
 mod reaction;
+mod sender_fields;
 
 use draft_options::{custom_header, draft_options};
 pub(crate) use draft_options::{read_draft_options, read_draft_rules, read_draft_spelling};
@@ -433,10 +434,7 @@ fn build_message(
             .raw_header(raw_header("Importance", i.into()))
             .raw_header(raw_header("X-Priority", x.into()));
     }
-    // When it loses its validity (RFC 10080); a draft's copy keeps it too.
-    if let Some(at) = d.expires_at.and_then(crate::manage::expiry::header_value) {
-        builder = builder.raw_header(raw_header("Expires", at));
-    }
+    builder = sender_fields::add(builder, d, &from, draft);
     // Sent by a rule on its own (RFC 3834 §5): only its registered values.
     if !draft && matches!(d.auto_submitted.as_str(), "auto-replied" | "auto-generated") {
         builder = builder.raw_header(raw_header("Auto-Submitted", d.auto_submitted.clone()));

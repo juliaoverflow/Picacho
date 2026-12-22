@@ -90,7 +90,6 @@ manage-backend-the-server-omitted-requested-headers-cached = 伺服器漏掉了�
 
 manage-backend-the-server-reset-this-mailboxs-message = 伺服器重設了此信箱的郵件識別資訊。請重新整理此信箱。
 
-manage-backend-duplicate-imap-flags-response = 重複的 IMAP 旗標回應
 
 manage-backend-duplicate-imap-header-response = 重複的 IMAP 標頭回應
 

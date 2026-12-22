@@ -252,8 +252,19 @@ reader-feedback-envelope-to = נמען המעטפה
 reader-feedback-arrived = התקבלה
 
 reader-feedback-failed-check = בדיקה שנכשלה
+reader-feedback-check = { $check ->
+        [adsp] הדומיין מצהיר שהוא חותם על כל הדואר שלו (ADSP)
+        [bodyhash] DKIM: הטקסט השתנה אחרי החתימה
+        [revoked] DKIM: המפתח בוטל
+        [signature] DKIM: החתימה לא אומתה
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] אחר
+    }
 reader-feedback-unaligned = לא מיושר
 reader-feedback-dkim-signature = חתימת DKIM
+reader-feedback-requested = הדוח התבקש
+reader-feedback-requested-by-signature = על ידי חתימת ה־DKIM ‏(r=y)
 reader-feedback-spf-record = רשומת SPF
 reader-feedback-delivery = מסירה
 

@@ -276,6 +276,7 @@ impl Backend {
                 String::new()
             }
         }));
+        crate::sync::mime::sender_fields::set_listed(&mut mail, &m.headers);
         mail.folder = folder;
         mail.remote_folder = remote.into();
         mail.unread = !m.read;

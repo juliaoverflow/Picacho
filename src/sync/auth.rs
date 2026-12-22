@@ -14,11 +14,14 @@
 //! time it is made: a sender that gives every recipient their own DKIM
 //! selector learns when that recipient's message was checked, much as a
 //! remote image would tell it the message was opened.
+//!
+//! Mail with internationalized headers names domains in Unicode (U-labels);
+//! they are looked up and compared as DNS has them (A-labels, RFC 8616).
 use super::mime::{Arrival, Details};
 use mail_auth::{
     AuthenticatedMessage, DkimOutput, DkimResult, DmarcResult, DnsCache, MessageAuthenticator, Mx,
     Negative, Parameters, RecordSet, ResolverCache, SpfOutput, SpfResult, TxtRecord,
-    dmarc::verify::DmarcParameters, spf::verify::SpfParameters,
+    dmarc::verify::DmarcParameters, hickory_resolver::TokioResolver, spf::verify::SpfParameters,
 };
 use std::{
     borrow::Borrow,
@@ -37,18 +40,81 @@ const CACHE_ENTRIES: usize = 2000;
 /// against today's key is put down to the key having changed.
 const KEY_ROTATION_AGE: i64 = 7 * 24 * 3600;
 
+/// `domain` as DNS has it: lowercase, its Unicode labels as A-labels (RFC
+/// 8616 §3). One that has no such form stays as it is, and matches nothing.
+pub(crate) fn a_labels(domain: &str) -> String {
+    let domain = domain.trim();
+    if domain.is_ascii() {
+        return domain.to_ascii_lowercase();
+    }
+    idna::domain_to_ascii(domain).unwrap_or_else(|_| domain.to_lowercase())
+}
+
+/// Stands in SPF macros for a local part that isn't ASCII. RFC 8616 §4:
+/// terms with `%{s}` or `%{l}` then match nothing. The resolver would look
+/// it up as an A-label, which a wildcard record answers; a name with this
+/// in it is answered here, as one that doesn't exist. A single run of
+/// letters and digits, so no macro transformer takes it apart.
+const NO_LOCAL_PART: &str = "picacho8616localpartisntascii";
+
+/// The envelope sender as SPF is asked about it (RFC 8616 §4).
+fn spf_sender(return_path: &str) -> String {
+    match return_path.rsplit_once('@') {
+        Some((local, domain)) => {
+            let local = if local.is_ascii() {
+                local
+            } else {
+                NO_LOCAL_PART
+            };
+            format!("{local}@{}", a_labels(domain))
+        }
+        None => return_path.to_owned(),
+    }
+}
+
+/// Whether `name`, a DNS name a cache is asked for, has `NO_LOCAL_PART` in
+/// it. A cache's keys are generic, so it reads what the name hashes.
+fn stands_for_no_name<Q: Hash + ?Sized>(name: &Q) -> bool {
+    #[derive(Default)]
+    struct Text(Vec<u8>);
+    impl std::hash::Hasher for Text {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+    let mut text = Text::default();
+    name.hash(&mut text);
+    memchr::memmem::find(&text.0, NO_LOCAL_PART.as_bytes()).is_some()
+}
+
 /// DNS answers, kept until they expire, so opening several messages from
 /// one sender looks its records up once.
-pub(crate) struct MapCache<K, V>(Mutex<HashMap<K, (V, Instant)>>);
+pub(crate) struct MapCache<K, V> {
+    answers: Mutex<HashMap<K, (V, Instant)>>,
+    /// The answer for names with `NO_LOCAL_PART` in them.
+    missing: Option<V>,
+}
 impl<K, V> Default for MapCache<K, V> {
     fn default() -> Self {
-        Self(Mutex::new(HashMap::new()))
+        Self {
+            answers: Mutex::new(HashMap::new()),
+            missing: None,
+        }
     }
 }
 impl<K, V> MapCache<K, V> {
+    fn missing(answer: V) -> Self {
+        Self {
+            missing: Some(answer),
+            ..Self::default()
+        }
+    }
     /// The answers, also after a check panicked while holding them.
     fn map(&self) -> std::sync::MutexGuard<'_, HashMap<K, (V, Instant)>> {
-        self.0
+        self.answers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -59,6 +125,9 @@ impl<K: Hash + Eq, V: Clone> ResolverCache<K, V> for MapCache<K, V> {
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
+        if self.missing.is_some() && stands_for_no_name(name) {
+            return self.missing.clone();
+        }
         let map = self.map();
         let (value, expires) = map.get(name)?;
         (*expires > Instant::now()).then(|| value.clone())
@@ -83,13 +152,26 @@ impl<K: Hash + Eq, V: Clone> ResolverCache<K, V> for MapCache<K, V> {
     }
 }
 type Answer<T> = Result<RecordSet<T>, Negative>;
-#[derive(Default)]
 pub(crate) struct Cache {
     pub(crate) txt: MapCache<Box<str>, TxtRecord>,
     mx: MapCache<Box<str>, Answer<Mx>>,
     ipv4: MapCache<Box<str>, Answer<Ipv4Addr>>,
     ipv6: MapCache<Box<str>, Answer<Ipv6Addr>>,
     ptr: MapCache<IpAddr, Answer<Box<str>>>,
+}
+impl Default for Cache {
+    fn default() -> Self {
+        let code = mail_auth::hickory_resolver::proto::op::ResponseCode::NXDomain;
+        Self {
+            txt: MapCache::missing(TxtRecord::Error(mail_auth::Error::Dns(
+                mail_auth::DnsError::RecordNotFound(code),
+            ))),
+            mx: MapCache::missing(Err(Negative { code })),
+            ipv4: MapCache::missing(Err(Negative { code })),
+            ipv6: MapCache::missing(Err(Negative { code })),
+            ptr: MapCache::default(),
+        }
+    }
 }
 impl DnsCache for Cache {
     type Txt = MapCache<Box<str>, TxtRecord>;
@@ -201,7 +283,7 @@ fn dmarc_name(result: &DmarcResult) -> &'static str {
 fn verified_domains(outputs: &[DkimOutput]) -> Vec<String> {
     let mut domains: Vec<String> = Vec::new();
     for o in outputs.iter().filter(|o| *o.result() == DkimResult::Pass) {
-        if let Some(d) = o.signature().map(|s| s.d.to_ascii_lowercase())
+        if let Some(d) = o.signature().map(|s| a_labels(&s.d))
             && !domains.contains(&d)
         {
             domains.push(d);
@@ -267,9 +349,9 @@ async fn verify(
     let spf = match arrival.and_then(|a| a.ip.map(|ip| (a, ip))) {
         Some((a, ip)) => {
             let helo = if a.helo.is_empty() {
-                "unknown"
+                "unknown".to_owned()
             } else {
-                a.helo.as_str()
+                a_labels(&a.helo)
             };
             Some(
                 authenticator
@@ -278,9 +360,9 @@ async fn verify(
                     .verify_spf(
                         Parameters::new(SpfParameters::helo_and_mail_from(
                             ip,
-                            helo,
+                            &helo,
                             &a.by,
-                            return_path,
+                            &spf_sender(return_path),
                         ))
                         .with_cache(cache),
                     )
@@ -497,19 +579,19 @@ impl Validation {
 /// (or the network) can't vouch for it. Separate from `checker`'s, which
 /// mail-auth's DKIM, SPF, DMARC and ARC checks keep using unchanged. On the
 /// same runtime.
-fn validating() -> Option<mail_auth::hickory_resolver::TokioResolver> {
+fn validating() -> Option<TokioResolver> {
     static RESOLVER: Kept = Mutex::new(None);
     kept(&RESOLVER, true)
 }
 /// `validating`'s twin without DNSSEC, asked whether a bogus answer had
 /// any records to it (`validated_lookup`).
-fn unvalidated() -> Option<mail_auth::hickory_resolver::TokioResolver> {
+fn unvalidated() -> Option<TokioResolver> {
     static RESOLVER: Kept = Mutex::new(None);
     kept(&RESOLVER, false)
 }
-type Kept = Mutex<Option<(u64, Option<mail_auth::hickory_resolver::TokioResolver>)>>;
+type Kept = Mutex<Option<(u64, Option<TokioResolver>)>>;
 /// The resolver kept in `slot`, built again once the DNS settings change.
-fn kept(slot: &Kept, validate: bool) -> Option<mail_auth::hickory_resolver::TokioResolver> {
+fn kept(slot: &Kept, validate: bool) -> Option<TokioResolver> {
     let generation = crate::sync::dns::generation();
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((built, resolver)) = slot.as_ref()
@@ -521,17 +603,14 @@ fn kept(slot: &Kept, validate: bool) -> Option<mail_auth::hickory_resolver::Toki
     *slot = Some((generation, resolver.clone()));
     resolver
 }
-fn resolver(validate: bool) -> Option<mail_auth::hickory_resolver::TokioResolver> {
-    use mail_auth::hickory_resolver::{TokioResolver, net::runtime::TokioRuntimeProvider};
+fn resolver(validate: bool) -> Option<TokioResolver> {
     let checker = checker()?;
     let _entered = checker.runtime.enter();
     let (config, mut options) = crate::sync::dns::config()?;
     options.timeout = Duration::from_secs(4);
     options.attempts = 2;
     options.validate = validate;
-    let mut builder = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
-    *builder.options_mut() = options;
-    builder.build().ok()
+    crate::sync::dns::build(config, options)
 }
 /// The records of `kind` at `name`, validated, through `validating`. None
 /// found, in a zone signed or not, is an empty answer; one DNSSEC finds
@@ -1215,7 +1294,7 @@ async fn unsubscribe_signature(
     let [mailparse::MailAddr::Single(from)] = &from[..] else {
         return None;
     };
-    let from_domain = from.addr.rsplit_once('@')?.1.trim().to_ascii_lowercase();
+    let from_domain = a_labels(from.addr.rsplit_once('@')?.1);
     let dkim = authenticator
         .verify_dkim(Parameters::new(message).with_cache(cache))
         .await;
@@ -1225,7 +1304,7 @@ async fn unsubscribe_signature(
         .filter(|o| *o.result() == DkimResult::Pass)
         .filter_map(|o| o.signature())
         .filter(|s| {
-            let d = s.d.to_ascii_lowercase();
+            let d = a_labels(&s.d);
             from_domain == d || from_domain.ends_with(&format!(".{d}"))
         })
         .find(|s| covers(&s.h, "List-Unsubscribe"))?;
@@ -1488,6 +1567,9 @@ mod tests {
     }
     /// Signs `message` as bank.example with RFC 8463's example key.
     fn sign(message: &str, headers: &[&str]) -> String {
+        sign_as("bank.example", message, headers)
+    }
+    fn sign_as(domain: &str, message: &str, headers: &[&str]) -> String {
         use mail_auth::{crypto::Ed25519Key, dkim::DkimSigner, headers::HeaderWriter};
         let b64 = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).unwrap();
         let key = Ed25519Key::from_seed_and_public_key(
@@ -1496,7 +1578,7 @@ mod tests {
         )
         .unwrap();
         let signature = DkimSigner::from_key(key)
-            .domain("bank.example")
+            .domain(domain)
             .selector("s1")
             .headers(headers.iter().copied())
             .sign(message.as_bytes())
@@ -1547,6 +1629,168 @@ mod tests {
         assert_eq!(check(&sign(&other, &all)), None);
         // Unsigned.
         assert_eq!(check(message), None);
+    }
+
+    /// RFC 8616: domains in Unicode, in the From, the envelope and the
+    /// signature, are looked up and compared as A-labels, whichever way
+    /// each is written.
+    #[test]
+    fn internationalized_mail_is_checked() {
+        let (runtime, authenticator) = offline();
+        const DOMAIN: &str = "xn--bcher-kva.example";
+        let cache = Cache::default();
+        let later = Instant::now() + Duration::from_secs(3600);
+        let txt = |name: String, record: TxtRecord| {
+            cache.txt.insert(name.into(), record, later);
+        };
+        let key = || {
+            DomainKey::parse(b"v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=")
+                .unwrap()
+        };
+        txt(format!("s1._domainkey.{DOMAIN}."), key().into());
+        // mail-auth asks its cache by the name as signed, and the resolver
+        // makes the A-labels.
+        txt("s1._domainkey.bücher.example.".into(), key().into());
+        txt(
+            format!("_dmarc.{DOMAIN}."),
+            DmarcRecord::parse(b"v=DMARC1; p=reject").unwrap().into(),
+        );
+        txt(
+            "_dmarc.example.".into(),
+            TxtRecord::Error(mail_auth::Error::Dns(DnsError::RecordNotFound(
+                ResponseCode::NXDomain,
+            ))),
+        );
+        // `%{d}` too must expand to A-labels.
+        txt(
+            format!("{DOMAIN}."),
+            mail_auth::spf::SpfRecord::parse(b"v=spf1 a:%{d}.mx.example -all")
+                .unwrap()
+                .into(),
+        );
+        txt(
+            "mail.example.".into(),
+            TxtRecord::Error(mail_auth::Error::Dns(DnsError::RecordNotFound(
+                ResponseCode::NXDomain,
+            ))),
+        );
+        let address = |ip: Ipv4Addr| {
+            Ok(RecordSet {
+                records: vec![ip].into(),
+                dnssec_status: Default::default(),
+            })
+        };
+        let ip = Ipv4Addr::new(192, 0, 2, 1);
+        cache
+            .ipv4
+            .insert(format!("{DOMAIN}.mx.example.").into(), address(ip), later);
+        let arrival = Arrival {
+            ip: Some(IpAddr::V4(ip)),
+            helo: "mail.example".into(),
+            by: "mx.local".into(),
+            tls: true,
+        };
+        for (signed_as, from) in [
+            ("bücher.example", "bücher.example"),
+            ("bücher.example", DOMAIN),
+            (DOMAIN, "Bücher.example"),
+        ] {
+            let message = format!("From: Ana <ana@{from}>\r\nSubject: Grüße\r\n\r\nHallo.\r\n");
+            let signed = sign_as(signed_as, &message, &["From", "Subject"]);
+            let parsed = AuthenticatedMessage::parse(signed.as_bytes()).unwrap();
+            let v = runtime.block_on(verify(
+                &authenticator,
+                &cache,
+                &parsed,
+                Some(&arrival),
+                "ana@bücher.example",
+                false,
+            ));
+            assert_eq!(v.signed_by, [DOMAIN], "{signed_as}, {from}: {v:?}");
+            assert_eq!(v.dmarc.as_deref(), Some("pass"), "{signed_as}, {from}");
+            assert_eq!(v.spf.as_deref(), Some("pass"), "{signed_as}, {from}");
+            assert_eq!(v.mailed_by.as_deref(), Some(DOMAIN));
+        }
+        // SPF alone passes DMARC as well.
+        let unsigned = "From: ana@bücher.example\r\n\r\nHallo.\r\n";
+        let parsed = AuthenticatedMessage::parse(unsigned.as_bytes()).unwrap();
+        let v = runtime.block_on(verify(
+            &authenticator,
+            &cache,
+            &parsed,
+            Some(&arrival),
+            "ana@bücher.example",
+            false,
+        ));
+        assert_eq!(v.dmarc.as_deref(), Some("pass"), "{v:?}");
+        // One-click unsubscribing trusts the signature too.
+        let news = "From: ana@bücher.example\r\nList-Unsubscribe: <https://bücher.example/u>\r\n\r\nHallo.\r\n";
+        let signed = sign_as(DOMAIN, news, &["From", "List-Unsubscribe"]);
+        let parsed = AuthenticatedMessage::parse(signed.as_bytes()).unwrap();
+        assert!(
+            runtime
+                .block_on(unsubscribe_signature(
+                    &authenticator,
+                    &cache,
+                    &parsed,
+                    signed.as_bytes()
+                ))
+                .is_some()
+        );
+    }
+
+    /// RFC 8616 §4: SPF terms with a local part that isn't ASCII match
+    /// nothing, and the terms after them still count. The offline resolver
+    /// would fail were such a name looked up.
+    #[test]
+    fn spf_terms_with_a_unicode_local_part_match_nothing() {
+        let (runtime, authenticator) = offline();
+        let cache = Cache::default();
+        let later = Instant::now() + Duration::from_secs(3600);
+        cache.txt.insert(
+            "example.org.".into(),
+            mail_auth::spf::SpfRecord::parse(
+                b"v=spf1 exists:%{l1r-}.u.example.org a:%{l}.example.org ip4:192.0.2.1 -all",
+            )
+            .unwrap()
+            .into(),
+            later,
+        );
+        cache.txt.insert(
+            "mail.example.".into(),
+            TxtRecord::Error(mail_auth::Error::Dns(DnsError::RecordNotFound(
+                ResponseCode::NXDomain,
+            ))),
+            later,
+        );
+        let raw = b"From: a@example.org\r\n\r\nHi\r\n";
+        let message = AuthenticatedMessage::parse(raw).unwrap();
+        cache.txt.insert(
+            "_dmarc.example.org.".into(),
+            DmarcRecord::parse(b"v=DMARC1; p=none; psd=n")
+                .unwrap()
+                .into(),
+            later,
+        );
+        for (last, result) in [(1, "pass"), (2, "fail")] {
+            let arrival = Arrival {
+                ip: Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))),
+                helo: "mail.example".into(),
+                by: "mx.local".into(),
+                tls: true,
+            };
+            let v = runtime.block_on(verify(
+                &authenticator,
+                &cache,
+                &message,
+                Some(&arrival),
+                "grüße-x@example.org",
+                false,
+            ));
+            assert_eq!(v.spf.as_deref(), Some(result));
+        }
+        assert_eq!(spf_sender("bob@Example.org"), "bob@example.org");
+        assert_eq!(spf_sender(""), "");
     }
 
     #[test]

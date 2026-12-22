@@ -4,7 +4,9 @@
 // read-only.
 use super::*;
 use crate::sync::carddav::Card;
-use crate::sync::ldap::tests::fake::{self, BASE, Protection, READER, person};
+use crate::sync::ldap::tests::fake::{
+    self, BASE, Identity, PasswordChange, Protection, READER, Syncing, numbered, person,
+};
 use crate::sync::ldap::{self, Security, Target};
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
@@ -253,4 +255,294 @@ fn directories_are_asked_as_recipients_are_typed() -> Result<()> {
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
+}
+
+/// Reads of a directory that says what changed: only that is read, who's
+/// kept stays the same contact, and the cookie is never ahead of the people.
+#[test]
+fn a_directory_that_keeps_track_is_read_by_its_changes() -> Result<()> {
+    let state = super::contacts::ldap_contacts::STATE;
+    let (b, path) = backend()?;
+    let f = fake::start(
+        Protection::None,
+        vec![
+            numbered(1, "Ana Silva", "ana@example.org"),
+            numbered(2, "Bo Ek", "bo@example.org"),
+            numbered(3, "Cy Twombly", "cy@example.org"),
+        ],
+        "secret",
+        false,
+    );
+    f.be(|t| t.syncing = Syncing::Present { sets: true });
+    b.connect_ldap_contacts(&f.url(), READER, "secret", false)?;
+    let kept = |name: &str| b.contacts().into_iter().find(|c| c.name == name);
+    let bo = kept("Bo Ek").unwrap().uid;
+    // A group kept here names Bo by UID.
+    let group = b.save_contact(Card {
+        name: "Friends".into(),
+        group: true,
+        members: vec![bo.clone()],
+        ..Default::default()
+    })?;
+    let first = b.store.preference(state).unwrap();
+    f.edit(|people| {
+        people.remove(0);
+        people[0].0 = format!("uid=bo.berg,ou=People,{BASE}");
+        people[0].1[1].1 = vec![b"Bo Berg".to_vec()];
+    });
+    assert_eq!(b.sync_contacts()?, 2);
+    assert_eq!(kept("Bo Berg").unwrap().uid, bo);
+    assert!(kept("Ana Silva").is_none());
+    assert!(b.contacts().iter().any(|c| c.uid == group.uid));
+    assert_eq!(f.seen().syncs, [None, Some("0".to_owned())]);
+    // Cut short after the people were saved and before the cookie: the
+    // same changes again, to the same people.
+    let after = b.contacts();
+    b.store.set_preference(state, &first)?;
+    assert_eq!(b.sync_contacts()?, 2);
+    assert_eq!(b.contacts(), after);
+    // Someone deleted here comes back with the next read, as ever.
+    b.delete_contact(&bo)?;
+    assert_eq!(b.sync_contacts()?, 2);
+    assert!(kept("Bo Berg").is_some());
+    // Only searched: nothing kept, no cookie either. Kept again: whole.
+    b.set_ldap_offline(0)?;
+    b.set_ldap_offline(1000)?;
+    assert_eq!(f.seen().syncs.last(), Some(&None));
+    assert_eq!(b.contacts().len(), 3);
+    // Disconnected: forgotten, and never in a backup.
+    b.disconnect_contacts()?;
+    assert_eq!(b.store.preference(state).unwrap_or_default(), "");
+    assert!(state.starts_with("contacts_synced"));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// What a directory set up before says of itself is learned as it's read.
+#[test]
+fn reading_a_directory_learns_who_is_signed_in() -> Result<()> {
+    let (b, path) = backend()?;
+    let f = fake::start(Protection::None, vec![], "secret", false);
+    b.connect_ldap_contacts(&f.url(), READER, "secret", false)?;
+    let dir = || b.contacts_server().unwrap().ldap.unwrap();
+    assert_eq!((dir().identity, dir().changes_passwords), (None, false));
+    f.be(|t| {
+        t.identity = Identity::Says(b"dn:cn=reader".to_vec());
+        t.passwords = PasswordChange::Works;
+    });
+    b.set_ldap_live(false)?;
+    b.sync_contacts()?;
+    assert_eq!(dir().identity.as_deref(), Some("cn=reader"));
+    assert!(dir().changes_passwords && !dir().live);
+    // Known, and the name that signs in unchanged: not asked each time.
+    b.sync_contacts()?;
+    assert_eq!(f.seen().who_am_i, 1);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// The new password is saved once the directory has it, and only then;
+/// where it can't be, it's used all the same and the caller is told.
+#[test]
+fn a_changed_password_is_saved_after_the_directory_has_it() -> Result<()> {
+    use super::contacts::ldap_password::changes_password;
+    let (mut b, path) = backend()?;
+    let (cert, acceptor) = super::protocol_tests::tls_fixture()?;
+    b.test_certificate = Some(cert);
+    let f = fake::start(
+        Protection::Implicit(acceptor),
+        vec![person("Ana Silva", "ana@example.org")],
+        "secret",
+        false,
+    );
+    f.be(|t| t.passwords = PasswordChange::Works);
+    let url = format!("ldaps://localhost:{}", f.port);
+    b.connect_ldap_contacts(&url, READER, "secret", false)?;
+    assert!(changes_password(&b.contacts_server().unwrap()));
+    let saved = std::cell::RefCell::new(Vec::new());
+    let save = |password: &str| {
+        // By now the directory has it.
+        assert_eq!(f.password(), password);
+        saved.borrow_mut().push(password.to_owned());
+        Ok(())
+    };
+    // Wrong, refused or missing: nothing saved.
+    assert!(
+        b.change_directory_password_saving("wrong", "new", save)
+            .is_err()
+    );
+    assert!(
+        b.change_directory_password_saving("secret", "", save)
+            .is_err()
+    );
+    f.be(|t| t.passwords = PasswordChange::Refused(19, "too short"));
+    assert!(
+        b.change_directory_password_saving("secret", "new", save)
+            .is_err()
+    );
+    assert!(saved.borrow().is_empty() && f.password() == "secret");
+    f.be(|t| t.passwords = PasswordChange::Works);
+    let changed = b.change_directory_password_saving("secret", "new", save)?;
+    assert!(changed.chosen.is_none() && changed.unsaved.is_none());
+    // One the directory makes up is the one saved.
+    f.be(|t| t.passwords = PasswordChange::Generates("m4de-up"));
+    let changed = b.change_directory_password_saving("new", "newer", save)?;
+    assert_eq!(
+        changed.chosen.as_deref().map(String::as_str),
+        Some("m4de-up")
+    );
+    assert_eq!(*saved.borrow(), ["new", "m4de-up"]);
+    // The keychain fails: told, and the next sign-in uses it regardless
+    // (what's saved, here always "secret", would be refused).
+    f.be(|t| t.passwords = PasswordChange::Works);
+    let changed =
+        b.change_directory_password_saving("m4de-up", "last", |_| bail!("keychain locked"))?;
+    assert_eq!(changed.unsaved.as_deref(), Some("keychain locked"));
+    assert_eq!(b.sync_contacts()?, 1);
+    assert_eq!(f.seen().binds.last().unwrap().1, "last");
+    // That sign-in saved it; from then on the keychain is asked again.
+    assert!(b.sync_contacts().is_err());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A changed password is every source's that signs in to the same server as
+/// the same user, and no one else's.
+#[test]
+fn a_changed_password_goes_to_the_sources_that_share_it() -> Result<()> {
+    use super::contacts::ldap_password::PasswordChanged;
+    use super::pim_sources::{Pim, current};
+    let (b, path) = backend()?;
+    let start = || {
+        let f = fake::start(
+            Protection::None,
+            vec![person("Ana Silva", "ana@example.org")],
+            "secret",
+            true,
+        );
+        f.be(|t| t.passwords = PasswordChange::Works);
+        f
+    };
+    let (f, g) = (start(), start());
+    b.connect_ldap_contacts(&f.url(), READER, "secret", false)?;
+    let add = |url: String, user: &str| -> Result<String> {
+        let password = if user.is_empty() { "" } else { "secret" };
+        b.add_contacts_source(|| b.connect_ldap_contacts(&url, user, password, false))?;
+        Ok(b.contacts_source_ids().pop().unwrap())
+    };
+    let shares = add(
+        format!("{}/dc=EXAMPLE,dc=org", f.url()),
+        "CN=Reader, dc=example,dc=org",
+    );
+    // The fake knows its user by one spelling only.
+    assert!(shares.is_err());
+    let shares = add(format!("{}/dc=EXAMPLE,dc=org??one", f.url()), READER)?;
+    let elsewhere = add(g.url(), READER)?;
+    let anonymous = add(f.url(), "")?;
+    let saved = std::cell::RefCell::new(Vec::new());
+    let save = |password: &str| {
+        let source = current(Pim::Contacts).unwrap();
+        saved.borrow_mut().push((source, password.to_owned()));
+        Ok(())
+    };
+    let changed = b.change_directory_password_saving("secret", "new", save)?;
+    assert!(changed.unsaved.is_none() && changed.unsaved_for.is_empty());
+    let both = |password: &str| {
+        [String::new(), shares.clone()].map(|source| (source, password.to_owned()))
+    };
+    assert_eq!(*saved.borrow(), both("new"));
+    // Changed from the other one: the first gets it. Its keychain entry
+    // can't be written: named, and used from memory all the same.
+    let fails_first = |password: &str| -> Result<()> {
+        ensure!(current(Pim::Contacts).unwrap() != "", "keychain locked");
+        save(password)
+    };
+    let changed: PasswordChanged = b.in_contacts_source(&shares, || {
+        b.change_directory_password_saving("new", "newer", fails_first)
+    })?;
+    assert!(changed.unsaved.is_none());
+    let label = format!("127.0.0.1 ({BASE})");
+    assert_eq!(changed.unsaved_for, [(label, "keychain locked".to_owned())]);
+    assert_eq!(*saved.borrow().last().unwrap(), both("newer")[1]);
+    let binds = |f: &fake::Fake| f.seen().binds;
+    b.in_contacts_source("", || b.sync_contacts())?;
+    assert_eq!(binds(&f).last().unwrap().1, "newer");
+    // The other server never saw either, nor does it get them.
+    b.in_contacts_source(&elsewhere, || b.sync_contacts())?;
+    assert!(binds(&g).iter().all(|(_, password)| password == "secret"));
+    b.in_contacts_source(&anonymous, || b.sync_contacts())?;
+    assert_eq!(binds(&f).last().unwrap().1, "newer");
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A directory only searched is signed in to for what it says of that, and
+/// being out of reach takes nothing away.
+#[test]
+fn a_directory_only_searched_learns_who_is_signed_in() -> Result<()> {
+    let (b, path) = backend()?;
+    let f = fake::start(
+        Protection::None,
+        vec![person("Ana Silva", "ana@example.org")],
+        "secret",
+        false,
+    );
+    b.connect_ldap_contacts(&f.url(), READER, "secret", false)?;
+    let dir = || b.contacts_server().unwrap().ldap.unwrap();
+    assert_eq!(b.set_ldap_offline(0)?, 0);
+    assert_eq!((dir().identity, dir().changes_passwords), (None, false));
+    f.be(|t| {
+        t.identity = Identity::Says(b"dn:cn=reader".to_vec());
+        t.passwords = PasswordChange::Works;
+    });
+    assert_eq!(b.sync_contacts()?, 0);
+    assert_eq!(dir().identity.as_deref(), Some("cn=reader"));
+    assert!(dir().changes_passwords && dir().offline == 0);
+    // Known by now: not signed in to again for it.
+    let binds = f.seen().binds.len();
+    assert_eq!(b.sync_contacts()?, 0);
+    assert_eq!(f.seen().binds.len(), binds);
+    // Out of reach: still only searched, nobody kept, and no failure.
+    let mut server = b.contacts_server().unwrap();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.url = format!("ldap://{}", closed.local_addr()?);
+    drop(closed);
+    server.ldap.as_mut().unwrap().identity = None;
+    server.ldap.as_mut().unwrap().offline = 1000;
+    b.in_contacts_source("", || b.keep_contacts_server(&server))?;
+    assert!(b.sync_contacts().is_err());
+    assert_eq!(b.set_ldap_offline(0)?, 0);
+    assert_eq!((dir().identity, dir().changes_passwords), (None, true));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn only_a_password_sign_in_can_change_its_password() {
+    use super::contacts::ldap_password::changes_password;
+    let server = |user: &str, dir: ldap::Directory| crate::sync::carddav::Server {
+        url: "ldaps://ldap.example.org".into(),
+        user: user.into(),
+        ldap: Some(dir),
+        ..Default::default()
+    };
+    let offers = ldap::Directory {
+        changes_passwords: true,
+        ..Default::default()
+    };
+    assert!(changes_password(&server(READER, offers.clone())));
+    // Anonymous, or by client certificate.
+    assert!(!changes_password(&server("", offers.clone())));
+    let kerberos = ldap::Directory {
+        kerberos: true,
+        ..offers
+    };
+    assert!(!changes_password(&server(READER, kerberos)));
+    assert!(!changes_password(&server(READER, Default::default())));
+    assert!(!changes_password(&Default::default()));
 }

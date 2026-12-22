@@ -281,7 +281,7 @@ impl Backend {
         if !ext.annotate {
             return Ok(None);
         }
-        c.select_for(m)?;
+        let (_, m) = &c.here(m)?;
         let literals = c.literals();
         let strings = crate::sync::transport::Strings {
             ext: &ext,
@@ -318,7 +318,7 @@ impl Backend {
                         return Ok(Some((note.map(str::to_owned), true)));
                     }
                 }
-                c.select_for(m)?;
+                let (_, m) = &c.here(m)?;
                 let found = crate::sync::transport::fetch_annotations(
                     &mut c.session,
                     m.uid,

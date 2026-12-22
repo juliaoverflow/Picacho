@@ -1274,7 +1274,7 @@ dependencies = [
 [[package]]
 name = "blitz-dom"
 version = "0.3.0-beta.8"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "app_units",
  "atomic_refcell",
@@ -1332,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "blitz-paint"
 version = "0.3.0-beta.8"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -1502,7 +1502,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1595,7 +1595,7 @@ dependencies = [
 [[package]]
 name = "boa_parser"
 version = "0.22.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -4012,7 +4012,7 @@ checksum = "70ed8646f3993cad0585c6669ffba6f7e5440a0bfb0a1f16600cae33ce7cf307"
 [[package]]
 name = "fcm_receiver_rs"
 version = "0.1.1"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -5140,7 +5140,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -5211,7 +5211,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.0.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -5252,7 +5252,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.0.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "anyhow",
  "core-text",
@@ -5338,7 +5338,7 @@ dependencies = [
 [[package]]
 name = "gpui-mobile"
 version = "0.1.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "accesskit_android",
  "android-activity",
@@ -5620,7 +5620,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -5675,7 +5675,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6010,7 +6010,7 @@ dependencies = [
 [[package]]
 name = "hayro"
 version = "0.10.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
@@ -6057,7 +6057,7 @@ dependencies = [
 [[package]]
 name = "hayro-interpret"
 version = "0.10.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
@@ -6099,7 +6099,7 @@ checksum = "bc2d80da85f31c3fdc0366431f44cfd645a9da1e242ed1f4a61f213d9765660f"
 [[package]]
 name = "hayro-syntax"
 version = "0.10.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "hayro-ccitt",
  "hayro-jbig2",
@@ -6164,8 +6164,7 @@ dependencies = [
 [[package]]
 name = "hickory-net"
 version = "0.26.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea9b43710d47761c90da994eeec7e1bee50095f2b4bcdfd42acd67ca5f814e47"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -6184,6 +6183,8 @@ dependencies = [
  "jni 0.22.5",
  "lru-cache",
  "parking_lot",
+ "pin-project-lite",
+ "quinn",
  "rand 0.10.5",
  "ring",
  "rustls",
@@ -6238,6 +6239,7 @@ dependencies = [
  "ndk-context",
  "once_cell",
  "parking_lot",
+ "quinn",
  "rand 0.10.5",
  "resolv-conf",
  "rustls",
@@ -6863,7 +6865,7 @@ checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 [[package]]
 name = "imap-codec"
 version = "2.0.0-alpha.10"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "abnf-core",
  "base64 0.23.1",
@@ -6876,7 +6878,7 @@ dependencies = [
 [[package]]
 name = "imap-next"
 version = "0.3.4"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "imap-codec",
  "thiserror 2.0.21",
@@ -6886,7 +6888,7 @@ dependencies = [
 [[package]]
 name = "imap-types"
 version = "2.0.0-alpha.8"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "base64 0.23.1",
  "bounded-static",
@@ -8325,7 +8327,7 @@ dependencies = [
 [[package]]
 name = "native-tls"
 version = "0.2.18"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "foreign-types 0.3.2",
  "libc",
@@ -10080,6 +10082,7 @@ dependencies = [
  "hyper-util",
  "iana-time-zone",
  "icu_calendar",
+ "icu_properties",
  "icu_segmenter",
  "idna",
  "image",
@@ -10131,6 +10134,7 @@ dependencies = [
  "protected_email_bridge",
  "psl",
  "qrcode",
+ "quinn",
  "rand 0.10.5",
  "rand 0.8.8",
  "raw-window-handle",
@@ -11378,7 +11382,7 @@ dependencies = [
 [[package]]
 name = "reqwest"
 version = "0.13.5"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -11982,7 +11986,7 @@ dependencies = [
 [[package]]
 name = "schannel"
 version = "0.1.31"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 
 [[package]]
 name = "schemars"
@@ -13116,7 +13120,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.26.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -15217,7 +15221,7 @@ dependencies = [
 [[package]]
 name = "webauthn-authenticator-rs"
 version = "0.6.3"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=02babe701e074afbbd4f1a46662f9f3d2e604ba1#02babe701e074afbbd4f1a46662f9f3d2e604ba1"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1#3556350ac7a8b0d0be3c7ffcdaaa9b5ef81fc3c1"
 dependencies = [
  "async-stream",
  "async-trait",

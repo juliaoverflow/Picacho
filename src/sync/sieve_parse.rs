@@ -4,6 +4,8 @@
 //! and edit taken from them. What doesn't fit a rule is counted, so the
 //! person knows the script does more than the list shows.
 use super::sieve::{Act, Field, Filters, Match, Rule};
+use super::sieve_ihave::{self, Reach, after_test};
+use super::{sieve_convert, sieve_delivery, sieve_needs};
 use anyhow::{Result, bail, ensure};
 
 /// A token of the script.
@@ -188,7 +190,7 @@ fn tokens_of(chars: &[char], start: &mut usize) -> Result<(Vec<Token>, Vec<usize
 
 /// An argument of a command or test.
 #[derive(Clone, Debug, PartialEq)]
-enum Arg {
+pub(super) enum Arg {
     Tag(String),
     Strings(Vec<String>),
     Number(u64),
@@ -196,19 +198,19 @@ enum Arg {
 
 /// A test (RFC 5228 §5).
 #[derive(Clone, Debug, PartialEq)]
-struct Test {
-    name: String,
-    args: Vec<Arg>,
-    tests: Vec<Test>,
+pub(super) struct Test {
+    pub(super) name: String,
+    pub(super) args: Vec<Arg>,
+    pub(super) tests: Vec<Test>,
 }
 
 /// A command and its block.
 #[derive(Clone, Debug, PartialEq)]
-struct Command {
-    name: String,
-    args: Vec<Arg>,
-    tests: Vec<Test>,
-    block: Option<Vec<Command>>,
+pub(super) struct Command {
+    pub(super) name: String,
+    pub(super) args: Vec<Arg>,
+    pub(super) tests: Vec<Test>,
+    pub(super) block: Option<Vec<Command>>,
     /// The line it starts on (from 1).
     line: usize,
 }
@@ -393,34 +395,61 @@ pub struct Checked {
 
 /// The comparators every Sieve server has (RFC 5228 §2.7.3), which a
 /// script may require though no server lists them.
-const BUILT_IN: [&str; 2] = ["comparator-i;octet", "comparator-i;ascii-casemap"];
+pub(super) const BUILT_IN: [&str; 2] = ["comparator-i;octet", "comparator-i;ascii-casemap"];
+
+/// Whether a server that lists `extensions` has `name`.
+pub(super) fn offered(name: &str, extensions: &[String]) -> bool {
+    BUILT_IN.iter().any(|b| b.eq_ignore_ascii_case(name))
+        || extensions.iter().any(|e| e.eq_ignore_ascii_case(name))
+}
+
+/// A script's own words in a message about it.
+pub(super) fn shown(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(80).collect()
+}
 
 /// Checks a Sieve script written by hand before it goes to the server:
 /// its grammar, `require` before every other command and outside blocks
 /// (RFC 5228 §3.2), `elsif` and `else` right after an `if` or `elsif`,
-/// control commands with their test and block, and each extension it
+/// control commands with their test and block, each extension it
 /// requires being one the server has (`extensions`; not checked when the
-/// server didn't say). Errors name the line. The server checks the rest
-/// (CHECKSCRIPT, SieveScript/validate).
+/// server didn't say), and each it uses being required or found by an
+/// `ihave` (`sieve_needs`, `sieve_ihave`). Errors name the line. The server
+/// checks the rest (CHECKSCRIPT, SieveScript/validate).
 pub fn check(text: &str, extensions: &[String]) -> Result<Checked> {
     let commands = parse(text)?;
     let mut out = Checked::default();
-    check_block(&commands, true, extensions, &mut out)?;
+    check_block(&commands, Reach::start(), true, extensions, &mut out)?;
     Ok(out)
 }
 
+/// The branches of an `if` so far.
+struct Branches {
+    before: Reach,
+    /// Where a branch taken leads.
+    taken: Option<Reach>,
+    /// Where none was taken.
+    rest: Option<Reach>,
+    may_end: bool,
+}
+
+/// Checks `commands`, reached as `at` says. Returns what holds after them,
+/// `None` where the script never gets past them.
 fn check_block(
     commands: &[Command],
+    mut at: Reach,
     top: bool,
     extensions: &[String],
     out: &mut Checked,
-) -> Result<()> {
+) -> Result<Option<Reach>> {
     let mut past_require = !top;
+    let mut ended = false;
+    let mut branches: Option<Branches> = None;
     // Whether the command before was an `if` or `elsif`.
     let mut after_if = false;
     for c in commands {
-        let fail =
-            |e: String| Err(anyhow::anyhow!(e).context(t!("sync-sieve-parse-line", line = c.line)));
+        let on_line = |e: anyhow::Error| e.context(t!("sync-sieve-parse-line", line = c.line));
+        let fail = |e: String| Err(on_line(anyhow::anyhow!(e)));
         let name = c.name.as_str();
         if name == "require" {
             if past_require {
@@ -439,16 +468,13 @@ fn check_block(
                 return fail(t!("sync-sieve-parse-require-names-extensions").to_owned());
             }
             for name in names {
-                let known = extensions.is_empty()
-                    || BUILT_IN.iter().any(|b| b.eq_ignore_ascii_case(name))
-                    || extensions.iter().any(|e| e.eq_ignore_ascii_case(name));
-                if !known {
-                    let shown: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+                if !extensions.is_empty() && !offered(name, extensions) {
                     return fail(t!(
                         "sync-sieve-parse-this-server-doesnt-have",
-                        extension = shown
+                        extension = shown(name)
                     ));
                 }
+                at.require(name);
                 if !out.requires.iter().any(|r| r.eq_ignore_ascii_case(name)) {
                     out.requires.push(name.clone());
                 }
@@ -477,25 +503,103 @@ fn check_block(
         if !control && !c.tests.is_empty() {
             return fail(t!("sync-sieve-parse-takes-no-test", command = name));
         }
-        if let Some(block) = &c.block {
-            check_block(block, false, extensions, out)?;
+        for need in sieve_needs::of_command(c) {
+            at.check(&need, extensions).map_err(on_line)?;
         }
+        match name {
+            "error" => sieve_ihave::check_error(c),
+            "redirect" => sieve_delivery::check_redirect(c),
+            "convert" if c.block.is_some() => {
+                Err(anyhow::anyhow!(t!("sync-sieve-parse-convert-takes")))
+            }
+            "convert" => sieve_convert::check(&c.args),
+            _ => Ok(()),
+        }
+        .map_err(on_line)?;
+        if ended || sieve_ihave::ends(c) {
+            ended = true;
+            at.always = false;
+        }
+        let Some(block) = &c.block else {
+            continue;
+        };
+        if !control {
+            let inside = if name == "foreverypart" {
+                at.clone()
+            } else {
+                at.sometimes()
+            };
+            let after = check_block(block, inside, false, extensions, out)?;
+            let always = at.always && !sieve_ihave::may_end(block);
+            at = after.map_or(at.clone(), |after| at.or(after));
+            at.always = always;
+            continue;
+        }
+        let mut chain = match branches.take() {
+            Some(chain) if name != "if" => chain,
+            _ => Branches {
+                before: at.clone(),
+                taken: None,
+                rest: Some(at.clone()),
+                may_end: false,
+            },
+        };
+        // An `else` leaves no way past every branch.
+        let entry = chain.rest.take().unwrap_or_else(|| at.sometimes());
+        let inside = match c.tests.first() {
+            Some(test) => {
+                let (yes, no) = after_test(test, &entry, extensions).map_err(on_line)?;
+                chain.rest = Some(no);
+                yes
+            }
+            None => entry,
+        };
+        let after = check_block(block, inside, false, extensions, out)?;
+        chain.taken = either(chain.taken.take(), after);
+        chain.may_end |= sieve_ihave::may_end(block);
+        let ways = either(chain.taken.clone(), chain.rest.clone());
+        ended |= ways.is_none();
+        at = ways.unwrap_or_else(|| chain.before.sometimes());
+        at.always = chain.before.always && !chain.may_end;
+        branches = Some(chain);
     }
-    Ok(())
+    Ok((!ended).then_some(at))
+}
+
+/// Where two ways through a script meet, either of which may lead nowhere.
+fn either(one: Option<Reach>, other: Option<Reach>) -> Option<Reach> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.or(other)),
+        (one, other) => one.or(other),
+    }
 }
 
 /// Reads a Sieve script, taking what Picacho's rules can say from it.
 pub fn read(text: &str) -> Result<Read> {
     let commands = parse(text)?;
     let mut out = Read::default();
-    for c in &commands {
+    // An `elsif` is a rule of its own only where every branch before it is
+    // one that stops: otherwise it doesn't apply to mail those matched.
+    let mut branches_stop = false;
+    for (i, c) in commands.iter().enumerate() {
+        let chained = c.name == "elsif" && !branches_stop;
+        branches_stop = false;
         match c.name.as_str() {
             "require" => {}
+            "elsif" if chained => out.left_out += 1,
             "if" | "elsif" => match rule_of(c) {
-                Some(rule) => out.filters.rules.push(rule),
+                Some(rule) => {
+                    branches_stop = rule.stop;
+                    out.filters.rules.push(rule);
+                }
                 None if dated_vacation_of(c, &mut out.filters) => {}
                 None => out.left_out += 1,
             },
+            // Nothing after it runs.
+            "error" => {
+                out.left_out += commands.len() - i;
+                break;
+            }
             "include" => {
                 if let Some(Arg::Strings(names)) =
                     c.args.iter().find(|a| matches!(a, Arg::Strings(_)))
@@ -545,9 +649,21 @@ fn rule_of(c: &Command) -> Option<Rule> {
     rule.any = any && !rule.more.is_empty();
     let block = c.block.as_ref()?;
     let mut acts = Vec::new();
+    // A rule keeps one choice for all the addresses it sends mail on to.
+    let mut sent_on = None;
     for action in block.iter().filter(|a| a.name != "stop") {
-        acts.push(act_of(action, &mut rule.keep_copy)?);
+        if action.name == "redirect" {
+            let to = sieve_delivery::read_redirect(&action.args)?;
+            let how = (to.keep_copy, to.no_failure_notices);
+            if to.to.contains("${") || *sent_on.get_or_insert(how) != how {
+                return None;
+            }
+            acts.push(Act::Redirect(to.to.to_owned()));
+            continue;
+        }
+        acts.push(act_of(action)?);
     }
+    (rule.keep_copy, rule.no_failure_notices) = sent_on.unwrap_or_default();
     if acts.is_empty() {
         return None;
     }
@@ -556,8 +672,8 @@ fn rule_of(c: &Command) -> Option<Rule> {
     Some(rule)
 }
 
-/// One action of a rule's block.
-fn act_of(action: &Command, keep_copy: &mut bool) -> Option<Act> {
+/// One action of a rule's block, other than `redirect`.
+fn act_of(action: &Command) -> Option<Act> {
     let first = |args: &[Arg]| {
         args.iter().rev().find_map(|a| match a {
             Arg::Strings(s) => s.first().cloned(),
@@ -588,10 +704,6 @@ fn act_of(action: &Command, keep_copy: &mut bool) -> Option<Act> {
         }
         "discard" => Act::Discard,
         "keep" => Act::Inbox,
-        "redirect" => {
-            *keep_copy = action.args.contains(&Arg::Tag("copy".into()));
-            Act::Redirect(first(&action.args)?)
-        }
         "reject" | "ereject" => Act::Reject(first(&action.args)?),
         "addflag" | "setflag" => {
             let flag = first(&action.args)?;
@@ -616,8 +728,28 @@ fn act_of(action: &Command, keep_copy: &mut bool) -> Option<Act> {
             }
             Act::Calendar(options)
         }
+        "notify" => match action.args.as_slice() {
+            [Arg::Strings(method)] => notice_of(method, None)?,
+            [Arg::Tag(t), Arg::Strings(text), Arg::Strings(method)] if t == "message" => {
+                notice_of(method, Some(text))?
+            }
+            _ => return None,
+        },
         _ => return None,
     })
+}
+
+/// A `notify` of one address by mail (RFC 5436).
+fn notice_of(method: &[String], text: Option<&[String]>) -> Option<Act> {
+    let [method] = method else {
+        return None;
+    };
+    let text = match text {
+        Some([text]) => text.as_str(),
+        Some(_) => return None,
+        None => "",
+    };
+    super::sieve_notify::Notice::read(method, text).map(Act::Notify)
 }
 
 /// A single test as a rule's field, comparison and value.
@@ -628,6 +760,7 @@ fn rule_test(t: &Test) -> Option<Rule> {
             "is" => Some(Match::Is),
             "matches" => Some(Match::Matches),
             "regex" => Some(Match::Regex),
+            "list" => Some(Match::List),
             _ => None,
         },
         _ => None,
@@ -702,7 +835,7 @@ fn rule_test(t: &Test) -> Option<Rule> {
                 _ => return None,
             };
         }
-        "body" => {
+        "body" if rule.matching != Match::List => {
             let [values] = lists.as_slice() else {
                 return None;
             };

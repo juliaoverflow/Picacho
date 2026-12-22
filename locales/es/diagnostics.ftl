@@ -117,6 +117,9 @@ diagnostics-health-dkim-revoked = { $selector }: revocada (clave vacía)
 diagnostics-health-dkim-testing = { $selector }: en pruebas (t=y), así que sus firmas cuentan como si no hubiera firma
 diagnostics-health-dkim-short = { $selector }: RSA de { $bits } bits es débil; usa 2048
 diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } bits
+diagnostics-health-dkim-reports = Los informes de firmas fallidas van a { $to } ({ $percent } % de las firmas fallidas)
+diagnostics-health-dkim-reports-no-address = El registro _report._domainkey no indica ninguna dirección (ra=), así que no se envían informes
+diagnostics-health-dkim-reports-unusable = El registro _report._domainkey no se puede leer o hay varios, así que no se envían informes
 diagnostics-health-dmarc-none = Sin política DMARC: los receptores deciden solos qué hacer con el correo que falla
 diagnostics-health-dmarc-invalid = El registro DMARC no indica una política válida (p=)
 diagnostics-health-dmarc-policy = Política “{ $policy }” para el { $percent }% del correo que falla, publicada en { $at }
@@ -154,3 +157,45 @@ diagnostics-pinned = Certificado verificado y anclado
 diagnostics-run-drafts = Borradores
 diagnostics-run-calendar = Calendario
 diagnostics-run-contacts = Contactos
+diagnostics-dns-reason =
+    { $code ->
+        [0] Otro error
+        [1] Tipo de clave DNSSEC no compatible
+        [2] Tipo de resumen DNSSEC no compatible
+        [3] Respuesta desactualizada
+        [4] Respuesta sustituida por una política
+        [5] No se pudo comprobar DNSSEC
+        [6] Error de validación DNSSEC
+        [7] Firma DNSSEC caducada
+        [8] Firma DNSSEC aún no válida
+        [9] Falta la clave DNSSEC
+        [10] Faltan las firmas DNSSEC
+        [11] Clave DNSSEC no destinada a zonas
+        [12] Falta la prueba DNSSEC
+        [13] Error recordado
+        [14] Servidor no preparado
+        [15] Bloqueado por el operador del servidor
+        [16] Bloqueado por orden externa
+        [17] Bloqueado por un filtro que pediste
+        [18] No se permite consultar este servidor
+        [19] Respuesta desactualizada de que el nombre no existe
+        [20] Servidor no responsable del dominio
+        [21] Consulta no compatible
+        [22] No se puede contactar con los servidores de nombres del dominio
+        [23] Error de red
+        [24] Los datos del dominio no se pueden usar
+        [25] La firma DNSSEC caduca antes de empezar
+        [26] Consulta demasiado temprana
+        [27] Número de iteraciones NSEC3 no compatible
+        [28] No se puede seguir la política pedida
+        [29] Respuesta creada por el servidor
+        [30] Tipo de registro no válido
+        [31] Demasiadas consultas
+        [32] Cuota agotada
+        [33] DNSSEC desactivado para el dominio
+        [34] El dominio necesita un DNS más reciente
+        [35] Bloqueado por otro servidor DNS
+       *[other] Motivo desconocido
+    }
+diagnostics-dns-says = El servidor DNS dice: { $reason } (código { $code })
+diagnostics-dns-says-more = El servidor DNS dice: { $reason } (código { $code }), «{ $text }»

@@ -195,9 +195,13 @@ impl ImapStream {
     pub(crate) fn compression_switch(&self) -> Arc<AtomicBool> {
         self.compressing.clone()
     }
-    /// Closes the connection from another thread, ending a waiting read.
-    pub(crate) fn interrupter(&self) -> io::Result<std::net::TcpStream> {
-        self.tls.get_ref().interrupter()
+    /// Ends a waiting read from another thread.
+    pub(crate) fn interrupter(&self) -> io::Result<super::wire::Interrupter> {
+        self.tls.get_ref().interruptible()
+    }
+    /// Whether its `interrupter` stopped it (`Wire::stopping`).
+    pub(crate) fn stopping(&self) -> bool {
+        self.tls.get_ref().stopping()
     }
     fn deflate(&mut self) -> Option<&mut Deflate> {
         if self.deflate.is_none() && self.compressing.load(Ordering::Acquire) {

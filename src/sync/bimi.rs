@@ -445,7 +445,8 @@ pub fn rasterize(svg: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))
 }
 
-/// The author domain of a From header's address.
+/// The author domain of a From header's address, as DNS and mark
+/// certificates have it (A-labels, RFC 8616).
 pub fn author_domain(from: &str) -> Option<String> {
     let address = crate::sync::smtp::recipients(from)
         .ok()?
@@ -453,7 +454,7 @@ pub fn author_domain(from: &str) -> Option<String> {
         .next()?
         .1;
     let (_, domain) = address.rsplit_once('@')?;
-    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    let domain = crate::sync::auth::a_labels(domain.trim().trim_end_matches('.'));
     (!domain.is_empty()).then_some(domain)
 }
 
@@ -555,6 +556,10 @@ mod tests {
         assert_eq!(
             author_domain("PayPal <service@PayPal.com>").as_deref(),
             Some("paypal.com")
+        );
+        assert_eq!(
+            author_domain("Ana <ana@Bücher.example>").as_deref(),
+            Some("xn--bcher-kva.example")
         );
         assert_eq!(author_domain("nobody").as_deref(), None);
     }

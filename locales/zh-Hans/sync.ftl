@@ -1322,6 +1322,18 @@ sync-sieve-matches = 符合
 
 sync-sieve-matches-the-pattern = 符合样式
 
+sync-sieve-address-book = 通讯录
+
+sync-sieve-this-server-cant-look-in-lists = 这部服务器无法用此筛选器查找通讯录或列表。
+
+sync-sieve-isnt-a-list-filters-can-use = “{ $list }”不是筛选器可用的列表。
+
+sync-sieve-this-server-cant-notify = 这部服务器无法透过筛选器发送通知。
+
+sync-sieve-this-server-cant-leave-out-failure-notices = 这部服务器无法关闭筛选器转送邮件的失败通知。
+
+sync-sieve-enter-the-address-notified = 请输入要通知的唯一地址。
+
 sync-sieve-the-account-has-no-room-for = 账号已无空间容纳更多筛选器
 
 sync-sieve-the-server-is-busy-try-again = 服务器忙碌中，请稍后再试
@@ -1361,6 +1373,22 @@ sync-sieve-parse-comes-only-after-an-if = “{ $command }”只能紧接在“if
 sync-sieve-parse-needs-a-test-and-a-block = “{ $command }”的写法不符合 Sieve 的规定：“if”和“elsif”需要一个测试和一个区块，“else”只需要一个区块。
 
 sync-sieve-parse-takes-no-test = “{ $command }”不接受测试：结尾是否漏了“;”？
+
+sync-sieve-parse-needs-the-extension = “{ $command }”需要在“require”中加入“{ $extension }”扩充功能。
+
+sync-sieve-parse-ihave-names-extensions = “ihave”接受扩充功能名称，可以是一个字符串或字符串列表。
+
+sync-sieve-parse-error-takes-a-message = “error”只接受一条消息。
+
+sync-sieve-parse-environment-takes = “environment”接受一个项目名称，以及要与它比较的值。
+
+sync-sieve-parse-convert-takes = “convert”接受原类型、目标类型和参数列表。
+
+sync-sieve-parse-argument-doesnt-fit = “{ $command }”在这里不能使用“{ $argument }”。
+
+sync-sieve-parse-write-it-like = “{ $argument }”请这样写：{ $example }
+
+sync-sieve-parse-needs-a-time-limit = “{ $argument }”还需要“:bytimerelative”或“:bytimeabsolute”。
 
 sync-sieve-the-script-is-too-long = 脚本太长：Picacho 最多上传 { $kb } KB 的脚本。
 
@@ -1655,6 +1683,16 @@ sync-ldap-the-directory-didnt-say-where-its = 目录没有说明其人员在哪�
 sync-ldap-type-part-of-a-name-or-address = 请输入名称或地址的一部分，以搜索目录。
 sync-ldap-no-directory-server-was-found = 找不到目录服务器。
 sync-ldap-name-the-directorys-server-or-its = 请指定目录的服务器（ldaps://ldap.example.com），或提供含其域名的基底 DN（ldap:///dc=example,dc=com），或以 user@domain 登录以便找到它。
+sync-ldap-the-current-password-is-wrong = 当前密码不正确。
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] 目录拒绝了新密码。
+       *[why] 目录拒绝了新密码： { $message }
+    }
+sync-ldap-the-directory-doesnt-let-you-change = 目录不允许你更改此密码。
+sync-ldap-changing-the-password-needs-encryption = 只能通过加密连接更改密码。
+sync-ldap-the-directory-doesnt-change-passwords = 目录不提供更改密码的功能。
+sync-ldap-the-directory-didnt-say-whether-the-password = 目录没有说明密码是否已更改。如果旧密码不能用了，请使用新密码。
+sync-ldap-write-a-new-password = 请输入新密码。
 sync-google-share-not-someone-to-share-with = 这不是可以共用的对象：请输入对方的地址。
 sync-google-share-its-yours-already = 这已经是你的了；请与其他人共用。
 sync-google-share-anyone = 任何人（公开）
@@ -2231,6 +2269,14 @@ sync-dns-address-not-tls = 请输入服务名称（如 dns.example）或 tls:// 
 
 sync-dns-tls-address-invalid = 这不是 DNS over TLS 地址。
 
+sync-dns-address-not-quic = 请输入服务名称（如 dns.example）或 quic:// 地址。
+
+sync-dns-quic-address-invalid = 这不是 DNS over QUIC 地址。
+
+sync-dns-quic-port-refused = DNS over QUIC 不能使用端口 53。
+
+sync-dns-service-without-quic = 此服务不提供 DNS over QUIC。
+
 sync-dns-encrypted-unavailable = 无法使用加密 DNS 服务。
 
 sync-dns-encrypted-timed-out = 加密 DNS 服务未及时响应。
@@ -2240,7 +2286,11 @@ sync-oauth-signed-request-needs-key = 此登录只接受签名请求。请用应
 
 sync-oauth-exchange-not-an-access-token = 登录服务器没有为此服务器发放访问令牌。
 
-sync-oauth-key-unsupported = Picacho 支持 2048 位及以上的 RSA 密钥或 P-256 密钥。
+sync-oauth-key-kind-unsupported = Picacho 支持 2048 位及以上的 RSA 密钥，以及 P-256、Ed25519 和 Ed448 密钥。
+
+sync-oauth-key-alg-not-taken = 登录服务不接受 { $alg } 密钥。请向管理员索取 RSA 或 P-256 密钥。
+
+sync-oauth-token-bound-to-another-certificate = 登录服务将其令牌绑定到了另一个证书。
 
 sync-oauth-key-unreadable = 文件中没有 Picacho 能读取的私钥。不支持受密码短语保护的密钥。
 

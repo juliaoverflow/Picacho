@@ -117,6 +117,9 @@ diagnostics-health-dkim-revoked = { $selector }：失効済み（空の鍵）
 diagnostics-health-dkim-testing = { $selector }：テスト中（t=y）のため、署名は無いものとして扱われます
 diagnostics-health-dkim-short = { $selector }：{ $bits } ビットの RSA は脆弱です。2048 ビットを使ってください
 diagnostics-health-dkim-key = { $selector }：{ $kind }、{ $bits } ビット
+diagnostics-health-dkim-reports = 失敗した署名のレポートの送信先：{ $to }（失敗した署名の { $percent }%）
+diagnostics-health-dkim-reports-no-address = _report._domainkey レコードにアドレス（ra=）がないため、レポートは送信されません
+diagnostics-health-dkim-reports-unusable = _report._domainkey レコードが読み取れないか複数あるため、レポートは送信されません
 diagnostics-health-dmarc-none = DMARC ポリシーがありません：不合格メールの扱いは受信側の判断に任されます
 diagnostics-health-dmarc-invalid = DMARC レコードに有効なポリシー（p=）がありません
 diagnostics-health-dmarc-policy = 不合格メールの { $percent }% に「{ $policy }」を適用（{ $at } で公開）
@@ -154,3 +157,45 @@ diagnostics-pinned = 証明書を検証し、ピン留めと一致
 diagnostics-run-drafts = 下書き
 diagnostics-run-calendar = カレンダー
 diagnostics-run-contacts = 連絡先
+diagnostics-dns-reason =
+    { $code ->
+        [0] その他のエラー
+        [1] 未対応の DNSSEC 鍵の種類
+        [2] 未対応の DNSSEC ダイジェストの種類
+        [3] 古い応答
+        [4] ポリシーで置き換えられた応答
+        [5] DNSSEC を確認できませんでした
+        [6] DNSSEC の検証に失敗しました
+        [7] DNSSEC 署名の期限切れ
+        [8] DNSSEC 署名がまだ有効ではありません
+        [9] DNSSEC 鍵がありません
+        [10] DNSSEC 署名がありません
+        [11] ゾーン用ではない DNSSEC 鍵
+        [12] DNSSEC の証明がありません
+        [13] 記録されていたエラー
+        [14] サーバーの準備ができていません
+        [15] サーバーの運営者がブロック
+        [16] 外部の命令によりブロック
+        [17] あなたが設定したフィルターでブロック
+        [18] このサーバーへの問い合わせは許可されていません
+        [19] 名前が存在しないという古い応答
+        [20] このドメインの担当サーバーではありません
+        [21] 未対応の問い合わせ
+        [22] ドメインのネームサーバーに接続できません
+        [23] ネットワークエラー
+        [24] ドメインのデータを使えません
+        [25] DNSSEC 署名の期限が開始より前です
+        [26] 問い合わせが早すぎます
+        [27] 未対応の NSEC3 反復回数
+        [28] 指定されたポリシーに従えません
+        [29] サーバーが作成した応答
+        [30] 無効なレコードの種類
+        [31] 問い合わせが多すぎます
+        [32] 割り当てを使い切りました
+        [33] このドメインでは DNSSEC が無効です
+        [34] このドメインには新しい方式の DNS が必要です
+        [35] 別の DNS サーバーがブロック
+       *[other] 不明な理由
+    }
+diagnostics-dns-says = DNS サーバーの説明: { $reason }（コード { $code }）
+diagnostics-dns-says-more = DNS サーバーの説明: { $reason }（コード { $code }）「{ $text }」

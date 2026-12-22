@@ -92,6 +92,59 @@ fn tls_services_are_named_with_their_port() {
     );
 }
 
+/// RFC 9250 §4.1.1: port 853 unless given, and never DNS's own.
+#[test]
+fn quic_services_are_named_with_their_port() {
+    let named = |given: &str| Doh::quic_endpoint(given).map(|e| (e.host, e.port));
+    assert_eq!(named("dns.example"), Ok(("dns.example".into(), 853)));
+    assert_eq!(
+        named(" QUIC://DNS.Example:8853 "),
+        Ok(("dns.example".into(), 8853))
+    );
+    assert_eq!(
+        named("quic://[2620:fe::fe]"),
+        Ok(("2620:fe::fe".into(), 853))
+    );
+    assert_eq!(named("dns.example:53"), Err(Problem::QuicPort));
+    assert_eq!(named("tls://dns.example"), Err(Problem::NotQuic));
+    assert_eq!(named("https://dns.example/q"), Err(Problem::NotQuic));
+    for bad in ["", "dns", "dns.example/q", "user@dns.example"] {
+        assert_eq!(named(bad), Err(Problem::QuicAddress), "{bad}");
+    }
+    assert_eq!(
+        Doh::tls_endpoint("quic://dns.example"),
+        Err(Problem::NotTls)
+    );
+}
+
+/// Only Quad9 documents DNS over QUIC; the others are refused, and never
+/// asked another way instead.
+#[test]
+fn quic_is_only_for_services_that_have_it() {
+    use hickory_resolver::config::ProtocolConfig;
+    let quic = |service| Choice {
+        service,
+        over: Over::Quic,
+    };
+    assert!(quic(Doh::Quad9).check().is_ok());
+    let found = servers(&quic(Doh::Quad9)).unwrap();
+    assert!(!found.is_empty());
+    for server in found {
+        assert_eq!(server.connections.len(), 1);
+        assert_eq!(server.connections[0].port, 853);
+        assert!(matches!(
+            &server.connections[0].protocol,
+            ProtocolConfig::Quic { server_name } if &**server_name == "dns.quad9.net"
+        ));
+    }
+    for service in [Doh::Cloudflare, Doh::Google] {
+        assert_eq!(quic(service.clone()).check(), Err(Problem::NoQuic));
+        assert!(servers(&quic(service.clone())).is_err());
+        let saved = Active::new(&serde_json::to_string(&quic(service)).unwrap());
+        assert!(lookup_as(Some(&saved), "imap.example.com", 993).is_err());
+    }
+}
+
 #[test]
 fn the_choice_is_read_back_and_anything_else_is_off() {
     for choice in [
@@ -104,6 +157,11 @@ fn the_choice_is_read_back_and_anything_else_is_off() {
         tls(Doh::Custom {
             url: "dns.example:853".into(),
         }),
+        https(Doh::Network),
+        Choice {
+            service: Doh::Quad9,
+            over: Over::Quic,
+        },
     ] {
         let json = serde_json::to_string(&choice).unwrap();
         assert_eq!(Choice::parse(&json), choice);
@@ -116,6 +174,14 @@ fn the_choice_is_read_back_and_anything_else_is_off() {
     assert_eq!(
         Choice::parse(r#"{"service":"quad9","over":"tls"}"#),
         tls(Doh::Quad9)
+    );
+    assert_eq!(
+        Choice::parse(r#"{"service":"quad9","over":"quic"}"#).over,
+        Over::Quic
+    );
+    assert_eq!(
+        serde_json::to_string(&https(Doh::Network)).unwrap(),
+        r#"{"service":"network"}"#
     );
     assert_eq!(Choice::parse(""), Choice::default());
     assert_eq!(Choice::parse("{\"service\":\"nope\"}"), Choice::default());

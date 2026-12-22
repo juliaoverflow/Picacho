@@ -64,7 +64,7 @@ impl Backend {
     /// Keeps the selectors `report` saw signing for its domain, where it
     /// is one of your accounts' (`DKIM_SELECTORS`), the newest first.
     fn note_dkim_selectors(&self, report: &crate::sync::dmarc_report::DmarcReport) {
-        let domain = &report.published.domain;
+        let domain = &crate::sync::auth::a_labels(&report.published.domain);
         if domain.is_empty() {
             return;
         }

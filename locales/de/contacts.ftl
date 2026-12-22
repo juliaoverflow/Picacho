@@ -294,6 +294,38 @@ contacts-ldap-live-on = Das Verzeichnis wird beim Tippen gefragt.
 
 contacts-ldap-live-off = Das Verzeichnis wird beim Tippen nicht mehr gefragt.
 
+contacts-ldap-signed-in-as = Angemeldet als { $who }
+
+contacts-ldap-signed-in-as-no-one = Das Verzeichnis behandelt Sie als anonymen Benutzer.
+
+contacts-ldap-password = Verzeichnispasswort
+
+contacts-ldap-password-hint = Ändert es im Verzeichnis, für alles, was es verwendet.
+
+contacts-ldap-change-password = Passwort ändern
+
+contacts-ldap-current-password = Aktuelles Passwort
+
+contacts-ldap-new-password = Neues Passwort
+
+contacts-ldap-new-password-again = Neues Passwort wiederholen
+
+contacts-ldap-passwords-differ = Die neuen Passwörter stimmen nicht überein.
+
+contacts-ldap-password-changed = Passwort geändert
+
+contacts-ldap-password-not-saved = Das Passwort wurde geändert, aber dieses Gerät konnte es nicht speichern. Notieren Sie es: Picacho vergisst es beim Beenden. { $error }
+
+contacts-ldap-password-not-saved-for = Das neue Passwort konnte für { $directory } mit derselben Anmeldung nicht gespeichert werden. Notieren Sie es: Picacho vergisst es beim Beenden. { $error }
+
+contacts-ldap-password-chosen = Das Verzeichnis hat ein anderes Passwort gewählt
+
+contacts-ldap-password-chosen-hint = Das ist jetzt Ihr Passwort. Es wird nur hier angezeigt.
+
+contacts-ldap-password-copy = Kopieren
+
+contacts-ldap-password-done = Fertig
+
 crm-people = Personen
 crm-companies = Firmen
 crm-keep-in-touch = In Kontakt bleiben

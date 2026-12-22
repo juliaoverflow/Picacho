@@ -173,6 +173,7 @@ macro_rules! files {
             "retention.ftl",
             "rule-effects.ftl",
             "security-keys.ftl",
+            "sender-fields.ftl",
             "server-extras.ftl",
             "settings.ftl",
             "sharing.ftl",

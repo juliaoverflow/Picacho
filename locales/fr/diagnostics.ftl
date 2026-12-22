@@ -118,6 +118,9 @@ diagnostics-health-dkim-revoked = { $selector } : révoquée (clé vide)
 diagnostics-health-dkim-testing = { $selector } : en test (t=y), ses signatures comptent donc comme absentes
 diagnostics-health-dkim-short = { $selector } : une clé RSA de { $bits } bits est faible ; utilisez 2048 bits
 diagnostics-health-dkim-key = { $selector } : { $kind }, { $bits } bits
+diagnostics-health-dkim-reports = Les rapports de signatures échouées vont à { $to } ({ $percent } % des signatures échouées)
+diagnostics-health-dkim-reports-no-address = L’enregistrement _report._domainkey n’indique aucune adresse (ra=) : aucun rapport n’est envoyé
+diagnostics-health-dkim-reports-unusable = L’enregistrement _report._domainkey est illisible ou existe en plusieurs exemplaires : aucun rapport n’est envoyé
 diagnostics-health-dmarc-none = Aucune politique DMARC : les destinataires décident seuls du sort du courrier en échec
 diagnostics-health-dmarc-invalid = L’enregistrement DMARC n’indique aucune politique valide (p=)
 diagnostics-health-dmarc-policy = Politique « { $policy } » pour { $percent } % du courrier en échec, publiée sur { $at }
@@ -155,3 +158,45 @@ diagnostics-pinned = Certificat vérifié et épinglé
 diagnostics-run-drafts = Brouillons
 diagnostics-run-calendar = Calendrier
 diagnostics-run-contacts = Contacts
+diagnostics-dns-reason =
+    { $code ->
+        [0] Autre erreur
+        [1] Type de clé DNSSEC non pris en charge
+        [2] Type d’empreinte DNSSEC non pris en charge
+        [3] Réponse périmée
+        [4] Réponse remplacée par une règle
+        [5] DNSSEC n’a pas pu être vérifié
+        [6] Échec de la validation DNSSEC
+        [7] Signature DNSSEC expirée
+        [8] Signature DNSSEC pas encore valide
+        [9] Clé DNSSEC manquante
+        [10] Signatures DNSSEC manquantes
+        [11] Clé DNSSEC non destinée aux zones
+        [12] Preuve DNSSEC manquante
+        [13] Erreur mémorisée
+        [14] Serveur pas prêt
+        [15] Bloqué par l’opérateur du serveur
+        [16] Bloqué sur ordre extérieur
+        [17] Bloqué par un filtre que vous avez demandé
+        [18] Ce serveur ne peut pas être interrogé
+        [19] Réponse périmée indiquant que le nom n’existe pas
+        [20] Serveur non responsable du domaine
+        [21] Requête non prise en charge
+        [22] Les serveurs de noms du domaine sont injoignables
+        [23] Erreur réseau
+        [24] Les données du domaine sont inutilisables
+        [25] La signature DNSSEC expire avant de commencer
+        [26] Requête trop précoce
+        [27] Nombre d’itérations NSEC3 non pris en charge
+        [28] La règle demandée ne peut pas être suivie
+        [29] Réponse créée par le serveur
+        [30] Type d’enregistrement non valide
+        [31] Trop de requêtes
+        [32] Quota épuisé
+        [33] DNSSEC désactivé pour le domaine
+        [34] Le domaine exige un DNS plus récent
+        [35] Bloqué par un autre serveur DNS
+       *[other] Raison inconnue
+    }
+diagnostics-dns-says = Le serveur DNS indique : { $reason } (code { $code })
+diagnostics-dns-says-more = Le serveur DNS indique : { $reason } (code { $code }), « { $text } »

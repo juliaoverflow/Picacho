@@ -116,6 +116,9 @@ diagnostics-health-dkim-revoked = { $selector }: בוטל (מפתח ריק)
 diagnostics-health-dkim-testing = { $selector }: במצב בדיקה (t=y), ולכן החתימות שלו נחשבות כלא קיימות
 diagnostics-health-dkim-short = { $selector }: מפתח RSA באורך { $bits } סיביות חלש; יש להשתמש ב־2048
 diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } סיביות
+diagnostics-health-dkim-reports = דוחות על חתימות שנכשלו נשלחים אל { $to } ({ $percent }% מהחתימות שנכשלו)
+diagnostics-health-dkim-reports-no-address = רשומת _report._domainkey אינה מציינת כתובת (ra=), ולכן לא נשלחים דוחות
+diagnostics-health-dkim-reports-unusable = רשומת _report._domainkey אינה קריאה או שיש כמה כאלה, ולכן לא נשלחים דוחות
 diagnostics-health-dmarc-none = אין מדיניות DMARC: המקבלים מחליטים לבדם מה לעשות בדואר שנכשל
 diagnostics-health-dmarc-invalid = רשומת ה־DMARC לא מציינת מדיניות תקפה (p=)
 diagnostics-health-dmarc-policy = מדיניות „{ $policy }” על { $percent }% מהדואר שנכשל, מפורסמת ב־{ $at }
@@ -153,3 +156,45 @@ diagnostics-pinned = התעודה אומתה ותואמת להצמדה
 diagnostics-run-drafts = טיוטות
 diagnostics-run-calendar = יומן
 diagnostics-run-contacts = אנשי קשר
+diagnostics-dns-reason =
+    { $code ->
+        [0] שגיאה אחרת
+        [1] סוג מפתח DNSSEC לא נתמך
+        [2] סוג תמצית DNSSEC לא נתמך
+        [3] תשובה לא עדכנית
+        [4] תשובה שהוחלפה לפי מדיניות
+        [5] לא ניתן לבדוק DNSSEC
+        [6] אימות DNSSEC נכשל
+        [7] תוקף חתימת DNSSEC פג
+        [8] חתימת DNSSEC עדיין לא בתוקף
+        [9] חסר מפתח DNSSEC
+        [10] חסרות חתימות DNSSEC
+        [11] מפתח DNSSEC שלא מיועד לאזורים
+        [12] חסרה הוכחת DNSSEC
+        [13] שגיאה שנשמרה
+        [14] השרת לא מוכן
+        [15] נחסם על ידי מפעיל השרת
+        [16] נחסם בהוראה חיצונית
+        [17] נחסם על ידי מסנן שביקשת
+        [18] אסור לשאול את השרת הזה
+        [19] תשובה לא עדכנית שהשם לא קיים
+        [20] השרת לא אחראי על הדומיין
+        [21] שאילתה לא נתמכת
+        [22] אין גישה לשרתי השמות של הדומיין
+        [23] שגיאת רשת
+        [24] אי אפשר להשתמש בנתוני הדומיין
+        [25] חתימת DNSSEC פגה לפני שהיא מתחילה
+        [26] השאילתה מוקדמת מדי
+        [27] מספר חזרות NSEC3 לא נתמך
+        [28] אי אפשר לפעול לפי המדיניות המבוקשת
+        [29] תשובה שהשרת יצר
+        [30] סוג רשומה לא תקין
+        [31] יותר מדי שאילתות
+        [32] המכסה נוצלה
+        [33] DNSSEC כבוי עבור הדומיין
+        [34] הדומיין דורש DNS מסוג חדש יותר
+        [35] נחסם על ידי שרת DNS אחר
+       *[other] סיבה לא ידועה
+    }
+diagnostics-dns-says = שרת ה-DNS מדווח: { $reason } (קוד { $code })
+diagnostics-dns-says-more = שרת ה-DNS מדווח: { $reason } (קוד { $code }), „{ $text }”

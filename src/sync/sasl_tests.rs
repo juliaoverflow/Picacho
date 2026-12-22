@@ -123,6 +123,8 @@ struct BoundServer {
     takes: &'static [&'static str],
     explains: bool,
     password: &'static str,
+    /// What the person typed.
+    typed: &'static str,
     given: std::cell::RefCell<Vec<String>>,
 }
 
@@ -133,12 +135,13 @@ impl BoundServer {
             takes,
             explains: false,
             password: "pencil",
+            typed: "pencil",
             given: Default::default(),
         }
     }
     /// One connection's sign-in with `mechanism`.
     fn sign_in(&self, mechanism: Mechanism) -> Result<()> {
-        let mut c = credentials("user", "pencil");
+        let mut c = credentials("user", self.typed);
         c.host = self.host.into();
         c.binding = Binding::for_tests(&[1; 32], &[2; 32]);
         let mut x = Exchange::new(mechanism, c);
@@ -244,4 +247,127 @@ fn a_wrong_password_is_tried_twice_only_with_a_new_server() {
     // Without a binding, a failure is a failure.
     assert!(silent.connect(Mechanism::ScramSha256).is_err());
     assert_eq!(silent.given(), ["n"]);
+}
+
+/// A password RFC 8265's OpaqueString keeps as typed and SASLprep folds, and
+/// a server that stored `password`, taking every binding.
+fn stored(host: &'static str, password: &'static str) -> BoundServer {
+    BoundServer {
+        password,
+        typed: "p½ﬁ",
+        ..BoundServer::new(host, &["tls-exporter", "tls-server-end-point", "n"])
+    }
+}
+const FOLDED: &str = "p1\u{2044}2fi";
+
+/// Servers that stored the password as RFC 8265 has it take the first
+/// attempt; those that used SASLprep the second, and the first from then on.
+#[test]
+fn a_password_with_two_forms_is_tried_in_both() {
+    const PLAIN: Mechanism = Mechanism::ScramSha256;
+    let new = stored("opaque.test", "p½ﬁ");
+    new.connect(PLAIN).unwrap();
+    new.connect(PLAIN).unwrap();
+    assert_eq!(new.given().len(), 2);
+    for explains in [false, true] {
+        let host = if explains {
+            "folded-e.test"
+        } else {
+            "folded.test"
+        };
+        let old = BoundServer {
+            explains,
+            ..stored(host, FOLDED)
+        };
+        old.connect(PLAIN).unwrap();
+        assert_eq!(old.given().len(), 2);
+        old.connect(PLAIN).unwrap();
+        assert_eq!(old.given().len(), 1, "remembered");
+    }
+    // Where nobody would try again (one connection's second sign-in), the
+    // form servers were always sent.
+    let old = stored("folded-once.test", FOLDED);
+    old.sign_in(PLAIN).unwrap();
+    assert!(stored("opaque-once.test", "p½ﬁ").sign_in(PLAIN).is_err());
+}
+
+/// Failed sign-ins can lock an account: no more than the forms need.
+#[test]
+fn a_wrong_password_costs_no_attempt_more_than_its_forms() {
+    const PLAIN: Mechanism = Mechanism::ScramSha256;
+    const PLUS: Mechanism = Mechanism::ScramSha256Plus;
+    // One form: once, as ever.
+    let same = BoundServer {
+        password: "other",
+        ..BoundServer::new("one-form.test", &["n"])
+    };
+    assert!(same.connect(PLAIN).is_err());
+    assert_eq!(same.given().len(), 1);
+    // Two: twice, with or without a reason.
+    for (host, explains) in [("two.test", false), ("two-e.test", true)] {
+        let wrong = BoundServer {
+            explains,
+            ..stored(host, "other")
+        };
+        assert!(wrong.connect(PLAIN).is_err());
+        assert_eq!(wrong.given().len(), 2);
+    }
+    // The binding unknown too: three times at most.
+    let silent = stored("two-silent.test", "other");
+    assert!(silent.connect(PLUS).is_err());
+    assert_eq!(
+        silent.given(),
+        ["p=tls-exporter", "p=tls-exporter", "p=tls-server-end-point"]
+    );
+    // A server signed in to before in one form: the password changed.
+    stored("two-seen.test", FOLDED).connect(PLAIN).unwrap();
+    let seen = stored("two-seen.test", "other");
+    assert!(seen.connect(PLAIN).is_err());
+    assert_eq!(seen.given().len(), 1);
+}
+
+/// Every password a server took before still signs in, whichever binding it
+/// knows and whether or not it says why it refuses.
+#[test]
+fn passwords_that_worked_with_saslprep_still_do() {
+    for (host, binding, explains) in [
+        ("still-1.test", "tls-exporter", false),
+        ("still-2.test", "tls-exporter", true),
+        ("still-3.test", "tls-server-end-point", false),
+        ("still-4.test", "tls-server-end-point", true),
+    ] {
+        let takes: &'static [&'static str] = if binding == "tls-exporter" {
+            &["tls-exporter"]
+        } else {
+            &["tls-server-end-point"]
+        };
+        let server = BoundServer {
+            takes,
+            explains,
+            ..stored(host, FOLDED)
+        };
+        server.connect(Mechanism::ScramSha256Plus).unwrap();
+        assert!(server.given().len() <= 3);
+        server.connect(Mechanism::ScramSha256Plus).unwrap();
+        assert_eq!(server.given(), [format!("p={binding}")]);
+    }
+}
+
+/// A server that took the proof and then can't prove itself isn't given
+/// the password's other form.
+#[test]
+fn a_server_that_cant_prove_itself_gets_one_attempt() {
+    let tries = std::cell::Cell::new(0);
+    let result = signing_in(|| {
+        tries.set(tries.get() + 1);
+        let mut c = credentials("user", "p½ﬁ");
+        c.host = "forged.test".into();
+        let mut x = Exchange::new(Mechanism::ScramSha256, c);
+        let first = x.initial()?.unwrap();
+        let challenge = ScramServer::new("p½ﬁ").first(&first);
+        x.step(&challenge)?;
+        x.step(b"v=Zm9yZ2Vk").map(drop)
+    });
+    assert!(result.is_err());
+    assert_eq!(tries.get(), 1);
 }

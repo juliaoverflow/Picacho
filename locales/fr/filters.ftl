@@ -317,3 +317,31 @@ filters-calendar-public-events = Aussi les événements sans invitation
 filters-calendar-delete-cancelled = Supprimer les événements annulés
 
 filters-calendar-caption = Seulement pour les expéditeurs de confiance : le serveur modifie votre calendrier sans demander.
+
+filters-test-address-book = { $negate ->
+        [yes] { $field } n’est pas dans le carnet d’adresses
+       *[no] { $field } est dans le carnet d’adresses
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field } n’est pas dans la liste « { $list } »
+       *[no] { $field } est dans la liste « { $list } »
+    }
+
+filters-address-book-caption = Le carnet d’adresses que votre serveur de messagerie conserve pour ce compte. Il peut différer des contacts de Picacho.
+
+filters-notify = Prévenir
+
+filters-act-notify = prévenir { $to }
+
+filters-act-notify-with = prévenir { $to } avec « { $text } »
+
+filters-notify-subject = Objet (facultatif)
+
+filters-notify-caption = Le serveur envoie à cette adresse un court e-mail pour chaque message. Sans objet propre, il porte celui du message.
+
+filters-no-failure-notices = Sans avis d'échec
+
+filters-no-failure-notices-caption = Si le courrier ne peut pas être remis à cette adresse, personne n'est prévenu.
+
+filters-act-without-failure-notices = { $action }, sans avis d'échec

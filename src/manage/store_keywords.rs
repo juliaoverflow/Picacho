@@ -36,6 +36,27 @@ impl Store {
         }
         Ok(out)
     }
+    /// The UIDs of the cached messages whose ids start with `prefix` (one
+    /// mailbox's generation), each with whether it's unread and starred.
+    pub fn read_marks(&self, account: &str, prefix: &str) -> Result<Vec<(u32, bool, bool)>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT id, coalesce(json_extract(data,'$.unread'),0), coalesce(json_extract(data,'$.starred'),0)
+             FROM messages WHERE id >= ?2 AND id < ?3 AND account=?1",
+        )?;
+        let end = format!("{prefix}\u{10FFFF}");
+        let rows = q.query_map(params![account, prefix, end], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, unread, starred) = row?;
+            if let Some(uid) = id.strip_prefix(prefix).and_then(|u| u.parse().ok()) {
+                out.push((uid, unread, starred));
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// A cached message's state as the server reports it now.
@@ -53,9 +74,9 @@ pub struct FlagUpdate {
     pub pinned: bool,
     /// Its RFC 9979 keywords (`manage::keywords`).
     pub keywords: Keywords,
-    /// Its mailbox takes new keywords: where it doesn't, those set here
-    /// stay (`keywords::merged`).
-    pub keeps_keywords: bool,
+    /// The keywords its mailbox keeps: others set here stay
+    /// (`keywords::merged`).
+    pub kept: Keywords,
 }
 
 impl FlagUpdate {
@@ -71,7 +92,7 @@ impl FlagUpdate {
             self.mdn_sent || mail.mdn_sent,
         );
         let mut keywords =
-            crate::manage::keywords::merged(self.keywords, mail.keywords(), self.keeps_keywords);
+            crate::manage::keywords::merged(self.keywords, mail.keywords(), self.kept);
         if !self.starred {
             keywords = keywords.without(Keywords::FLAG_COLOR);
         }

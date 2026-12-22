@@ -1577,6 +1577,18 @@ sync-sieve-matches = coincide con
 
 sync-sieve-matches-the-pattern = coincide con el patrón
 
+sync-sieve-address-book = libreta de direcciones
+
+sync-sieve-this-server-cant-look-in-lists = Este servidor no puede buscar en libretas de direcciones ni listas con este filtro.
+
+sync-sieve-isnt-a-list-filters-can-use = «{ $list }» no es una lista que los filtros puedan usar.
+
+sync-sieve-this-server-cant-notify = Este servidor no puede avisar a nadie desde un filtro.
+
+sync-sieve-this-server-cant-leave-out-failure-notices = Este servidor no puede desactivar los avisos de error del correo que reenvía un filtro.
+
+sync-sieve-enter-the-address-notified = Introduce la única dirección a la que avisar.
+
 sync-sieve-the-account-has-no-room-for = la cuenta no tiene espacio para más filtros
 
 sync-sieve-the-server-is-busy-try-again = el servidor está ocupado; vuelve a intentarlo más tarde
@@ -1616,6 +1628,22 @@ sync-sieve-parse-comes-only-after-an-if = «{ $command }» solo va justo despué
 sync-sieve-parse-needs-a-test-and-a-block = «{ $command }» no está escrito como lo define Sieve: «if» y «elsif» reciben una condición y un bloque, y «else» solo un bloque.
 
 sync-sieve-parse-takes-no-test = «{ $command }» no recibe ninguna condición: ¿falta un «;» al final?
+
+sync-sieve-parse-needs-the-extension = «{ $command }» necesita la extensión «{ $extension }» en «require».
+
+sync-sieve-parse-ihave-names-extensions = «ihave» recibe nombres de extensiones, como una cadena o una lista de cadenas.
+
+sync-sieve-parse-error-takes-a-message = «error» recibe un solo mensaje.
+
+sync-sieve-parse-environment-takes = «environment» recibe el nombre de un elemento y los valores con que compararlo.
+
+sync-sieve-parse-convert-takes = «convert» recibe el tipo que se convierte, el tipo resultante y una lista de parámetros.
+
+sync-sieve-parse-argument-doesnt-fit = «{ $command }» no puede llevar «{ $argument }» aquí.
+
+sync-sieve-parse-write-it-like = Escribe «{ $argument }» así: { $example }
+
+sync-sieve-parse-needs-a-time-limit = «{ $argument }» necesita también «:bytimerelative» o «:bytimeabsolute».
 
 sync-sieve-the-script-is-too-long = El script es demasiado largo: Picacho sube scripts de hasta { $kb } KB.
 
@@ -2146,6 +2174,23 @@ sync-ldap-type-part-of-a-name-or-address = Escribe parte de un nombre o una dire
 sync-ldap-no-directory-server-was-found = No se encontró ningún servidor de directorio.
 
 sync-ldap-name-the-directorys-server-or-its = Indica el servidor del directorio (ldaps://ldap.example.com), o da un DN base con su dominio (ldap:///dc=example,dc=com) o inicia sesión como usuario@dominio para que se pueda encontrar.
+
+sync-ldap-the-current-password-is-wrong = La contraseña actual no es correcta.
+
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] El directorio rechazó la contraseña nueva.
+       *[why] El directorio rechazó la contraseña nueva: { $message }
+    }
+
+sync-ldap-the-directory-doesnt-let-you-change = El directorio no te permite cambiar esta contraseña.
+
+sync-ldap-changing-the-password-needs-encryption = La contraseña solo se puede cambiar a través de una conexión cifrada.
+
+sync-ldap-the-directory-doesnt-change-passwords = El directorio no permite cambiar contraseñas.
+
+sync-ldap-the-directory-didnt-say-whether-the-password = El directorio no indicó si se cambió la contraseña. Si la antigua deja de funcionar, usa la nueva.
+
+sync-ldap-write-a-new-password = Escribe una contraseña nueva.
 
 # src/sync/google/share.rs, src/sync/graph/share.rs and src/sync/ews/share.rs:
 # sharing calendars and contacts at Google, Microsoft 365 and Exchange.
@@ -2750,6 +2795,14 @@ sync-dns-address-not-tls = Indica el nombre del servicio, como dns.example, o un
 
 sync-dns-tls-address-invalid = Esa no es una dirección de DNS sobre TLS.
 
+sync-dns-address-not-quic = Indica el nombre del servicio, como dns.example, o una dirección quic://.
+
+sync-dns-quic-address-invalid = Esa no es una dirección de DNS sobre QUIC.
+
+sync-dns-quic-port-refused = DNS sobre QUIC no puede usar el puerto 53.
+
+sync-dns-service-without-quic = Este servicio no ofrece DNS sobre QUIC.
+
 sync-dns-encrypted-unavailable = No se puede usar el servicio de DNS cifrado.
 
 sync-dns-encrypted-timed-out = El servicio de DNS cifrado no respondió a tiempo.
@@ -2759,7 +2812,11 @@ sync-oauth-signed-request-needs-key = Este inicio de sesión solo acepta solicit
 
 sync-oauth-exchange-not-an-access-token = El servidor de inicio de sesión no dio un token de acceso para este servidor.
 
-sync-oauth-key-unsupported = Picacho acepta claves RSA de 2048 bits o más, o claves P-256.
+sync-oauth-key-kind-unsupported = Picacho acepta claves RSA de 2048 bits o más y claves P-256, Ed25519 y Ed448.
+
+sync-oauth-key-alg-not-taken = El servicio de inicio de sesión no acepta claves { $alg }. Pide a tu administrador una clave RSA o P-256.
+
+sync-oauth-token-bound-to-another-certificate = El servicio de inicio de sesión vinculó su token a otro certificado.
 
 sync-oauth-key-unreadable = El archivo no tiene una clave privada que Picacho pueda leer. No se admiten claves protegidas con frase de contraseña.
 

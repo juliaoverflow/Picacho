@@ -12,6 +12,10 @@ use crate::sync::carddav::{self, Card};
 
 #[path = "ldap_contacts.rs"]
 pub(crate) mod ldap_contacts;
+#[path = "ldap_password.rs"]
+pub(crate) mod ldap_password;
+#[path = "ldap_watch.rs"]
+pub(crate) mod ldap_watch;
 #[path = "tuta_list_shares.rs"]
 mod tuta_list_shares;
 
@@ -203,6 +207,12 @@ impl Backend {
     pub(super) fn keep_contacts(&self, cards: &[Card]) -> Result<()> {
         self.save_contacts(cards)
     }
+    /// Held, never over the network, while the cards, server or password of
+    /// the contacts source worked in are read and written back: changes a
+    /// directory sends (`ldap_watch`) come at any moment.
+    fn kept_lock(&self) -> Arc<Mutex<()>> {
+        self.account_lock(&key(CARDS))
+    }
     fn save_contacts(&self, cards: &[Card]) -> Result<()> {
         // Outside any source, every source's cards would be read together
         // and written into the first.
@@ -278,6 +288,7 @@ impl Backend {
     /// Notes (or, empty, forgets) who the contacts source worked in's own
     /// client certificate names.
     pub(super) fn note_contacts_client_certificate(&self, label: &str) -> Result<()> {
+        self.stop_directory_watch();
         self.set_card_pref(CLIENT_CERTIFICATE, label)
     }
     /// Signs in to a CardDAV server and reads its address books; the server
@@ -349,13 +360,17 @@ impl Backend {
         server.max_size = fetched.max_size;
         server.books = fetched.books;
         server.directories = fetched.directories;
-        #[cfg(not(test))]
-        if server.mail_account.is_empty() {
-            store::write_secret_text(&key(PASSWORD), kept)?;
+        {
+            let lock = self.kept_lock();
+            let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
+            #[cfg(not(test))]
+            if server.mail_account.is_empty() {
+                store::write_secret_text(&key(PASSWORD), kept)?;
+            }
+            #[cfg(test)]
+            let _ = kept;
+            self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
         }
-        #[cfg(test)]
-        let _ = kept;
-        self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
         self.replace_server_cards(cards)
     }
     /// Uses the address books of a JMAP account's server (JMAP for
@@ -942,6 +957,8 @@ impl Backend {
                 50,
             )?,
         };
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = self.contacts();
         let before = all.len();
         // A JMAP directory's person already in the address book isn't
@@ -1288,6 +1305,12 @@ impl Backend {
         self.replace_server_cards(fetched.cards)
     }
     fn replace_server_cards(&self, cards: Vec<Card>) -> Result<usize> {
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.replace_server_cards_held(cards)
+    }
+    /// `replace_server_cards`, with `kept_lock` held.
+    fn replace_server_cards_held(&self, cards: Vec<Card>) -> Result<usize> {
         let count = cards.len();
         let mut all: Vec<Card> = self
             .contacts()
@@ -1307,11 +1330,7 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.disconnect_contacts());
         }
-        let kept: Vec<Card> = self
-            .contacts()
-            .into_iter()
-            .filter(|c| !from_server(c))
-            .collect();
+        self.stop_directory_watch();
         #[cfg(not(test))]
         if self
             .contacts_server()
@@ -1319,12 +1338,23 @@ impl Backend {
         {
             self.give_up_dav_tokens(&key(PASSWORD));
         }
-        self.save_contacts(&kept)?;
-        self.set_card_pref(SERVER, "")?;
-        self.set_card_pref(SYNCED, "")?;
-        self.set_card_pref(CLIENT_CERTIFICATE, "")?;
-        #[cfg(not(test))]
-        store::delete_secret(&key(PASSWORD))?;
+        {
+            let lock = self.kept_lock();
+            let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let kept: Vec<Card> = self
+                .contacts()
+                .into_iter()
+                .filter(|c| !from_server(c))
+                .collect();
+            self.save_contacts(&kept)?;
+            self.set_card_pref(SERVER, "")?;
+            self.set_card_pref(SYNCED, "")?;
+            self.set_card_pref(CLIENT_CERTIFICATE, "")?;
+            self.set_card_pref(ldap_contacts::STATE, "")?;
+            self.forget_unsaved_password();
+            #[cfg(not(test))]
+            store::delete_secret(&key(PASSWORD))?;
+        }
         // Its own client certificate goes with it; a missing keychain
         // doesn't keep it connected.
         let _ = crate::sync::client_tls::forget(&contacts_certificate_owner());
@@ -1333,7 +1363,16 @@ impl Backend {
         // Its changes waiting are for a server it no longer has.
         self.forget_queue(&offline::contacts_queue_of(&id))?;
         if !id.is_empty() {
-            self.clear_source_keys(&id, &[CARDS, SERVER, SYNCED, CLIENT_CERTIFICATE])?;
+            self.clear_source_keys(
+                &id,
+                &[
+                    CARDS,
+                    SERVER,
+                    SYNCED,
+                    CLIENT_CERTIFICATE,
+                    ldap_contacts::STATE,
+                ],
+            )?;
         }
         self.forget_book_invitations(&id);
         Ok(())
@@ -1426,6 +1465,8 @@ impl Backend {
             }
             _ => card,
         };
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = self.contacts();
         // Google and Proton name a new card themselves.
         all.retain(|c| c.uid != saved.uid && c.uid != card_uid);
@@ -1642,8 +1683,8 @@ impl Backend {
                     return;
                 };
                 let named: Vec<(&String, &carddav::BookLimits)> = server
-                    .books
-                    .iter()
+                    .books_in_order()
+                    .into_iter()
                     .filter(|(_, b)| !b.name.is_empty())
                     .collect();
                 if self.single_book(&server).is_some() || named.is_empty() {
@@ -1777,8 +1818,7 @@ impl Backend {
         if let Some(id) = self.route_card(uid) {
             return self.in_contacts_source(&id, || self.delete_contact(uid));
         }
-        let mut all = self.contacts();
-        let Some(card) = all.iter().find(|c| c.uid == uid).cloned() else {
+        let Some(card) = self.contacts().into_iter().find(|c| c.uid == uid) else {
             return Ok(());
         };
         if from_server(&card)
@@ -1800,6 +1840,9 @@ impl Backend {
                 })
             })?;
         }
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.contacts();
         all.retain(|c| c.uid != uid);
         self.save_contacts(&all)
     }
@@ -1850,6 +1893,8 @@ impl Backend {
             t!("manage-contacts-no-contacts-were-found-in-that")
         );
         let count = added.len();
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = self.contacts();
         // As if each card in turn replaced any of its uid (the last of a
         // uid imported twice standing): by an index, not by going through
@@ -1908,6 +1953,8 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.clear_imported_contacts());
         }
+        let lock = self.kept_lock();
+        let _kept = lock.lock().unwrap_or_else(|e| e.into_inner());
         let kept: Vec<Card> = self.contacts().into_iter().filter(from_server).collect();
         self.save_contacts(&kept)
     }

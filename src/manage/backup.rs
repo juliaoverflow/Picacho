@@ -79,6 +79,7 @@ const NOT_BACKED_UP: &[&str] = &[
     "folder_layout:",
     "filters_meta:",
     "draft_removals:",
+    "draft_places:",
     "traffic:",
     "jmap_submissions:",
     "jmap_state:",
@@ -95,6 +96,7 @@ const NOT_BACKED_UP: &[&str] = &[
     "unified_push_",
     "relay_offer:",
     "imap_acl:",
+    "server_alerts:",
     // When lists were last shared with the server (each computer's own).
     "follow_ups_synced:",
     "snoozed_synced:",
@@ -119,6 +121,7 @@ const NOT_BACKED_UP: &[&str] = &[
     "sources_moved",
     "previews_cleaned",
     "subscriptions_backfilled",
+    "sender_fields_backfilled",
     // Fetched again: senders' logos.
     "bimi_logos",
     "bimi_marks",

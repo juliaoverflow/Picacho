@@ -230,8 +230,19 @@ reader-feedback-envelope-to = 信封收件人
 reader-feedback-arrived = 接收时间
 
 reader-feedback-failed-check = 未通过的检查
+reader-feedback-check = { $check ->
+        [adsp] 该域名声明会为所有邮件签名（ADSP）
+        [bodyhash] DKIM：正文在签名后被更改
+        [revoked] DKIM：密钥已被撤销
+        [signature] DKIM：签名验证失败
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] 其他
+    }
 reader-feedback-unaligned = 未对齐
 reader-feedback-dkim-signature = DKIM 签名
+reader-feedback-requested = 报告请求方
+reader-feedback-requested-by-signature = DKIM 签名（r=y）
 reader-feedback-spf-record = SPF 记录
 reader-feedback-delivery = 投递
 

@@ -4,7 +4,7 @@
 //! (URLAUTH=BINARY, RFC 5524), and lists the server keeps current
 //! (CONTEXT=SORT and CONTEXT=SEARCH, RFC 5267).
 use super::extension_tests::Peer;
-use super::protocol_tests::{backend, tls_fixture};
+use super::protocol_tests::{backend, end_server, tls_fixture};
 use super::*;
 use std::{net::TcpListener, sync::mpsc, time::Duration};
 
@@ -18,7 +18,7 @@ fn threads_subscriptions_conversions_and_urls() -> Result<()> {
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut subscribed: Vec<String> = vec!["Projects".into()];
-        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+        while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
                 let upper = command.to_ascii_uppercase();
                 if upper == "CAPABILITY" {
@@ -62,7 +62,7 @@ fn threads_subscriptions_conversions_and_urls() -> Result<()> {
                     p.send("* URLFETCH \"imap://qa@localhost/INBOX/;UID=7/;SECTION=2;URLAUTH=anonymous:internal:0123\" (BINARY ~{5}\r\nhe\0lo)\r\n");
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE bye\r\n{tag} OK done\r\n"));
-                    break 'connections;
+                    break;
                 } else {
                     panic!("Unexpected IMAP command: {command}");
                 }
@@ -142,7 +142,7 @@ fn threads_subscriptions_conversions_and_urls() -> Result<()> {
         b.fetch_url_part(&a, "imap://qa@localhost/INBOX/;UID=7")
             .is_err()
     );
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     let seen = server.join().unwrap();
     assert!(
         seen.iter()

@@ -6,7 +6,7 @@
 //!
 //! - IMAP: the `$Pinned` keyword (`sync::imap::PINNED_KEYWORD`), set with
 //!   `UID STORE`, kept per mailbox as keywords are. Where a mailbox won't
-//!   take it (read-only, no `w` right, PERMANENTFLAGS without `\*`), the
+//!   take it (read-only, no `w` right, or not in its PERMANENTFLAGS), the
 //!   pin is kept on this computer instead (`Backend::change_remote`).
 //! - JMAP: the `$pinned` keyword.
 //! - Microsoft Graph and Exchange (EWS): Exchange's own pin, as Outlook

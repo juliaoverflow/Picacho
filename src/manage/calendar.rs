@@ -152,6 +152,7 @@ const SOURCE_KEYS: &[&str] = &[
     proton_pim::DRIVE_TASKS,
     proton_pim::DRIVE_KEPT,
     CLIENT_CERTIFICATE,
+    calendar_order::ORDER_HERE,
 ];
 
 /// One source's parsed events, shared.
@@ -3553,13 +3554,7 @@ impl Backend {
         }
         let password = self.calendar_password()?;
         let previous = self.calendars();
-        let mut cals = caldav::calendars(&server, &password, self.calendar_tls(&server)?)?;
-        // Those of people the account is a delegate of, where chosen.
-        for delegated in self.delegated_calendars(&server, &password, &previous) {
-            if !cals.iter().any(|c| c.href == delegated.href) {
-                cals.push(delegated);
-            }
-        }
+        let cals = self.listed_calendars(&server, &password, &previous)?;
         let now = chrono::Utc::now().timestamp();
         // Only what changed since the last sync is downloaded, where the
         // server can say (sync token or ctag).

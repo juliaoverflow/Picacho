@@ -384,6 +384,42 @@ contacts-ldap-live-on = The directory is asked as you type.
 
 contacts-ldap-live-off = The directory is no longer asked as you type.
 
+# $who: who the server says is signed in: a DN or a user name
+contacts-ldap-signed-in-as = Signed in as { $who }
+
+contacts-ldap-signed-in-as-no-one = The directory takes you for an anonymous user.
+
+contacts-ldap-password = Directory password
+
+contacts-ldap-password-hint = Changes it in the directory, for everything that uses it.
+
+contacts-ldap-change-password = Change Password
+
+contacts-ldap-current-password = Current password
+
+contacts-ldap-new-password = New password
+
+contacts-ldap-new-password-again = New password again
+
+contacts-ldap-passwords-differ = The new passwords don't match.
+
+contacts-ldap-password-changed = Password changed
+
+# $error: what the keychain said
+contacts-ldap-password-not-saved = The password was changed, but this device couldn't save it. Write it down: Picacho forgets it when you quit. { $error }
+
+# $directory: a server and where in it people are looked for, as ldap.example.com (ou=Staff,dc=example,dc=com); $error: what the keychain said
+contacts-ldap-password-not-saved-for = The new password couldn't be saved for { $directory }, which has the same sign-in. Write it down: Picacho forgets it when you quit. { $error }
+
+contacts-ldap-password-chosen = The directory chose another password
+
+contacts-ldap-password-chosen-hint = This is your password now. It is shown only here.
+
+# Copies the password
+contacts-ldap-password-copy = Copy
+
+contacts-ldap-password-done = Done
+
 # Contacts' tabs.
 crm-people = People
 

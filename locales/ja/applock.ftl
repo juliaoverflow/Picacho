@@ -234,6 +234,8 @@ applock-policy-sets-authorities = { $count } 個の認証局が信頼されて�
 
 applock-policy-sets-sso = { $domains } のアドレスは { $issuer } でサインインします。
 
+applock-policy-sets-security-labels = メール作成時に選べるセキュリティラベル: { $labels }。
+
 applock-policy-sets-no-cli-automation = プログラムがコマンドラインから Picacho にメールについて問い合わせることはできません。
 
 applock-policy-sets-no-mcp = AI エージェント（Model Context Protocol サーバー）が Picacho にメールについて問い合わせることはできません。

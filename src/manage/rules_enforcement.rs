@@ -126,6 +126,7 @@ impl Backend {
         d: &'d Draft,
     ) -> Result<std::borrow::Cow<'d, Draft>> {
         use std::borrow::Cow;
+        crate::manage::security_label::check_carried(a, d)?;
         let from = crate::sync::smtp::mailbox_address(a, d).unwrap_or_else(|_| a.email.clone());
         let mut recipients = Vec::new();
         for list in [&d.to, &d.cc, &d.bcc] {

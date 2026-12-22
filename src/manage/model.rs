@@ -1648,6 +1648,15 @@ pub struct MailExtra {
     /// It is an emoji reaction to another message (RFC 9078, Gmail's),
     /// `manage::reactions`.
     reaction: Option<Box<crate::manage::reactions::Reaction>>,
+    /// Who it says wrote it (Author, RFC 9057), which no one vouches for
+    /// (`manage::author`).
+    authors: Box<[crate::manage::author::Author]>,
+    /// How sensitive its sender says it is (SIO-Label, RFC 7444),
+    /// `manage::security_label`.
+    security_label: Option<Box<crate::manage::security_label::SecurityLabel>>,
+    /// What kind of message its sender says it is (Message-Context, RFC
+    /// 3458), `manage::message_context`.
+    context: crate::manage::message_context::MessageContext,
 }
 impl MailExtra {
     fn is_empty(&self) -> bool {
@@ -1677,6 +1686,9 @@ impl MailExtra {
             && self.keywords.is_empty()
             && self.expires == 0
             && self.reaction.is_none()
+            && self.authors.is_empty()
+            && self.security_label.is_none()
+            && self.context.is_none()
     }
 }
 
@@ -1926,6 +1938,54 @@ impl Mail {
     pub fn set_reaction(&mut self, reaction: Option<crate::manage::reactions::Reaction>) {
         self.change_extra(reaction.is_none(), |e| e.reaction = reaction.map(Box::new));
     }
+    /// Who it says wrote it (Author, RFC 9057): never the sender, which is
+    /// From's (`manage::author`).
+    pub fn authors(&self) -> &[crate::manage::author::Author] {
+        self.extra.as_ref().map_or(&[], |e| &e.authors)
+    }
+    pub fn set_authors(&mut self, authors: Vec<crate::manage::author::Author>) {
+        self.change_extra(authors.is_empty(), |e| {
+            e.authors = authors.into_boxed_slice();
+        });
+    }
+    /// Its security label, as its sender claims it (SIO-Label, RFC 7444).
+    pub fn security_label(&self) -> Option<&crate::manage::security_label::SecurityLabel> {
+        self.extra
+            .as_ref()
+            .and_then(|e| e.security_label.as_deref())
+    }
+    pub fn set_security_label(
+        &mut self,
+        label: Option<crate::manage::security_label::SecurityLabel>,
+    ) {
+        self.change_extra(label.is_none(), |e| e.security_label = label.map(Box::new));
+    }
+    /// What kind of message its sender says it is (Message-Context).
+    pub fn context(&self) -> crate::manage::message_context::MessageContext {
+        self.extra
+            .as_ref()
+            .map_or_else(Default::default, |e| e.context)
+    }
+    pub fn set_context(&mut self, context: crate::manage::message_context::MessageContext) {
+        self.change_extra(context.is_none(), |e| e.context = context);
+    }
+    /// Whether it has any of the three above.
+    pub fn has_sender_fields(&self) -> bool {
+        !self.authors().is_empty() || self.security_label().is_some() || !self.context().is_none()
+    }
+    /// Takes those three from `parsed` where it has them: its source, whose
+    /// fields are whole where a listing's may not be, or its decrypted text.
+    pub fn take_sender_fields(&mut self, parsed: &Mail) {
+        if !parsed.authors().is_empty() {
+            self.set_authors(parsed.authors().to_vec());
+        }
+        if parsed.security_label().is_some() {
+            self.set_security_label(parsed.security_label().cloned());
+        }
+        if !parsed.context().is_none() {
+            self.set_context(parsed.context());
+        }
+    }
     /// Takes what only a message's source says from `parsed` (its source,
     /// read): its attachments and preview, and the headers a message list
     /// may not carry, where this row doesn't have them already.
@@ -1969,6 +2029,7 @@ impl Mail {
         if self.reaction().is_none() {
             self.set_reaction(parsed.reaction().cloned());
         }
+        self.take_sender_fields(parsed);
     }
     /// The color of its flag, when starred (RFC 9979 §3).
     pub fn flag_color(&self) -> Option<crate::manage::keywords::FlagColor> {
@@ -2093,6 +2154,19 @@ struct MailRecord {
     expires: i64,
     #[serde(default, deserialize_with = "lenient_reaction")]
     reaction: Option<crate::manage::reactions::Reaction>,
+    #[serde(default, deserialize_with = "lenient")]
+    authors: Vec<crate::manage::author::Author>,
+    #[serde(default, deserialize_with = "lenient")]
+    security_label: Option<crate::manage::security_label::SecurityLabel>,
+    #[serde(default)]
+    context: crate::manage::message_context::MessageContext,
+}
+/// A saved value, or its default where what was saved can't be read (a
+/// later version's): a message's row is never lost over it.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(
+    d: D,
+) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
 /// A saved reaction, or none where what was saved can't be read.
 fn lenient_reaction<'de, D: serde::Deserializer<'de>>(
@@ -2241,6 +2315,12 @@ struct MailRecordRef<'a> {
     // `json_extract(data,'$.reaction.to')`.
     #[serde(skip_serializing_if = "Option::is_none")]
     reaction: Option<&'a crate::manage::reactions::Reaction>,
+    #[serde(skip_serializing_if = "no_items")]
+    authors: &'a [crate::manage::author::Author],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security_label: Option<&'a crate::manage::security_label::SecurityLabel>,
+    #[serde(skip_serializing_if = "crate::manage::message_context::MessageContext::is_none")]
+    context: crate::manage::message_context::MessageContext,
 }
 fn no_text(s: &&str) -> bool {
     s.is_empty()
@@ -2279,6 +2359,9 @@ impl From<MailRecord> for Mail {
             keywords: r.keywords,
             expires: r.expires.max(0),
             reaction: r.reaction.map(Box::new),
+            authors: r.authors.into_boxed_slice(),
+            security_label: r.security_label.map(Box::new),
+            context: r.context,
         };
         Mail {
             id: r.id,
@@ -2379,6 +2462,9 @@ impl Mail {
             keywords: self.keywords(),
             expires: self.expires(),
             reaction: self.reaction(),
+            authors: self.authors(),
+            security_label: self.security_label(),
+            context: self.context(),
         }
     }
 }
@@ -2426,6 +2512,9 @@ impl InlineParts {
     /// The parts' bytes in all.
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+    pub fn each(&self) -> impl Iterator<Item = &std::sync::Arc<Vec<u8>>> {
+        self.parts.values()
     }
     /// At most this many parts are kept per message.
     pub const MAX_PARTS: usize = 1024;
@@ -2622,6 +2711,10 @@ pub struct Secret {
     /// The access token is DPoP-bound (`token_type` DPoP), not a bearer token.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dpop: bool,
+    /// The access token is bound to the certificate in `client_secret`
+    /// (RFC 8705 §3), shown to the servers it's sent to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub certificate_bound: bool,
 }
 /// Says which secrets are there, never what they are: one printed for
 /// debugging (`{:?}`, an error's details) would otherwise put passwords
@@ -2645,6 +2738,7 @@ impl std::fmt::Debug for Secret {
             .field("tuta_key", &kept(&self.tuta_key))
             .field("dpop_key", &kept(&self.dpop_key))
             .field("dpop", &self.dpop)
+            .field("certificate_bound", &self.certificate_bound)
             .finish()
     }
 }
@@ -2889,6 +2983,28 @@ pub struct Draft {
     /// apps in its Expires header (RFC 10080); nothing is deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    /// The security label it is sent with (SIO-Label, RFC 7444), one of
+    /// those the organization offers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_label: Option<crate::manage::security_label::SecurityLabel>,
+    /// The label of the message it answers or forwards, shown where its
+    /// own differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_label: Option<crate::manage::security_label::SecurityLabel>,
+    /// The Message-Context (RFC 3458) of the message it forwards.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::manage::message_context::MessageContext::is_none"
+    )]
+    pub context: crate::manage::message_context::MessageContext,
+    /// The file name of a recording made in the composer: alone, it makes
+    /// the draft a voice message (`message_context::of_draft`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub voice_note: String,
+    /// Set only while sending: it goes to a mailing list, which may put its
+    /// own address in From (`Backend::writes_to_list`).
+    #[serde(skip)]
+    pub to_list: bool,
     /// Set only while sending: Proton (or Tuta) holds it this many seconds
     /// before delivering it, so Undo takes it back from the service
     /// (`cancel_send`, `unschedule`) rather than Picacho waiting before
@@ -3110,6 +3226,15 @@ impl Draft {
         if !self.spell_language.is_empty() {
             h.update(b"spelling\0");
             h.update(self.spell_language.as_bytes());
+        }
+        // Added later, likewise: the draft's copy carries them.
+        if let Some(label) = &self.security_label {
+            h.update(b"security-label\0");
+            h.update(label.header_value().as_bytes());
+        }
+        if let Some(context) = crate::manage::message_context::of_draft(self).header_value() {
+            h.update(b"context\0");
+            h.update(context.as_bytes());
         }
         // Added later, likewise: how it is protected changes what's uploaded.
         if self.encrypt || self.sign || self.smime || self.encrypt_subject {

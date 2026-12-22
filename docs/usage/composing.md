@@ -14,6 +14,7 @@ Composer, formatting, attachments, send options, signatures, replies, forwards, 
 - **Voice notes** (the composer's waveform button, on Windows, macOS, Linux, Android and iOS;
   a phone asks for the microphone the first time): records from the default microphone while the footer shows the time and how loud it hears;
   **Stop and Attach** attaches it as an Ogg Opus file ("Voice note 2026-12-13 14.05.07.opus", about 240 KB a minute), and the trash button throws it away.
+  A voice note sent with no text and no other file is marked as a voice message (RFC 3458), which some mail and phone systems show as one.
   A recording stops and attaches by itself at 5 minutes. Sending waits until it's attached.
   Recipients play it in any mail app that plays Opus; in Picacho it plays in the reader.
 - Formatted messages are written as they will look: bold, italic, underline, strikethrough, code, headings, bulleted and numbered lists (Tab and Shift-Tab nest an item), quotes, links (⌘K/Ctrl+K asks for the address;
@@ -126,6 +127,10 @@ Composer, formatting, attachments, send options, signatures, replies, forwards, 
 - **Expiry date** (composer → **More** → **Set expiry date…**): when the message stops being valid, chosen with Send Later's picker (end of today, of tomorrow, of the week, in a week, in a month, or any day and time).
   It goes out as the Expires header (RFC 10080), so recipients' apps may show the message as expired after that;
   nothing is deleted. A bar above the message says when, with **Change** and **Remove**. Proton's own expiration, which deletes the message, is apart (**Proton options**).
+- **Security label**: where your organization offers labels ([managed deployment](managed.md)), a row above the recipients chooses one for the message; without any, there is no such row.
+  A reply or forward starts with the original's label where it is offered. Otherwise, or when you choose another, the row says what the original's was.
+  Mail a rule forwards, or that you redirect where it has to go as an attachment, keeps the original's label even where it isn't offered.
+  Encrypted with its subject hidden, a message hides its label too. Proton and Tuta can't send labels: remove it, or send from another account.
 - **Custom headers** (composer → **More** → **Add custom headers…**): headers of your own sent with the message, written one a line as `X-Name: value`.
   Only `X-` names are taken (not Picacho's own `X-Picacho-…`, `X-Priority` or `X-Auto-Response-Suppress`), at most 16, each name once, values without line breaks or tabs and up to 900 characters;
   non-ASCII values are encoded (RFC 2047). What can't be sent is explained under the editor and stops Send until fixed.

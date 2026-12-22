@@ -59,6 +59,10 @@ const LIST_HEADERS: &[&str] = &[
     "MT-Priority",
     // When it loses its validity (RFC 10080).
     "Expires",
+    // What its sender says of it (`mime::sender_fields`).
+    "Author",
+    "SIO-Label",
+    "Message-Context",
     "Content-Type",
     // Gmail's verdict on the sender (`mime::sender_authenticated`).
     "Authentication-Results",

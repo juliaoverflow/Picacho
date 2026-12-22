@@ -130,17 +130,19 @@ impl Backend {
             );
             c.require_rights(name, "i", t!("manage-backend-put-messages"))?;
             let target = c.mailbox(name)?;
-            let mut groups: Vec<(&Mail, Vec<u32>)> = Vec::new();
+            let mut groups: Vec<Vec<&Mail>> = Vec::new();
             for m in mails.iter().filter(|m| m.uid > 0) {
-                match groups.iter_mut().find(|(first, _)| {
-                    first.remote_folder == m.remote_folder && same_validity(first, m)
-                }) {
-                    Some((_, uids)) => uids.push(m.uid),
-                    None => groups.push((m, vec![m.uid])),
+                match groups
+                    .iter_mut()
+                    .find(|g| g[0].remote_folder == m.remote_folder && same_validity(g[0], m))
+                {
+                    Some(group) => group.push(m),
+                    None => groups.push(vec![m]),
                 }
             }
-            for (first, uids) in groups {
-                c.select_for(first)?;
+            for group in groups {
+                let (_, group) = c.all_here(&group)?;
+                let uids: Vec<u32> = group.iter().map(|m| m.uid).collect();
                 // RFC 9738: no more in one command than the server takes.
                 let batch = c.batch(200, true);
                 for chunk in uids.chunks(batch) {
@@ -190,7 +192,7 @@ impl Backend {
         } else {
             Vec::new()
         };
-        let draft = Draft {
+        let mut draft = Draft {
             account: a.id.clone(),
             to: to.join(", "),
             subject: forward_subject(&self.real_subject(m)),
@@ -204,6 +206,7 @@ impl Backend {
             id,
             ..Draft::default()
         };
+        self.label_forward(&mut draft, m);
         self.send(a, &draft)
     }
 
@@ -223,7 +226,7 @@ impl Backend {
         } else {
             Vec::new()
         };
-        let draft = Draft {
+        let mut draft = Draft {
             account: a.id.clone(),
             to: to.join(", "),
             subject: forward_subject(&sent.subject),
@@ -233,6 +236,7 @@ impl Backend {
             id,
             ..Draft::default()
         };
+        self.label_forward(&mut draft, sent);
         self.send(a, &draft)
     }
 

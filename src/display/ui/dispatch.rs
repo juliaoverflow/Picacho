@@ -239,6 +239,7 @@ impl MailApp {
             | Action::SearchServerContacts
             | Action::RenameAddressBook(_)
             | Action::DeleteAddressBook(_)) => self.contacts_action(action, w, cx),
+            Action::LdapPassword(action) => self.ldap_password_action(action, w, cx),
             Action::ServerExtras(action) => self.server_extra_action(action, w, cx),
             Action::Proton(action) => self.proton_action(action, w, cx),
             Action::ProtonSecurity(action) => self.security_action(action, w, cx),
@@ -1167,6 +1168,9 @@ impl MailApp {
                 if page == Page::Privacy {
                     // What programs asked since it was last shown.
                     self.load_agent_activity(cx);
+                }
+                if page == Page::Network {
+                    self.check_network_dns(cx);
                 }
                 if page == Page::Developer {
                     // Changes made to the keychain outside Picacho since.

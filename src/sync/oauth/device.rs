@@ -139,7 +139,7 @@ fn wait(
             Err(e) => return Err(e),
         };
         if answer.status.is_success() {
-            return issued(answer.value, client.dpop.is_some());
+            return issued(answer, client);
         }
         match answer.value["error"].as_str() {
             Some("authorization_pending") => {}
@@ -190,6 +190,7 @@ struct Route {
     token: String,
     client_id: String,
     client_auth: ClientAuth,
+    keys: mtls::KeyMethods,
     scope: String,
     issuer: Option<String>,
     dpop: Option<dpop::DpopKey>,
@@ -218,6 +219,7 @@ fn route(account: &Account, more: &[&str]) -> Result<Route> {
             device,
             client_id,
             client_auth: metadata.client_auth,
+            keys: metadata.keys.clone(),
             scope,
             dpop: dpop_for(account, &metadata)?,
             token: metadata.token,
@@ -241,6 +243,7 @@ fn route(account: &Account, more: &[&str]) -> Result<Route> {
                 token: token.to_owned(),
                 client_id: account.client_id.clone(),
                 client_auth: ClientAuth::Post,
+                keys: Default::default(),
                 scope: std::iter::once(base)
                     .chain(more.iter().copied())
                     .collect::<Vec<_>>()
@@ -288,6 +291,7 @@ pub fn authorize(
         secret: &account.client_secret,
         auth: route.client_auth,
         issuer: route.issuer.as_deref().unwrap_or_default(),
+        keys: &route.keys,
         dpop: route.dpop.as_ref(),
     };
     // A proof belongs to token requests only (RFC 9449 §5).
@@ -315,6 +319,7 @@ pub fn authorize(
         token: route.token,
         issuer: route.issuer,
         client_auth: route.client_auth,
+        keys: route.keys,
         scope: route.scope,
         tokens: Some(Box::new(tokens)),
         asserted: false,

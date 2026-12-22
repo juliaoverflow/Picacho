@@ -39,18 +39,23 @@ fn observe(config: &serde_json::Value) -> Result<serde_json::Value> {
     );
     Ok(serde_json::from_slice(&result.stdout)?)
 }
-#[test]
-#[ignore = "requires local Dovecot 2.4, Python 3, OpenSSL and loopback sockets"]
-fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
+/// The local server, offering only `capability` where that isn't empty.
+fn start(capability: &str) -> Result<(Server, serde_json::Value)> {
     let child = Command::new("python3")
         .arg("scripts/local-mail-server.py")
+        .env("PICACHO_FIXTURE_CAPABILITY", capability)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
     let mut server = Server(child);
     let mut line = String::new();
     BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line)?;
-    let config: serde_json::Value = serde_json::from_str(&line)?;
+    Ok((server, serde_json::from_str(&line)?))
+}
+#[test]
+#[ignore = "requires local Dovecot 2.4, Python 3, OpenSSL and loopback sockets"]
+fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
+    let (_server, config) = start("")?;
     let cert = std::fs::read(
         config["certificate"]
             .as_str()
@@ -112,5 +117,113 @@ fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
     assert_eq!(observe(&config)?["imap"].as_array().unwrap().len(), 2);
     drop(b);
     std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// What Picacho does without extensions, on a real server offering bare
+/// IMAP4rev1: nothing another app marked deleted is removed by renaming a
+/// folder or by drafts, an edited draft has one copy, and what another app
+/// did to older mail shows. With all of them, drafts and labels too.
+#[test]
+#[ignore = "requires local Dovecot 2.4, Python 3, OpenSSL and loopback sockets"]
+fn dovecot_matches_without_its_extensions() -> Result<()> {
+    for capability in ["IMAP4rev1", ""] {
+        let (_server, config) = start(capability)?;
+        let cert = std::fs::read(config["certificate"].as_str().context("certificate")?)?;
+        let account = |a: &mut Account| a.incoming_port = config["imap"].as_u64().unwrap() as u16;
+        let (b, mut a, path) = protocol_tests::backend(&cert)?;
+        account(&mut a);
+        // Another app on the same mailbox.
+        let (other, mut o, other_path) = protocol_tests::backend(&cert)?;
+        account(&mut o);
+        let run = |folder: &str, commands: &[&str]| {
+            other.with_imap(&o, |c| {
+                c.select(folder)?;
+                for command in commands {
+                    c.session.run_command_and_check_ok(command)?;
+                }
+                Ok(())
+            })
+        };
+        let bare = !capability.is_empty();
+        b.with_imap(&a, |c| {
+            let ext = c.extensions()?;
+            assert_eq!(
+                (ext.uidplus, ext.unselect, ext.condstore),
+                (!bare, !bare, !bare)
+            );
+            Ok(())
+        })?;
+
+        // Older mail read, starred and labelled elsewhere.
+        assert_eq!(b.sync(&a, Folder::Inbox, 300)?.len(), 3);
+        run(
+            "INBOX",
+            &[
+                "UID STORE 1 +FLAGS (\\Seen)",
+                "UID STORE 2 +FLAGS (\\Flagged Work)",
+            ],
+        )?;
+        b.sync(&a, Folder::Inbox, 1)?;
+        let mail = b.store.messages(&a.id, Folder::Inbox, 300)?;
+        let mail = |uid: u32| mail.iter().find(|m| m.uid == uid).unwrap();
+        assert!(!mail(1).unread && mail(2).unread && mail(3).unread);
+        assert!(mail(2).starred && !mail(1).starred);
+        assert_eq!(mail(2).labels(), ["Work"]);
+        b.change(&a, mail(3), Change::Label("Home".into(), true))?;
+
+        // A folder left (as renaming it does) keeps what is marked deleted.
+        run("INBOX", &["UID COPY 1:3 Archive"])?;
+        run("Archive", &["UID STORE 1 +FLAGS (\\Deleted)"])?;
+        b.with_imap(&a, |c| {
+            assert_eq!(c.select("Archive")?.exists, 3);
+            c.leave("Archive")?;
+            assert_eq!(c.select("Archive")?.exists, 3);
+            Ok(())
+        })?;
+
+        // An edited draft, with another app's message marked deleted.
+        run("INBOX", &["CREATE Drafts", "UID COPY 1 Drafts"])?;
+        run("Drafts", &["UID STORE 1 +FLAGS (\\Deleted)"])?;
+        // The folder is new: listed with the next connection.
+        b.disconnect(&a.id);
+        let mut d = Draft {
+            id: "mine".into(),
+            account: a.id.clone(),
+            to: "bo@example.com".into(),
+            subject: "Plans".into(),
+            ..Draft::default()
+        };
+        for body in ["First", "Second", "Third"] {
+            d.body = body.into();
+            b.store.save_draft(&d)?;
+            b.sync_drafts(&a)?;
+            b.sync_drafts(&a)?;
+            d = b.store.draft("mine")?.unwrap();
+        }
+        assert_eq!(b.store.drafts(&a.id)?.len(), 1);
+        let count = |criteria: &str| {
+            b.with_imap(&a, |c| {
+                c.select("Drafts")?;
+                Ok(c.uid_search(criteria)?.len())
+            })
+        };
+        assert_eq!(count("UNDELETED")?, 1);
+        assert_eq!(count("DELETED")?, if bare { 3 } else { 1 });
+        // Restored by the other app: the earlier copies go, it stays.
+        run("Drafts", &["UID STORE 1 -FLAGS (\\Deleted)"])?;
+        b.sync_drafts(&a)?;
+        assert_eq!((count("ALL")?, count("DELETED")?), (2, 0));
+
+        // A watch, stopped while it waits.
+        let b = Arc::new(b);
+        b.watch_inbox(&a, |_| {});
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        b.stop_watching(&a.id);
+        b.disconnect(&a.id);
+        other.disconnect(&o.id);
+        std::fs::remove_dir_all(path)?;
+        std::fs::remove_dir_all(other_path)?;
+    }
     Ok(())
 }

@@ -158,3 +158,19 @@ network-dns-over-https = DNS over HTTPS
 network-dns-over-tls = DNS over TLS
 
 network-dot-address-caption = サービス名。ポートが 853 以外ならポートも付けます（例: dns.example、dns.example:853）。
+
+network-dns-over-quic = DNS over QUIC
+
+network-doh-network = ネットワークの DNS サーバー
+
+network-doh-network-caption = ネットワークの DNS サーバーが対応していれば暗号化し、対応していなければ「オフ」と同じように調べます。
+
+network-dns-now-checking = ネットワークの対応状況を確認しています…
+
+network-dns-now-encrypted = 現在は暗号化されています。{ $protocol }、ネットワークの DNS サーバー（{ $resolver }）。
+
+network-dns-now-not-offered = 現在は暗号化されていません。ネットワークの DNS サーバーに、Picacho が使える暗号化接続がありません。
+
+network-dns-now-unverified = 現在は暗号化されていません。ネットワークの DNS サーバーは対応していますが、接続先が本物か確認できませんでした。
+
+network-dns-now-local = 現在、Picacho では暗号化していません。このコンピューター上の DNS サーバーが応答しており、暗号化しているかどうかは Picacho にはわかりません。

@@ -89,7 +89,7 @@ fn htu(url: &url::Url) -> String {
 
 /// Whether a server's listed algorithms include the one proofs use.
 pub fn offered(algs: &[String]) -> bool {
-    algs.iter().any(|a| a == ALG)
+    jose::takes(algs, ALG)
 }
 
 static NONCES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());

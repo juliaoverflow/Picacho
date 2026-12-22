@@ -10,4 +10,5 @@ What it sets is enforced where each setting lives: `install` (from `Store::open`
 `translate::keys::deepl`/`libretranslate` return nothing under `disable_external_ai`;
 `CloudKind::available_here` and `Backend`'s sharer follow `cloud_allowed`; `automation::Gate` follows `disable_cli_automation`, `disable_mcp` and `automation_scope` (`AllowedAutomationScopes`, which a wrong name turns into `off` alone rather than nothing), and `display/applock_programs.rs` offers only `automation_scope_allowed` tiers;
 `display/applock.rs` shows the passcode screen (`lock_setup_screen`, as locked) until a required lock has one, encrypts the database as the window opens (`enforce_database_encryption`) and refuses decrypting, and Settings → Privacy's `policy_group` lists it all;
-the account setup's `apply_settings` takes `sso_for(email)`.
+the account setup's `apply_settings` takes `sso_for(email)`;
+the composer offers `security_labels` (each written as an SIO-Label header, so an ADMX list or one text value can hold them: `parse_security_labels`).

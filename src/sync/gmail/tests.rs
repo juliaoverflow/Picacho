@@ -721,3 +721,10 @@ fn text_and_files_are_read_apart() -> Result<()> {
     assert_eq!(fake.lock().unwrap().raws, 0);
     Ok(())
 }
+
+#[test]
+fn listings_ask_for_what_senders_say() {
+    for name in crate::sync::mime::sender_fields::NAMES {
+        assert!(LIST_HEADERS.contains(&name), "{name}");
+    }
+}

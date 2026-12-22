@@ -163,6 +163,12 @@ pub(crate) struct ImapSession {
     client: Client,
     tags: TagGenerator,
     buffer: Vec<u8>,
+    /// Whose `[ALERT]`s its server's are (`imap_alerts`).
+    account: String,
+    /// The connection failed or was signed out of: nothing more is sent.
+    ended: bool,
+    /// An IDLE was left without DONE, as its wait was interrupted.
+    idling: bool,
 }
 impl ImapSession {
     /// A session on a connection whose greeting was already read.
@@ -177,7 +183,14 @@ impl ImapSession {
             client: Client::new(options),
             tags: TagGenerator::new(),
             buffer: vec![0; 16 * 1024],
+            account: String::new(),
+            ended: false,
+            idling: false,
         }
+    }
+    /// Notes the server's `[ALERT]`s as `account`'s.
+    pub(crate) fn alerts_for(&mut self, account: &str) {
+        account.clone_into(&mut self.account);
     }
     pub(crate) fn get_ref(&self) -> &ImapStream {
         &self.stream
@@ -186,6 +199,24 @@ impl ImapSession {
     /// reads what it needs to hear. With `waiting` (IDLE), a read that
     /// runs out of time is `Pumped::TimedOut`, not an error.
     fn pump(&mut self, waiting: bool) -> ImapResult<Pumped> {
+        let pumped = self.pump_once(waiting);
+        match &pumped {
+            Ok(Pumped::Event(
+                Event::StatusReceived { .. }
+                | Event::CommandRejected { .. }
+                | Event::RawCommandRejected { .. }
+                | Event::AuthenticateStatusReceived { .. }
+                | Event::IdleRejected { .. },
+            ))
+            | Ok(Pumped::Unreadable(client::Error::MalformedMessage { .. })) => {
+                super::imap_alerts::note(&self.account, self.client.received_bytes());
+            }
+            Ok(_) => {}
+            Err(_) => self.ended = true,
+        }
+        pumped
+    }
+    fn pump_once(&mut self, waiting: bool) -> ImapResult<Pumped> {
         loop {
             match self.client.next() {
                 Ok(event) => return Ok(Pumped::Event(event)),
@@ -402,8 +433,16 @@ impl ImapSession {
     pub(crate) fn noop(&mut self) -> ImapResult<()> {
         self.run_command_and_check_ok("NOOP")
     }
-    pub(crate) fn close(&mut self) -> ImapResult<()> {
-        self.run_command_and_check_ok("CLOSE")
+    /// Leaves the selected mailbox, `name` (a wire name), on a server
+    /// without UNSELECT. CLOSE alone would expunge the mail marked deleted
+    /// there; after EXAMINE it removes nothing (RFC 9051 §6.4.1), and a
+    /// refused EXAMINE leaves no mailbox selected (§6.3.2).
+    pub(crate) fn close_unchanged(&mut self, name: &str) -> ImapResult<()> {
+        match self.examine(name) {
+            Ok(_) => self.run_command_and_check_ok("CLOSE"),
+            Err(ImapError::No(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
     pub(crate) fn expunge(&mut self) -> ImapResult<()> {
         self.run_command_and_check_ok("EXPUNGE")
@@ -420,6 +459,31 @@ impl ImapSession {
     }
     /// LOGOUT. The server says BYE and closes the connection.
     pub(crate) fn logout(&mut self) -> ImapResult<()> {
+        let result = self.say_logout();
+        self.ended = true;
+        result
+    }
+    /// LOGOUT, if the connection still works and it wasn't sent: a session
+    /// that is let go for any reason ends so (RFC 9051 §3.4).
+    pub(crate) fn sign_off(&mut self) {
+        if self.ended {
+            return;
+        }
+        if !self.stream.stopping() {
+            let _ = self.logout();
+            return;
+        }
+        // Interrupted: the server is still told, but not heard.
+        self.ended = true;
+        let done = if self.idling { "DONE\r\n" } else { "" };
+        let tag = self.tags.generate();
+        let goodbye = format!("{done}{} LOGOUT\r\n", tag.as_ref());
+        let _ = self
+            .stream
+            .write_all(goodbye.as_bytes())
+            .and_then(|()| self.stream.flush());
+    }
+    fn say_logout(&mut self) -> ImapResult<()> {
         match self.run_command_and_check_ok("LOGOUT") {
             Err(ImapError::ConnectionLost) => Ok(()),
             other => other,
@@ -569,6 +633,11 @@ impl ImapSession {
         let mut idling = false;
         loop {
             let news = match self.pump(idling)? {
+                // Interrupted: `sign_off` ends it.
+                Pumped::TimedOut if self.stream.stopping() => {
+                    self.idling = true;
+                    return Ok(IdleOutcome::TimedOut);
+                }
                 Pumped::TimedOut => {
                     self.done();
                     idling = false;
@@ -788,18 +857,25 @@ mod tests {
             ("", IdleOutcome::TimedOut),
             ("* 4 EXISTS\r\n", IdleOutcome::MailboxChanged),
             (
+                "* OK [ALERT] Down at 18:00\r\n",
+                IdleOutcome::MailboxChanged,
+            ),
+            (
                 "* ESEARCH (TAG \"x\") ADDTO (1 7)\r\n",
                 IdleOutcome::MailboxChanged,
             ),
         ] {
             let (port, cert, server) = idle_server(during);
             let mut session = session(port, &cert);
+            session.alerts_for("idle-test");
             let wait = if during.is_empty() {
                 Duration::from_millis(300)
             } else {
                 Duration::from_secs(5)
             };
             assert_eq!(session.idle_wait(wait).unwrap(), outcome, "{during}");
+            let alerts = super::super::imap_alerts::take("idle-test");
+            assert_eq!(!alerts.is_empty(), during.contains("ALERT"), "{alerts:?}");
             session.noop().unwrap();
             session.logout().unwrap();
             let seen = server.join().unwrap();

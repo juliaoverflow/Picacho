@@ -82,6 +82,22 @@ impl Backend {
         self.connect_on_device(&next, &[], cancel)
     }
 
+    /// The TLS settings for the web servers `secret`'s sign-in is sent to:
+    /// the account's (`account_tls`), showing the certificate the access
+    /// token is bound to (RFC 8705 §3) where it is to one. Only one can be
+    /// shown, and the token is no use with another.
+    pub(super) fn token_tls(
+        &self,
+        a: &Account,
+        secret: &Secret,
+    ) -> Result<crate::sync::trust::Tls> {
+        let tls = self.account_tls(a)?;
+        Ok(match oauth::mtls::bound(secret)? {
+            Some(certificate) => tls.with_client(Some(certificate)),
+            None => tls,
+        })
+    }
+
     /// The key a sign-in signs with in place of a client secret (a private
     /// key or a service account's), kept in the keychain since; empty where
     /// it has none.
@@ -157,6 +173,50 @@ mod tests {
         assert!(refused("token of ana@noted.example", &headers).is_some());
         assert!(wanted(&Holder::account(&ana)).is_some());
         assert!(wanted(&Holder::account(&bo)).is_none());
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
+    /// RFC 8705 §3: an Exchange account's token goes with the certificate it
+    /// is bound to, over EWS and ActiveSync; one that isn't bound goes
+    /// without.
+    #[test]
+    fn exchange_is_shown_the_certificate_a_token_is_bound_to() -> Result<()> {
+        use crate::sync::oauth::test_server::{TlsServer, json};
+        let server = TlsServer::start(|_| json(500, serde_json::json!({})));
+        let path = std::env::temp_dir().join(format!("picacho-bound-{}", uuid::Uuid::new_v4()));
+        let mut b = Backend::new(Arc::new(Store::open(&path)?));
+        b.test_certificate = Some(server.certificate.clone());
+        let mut account = Account {
+            id: "bound".into(),
+            email: "ana@bound.example".into(),
+            oauth: true,
+            sso: Some(crate::manage::model::Sso {
+                issuer: "https://id.example".into(),
+                scope: String::new(),
+            }),
+            ews_url: format!("{}/EWS/Exchange.asmx", server.origin),
+            ..Account::new(Provider::Ews)
+        };
+        let (cert, key) = crate::sync::client_tls::tests::made("Picacho", 30);
+        let pem = [key.private_key_to_pem_pkcs8()?, cert.to_pem()?].concat();
+        for certificate_bound in [true, false] {
+            let secret = Secret {
+                access_token: "at".into(),
+                client_secret: String::from_utf8(pem.clone())?,
+                certificate_bound,
+                ..Default::default()
+            };
+            assert!(b.check_ews(&mut account, &secret).is_err());
+            let seen = server.seen();
+            assert!(seen.iter().any(|s| s.request.path.contains("EWS")));
+            assert!(seen.iter().any(|s| s.request.path.contains("ActiveSync")));
+            for s in &seen {
+                assert_eq!(s.shown.len(), usize::from(certificate_bound));
+                assert_eq!(s.request.header("authorization"), Some("Bearer at"));
+            }
+        }
         drop(b);
         std::fs::remove_dir_all(path)?;
         Ok(())

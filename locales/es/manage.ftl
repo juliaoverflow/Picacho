@@ -105,7 +105,6 @@ manage-backend-the-server-omitted-requested-headers-cached = El servidor no envi
 
 manage-backend-the-server-reset-this-mailboxs-message = El servidor restableció las identidades de los mensajes de este buzón. Actualiza este buzón.
 
-manage-backend-duplicate-imap-flags-response = Respuesta IMAP de marcas duplicada
 
 manage-backend-duplicate-imap-header-response = Respuesta IMAP de cabeceras duplicada
 

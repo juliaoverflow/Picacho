@@ -96,7 +96,6 @@ manage-backend-the-server-omitted-requested-headers-cached = O servidor deixou d
 
 manage-backend-the-server-reset-this-mailboxs-message = O servidor redefiniu as identidades das mensagens desta caixa de correio. Atualize esta caixa de correio.
 
-manage-backend-duplicate-imap-flags-response = Resposta de flags IMAP duplicada
 
 manage-backend-duplicate-imap-header-response = Resposta de cabeçalho IMAP duplicada
 

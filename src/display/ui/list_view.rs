@@ -927,14 +927,23 @@ impl MailApp {
         // Sent mail names the alias it went out as, in place of the address.
         let sent_alias = self.sent_alias(m);
         // A mailbox kept to its aliases sent it as the alias.
-        let sender = match self.mask_for(m) {
-            Some(k) if k.sent => k.sender(),
+        let mask = self.mask_for(m);
+        let author = self
+            .row_author(m)
+            .filter(|_| sent_alias.is_none() && mask.is_none());
+        let sender = match (&mask, &author) {
+            (Some(k), _) if k.sent => k.sender(),
+            (_, Some(author)) => author.clone(),
             _ => m.sender.to_string(),
         };
         let address =
-            (sent_alias.is_none() && !m.from.is_empty() && !m.from.eq_ignore_ascii_case(&m.sender))
+            (sent_alias.is_none() && !m.from.is_empty() && !m.from.eq_ignore_ascii_case(&sender))
                 .then(|| m.from.clone());
-        let spoken_row = self.spoken_row(m, &sender);
+        let spoken_row = match &author {
+            // The list's address, which the row shows beside the name.
+            Some(_) => self.spoken_row(m, &format!("{sender}, {}", m.from)),
+            None => self.spoken_row(m, &sender),
+        };
         // Tinted with its first colored label's color.
         let (fill, fill_hover) = self.row_fill(m, highlighted);
         div()
@@ -1275,6 +1284,7 @@ impl MailApp {
         if reader::expired_now(m) {
             parts.push(t!("reader-expired").to_owned());
         }
+        parts.extend(self.spoken_sender_fields(m));
         if !m.snippet.is_empty() {
             parts.push(self.hide_codes(m, &m.snippet).chars().take(140).collect());
         }

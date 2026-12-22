@@ -335,6 +335,16 @@ impl PrintItem {
                 rows.push((label, value.to_owned()));
             }
         };
+        // Whatever fields are chosen: how sensitive it is goes with it.
+        add(
+            true,
+            t!("security-label-print"),
+            &self
+                .mail
+                .security_label()
+                .map(|l| l.title())
+                .unwrap_or_default(),
+        );
         add(fields.from, t!("html-print-from"), &self.from);
         add(fields.to, t!("html-print-to"), &self.mail.to);
         add(fields.cc, t!("html-print-cc"), self.mail.cc());

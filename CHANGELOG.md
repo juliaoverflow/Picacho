@@ -13,11 +13,79 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Security labels.** Mail an organization marks for its sensitivity (RFC
+  7444), such as SECRET, shows the marking in its own colors across the top
+  of the message, in the list and on paper. It's the sender's claim, and
+  Picacho says so. An organization's policy can offer labels in the
+  composer; replies and forwards start with the original's, or say where
+  they differ. Proton and Tuta can't carry labels, so a labelled message
+  isn't sent through them.
+- **Who wrote a mailing list message.** Lists that send with their own
+  address can name the writer apart (RFC 9057), and Picacho shows both. On
+  mail that didn't come through a list, the name is marked as not verified.
+  Your own mail to a list you get mail from names you the same way.
+- **Voice mail, faxes and pages get an icon** where their sender says what
+  they are (RFC 3458), and `has:voice-message` and `has:fax` find them. A
+  voice note sent on its own is marked as a voice message.
+- **Calendars in the order your server keeps.** Where a CalDAV server keeps
+  your calendars in an order of its own (WebDAV ordered collections, RFC
+  3648), Picacho lists them in it, and **Move Up** and **Move Down** change it
+  there. Apple's calendar order still comes first where your calendars have
+  one. Address books are listed in the server's order too.
+- **Change your directory password.** For an LDAP directory you sign in to
+  with a password, Settings → Contacts has **Change Password** where the
+  server offers it. The new one is saved in the keychain, also for other
+  address books that use the same sign-in.
+- **See who a directory takes you for.** An LDAP directory's settings show
+  who the server says you're signed in as, which helps with Kerberos and
+  client certificates.
+- **Directories send only what changed.** An LDAP server that keeps track of
+  changes, such as OpenLDAP, no longer sends everyone each time. People stay
+  the same contact when they're renamed there. On a computer, changes show
+  as they're made.
+- **Directory results in order.** Where a directory has more people than are
+  kept or shown, you get the first by name, if the server can sort.
+- **Your network's own DNS, encrypted when it offers that.** Settings →
+  Network → Encrypted DNS has **My network's resolver** (RFC 9462): lookups
+  are encrypted where the resolver proves it's the same one, and a line
+  says whether they are now. Otherwise they go to the system's DNS as
+  before.
+- **DNS over QUIC.** Encrypted DNS can use it (RFC 9250) with Quad9 or a
+  service you name, on UDP port 853 or the port you give.
+- **Sign in to your organization with a certificate.** Where your
+  administrator registered Picacho with a certificate (mutual TLS, RFC 8705),
+  choose a key file that holds both. Tokens tied to the certificate work with
+  Exchange and JMAP, and with calendar and contacts servers that share the
+  sign-in.
+- **Ed25519 and Ed448 key files.** An organization's sign-in takes them
+  where its service lists them (RFC 9864).
+- **Why a DNS lookup failed.** Sync Diagnostics' security checks and Domain
+  health show what your DNS server says: blocked, filtered, an expired
+  signature (RFC 8914).
+- **Server filters can send mail on without failure notices.** Where the
+  mail server has it (RFC 6009), **Send on** has **No failure notices**: if
+  mail can't be delivered to the address, nobody is told.
+- **Filter scripts can ask what the server has.** A script written by hand
+  can use an extension after an `ihave` test (RFC 5463) without requiring
+  it. Picacho also checks `environment`, `convert`, delivery reports and
+  time limits, and names the line that uses an extension the script
+  doesn't require.
+- **Server filters can look in your address book.** Where the mail server
+  has it, as Proton does, a filter can test whether a sender or recipient is
+  in the address book the server keeps, so mail from strangers can go to a
+  folder of its own.
+- **Server filters can notify another address.** Where the server can, a
+  filter sends a short email to an address you choose, such as your phone's,
+  for each message it matches, with a subject you write or the message's own.
+- **Clearer reports of failed DKIM signatures.** The card says what went
+  wrong in words, and whether the signature asked for the report (RFC 6651).
+  Domain health shows where your domain asks for such reports.
 - **Warning about sign-in codes sent by someone else.** A message that wants
   you to enter a code at a sign-in page such as microsoft.com/devicelogin
   has a warning above it: a code you didn't ask for yourself can let someone
   else into your account. The page is the real one, so the link alone doesn't
-  give such mail away.
+  give such mail away. QR codes for such a page, in pictures shown or
+  attached, get it too.
 - **Servers can ask for a newer or stronger sign-in.** When a mail,
   calendar, contacts or storage server refuses a sign-in because it's too
   old or wasn't strong enough (RFC 9470), Picacho says so, and signing in again
@@ -3086,6 +3154,46 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Renaming a folder never removes mail from it.** On IMAP servers without
+  UNSELECT, renaming the open folder permanently removed messages another app
+  had marked deleted.
+- **What your mail server warns of is shown.** Notices such as a planned
+  shutdown, a full mailbox or an expiring password show as a notification
+  wherever the server sends them, also while signing in and waiting for
+  mail. Each shows once a day at most, even with the account's notifications
+  off.
+- **Labels, pins and marks reach more IMAP servers.** Servers that don't say
+  which marks a folder keeps, or list them one by one, no longer have labels
+  refused or marks kept on this computer only.
+- **Drafts no longer pile up on some IMAP servers.** Where an earlier copy
+  couldn't be removed, the same draft was uploaded again with every check.
+- **Older mail read, starred or labelled in another app shows so** on IMAP
+  servers that don't track changes (CONDSTORE). Read and starred show within
+  about ten minutes, labels in large folders later.
+- **Checking mail and downloading attachments put up with changes made
+  meanwhile in another app**, which could fail the check or say the message
+  no longer exists.
+- **Archive, Trash and Spam aren't mistaken for a folder that can't be
+  opened** where an IMAP server lists a placeholder with that name.
+- **Smaller IMAP fixes.** Passwords go by AUTHENTICATE PLAIN before the older
+  LOGIN command. One folder the server won't measure no longer hides all
+  folder sizes. Folders whose message numbers change each time aren't
+  downloaded again with every check, and their mail opens after another
+  folder was. Shared folders with names in other
+  scripts are found, and mail marked both spam and not spam has both marks
+  cleared.
+- **Passwords with characters like ½ or ﬁ sign in to more servers.** Picacho
+  prepares them as RFC 8265 has it, then the older way if the server refuses.
+- **Other apps' filters are no longer shown as doing more than they do.** A
+  filter that sends mail on with options Picacho can't show, or that applies
+  only when an earlier one didn't, is counted as left out instead.
+- **Check sender works with internationalized domains.** Mail that names
+  its domains in Unicode, such as bücher.example, has SPF, DMARC, its brand
+  logo and one-click unsubscribing checked properly (RFC 8616), and the
+  details show the domain in its own script unless it could pass for another.
+- **Other apps' filters that use lists aren't misread.** A filter testing an
+  address book was taken for one looking for the list's name as text, and one
+  sending mail on to a list for one sending it to a single address.
 - **Separate elliptic-curve encryption certificates are kept.** When someone
   signed with one certificate and was written to at another, the second was
   ignored if its key was elliptic-curve, and Picacho said there was no

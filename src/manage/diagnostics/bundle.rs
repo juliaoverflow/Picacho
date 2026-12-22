@@ -130,6 +130,14 @@ fn dnssec(d: Dnssec) -> &'static str {
     }
 }
 
+/// The resolver's reasons, their text as any server's.
+fn dns_json(reasons: &[crate::sync::dns::ede::Reason], r: &Redactor) -> Value {
+    reasons
+        .iter()
+        .map(|d| json!({ "code": d.code, "text": r.text(&d.text) }))
+        .collect()
+}
+
 fn checks_json(c: &Checks, r: &Redactor) -> Value {
     let endpoints: Vec<Value> = c
         .endpoints
@@ -138,6 +146,7 @@ fn checks_json(c: &Checks, r: &Redactor) -> Value {
             json!({
                 "server": format!("{}:{}", e.endpoint.host, e.endpoint.port),
                 "protocol": e.endpoint.protocol.label(),
+                "dns_errors": dns_json(&e.dns, r),
                 "tls": match &e.tls {
                     Ok(t) => json!({
                         "version": t.version,
@@ -175,6 +184,7 @@ fn checks_json(c: &Checks, r: &Redactor) -> Value {
     let domain = c.domain.as_ref().map(|d| {
         json!({
             "domain": d.domain,
+            "dns_errors": dns_json(&d.dns, r),
             "mx": match &d.mx {
                 Ok((hosts, sec)) => json!({
                     "hosts": hosts.iter().map(|(p, h)| format!("{p} {h}")).collect::<Vec<_>>(),
@@ -663,11 +673,23 @@ mod tests {
         }];
         let report = report_from(&a, &[handshake], &[server], runs, &[]);
         assert_eq!(report.endpoints.len(), endpoints(&a).len());
+        // A name server's own words are scrubbed as any server's are.
+        let mut domain = super::super::checks::sample_domain_check();
+        domain.dns = vec![crate::sync::dns::ede::Reason {
+            code: 15,
+            text: "blocked for ana.lima@example.com".into(),
+        }];
+        let checks = Checks {
+            account: "a1".into(),
+            at: 1_700_000_000,
+            endpoints: Vec::new(),
+            domain: Some(domain),
+        };
         let inputs = Inputs {
             app: "Picacho 0.2.0 (stable)".into(),
             accounts: std::slice::from_ref(&a),
             reports: std::slice::from_ref(&report),
-            checks: &[],
+            checks: std::slice::from_ref(&checks),
             logs: vec![("picacho".into(), log.clone())],
             exceptions: vec![("nas.local".into(), 993)],
         };
@@ -718,6 +740,7 @@ mod tests {
             "<folder-1>",
             "nas.local:993",
             "account-1",
+            "blocked for <account-1>@example.com",
         ] {
             assert!(everything.contains(kept), "{kept} not in the bundle");
         }

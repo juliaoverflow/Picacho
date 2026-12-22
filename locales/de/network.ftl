@@ -239,3 +239,19 @@ network-dns-over-https = DNS über HTTPS
 network-dns-over-tls = DNS über TLS
 
 network-dot-address-caption = Der Name des Dienstes, mit Port, wenn er nicht 853 ist, etwa dns.example oder dns.example:853.
+
+network-dns-over-quic = DNS über QUIC
+
+network-doh-network = DNS-Server meines Netzwerks
+
+network-doh-network-caption = Verschlüsselt, wenn der DNS-Server Ihres Netzwerks das anbietet, sonst wie bei „Aus“.
+
+network-dns-now-checking = Es wird geprüft, was Ihr Netzwerk anbietet …
+
+network-dns-now-encrypted = Jetzt verschlüsselt, mit { $protocol }, durch den DNS-Server Ihres Netzwerks ({ $resolver }).
+
+network-dns-now-not-offered = Jetzt nicht verschlüsselt: Der DNS-Server Ihres Netzwerks bietet keine verschlüsselte Verbindung, die Picacho nutzen kann.
+
+network-dns-now-unverified = Jetzt nicht verschlüsselt: Der DNS-Server Ihres Netzwerks bietet es an, aber Picacho konnte nicht bestätigen, dass der Server zu ihm gehört.
+
+network-dns-now-local = Jetzt nicht von Picacho verschlüsselt: Ein DNS-Server auf diesem Computer antwortet, und Picacho kann nicht erkennen, ob er verschlüsselt.

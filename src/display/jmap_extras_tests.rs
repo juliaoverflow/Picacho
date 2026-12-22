@@ -219,3 +219,149 @@ fn one_filter_adds_invitations_to_the_calendar(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// RFC 6134 and RFC 5436: a filter looks senders up in the server's address
+/// book and notifies an address, offered only where the server can.
+#[gpui::test]
+fn filters_look_in_the_address_book_and_notify(cx: &mut TestAppContext) {
+    use crate::sync::sieve::{Act, Field, Match, Notice, State};
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    view.update(cx, |this, _| {
+        let ui = this.filters.entry(id.clone()).or_default();
+        ui.state = Some(State {
+            extensions: vec!["extlists".into(), "enotify".into()],
+            scripted: true,
+            ..Default::default()
+        });
+    });
+    let run = |action: filters::FilterAction, cx: &mut gpui::VisualTestContext| {
+        act(&view, Action::Filters(action), cx)
+    };
+    // The address book is for addresses: another field drops it.
+    run(filters::FilterAction::NewMatch(id.clone(), Match::List), cx);
+    run(
+        filters::FilterAction::NewField(id.clone(), Field::Subject),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.filters[&id].new_match, Match::Contains);
+    });
+    run(filters::FilterAction::NewField(id.clone(), Field::From), cx);
+    run(filters::FilterAction::NewMatch(id.clone(), Match::List), cx);
+    let notify = Act::Notify(Notice::default());
+    run(filters::FilterAction::NewAct(id.clone(), notify), cx);
+    run(filters::FilterAction::Add(id.clone()), cx);
+    view.read_with(cx, |this, _| {
+        let ui = &this.filters[&id];
+        assert!(ui.draft.rules.is_empty());
+        assert_eq!(
+            ui.error.as_deref(),
+            Some("Enter the one address to notify.")
+        );
+    });
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.filter_inputs.act_text, "me@phone.example", w, cx);
+        MailApp::set(&this.filter_inputs.notice, "Someone you know", w, cx);
+    });
+    run(filters::FilterAction::Add(id.clone()), cx);
+    view.read_with(cx, |this, _| {
+        let ui = &this.filters[&id];
+        assert_eq!(ui.error, None);
+        let [rule] = ui.draft.rules.as_slice() else {
+            panic!("{:?}", ui.draft.rules);
+        };
+        assert_eq!(
+            (rule.field, rule.matching, rule.value.as_str()),
+            (Field::From, Match::List, ":addrbook:default")
+        );
+        assert_eq!(
+            rule.act,
+            Act::Notify(Notice {
+                to: "me@phone.example".into(),
+                text: "Someone you know".into(),
+            })
+        );
+        assert!(!rule.stop, "the message is still kept");
+    });
+}
+
+/// RFC 6009: mail sent on without failure notices, where the server has
+/// `redirect-dsn`, for a filter that sends mail on.
+#[gpui::test]
+fn filters_send_mail_on_without_failure_notices(cx: &mut TestAppContext) {
+    use crate::sync::sieve::{Act, Field, State, script};
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let run = |action: filters::FilterAction, cx: &mut gpui::VisualTestContext| {
+        act(&view, Action::Filters(action), cx)
+    };
+    let option: &'static str = format!("filter-no-failure-notices-{id}").leak();
+    let offered = |extensions: &[&str], new_act: Act, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |this, _| {
+            this.filters.insert(
+                id.clone(),
+                filters::FiltersUi {
+                    state: Some(State {
+                        extensions: extensions.iter().map(|e| e.to_string()).collect(),
+                        scripted: true,
+                        ..Default::default()
+                    }),
+                    new_act,
+                    ..Default::default()
+                },
+            );
+        });
+        act(&view, Action::AccountSettings(id.clone()), cx);
+        cx.run_until_parked();
+        cx.debug_bounds(option).is_some()
+    };
+    let redirect = || Act::Redirect(String::new());
+    assert!(!offered(&["fileinto"], redirect(), cx));
+    assert!(!offered(&["redirect-dsn"], Act::Discard, cx));
+    assert!(offered(&["redirect-dsn"], redirect(), cx));
+    for (to, off) in [("me@phone.example", true), ("me@home.example", false)] {
+        view.update(cx, |this, _| {
+            this.filters.get_mut(&id).unwrap().new_field = Field::Attachment;
+        });
+        run(filters::FilterAction::NewAct(id.clone(), redirect()), cx);
+        if off {
+            run(filters::FilterAction::ToggleFailureNotices(id.clone()), cx);
+        }
+        view.update_in(cx, |this, w, cx| {
+            MailApp::set(&this.filter_inputs.act_text, to, w, cx);
+        });
+        run(filters::FilterAction::Add(id.clone()), cx);
+    }
+    // Chosen, then another action taken instead.
+    view.update(cx, |this, _| {
+        this.filters.get_mut(&id).unwrap().new_field = Field::Attachment;
+    });
+    run(filters::FilterAction::ToggleFailureNotices(id.clone()), cx);
+    run(filters::FilterAction::NewAct(id.clone(), Act::Discard), cx);
+    run(filters::FilterAction::Add(id.clone()), cx);
+    view.read_with(cx, |this, _| {
+        let ui = &this.filters[&id];
+        assert_eq!(ui.error, None);
+        let rules: Vec<_> = ui
+            .draft
+            .rules
+            .iter()
+            .map(|r| (r.act.clone(), r.no_failure_notices))
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                (Act::Redirect("me@phone.example".into()), true),
+                (Act::Redirect("me@home.example".into()), false),
+                (Act::Discard, false),
+            ]
+        );
+        let text = script(&ui.draft, &["redirect-dsn".into(), "mime".into()], &[]).unwrap();
+        assert!(
+            text.contains("redirect :notify \"NEVER\" \"me@phone.example\";"),
+            "{text}"
+        );
+        assert!(text.contains("redirect \"me@home.example\";"), "{text}");
+    });
+}

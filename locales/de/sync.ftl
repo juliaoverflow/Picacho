@@ -1530,6 +1530,18 @@ sync-sieve-matches = passt auf
 
 sync-sieve-matches-the-pattern = passt auf das Muster
 
+sync-sieve-address-book = Adressbuch
+
+sync-sieve-this-server-cant-look-in-lists = Dieser Server kann für diesen Filter nicht in Adressbüchern oder Listen nachsehen.
+
+sync-sieve-isnt-a-list-filters-can-use = „{ $list }“ ist keine Liste, die Filter verwenden können.
+
+sync-sieve-this-server-cant-notify = Dieser Server kann aus einem Filter niemanden benachrichtigen.
+
+sync-sieve-this-server-cant-leave-out-failure-notices = Dieser Server kann Fehlermeldungen für von einem Filter weitergesendete Mails nicht abschalten.
+
+sync-sieve-enter-the-address-notified = Geben Sie die eine Adresse ein, die benachrichtigt wird.
+
 sync-sieve-the-account-has-no-room-for = das Konto hat keinen Platz für weitere Filter
 
 sync-sieve-the-server-is-busy-try-again = der Server ist beschäftigt; versuchen Sie es später erneut
@@ -1567,6 +1579,22 @@ sync-sieve-parse-comes-only-after-an-if = „{ $command }“ steht nur direkt na
 sync-sieve-parse-needs-a-test-and-a-block = „{ $command }“ ist nicht so geschrieben, wie Sieve es vorsieht: „if“ und „elsif“ nehmen eine Bedingung und einen Block, „else“ nur einen Block.
 
 sync-sieve-parse-takes-no-test = „{ $command }“ nimmt keine Bedingung: Fehlt ein „;“ an seinem Ende?
+
+sync-sieve-parse-needs-the-extension = „{ $command }“ braucht die Erweiterung „{ $extension }“ in „require“.
+
+sync-sieve-parse-ihave-names-extensions = „ihave“ nimmt Namen von Erweiterungen, als Zeichenkette oder Liste von Zeichenketten.
+
+sync-sieve-parse-error-takes-a-message = „error“ nimmt genau eine Meldung.
+
+sync-sieve-parse-environment-takes = „environment“ nimmt den Namen eines Eintrags und die Werte, mit denen er verglichen wird.
+
+sync-sieve-parse-convert-takes = „convert“ nimmt den Ausgangstyp, den Zieltyp und eine Liste von Parametern.
+
+sync-sieve-parse-argument-doesnt-fit = „{ $command }“ kann „{ $argument }“ hier nicht haben.
+
+sync-sieve-parse-write-it-like = Schreiben Sie „{ $argument }“ so: { $example }
+
+sync-sieve-parse-needs-a-time-limit = „{ $argument }“ braucht dazu „:bytimerelative“ oder „:bytimeabsolute“.
 
 sync-sieve-the-script-is-too-long = Das Skript ist zu lang: Picacho lädt Skripte bis zu { $kb } KB hoch.
 
@@ -2102,6 +2130,23 @@ sync-ldap-type-part-of-a-name-or-address = Geben Sie einen Teil eines Namens ode
 sync-ldap-no-directory-server-was-found = Es wurde kein Verzeichnisserver gefunden.
 
 sync-ldap-name-the-directorys-server-or-its = Nennen Sie den Server des Verzeichnisses (ldaps://ldap.example.com), geben Sie einen Basis-DN mit seiner Domain an (ldap:///dc=example,dc=com) oder melden Sie sich als user@domain an, damit er gefunden werden kann.
+
+sync-ldap-the-current-password-is-wrong = Das aktuelle Passwort ist falsch.
+
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] Das Verzeichnis hat das neue Passwort abgelehnt.
+       *[why] Das Verzeichnis hat das neue Passwort abgelehnt: { $message }
+    }
+
+sync-ldap-the-directory-doesnt-let-you-change = Das Verzeichnis lässt Sie dieses Passwort nicht ändern.
+
+sync-ldap-changing-the-password-needs-encryption = Das Passwort kann nur über eine verschlüsselte Verbindung geändert werden.
+
+sync-ldap-the-directory-doesnt-change-passwords = Das Verzeichnis bietet das Ändern von Passwörtern nicht an.
+
+sync-ldap-the-directory-didnt-say-whether-the-password = Das Verzeichnis hat nicht mitgeteilt, ob das Passwort geändert wurde. Wenn das alte nicht mehr funktioniert, verwenden Sie das neue.
+
+sync-ldap-write-a-new-password = Geben Sie ein neues Passwort ein.
 
 sync-google-share-not-someone-to-share-with = Das ist niemand, mit dem geteilt werden kann: Geben Sie die Adresse der Person ein.
 
@@ -2699,6 +2744,14 @@ sync-dns-address-not-tls = Geben Sie den Namen des Dienstes an, etwa dns.example
 
 sync-dns-tls-address-invalid = Das ist keine Adresse für DNS über TLS.
 
+sync-dns-address-not-quic = Geben Sie den Namen des Dienstes an, etwa dns.example, oder eine quic://-Adresse.
+
+sync-dns-quic-address-invalid = Das ist keine Adresse für DNS über QUIC.
+
+sync-dns-quic-port-refused = DNS über QUIC kann Port 53 nicht verwenden.
+
+sync-dns-service-without-quic = Dieser Dienst bietet kein DNS über QUIC an.
+
 sync-dns-encrypted-unavailable = Der verschlüsselte DNS-Dienst kann nicht verwendet werden.
 
 sync-dns-encrypted-timed-out = Der verschlüsselte DNS-Dienst hat nicht rechtzeitig geantwortet.
@@ -2708,7 +2761,11 @@ sync-oauth-signed-request-needs-key = Diese Anmeldung nimmt nur signierte Anfrag
 
 sync-oauth-exchange-not-an-access-token = Der Anmeldeserver hat kein Zugriffstoken für diesen Server ausgegeben.
 
-sync-oauth-key-unsupported = Picacho nimmt RSA-Schlüssel ab 2048 Bit oder P-256-Schlüssel.
+sync-oauth-key-kind-unsupported = Picacho nimmt RSA-Schlüssel ab 2048 Bit sowie P-256-, Ed25519- und Ed448-Schlüssel.
+
+sync-oauth-key-alg-not-taken = Der Anmeldedienst nimmt keine { $alg }-Schlüssel an. Bitten Sie Ihren Administrator um einen RSA- oder P-256-Schlüssel.
+
+sync-oauth-token-bound-to-another-certificate = Der Anmeldedienst hat sein Token an ein anderes Zertifikat gebunden.
 
 sync-oauth-key-unreadable = Die Datei enthält keinen privaten Schlüssel, den Picacho lesen kann. Mit Passphrase geschützte Schlüssel werden nicht unterstützt.
 

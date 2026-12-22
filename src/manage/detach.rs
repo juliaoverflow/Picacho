@@ -424,7 +424,7 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         let what = t!("manage-detach-remove-attachments");
         let (validity, uid) = self.with_imap(a, |c| {
-            let selected = c.select_for(m)?;
+            let (selected, m) = &c.here(m)?;
             c.require_writable(what)?;
             // RFC 4314: i to add the copy, t and e to remove the original.
             c.require_rights(&m.remote_folder, "ite", what)?;
@@ -447,24 +447,23 @@ impl Backend {
             .into_iter()
             .filter_map(|(on, flag)| on.then_some(flag))
             .collect();
-            if selected.keywords {
-                for (on, keyword) in [
-                    (m.forwarded, "$Forwarded"),
-                    (m.mdn_sent, "$MDNSent"),
-                    (m.pinned(), crate::sync::transport::PINNED_KEYWORD),
-                ] {
-                    if on {
-                        flags.push(Flag::Keyword(imap_types::core::Atom::unvalidated(keyword)));
-                    }
+            for (on, keyword) in [
+                (m.forwarded, "$Forwarded"),
+                (m.mdn_sent, "$MDNSent"),
+                (m.pinned(), crate::sync::transport::PINNED_KEYWORD),
+            ] {
+                if on && selected.keeps(keyword) {
+                    flags.push(Flag::Keyword(imap_types::core::Atom::unvalidated(keyword)));
                 }
-                // Labels kept as keywords; Gmail's are labels (below).
-                if !gmail {
-                    for label in m.labels() {
-                        if let Ok(k) = crate::sync::transport::keyword(label)
-                            && let Ok(k) = imap_types::core::Atom::try_from(k)
-                        {
-                            flags.push(Flag::Keyword(k));
-                        }
+            }
+            // Labels kept as keywords; Gmail's are labels (below).
+            if !gmail {
+                for label in m.labels() {
+                    if let Ok(k) = crate::sync::transport::keyword(label)
+                        && selected.keeps(&k)
+                        && let Ok(k) = imap_types::core::Atom::try_from(k)
+                    {
+                        flags.push(Flag::Keyword(k));
                     }
                 }
             }

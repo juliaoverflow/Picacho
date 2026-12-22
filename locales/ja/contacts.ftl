@@ -261,6 +261,38 @@ contacts-ldap-live-on = 入力中にディレクトリに問い合わせます�
 
 contacts-ldap-live-off = 入力中にディレクトリに問い合わせなくなりました。
 
+contacts-ldap-signed-in-as = { $who } としてサインイン中
+
+contacts-ldap-signed-in-as-no-one = ディレクトリはあなたを匿名ユーザーとして扱っています。
+
+contacts-ldap-password = ディレクトリのパスワード
+
+contacts-ldap-password-hint = ディレクトリ側のパスワードを変更します。同じパスワードを使うすべてのものに影響します。
+
+contacts-ldap-change-password = パスワードを変更
+
+contacts-ldap-current-password = 現在のパスワード
+
+contacts-ldap-new-password = 新しいパスワード
+
+contacts-ldap-new-password-again = 新しいパスワード（確認）
+
+contacts-ldap-passwords-differ = 新しいパスワードが一致しません。
+
+contacts-ldap-password-changed = パスワードを変更しました
+
+contacts-ldap-password-not-saved = パスワードは変更されましたが、このデバイスに保存できませんでした。Picacho を終了すると失われるため、書き留めてください。{ $error }
+
+contacts-ldap-password-not-saved-for = 同じサインインを使う { $directory } の新しいパスワードを保存できませんでした。Picacho を終了すると失われるため、書き留めてください。{ $error }
+
+contacts-ldap-password-chosen = ディレクトリが別のパスワードを選びました
+
+contacts-ldap-password-chosen-hint = これが現在のパスワードです。ここにしか表示されません。
+
+contacts-ldap-password-copy = コピー
+
+contacts-ldap-password-done = 完了
+
 crm-people = 人
 crm-companies = 会社
 crm-keep-in-touch = 連絡を保つ

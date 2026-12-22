@@ -3,7 +3,8 @@
 //! marked mail from your domain or server as spam, fraud or a virus (or
 //! as not spam, RFC 6430), or that it failed a sender check (RFC 6591,
 //! with DMARC's own fields from RFC 9991, which replaced RFC 7489's §7.3,
-//! and the source port from RFC 6692).
+//! and the source port from RFC 6692), which a failed DKIM signature can
+//! have asked for (RFC 6651).
 //! Postmasters get these through feedback loops; the reader shows what one
 //! says above its text, with the reported message's headers.
 //!
@@ -65,6 +66,9 @@ pub(crate) struct FeedbackReport {
     pub(crate) dkim_domain: String,
     pub(crate) dkim_identity: String,
     pub(crate) dkim_selector: String,
+    /// That signature, as the reported copy has it, asked for reports of
+    /// its failures (`r=y`, RFC 6651 §3.1).
+    pub(crate) requested: bool,
     /// The SPF record that failed (`SPF-DNS`, RFC 6591 §3.2).
     pub(crate) spf_dns: Vec<String>,
     /// What the receiver did with the message (`Delivery-Result`, RFC
@@ -148,7 +152,23 @@ pub(crate) fn from_mail(mail: &ParsedMail) -> Option<FeedbackReport> {
         let kind = p.ctype.mimetype.to_ascii_lowercase();
         kind == "message/rfc822" || kind == "text/rfc822-headers"
     }) {
-        found.original = original(copy);
+        let raw = copy.get_body_raw().unwrap_or_default();
+        if let Ok((headers, _)) = mailparse::parse_headers(&raw[..raw.len().min(MAX_REPORT)]) {
+            let headers = &headers[..headers.len().min(MAX_FIELDS)];
+            found.original = original(headers);
+            found.requested = found.check() == Check::Dkim && {
+                let signatures: Vec<String> = headers
+                    .iter()
+                    .filter(|h| h.get_key_ref().eq_ignore_ascii_case("DKIM-Signature"))
+                    .map(|h| h.get_value())
+                    .collect();
+                crate::sync::dkim_reports::requested(
+                    signatures.iter().map(String::as_str),
+                    &found.dkim_domain,
+                    &found.dkim_selector,
+                )
+            };
+        }
     }
     Some(found)
 }
@@ -239,7 +259,33 @@ pub(crate) fn parse_fields(body: &[u8]) -> Option<FeedbackReport> {
     typed.then_some(report)
 }
 
+/// What an authentication failure report's check was of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Check {
+    Dkim,
+    Other,
+}
+
 impl FeedbackReport {
+    /// The failed check's name in the registry (RFC 6591 §3.3, RFC 9991),
+    /// without the comment that may follow; empty where it isn't in it.
+    pub(crate) fn failure(&self) -> &'static str {
+        let word = self
+            .auth_failure
+            .split(|c: char| c.is_whitespace() || c == '(')
+            .find(|w| !w.is_empty())
+            .unwrap_or_default();
+        ["adsp", "bodyhash", "revoked", "signature", "spf", "dmarc"]
+            .into_iter()
+            .find(|known| word.eq_ignore_ascii_case(known))
+            .unwrap_or_default()
+    }
+    fn check(&self) -> Check {
+        match self.failure() {
+            "bodyhash" | "revoked" | "signature" => Check::Dkim,
+            _ => Check::Other,
+        }
+    }
     /// The sending server's address, with its port where given: `ip:port`,
     /// or `[ip]:port` for IPv6.
     pub(crate) fn source(&self) -> String {
@@ -268,15 +314,10 @@ fn unbracket(v: &str) -> String {
 
 /// The reported message's headers, from its copy (§2 (c)): the whole
 /// message, or its headers alone.
-fn original(copy: &ParsedMail) -> Original {
-    let raw = copy.get_body_raw().unwrap_or_default();
-    let Ok((headers, _)) = mailparse::parse_headers(&raw[..raw.len().min(MAX_REPORT)]) else {
-        return Original::default();
-    };
+fn original(headers: &[mailparse::MailHeader]) -> Original {
     let header = |name: &str| {
         headers
             .iter()
-            .take(MAX_FIELDS)
             .find(|h| h.get_key().eq_ignore_ascii_case(name))
             .map(|h| crate::sync::health::clip(&h.get_value(), MAX_TEXT))
             .unwrap_or_default()
@@ -411,6 +452,35 @@ From: news@example.org\r\nSubject: Weekly\r\n\r\n\
         assert_eq!(report.incidents, Some(3));
         assert_eq!(report.original.from, "news@example.org");
         assert_eq!(report.original.subject, "Weekly");
+    }
+
+    /// RFC 6651: the failed signature asked for the report, in the headers
+    /// RFC 6591 §B's kind of report sends back.
+    #[test]
+    fn dkim_failure_reports_say_who_asked() {
+        let report = |failure: &str, signatures: &str| {
+            let raw = format!(
+                "Content-Type: multipart/report; report-type=feedback-report; boundary=b\r\n\r\n\
+--b\r\nContent-Type: message/feedback-report\r\n\r\n\
+Feedback-Type: auth-failure\r\nUser-Agent: Reporter/1\r\nVersion: 1\r\n\
+Auth-Failure: {failure}\r\nDKIM-Domain: example.com\r\nDKIM-Selector: jan2012\r\n\r\n\
+--b\r\nContent-Type: text/rfc822-headers\r\n\r\n\
+{signatures}From: news@example.com\r\n\r\n--b--\r\n"
+            );
+            parse(raw.as_bytes()).unwrap()
+        };
+        let asks = "DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple;\r\n\td=example.com; s=jan2012; r=y;\r\n\th=from:to; bh=YJA=; b=jHF3\r\n";
+        let found = report("bodyhash (changed on the way)", asks);
+        assert_eq!(found.failure(), "bodyhash");
+        assert!(found.requested);
+        assert_eq!(found.original.from, "news@example.com");
+        assert!(report("Signature", asks).requested);
+        assert!(!report("spf", asks).requested);
+        // Another signature's request isn't the failed one's.
+        assert!(!report("signature", &asks.replace("jan2012", "feb")).requested);
+        assert!(!report("signature", &asks.replace(" r=y;", "")).requested);
+        assert!(!report("signature", "").requested);
+        assert_eq!(report("local-policy", "").failure(), "");
     }
 
     /// RFC 9991: a DMARC failure report says which checks weren't aligned,

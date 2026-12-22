@@ -25,6 +25,7 @@ impl Backend {
         starred_only: bool,
         limit: usize,
     ) -> Result<Vec<Mail>> {
+        self.follow_changed_uids(c, a, remote, selected)?;
         if !starred_only
             && let Some(newest) = self.first_batch(c, a, mailbox, remote, selected, limit)?
         {
@@ -54,7 +55,9 @@ impl Backend {
         let mut result = self.list_uids(c, a, folder, remote, validity, &unknown)?;
         let gmail = c.extensions()?.gmail;
         for chunk in known.chunks(c.batch(500, false)) {
-            for row in c.fetch_rows(&uid_ranges(chunk), flag_items(gmail))? {
+            let rows = c.fetch_rows(&uid_ranges(chunk), flag_items(gmail))?;
+            c.settle_junk(&rows)?;
+            for row in rows {
                 // Unsolicited updates for other messages are not part of this.
                 if !chunk.contains(&row.uid) || row.flags.is_none() {
                     continue;
@@ -62,18 +65,17 @@ impl Backend {
                 let Some(old) = cached.get(&row.uid) else {
                     continue;
                 };
-                ensure!(
-                    !result.iter().any(|m: &Mail| m.uid == row.uid),
-                    t!("manage-backend-duplicate-imap-flags-response")
-                );
-                let mut m = old.clone();
+                // Changed again meanwhile, the server says so in a second
+                // reply: the latest holds.
+                let before = result.iter().position(|m: &Mail| m.uid == row.uid);
+                let mut m = before.map_or_else(|| old.clone(), |i| result.swap_remove(i));
                 m.unread = !row.seen();
                 m.starred = row.flagged();
                 m.set_pinned(row.pinned());
                 m.set_keywords(crate::manage::keywords::merged(
                     row.keywords(),
                     m.keywords(),
-                    selected.keywords,
+                    selected.kept_keywords(),
                 ));
                 m.answered = row.answered();
                 m.forwarded = row.forwarded();
@@ -125,6 +127,8 @@ impl Backend {
                 days: a.sync.days,
                 mailbox_id: selected.mailbox_id.clone(),
             });
+            // The state saved next says nothing of older mail's changes.
+            self.refresh_older(c, a, mailbox, remote, selected, newest, true)?;
             self.store
                 .save_mailbox_state(&a.id, remote, state.as_ref())?;
             let uids = all_ids

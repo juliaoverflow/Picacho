@@ -246,6 +246,8 @@ applock-policy-sets-authorities = { $count ->
 
 applock-policy-sets-sso = Adressen bei { $domains } melden sich mit { $issuer } an.
 
+applock-policy-sets-security-labels = Sicherheitskennzeichnungen beim Schreiben: { $labels }.
+
 applock-policy-sets-no-cli-automation = Programme können Picacho über seine Befehlszeile nicht nach E-Mails fragen.
 
 applock-policy-sets-no-mcp = KI-Agenten (Model-Context-Protocol-Server) können Picacho nicht nach E-Mails fragen.

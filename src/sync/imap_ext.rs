@@ -1614,8 +1614,9 @@ pub(crate) fn fetch_part(
     )?;
     let raw = rows
         .into_iter()
-        .find(|r| r.uid == uid)
-        .and_then(|r| r.header)
+        // A flag update can come first, as a reply of its own.
+        .filter(|r| r.uid == uid)
+        .find_map(|r| r.header)
         .with_context(|| t!("sync-imap-ext-the-message-no-longer-exists-on"))?;
     decode_part(&raw, &leaf.encoding)
 }
@@ -1716,8 +1717,8 @@ pub(crate) fn fetch_range(
         &format!("(UID BODY.PEEK[]<{offset}.{length}>)"),
     )?;
     rows.into_iter()
-        .find(|r| r.uid == uid)
-        .and_then(|r| r.header)
+        .filter(|r| r.uid == uid)
+        .find_map(|r| r.header)
         .with_context(|| t!("sync-imap-ext-the-message-no-longer-exists-on"))
 }
 

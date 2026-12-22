@@ -5,7 +5,8 @@ Contacts and calendars: `sync/dav.rs` is the WebDAV client both use (discovery, 
 `sync/dav/expand.rs` the `expand-property` report, used by delegation's `principals_named`).
 CalDAV's server-side repeats are `sync/caldav/expansion.rs` (tests in `expansion_tests.rs`;
 `Event::served_starts`/`served_within`, `ical::expands_here`), calendar order `caldav::in_order` (`order_tests.rs`), moved by `manage/calendar_order.rs` (`Backend::move_calendar`, `orders_calendar`;
-Settings → Calendar's Move Up/Down, `Action::MoveCalendar`); CardDAV directories `sync/carddav/directory.rs` (`directory_tests.rs`, and `manage/carddav_directory_tests.rs`;
+Settings → Calendar's Move Up/Down, `Action::MoveCalendar`), or the home's own order where the server keeps one (RFC 3648: `sync/dav/ordered.rs`, `Client::reorder`, `Collection::ordered_home`, tests in `ordered_tests.rs`;
+`calendar_order.rs` says which is written, and keeps an order the server refuses; address books by `carddav::Server::books_in_order`); CardDAV directories `sync/carddav/directory.rs` (`directory_tests.rs`, and `manage/carddav_directory_tests.rs`;
 asked while typing by `ldap_contacts.rs`'s `directory_suggestions`), the vCard version asked for `BookLimits::version` (`version_tests.rs`).
 vCard is `sync/carddav.rs` (labels, PREF and PID kept on rewritten lines, KEY/LOGO/SOUND, GENDER, GEO, TZ, LANG, ALTID names, RFC 6715 and JSPROP read and written by `sync/carddav/fields.rs`;
 the editor's text for them in `display/contact_fields.rs`, `ContactExtras`; JSContact's form in `sync/jscal/card_fields.rs`;

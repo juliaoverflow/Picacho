@@ -117,6 +117,9 @@ diagnostics-health-dkim-revoked = { $selector }: widerrufen (leerer Schlüssel)
 diagnostics-health-dkim-testing = { $selector }: im Test (t=y), seine Signaturen gelten daher als nicht vorhanden
 diagnostics-health-dkim-short = { $selector }: RSA mit { $bits } Bit ist schwach; verwenden Sie 2048
 diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } Bit
+diagnostics-health-dkim-reports = Berichte über fehlgeschlagene Signaturen gehen an { $to } ({ $percent } % der fehlgeschlagenen Signaturen)
+diagnostics-health-dkim-reports-no-address = Der Eintrag _report._domainkey nennt keine Adresse (ra=), daher werden keine Berichte gesendet
+diagnostics-health-dkim-reports-unusable = Der Eintrag _report._domainkey ist nicht lesbar oder mehrfach vorhanden, daher werden keine Berichte gesendet
 diagnostics-health-dmarc-none = Keine DMARC-Richtlinie: Empfänger entscheiden allein, was mit durchgefallenen E-Mails geschieht
 diagnostics-health-dmarc-invalid = Der DMARC-Eintrag nennt keine gültige Richtlinie (p=)
 diagnostics-health-dmarc-policy = Richtlinie „{ $policy }“ für { $percent } % der durchgefallenen E-Mails, veröffentlicht unter { $at }
@@ -154,3 +157,45 @@ diagnostics-pinned = Zertifikat überprüft und angeheftet
 diagnostics-run-drafts = Entwürfe
 diagnostics-run-calendar = Kalender
 diagnostics-run-contacts = Kontakte
+diagnostics-dns-reason =
+    { $code ->
+        [0] Anderer Fehler
+        [1] DNSSEC-Schlüsseltyp nicht unterstützt
+        [2] DNSSEC-Hashtyp nicht unterstützt
+        [3] Veraltete Antwort
+        [4] Antwort durch eine Richtlinie ersetzt
+        [5] DNSSEC konnte nicht geprüft werden
+        [6] DNSSEC-Prüfung fehlgeschlagen
+        [7] DNSSEC-Signatur abgelaufen
+        [8] DNSSEC-Signatur noch nicht gültig
+        [9] DNSSEC-Schlüssel fehlt
+        [10] DNSSEC-Signaturen fehlen
+        [11] DNSSEC-Schlüssel nicht für Zonen bestimmt
+        [12] DNSSEC-Nachweis fehlt
+        [13] Gemerkter Fehler
+        [14] Server nicht bereit
+        [15] Vom Betreiber des Servers gesperrt
+        [16] Auf Anordnung von außen gesperrt
+        [17] Von einem Filter gesperrt, den Sie gewünscht haben
+        [18] Dieser Server darf nicht gefragt werden
+        [19] Veraltete Antwort, dass es den Namen nicht gibt
+        [20] Server nicht für die Domain zuständig
+        [21] Anfrage nicht unterstützt
+        [22] Die Nameserver der Domain sind nicht erreichbar
+        [23] Netzwerkfehler
+        [24] Die Daten der Domain sind unbrauchbar
+        [25] DNSSEC-Signatur läuft ab, bevor sie gilt
+        [26] Zu früh gefragt
+        [27] NSEC3-Iterationszahl nicht unterstützt
+        [28] Die gewünschte Richtlinie kann nicht befolgt werden
+        [29] Antwort vom Server erzeugt
+        [30] Ungültiger Eintragstyp
+        [31] Zu viele Anfragen
+        [32] Kontingent aufgebraucht
+        [33] DNSSEC für die Domain ausgeschaltet
+        [34] Die Domain braucht ein neueres DNS
+        [35] Von einem anderen DNS-Server gesperrt
+       *[other] Unbekannter Grund
+    }
+diagnostics-dns-says = Der DNS-Server meldet: { $reason } (Code { $code })
+diagnostics-dns-says-more = Der DNS-Server meldet: { $reason } (Code { $code }), „{ $text }“

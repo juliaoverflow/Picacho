@@ -625,3 +625,154 @@ Tests cover: Microsoft's, Google's, GitHub's and Okta's pages with codes in thei
 the banner in the reader and in a message's own window; with codes hidden, **Copy Code** left out for such a message and kept for others.
 
 Not verified here: real mail of this kind, or how often ordinary mail is warned about; the banner on a phone's layout; translations read by native speakers; Android, iOS, macOS and Windows builds.
+
+## QR codes in the warning about sign-in codes (December 21, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh` and `cargo test -q --locked --no-fail-fast` (5094 passed, 48 ignored) pass.
+
+Tests cover: QR codes made for them in `cid:`, `data:` and attached pictures, several in one picture, on a transparent background, and holding only a code; other QR codes left alone; text after a large embedded picture; pictures past the limits, cut short or not pictures; the reader's banner for an attached one; Tuta's key codes read as before.
+
+Not verified here: real mail of this kind; photos of codes; how long a message of many large pictures takes; Android, iOS, macOS and Windows builds.
+
+## DKIM failure reports (RFC 6651), internationalized mail (RFC 8616), Sieve lists and notifications (RFC 6134, RFC 5436) (December 21, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh`, `python3 scripts/l10n/coverage.py --check` and `cargo test -q --locked --no-fail-fast` (5109 passed, 48 ignored) pass.
+The report card and the filter editor looked at on the headless desktop in light and dark (the `feedback dkim` and `filters` dev driver commands, on made-up data).
+
+Tests cover: RFC 6651's example record and signature, bad and repeated records, a request by a signature other than the failed one, and the record in domain health;
+DKIM, SPF with `%{d}`, DMARC and one-click unsubscribing with a domain in Unicode or A-labels on either side, SPF terms with a local part that isn't ASCII, BIMI's domain, selectors in Unicode, and a server's `Authentication-Results`;
+RFC 6134 §2.5's names for the default address book, `:list` written and read back, refused without the extension or on text, Proton's name for it, and `redirect :list` left out of the rules;
+`notify` written and read back, addresses with characters a URI can't hold, other methods and tags left out of the rules, NOTIFY's schemes, and the filter editor adding both.
+
+Not verified here: a real Sieve server with `extlists` or `enotify`, Proton's included (its `:addrbook:personal` is from its support page); a real internationalized message or DKIM failure report; `notificationMethods` from a real JMAP server; the reporting record looked up in real DNS;
+"address book" is cut short on its button in the Settings dialog at its usual width; translations read by native speakers; Android, iOS, macOS and Windows builds.
+
+## Sieve ihave, environment, delivery reports and convert (RFC 5463, 5183, 6009, 6558), and sign-in and DNS RFCs (9864, 8914, 8265, 8705) (December 21, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh` and `python3 scripts/l10n/coverage.py --check` pass.
+`cargo test -q --locked --no-fail-fast`, run after 11 PM: 5157 passed, 49 ignored, 2 failed. The two (`follow_ups_and_snoozed_mail_show_in_the_overview`, `the_overview_shows_the_calendars_next_events_and_the_inboxs_activity`) expect an hour from now to be today, and pass with `TZ=Etc/UTC`.
+`an_encrypted_service_says_why_too` (ignored by default) read a real reason from Cloudflare for dnssec-failed.org.
+Seen once each and not again: `a_patchs_lines_select_and_copy_without_their_numbers` failed with an empty selection, and `loopback_callback_ignores_forged_state` timed out.
+Looked at on the headless desktop in light and dark, on made-up data: the filter editor (`filters redirect`; also on the phone layout in light) and the DNS reasons in Sync Diagnostics.
+
+Tests cover: the example scripts of RFC 6009 (one with its missing brace added) and RFC 6558, checked and read;
+`ihave` through `allof`, `anyof`, `not`, `elsif` and `else`, with the server's extensions known and not, and `variables` never turned on by it;
+values and combinations of `redirect`'s tags and the envelope parts; `environment`'s items and match types; each left out of the rules;
+mail sent on without failure notices written and read back, refused without `redirect-dsn` and by Gmail and Microsoft 365, and the filter editor adding it; every kind of rule Picacho writes passing its own check;
+RFC 8037's Ed25519 key, thumbprint and signature, Ed448, and servers listing only `EdDSA`;
+reasons from a loopback name server with several response codes, several at once, and hostile text;
+RFC 8265's password examples, RFC 8264's classes and RFC 5892's contexts, and how many sign-ins each kind of password costs;
+RFC 8705's example metadata and claims, a TLS server that asks for a certificate, aliases, chains, bound and wrongly bound tokens, the change between assertion and certificate, redirects, and Exchange and CalDAV shown the certificate.
+
+Not verified here: a real Sieve server with any of these extensions; a real identity provider or Exchange server with mutual TLS; a real server with SASLprep verifiers; translations read by native speakers; Android, iOS, macOS and Windows builds.
+
+## DNS over QUIC (RFC 9250) and the network's own resolver encrypted (RFC 9462) (December 22, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check` (for the files changed here), `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh`, `python3 scripts/l10n/coverage.py --check` and the `dns`, `i18n::`, `network` and `auth` tests pass.
+`quad9_answers_over_quic` (ignored by default) looked a name up through Quad9's real DNS over QUIC.
+
+Tests cover, against servers on the same computer: queries' IDs, streams, lengths, FIN and padding; certificates for another name, expired and from nobody trusted; another protocol; answers with an ID or cut short; an idle connection made again;
+QUIC refused for Cloudflare and Google, port 53, older saved choices read back;
+mail-auth's own queries padded; protocol errors, cancelled queries, a changed address, idle connections and servers without DNS over QUIC, in Picacho-Patches' `hickory-net`;
+discovery over QUIC, TLS and HTTPS with the resolver's address in the certificate, and refused without it; no SNI, and the address (IPv6 too) and port in the URI; unknown mandatory keys, malformed records, nothing offered, silence, aliases and their loops, ports, `dohpath` templates;
+every resolver needing one, another network, expiry, and a server that goes away; systemd-resolved's own servers;
+silent servers beside a good one, the preferred of several, discovery ahead of the first lookup, and the same addresses behind another router;
+the protocols shown for each service, and what Settings says of each outcome.
+
+Not verified here: a real resolver that designates one (the network used answers port 53 itself); a real change of network; translations read by native speakers; iOS and macOS builds, and running it on Android or Windows.
+
+## LDAP sorting, "Who am I?", password changes and content synchronization (RFC 2891, 4532, 3062, 4533) (December 22, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh`, `python3 scripts/l10n/coverage.py --check` and the `ldap`, `contacts`, `directory`, `password`, `backup`, `keyboard`, `settings_search` and `i18n` tests pass.
+
+Tests cover, against a directory on the same computer:
+sorting with and without pages, ignored, refused, run out of time, by the server's own rules, and a connection closed because of it;
+every form of "Who am I?" answer, too long, missing or failed ones included;
+a password changed over TLS, a wrong current one, refusals with and without a reason, one the server makes up, an unreadable value, an answer that never comes, an expired password, a keychain that fails, and the form in Settings;
+present and delete phases with entries and UUID sets, both in one poll, lost and ignored cookies, cookies in Sync Info, too long or missing, renamed people and their old DN taken by someone else, references, more people than are kept, malformed answers, a server that hangs up, and a read cut short between saving people and cookie.
+
+On the headless desktop, in light and dark: who is signed in, the Change Password form, and My network's resolver, which said the home router's offer couldn't be confirmed.
+The full test suite ran with this and the DNS changes above: 5,221 passed and 2 failed, `a_patchs_lines_select_and_copy_without_their_numbers` and the timed `sorting_a_large_inbox_is_quick`; both pass run on their own.
+
+Later the same day: password changes for every source with the same sign-in, directories only searched, the refresh a server names a cookie for, and listening for changes (`refreshAndPersist`).
+Tests cover, against the same directory: which sign-ins share a password, one source's keychain failing, and another server never seeing it;
+listening after each kind of refresh, changes, renames and deletions one by one and together, a quiet server and a silent one, a refused sign-in, a server that refuses, breaks off, asks for a refresh or sends what isn't a change, more people than are kept, and stopping over TLS.
+
+Against a real OpenLDAP 2.7.2 (Arch's package, its signature checked, unpacked and run without being installed) with `syncprov`, `sssvlv` and `ppolicy` and 601 people, `cargo test -q a_real_directory -- --ignored` passes over LDAPS and over StartTLS:
+signing in, "Who am I?", people in order at 1, 249, 250, 251, 600 and 601 kept, additions, changes, renames and deletions by polling and as they come (300 at once too), cookies too old, unreadable and from the future, a password change, a policy's refusal, and a password that must be changed.
+It passes with a session log, with a short one and `syncprov-reloadhint`, and without one.
+By hand: a server stopped and started again, and one frozen for five seconds, were listened to again and nothing was missed; its log shows Abandon and Unbind when Picacho stops.
+It answered differently from the test directory in these ways, which that now copies:
+without a session log it names everyone there is before it sends those that are new (each addition had cost a whole read);
+it sends an empty cookie when nothing changed (which had cost the kept one);
+it answers a cookie it can't read with everyone, marked as if only deletions were left out, and an empty cookie (people who had left would have stayed);
+it says the first content ends a delete phase, and gives cookies with sets of deletions.
+
+The full test suite ran with this: 5,248 passed and 1 failed, `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, which fails on this computer without these changes too (at f196b6ae).
+
+Not verified here: other real directories (389 Directory Server, FreeIPA, Active Directory), and one that names a cookie with `e-syncRefreshRequired`, which OpenLDAP doesn't; a real keychain refusing the new password; a connection left open for hours; translations read by native speakers; iOS and macOS builds, and running it on Android or Windows.
+With this and the DNS changes above, `cargo clippy` for `x86_64-pc-windows-gnu` and `cargo ndk -t arm64-v8a clippy --lib` pass too.
+With Picacho-Patches' `hickory-net` pinned, the full test suite passes (5,251, with the system's default fonts), and `quad9_answers_over_quic` too.
+
+## WebDAV ordered collections (RFC 3648) (December 22, 2026)
+
+Tests cover, against a server on the same computer:
+homes ordered, unordered, without the property, with it in a 404 propstat, too long, or on another origin;
+`calendar-order` on none, some and all of an ordered home's calendars, and address books in an ordered and an unordered home;
+segments with other percent-encoding, escapes, no last slash, and addresses not directly in the home or on another origin;
+ORDERPATCH bodies, and answers of 200, 204, 207 with and without failures, 302, 403, 404, 405, 409, 412, 423, 500, 501, 502 and 503;
+a move by one ORDERPATCH read back by a sync, one written as `calendar-order` because a calendar has it or the server refused, one kept here through syncs until the server's order changes, and one that waits for a lock.
+The tests from before of servers without the class pass unchanged.
+
+`sh scripts/check-quick.sh` passes, and so do the `ordered`, `calendar_order`, `dav`, `caldav`, `carddav`, `calendar` and `contacts` tests.
+`cargo clippy -q` and `cargo fmt --check` name nothing in these files; both stopped on other work in progress in the same tree, and the full test suite hasn't run with this yet.
+
+Not verified here: any real server with this class; `scripts/dav` only has fixtures and clients for Picacho's own server, which doesn't offer it.
+
+## Author, security labels and Message-Context (RFC 9057, RFC 7444, RFC 3458) (December 22, 2026)
+
+Tests cover:
+RFC 7444's examples (ESS, X.411, XML in pieces, the extended form, the history of §5), RFC 2231 values in pieces, percent-encoded and quoted, and what is written read back;
+colors by name, `fuschia` and `fuchsia`, unreadable pairs, colors without a marking, repeated labels, markings with line breaks and direction marks, labels and fields past their limits, BER that isn't a label's;
+rows kept and read back, rows from before, and rows with values of another shape; mail downloaded before, read again from its source;
+IMAP's, Gmail's, JMAP's, Microsoft Graph's and Exchange Web Services' listings, and properties cut at 255 characters;
+drafts read back from their server copy plain and sealed, labels in sent mail, a line break in a label unable to add a header, a label hidden with the subject in OpenPGP and S/MIME and kept out of the cache, one changed outside a signature, and Proton and Tuta refusing one;
+Author identical to From on mail to a known list, also from another address and a plus address, and absent on mail to people, from aliases and in drafts;
+Author ignored where repeated, malformed or a group, never the sender, the reply's recipient or the server's verdict; rows keeping to From for direct mail, a List-Id of another domain, a borrowed name, and until names can be checked;
+the marks and the label's banner on both layouts, what screen readers hear, the composer's choice, and answers whose original's label isn't offered.
+
+On the headless desktop, in light and dark, with a policy offering three labels: the banner, rows, details, the list's and the unverified writer, a reply starting with its original's label, and the composer's choices, also in the phone's layout.
+The open choices were drawn by a build that starts with them open, as the driver can't click on Linux.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy` pass.
+Of the 1,894 tests of mail, sending, encryption, the store, search and the composer, one fails: `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, as before on this computer, whose monospace font isn't one.
+The full test suite hasn't run with this.
+
+Not verified here: a real Exchange or Microsoft 365 server listing these headers (whether it keeps them as properties for mail from outside is its own choice; opening the message reads them either way), labels a real server adds or changes, Group Policy, macOS and Android reading the new policy key, a printed page looked at, and the translations read by native speakers.
+
+With all four RFCs above in one tree, `sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,329 passed and 2 failed, `a_patchs_lines_select_and_copy_without_their_numbers` and `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, both noted above as failing on this computer before.
+
+## IMAP servers that leave things out or say more (December 22, 2026)
+
+Tests cover, against servers on the same computer (`imap_robustness_tests.rs`):
+leaving a folder without UNSELECT, with EXAMINE taken and refused;
+labels where PERMANENTFLAGS lists them, doesn't, or is absent;
+a draft edited while another app's message is marked deleted on a server without UIDPLUS, checked three times, then discarded;
+`[ALERT]`s in untagged and tagged replies, a refusal, a BYE and IDLE, repeated, and with notifications off;
+LOGOUT after a failed operation;
+a second FETCH reply about a message, for its flags and for a part;
+a folder whose STATUS is refused; older mail read and starred elsewhere without CONDSTORE;
+a mailbox with `[UIDNOTSTICKY]` keeping a downloaded source, and its mail opened and starred after another folder was selected, found by search and without; a label changed on older mail; a watch stopped while idle, which sends DONE and LOGOUT; and messages marked `$Junk` and `$NotJunk`.
+Placeholders with a standard folder's name, namespace prefixes in UTF-8, response codes in any case and the order of sign-in methods are tested where they are read.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,326 passed and 1 failed, `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above as failing on this computer before.
+Mail without a Message-ID, copies alike, drafts and work across selections where UIDs don't last are tested too.
+
+Both Dovecot comparisons pass with Dovecot 2.4.1 (Debian's 2.4.1+dfsg1-6+deb13u7, extracted, `PICACHO_DOVECOT_PREFIX`).
+`dovecot_matches_without_its_extensions` runs with all its extensions and with bare IMAP4rev1: leaving a folder, an edited draft, and labels, with mail another client marked deleted, and older mail read, starred and labelled by that client.
+
+A stopped wait on Windows: `sync/wire.rs`'s tests pass under Wine, built alone for `x86_64-pc-windows-gnu`, and `cargo check -q` of the whole app passes for it.
+
+Not verified here: a real server with `[UIDNOTSTICKY]` or `[ALERT]`s, Windows itself, an alert's notification on a desktop or phone, and an alert in a greeting, which no test sends.

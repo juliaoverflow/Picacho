@@ -411,8 +411,8 @@ impl Backend {
                     .collect();
                 let (edited, others) = split(all, None)?;
                 let choices = server
-                    .books
-                    .iter()
+                    .books_in_order()
+                    .into_iter()
                     .filter(|(_, l)| l.writable)
                     .map(|(href, l)| BindChoice {
                         href: href.clone(),

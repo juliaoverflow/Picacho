@@ -116,6 +116,10 @@ fn condition(t: &Test) -> Result<(ConditionType, String)> {
         value.chars().count() <= MAX_VALUE,
         unsupported(t!("manage-tuta-filters-long-value"))
     );
+    ensure!(
+        t.matching != Match::List || !t.field.has_value(),
+        unsupported(t.matching.label())
+    );
     let addressed = |kind: ConditionType| -> Result<(ConditionType, String)> {
         ensure!(!t.negate, unsupported(t!("manage-tuta-filters-not")));
         Ok((
@@ -123,7 +127,7 @@ fn condition(t: &Test) -> Result<(ConditionType, String)> {
             match t.matching {
                 // An address, or a domain for every address there.
                 Match::Is => value.to_owned(),
-                Match::Contains => regex(&regex::escape(value), "i"),
+                Match::Contains | Match::List => regex(&regex::escape(value), "i"),
                 Match::Matches => regex(&wildcards(value), "i"),
                 Match::Regex => regex(value, "i"),
             },
@@ -140,7 +144,7 @@ fn condition(t: &Test) -> Result<(ConditionType, String)> {
             Ok((
                 ConditionType::SubjectContains,
                 match t.matching {
-                    Match::Contains => value.to_owned(),
+                    Match::Contains | Match::List => value.to_owned(),
                     Match::Is => regex(&format!("^{}$", regex::escape(value)), "i"),
                     Match::Matches => regex(&wildcards(value), "i"),
                     Match::Regex => regex(value, "i"),
@@ -316,6 +320,7 @@ fn action(
         Act::Redirect(_) => return Err(unsupported(t!("filters-send-on"))),
         Act::Reject(_) => return Err(unsupported(t!("filters-act-refuse"))),
         Act::Calendar(_) => return Err(unsupported(t!("filters-act-calendar"))),
+        Act::Notify(_) => return Err(unsupported(t!("filters-notify"))),
     })
 }
 

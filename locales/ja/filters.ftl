@@ -295,3 +295,31 @@ filters-calendar-public-events = 招待のない予定も
 filters-calendar-delete-cancelled = キャンセルされた予定を削除
 
 filters-calendar-caption = 信頼できる送信者にのみ使用してください。サーバーが確認なしでカレンダーを変更します。
+
+filters-test-address-book = { $negate ->
+        [yes] { $field }がアドレス帳にない
+       *[no] { $field }がアドレス帳にある
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field }がリスト「{ $list }」にない
+       *[no] { $field }がリスト「{ $list }」にある
+    }
+
+filters-address-book-caption = メールサーバーがこのアカウント用に保持しているアドレス帳です。Picacho の連絡先とは異なる場合があります。
+
+filters-notify = 通知
+
+filters-act-notify = { $to } に通知
+
+filters-act-notify-with = { $to } に「{ $text }」と通知
+
+filters-notify-subject = 件名（任意）
+
+filters-notify-caption = メッセージごとに、サーバーがこのアドレスへ短いメールを送信します。件名を指定しない場合は、元のメッセージの件名になります。
+
+filters-no-failure-notices = 失敗通知なし
+
+filters-no-failure-notices-caption = このアドレスに配信できなくても、誰にも通知されません。
+
+filters-act-without-failure-notices = { $action }（失敗通知なし）

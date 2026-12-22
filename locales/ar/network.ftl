@@ -139,3 +139,19 @@ network-dns-over-https = DNS عبر HTTPS
 network-dns-over-tls = DNS عبر TLS
 
 network-dot-address-caption = اسم الخدمة، مع المنفذ إن لم يكن 853، مثل dns.example أو dns.example:853.
+
+network-dns-over-quic = DNS عبر QUIC
+
+network-doh-network = خادم DNS لشبكتي
+
+network-doh-network-caption = مشفّر إن كان خادم DNS لشبكتك يتيح ذلك، وإلا فالبحث كما في وضع الإيقاف.
+
+network-dns-now-checking = جارٍ التحقق مما تتيحه شبكتك…
+
+network-dns-now-encrypted = مشفّر الآن، باستخدام { $protocol }، عبر خادم DNS لشبكتك ({ $resolver }).
+
+network-dns-now-not-offered = غير مشفّر الآن: لا يتيح خادم DNS لشبكتك اتصالًا مشفّرًا يستطيع Picacho استخدامه.
+
+network-dns-now-unverified = غير مشفّر الآن: يتيح خادم DNS لشبكتك التشفير، لكن تعذّر على Picacho التأكد من أن الخادم تابع له.
+
+network-dns-now-local = لا يشفّره Picacho الآن: يجيب خادم DNS على هذا الكمبيوتر، ولا يستطيع Picacho معرفة ما إذا كان يشفّر.

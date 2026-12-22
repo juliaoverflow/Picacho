@@ -4,7 +4,9 @@ use anyhow::Result;
 use mailparse::MailHeaderMap;
 mod downgrade;
 pub(crate) mod multilingual;
+pub(crate) mod parameters;
 pub(crate) mod reaction;
+pub(crate) mod sender_fields;
 pub(crate) mod strip;
 pub use downgrade::delivered_address;
 
@@ -315,6 +317,7 @@ fn parse_message_with(
     mail.set_priority(priority_of(&header));
     // When it loses its validity, as its sender says (RFC 10080).
     mail.set_expires(crate::manage::expiry::parse(&header("Expires")));
+    sender_fields::set_from(&mut mail, &p.headers);
     // A mailing list's identity and addresses (RFC 2919, RFC 2369).
     mail.set_list_id(crate::manage::list_headers::list_id(&header("List-Id")));
     mail.set_list_links(crate::manage::list_headers::links(header));
@@ -565,8 +568,7 @@ fn read_content(
 pub(crate) fn sender_authenticated(from: &str, results: &str) -> Option<bool> {
     let address = crate::manage::sender_pictures::sender_address(from)?;
     let organization = |d: &str| {
-        let d = d.trim().to_ascii_lowercase();
-        let d = d.rsplit_once('@').map_or(d.as_str(), |(_, d)| d).to_owned();
+        let d = crate::sync::auth::a_labels(d.rsplit_once('@').map_or(d, |(_, d)| d));
         psl::domain_str(&d).map(str::to_owned).unwrap_or(d)
     };
     let ours = organization(&address);
@@ -809,6 +811,22 @@ fn first_mailbox(list: &mailparse::MailAddrList) -> Option<mailparse::SingleInfo
         mailparse::MailAddr::Single(s) => Some(s.clone()),
         mailparse::MailAddr::Group(g) => g.addrs.first().cloned(),
     })
+}
+/// A header's From address (or the header itself, where it isn't one) and
+/// Date (UTC seconds, 0 without), as `Mail` keeps them.
+pub(crate) fn from_and_date(header: &[u8]) -> (String, i64) {
+    use mailparse::MailHeaderMap as _;
+    let Ok((headers, _)) = mailparse::parse_headers(header) else {
+        return Default::default();
+    };
+    let value = |name: &str| headers.get_first_value(name).unwrap_or_default();
+    let from = value("From");
+    let address = mailparse::addrparse(&from)
+        .ok()
+        .and_then(|v| first_mailbox(&v))
+        .map(|s| s.addr);
+    let date = mailparse::dateparse(&value("Date")).unwrap_or_default();
+    (address.unwrap_or(from), date)
 }
 /// The first address in an address header (From, Sender…).
 pub(crate) fn receipt_address(value: &str) -> String {
@@ -1699,7 +1717,7 @@ mod tests {
 /// isolates (U+202E turns "Bank moc.evil@" around to read like an address),
 /// and at most 100 characters, so it can't push the address out of view.
 /// Direction marks (U+200E, U+200F), which right-to-left names use, stay.
-fn shown_name(name: &str) -> String {
+pub(crate) fn shown_name(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .take(100)
@@ -1766,6 +1784,9 @@ pub struct Details {
     /// Parts a server converted on the way (RFC 4141 §8: Content-Previous),
     /// each with what it is now (Content-Features).
     pub conversions: Vec<Conversion>,
+    /// What servers on the way say they did to its security label (RFC
+    /// 7444 §5: SIO-Label-History), newest first.
+    pub label_history: Vec<crate::manage::security_label::LabelChange>,
 }
 
 /// A part a server converted on the way (RFC 4141 §8).
@@ -2147,6 +2168,13 @@ pub fn details(raw: &[u8], decrypted: bool) -> Details {
         arrival,
         return_path,
         conversions: conversions(raw),
+        label_history: crate::manage::security_label::history(
+            &headers
+                .get_all_headers(crate::manage::security_label::HISTORY_HEADER)
+                .iter()
+                .map(|h| h.get_value_raw())
+                .collect::<Vec<_>>(),
+        ),
         ..Details::default()
     }
 }
@@ -2173,6 +2201,14 @@ mod details_tests {
         // DMARC for another From domain is passed over.
         let other = "mx.example; dmarc=pass header.from=other.example";
         assert_eq!(sender_authenticated(from, other), None);
+        // RFC 8616: the domain in Unicode on one side, A-labels on the other.
+        assert_eq!(
+            sender_authenticated(
+                "ana@bücher.example",
+                "mx.example; dmarc=pass header.from=xn--bcher-kva.example"
+            ),
+            Some(true)
+        );
         assert_eq!(sender_authenticated(from, ""), None);
         assert_eq!(sender_authenticated("", pass), None);
     }

@@ -405,6 +405,12 @@ impl MailApp {
                     draft.encrypt = true;
                     draft.encrypt_subject = start.hide_subject;
                 }
+                self.backend.label_answer(&mut draft, m);
+                // Forwarded as it is, it stays the kind of message it was
+                // (RFC 3458 §4).
+                if mode == 3 {
+                    draft.context = m.context();
+                }
                 // Answer as the alias the message was sent to.
                 let aliases = fwd::sendable(&self.forwarding);
                 if let Some(alias) = alias_addressed(m, &aliases) {
@@ -727,6 +733,7 @@ impl MailApp {
             draft.encrypt = true;
             draft.encrypt_subject = start.hide_subject;
         }
+        self.backend.label_answer(&mut draft, m);
         // A mailbox kept to its aliases writes as one of them.
         if draft.send_as.is_empty()
             && draft.identity.is_empty()

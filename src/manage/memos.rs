@@ -84,7 +84,7 @@ impl Backend {
                 .unwrap_or_else(|| m.remote_folder.to_string());
             let selected = c.select(&target)?;
             // A memo without `$memo` would be listed as mail.
-            if raw.is_some() && (!selected.keywords || selected.read_only) {
+            if raw.is_some() && (!selected.keeps("$memo") || selected.read_only) {
                 return Ok(false);
             }
             let quoted = quote(id)?;
@@ -197,7 +197,7 @@ impl Backend {
                     c.select(name)?;
                 }
                 None => {
-                    c.select_for(m)?;
+                    c.selected(&m.remote_folder)?;
                 }
             }
             let id = quote(id)?;

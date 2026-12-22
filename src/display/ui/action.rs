@@ -293,6 +293,8 @@ pub(super) enum Action {
     /// Whether a directory (contacts source id) is asked for people as
     /// recipients are typed.
     LdapLive(String, bool),
+    /// Changing the password a directory is signed in to with.
+    LdapPassword(contacts::ldap_password::LdapPasswordAction),
     /// Contacts settings: sign in to a directory with Kerberos.
     ToggleContactsKerberos,
     /// Makes an address book named as in the form on the server.

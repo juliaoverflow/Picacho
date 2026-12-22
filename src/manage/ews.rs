@@ -160,7 +160,7 @@ impl Backend {
             &a.ews_endpoint(),
             &a.email,
             auth(a, &secret),
-            self.account_tls(a)?,
+            self.token_tls(a, &secret)?,
         )?);
         // A token's session lasts as long as the token.
         let expires = if a.sso.is_some() && secret.expires_at > 0 {
@@ -218,7 +218,7 @@ impl Backend {
             &a.ews_endpoint(),
             &a.email,
             auth(a, secret),
-            self.account_tls(a)?,
+            self.token_tls(a, secret)?,
         )?;
         let Err(e) = s.reload_folders() else {
             return Ok(());
@@ -327,6 +327,7 @@ impl Backend {
                 String::new()
             }
         }));
+        crate::sync::mime::sender_fields::set_listed(&mut mail, &m.headers);
         mail.folder = folder;
         mail.remote_folder = remote.into();
         mail.unread = !m.read;

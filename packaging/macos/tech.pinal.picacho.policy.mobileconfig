@@ -76,6 +76,11 @@
         <key>ClientId</key>
         <string>picacho</string>
       </dict>
+      <key>SecurityLabels</key>
+      <array>
+        <string>marking="UNCLASSIFIED"; fgcolor=white; bgcolor=green</string>
+        <string>marking="SECRET"; fgcolor=white; bgcolor=red; type=":ess"; label="MQYGASkCAQQ="</string>
+      </array>
     </dict>
   </array>
   <key>PayloadDisplayName</key>

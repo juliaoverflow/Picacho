@@ -17,6 +17,17 @@ pub struct Parts {
     pub languages: Vec<String>,
 }
 
+/// The strings of a list a server sent, or `None` where it sent none.
+pub(super) fn strings(list: &serde_json::Value) -> Option<Vec<String>> {
+    Some(
+        list.as_array()?
+            .iter()
+            .take(64)
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
 impl Session {
     /// The bodies of a message too large to download whole: its text and
     /// HTML parts' values, and its attachments' blobs.

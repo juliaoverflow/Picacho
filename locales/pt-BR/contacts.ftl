@@ -283,6 +283,38 @@ contacts-ldap-live-on = O diretório é consultado enquanto você digita.
 
 contacts-ldap-live-off = O diretório não é mais consultado enquanto você digita.
 
+contacts-ldap-signed-in-as = Conectado como { $who }
+
+contacts-ldap-signed-in-as-no-one = O diretório trata você como usuário anônimo.
+
+contacts-ldap-password = Senha do diretório
+
+contacts-ldap-password-hint = Altera a senha no diretório, para tudo o que a usa.
+
+contacts-ldap-change-password = Alterar senha
+
+contacts-ldap-current-password = Senha atual
+
+contacts-ldap-new-password = Nova senha
+
+contacts-ldap-new-password-again = Nova senha novamente
+
+contacts-ldap-passwords-differ = As novas senhas não coincidem.
+
+contacts-ldap-password-changed = Senha alterada
+
+contacts-ldap-password-not-saved = A senha foi alterada, mas este dispositivo não conseguiu salvá-la. Anote-a: o Picacho a esquece quando você sai. { $error }
+
+contacts-ldap-password-not-saved-for = Não foi possível salvar a nova senha para { $directory }, que usa o mesmo login. Anote-a: o Picacho a esquece quando você sai. { $error }
+
+contacts-ldap-password-chosen = O diretório escolheu outra senha
+
+contacts-ldap-password-chosen-hint = Esta é a sua senha agora. Ela só é mostrada aqui.
+
+contacts-ldap-password-copy = Copiar
+
+contacts-ldap-password-done = Concluído
+
 crm-people = Pessoas
 crm-companies = Empresas
 crm-keep-in-touch = Manter contato

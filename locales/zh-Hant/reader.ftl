@@ -230,8 +230,19 @@ reader-feedback-envelope-to = 信封收件者
 reader-feedback-arrived = 收到時間
 
 reader-feedback-failed-check = 未通過的檢查
+reader-feedback-check = { $check ->
+        [adsp] 該網域聲明會為所有郵件簽章（ADSP）
+        [bodyhash] DKIM：內文在簽章後遭到變更
+        [revoked] DKIM：金鑰已撤銷
+        [signature] DKIM：簽章驗證失敗
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] 其他
+    }
 reader-feedback-unaligned = 未對齊
 reader-feedback-dkim-signature = DKIM 簽章
+reader-feedback-requested = 報告要求方
+reader-feedback-requested-by-signature = DKIM 簽章（r=y）
 reader-feedback-spf-record = SPF 記錄
 reader-feedback-delivery = 投遞
 

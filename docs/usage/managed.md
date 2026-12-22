@@ -34,7 +34,8 @@ Every source holds the same settings (`packaging/linux/policy.example.json` is a
   "AllowedAutomationScopes": ["read_metadata", "read_body"],
   "Proxy": { "Mode": "pac", "PacUrl": "https://wpad.corp.example/proxy.pac", "Locked": true },
   "Certificates": { "Authorities": ["/etc/pki/corp-root.pem"], "SMIMEAuthorities": [] },
-  "SingleSignOn": { "Domains": ["corp.example"], "Issuer": "https://login.corp.example/realms/mail", "ClientId": "picacho" }
+  "SingleSignOn": { "Domains": ["corp.example"], "Issuer": "https://login.corp.example/realms/mail", "ClientId": "picacho" },
+  "SecurityLabels": ["marking=\"UNCLASSIFIED\"; fgcolor=white; bgcolor=green", "marking=\"SECRET\"; fgcolor=white; bgcolor=red; type=\":ess\"; label=\"MQYGASkCAQQ=\""]
 }
 ```
 
@@ -73,5 +74,8 @@ Every source holds the same settings (`packaging/linux/policy.example.json` is a
   Setting up an account at one of them by its servers (IMAP, POP3, JMAP or Exchange) turns on **Sign in with your organization** with this `Issuer` (an `https://` address), `ClientId` (the registration for Picacho;
   empty, the provider registers Picacho itself where it allows that) and `Scope` (empty: `openid email offline_access`), over what the domain's own configuration says.
   Domains hosted at Google or Microsoft still sign in with them.
+- **SecurityLabels**: the security labels the composer offers, in this order, at most 64. Each is written as the SIO-Label header it sends (RFC 7444): `marking` (what people see), `fgcolor` and `bgcolor` (`#rrggbb` or a color name), and `type` with `label` for software that reads them.
+  A text value, as Android's managed configuration may need, holds one a line. A label that can't be read is left out and named among the policy's problems.
+  Nobody has to choose a label, and Picacho doesn't act on them: rules about labelled mail are the mail server's to enforce.
 
 A policy only adds requirements to Picacho on that computer: someone with their own administrator rights, or a Flatpak user who removes the override, can still run Picacho without it.

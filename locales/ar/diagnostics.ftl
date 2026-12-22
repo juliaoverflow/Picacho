@@ -118,6 +118,9 @@ diagnostics-health-dkim-revoked = { $selector }: مُلغى (مفتاح فارغ
 diagnostics-health-dkim-testing = { $selector }: قيد الاختبار (t=y)، فتُعدّ تواقيعه كأنها غير موجودة
 diagnostics-health-dkim-short = { $selector }: مفتاح RSA بطول { $bits } بت ضعيف؛ استخدم 2048
 diagnostics-health-dkim-key = { $selector }: { $kind }، { $bits } بت
+diagnostics-health-dkim-reports = تُرسَل تقارير التواقيع الفاشلة إلى { $to } ({ $percent }% من التواقيع الفاشلة)
+diagnostics-health-dkim-reports-no-address = لا يذكر سجل _report._domainkey أي عنوان (ra=)، لذا لا تُرسَل تقارير
+diagnostics-health-dkim-reports-unusable = تتعذّر قراءة سجل _report._domainkey أو توجد عدة سجلات، لذا لا تُرسَل تقارير
 diagnostics-health-dmarc-none = لا توجد سياسة DMARC: يقرّر المستقبِلون وحدهم ما يفعلونه بالبريد الفاشل
 diagnostics-health-dmarc-invalid = لا يحدّد سجل DMARC سياسة صالحة (p=)
 diagnostics-health-dmarc-policy = السياسة «{ $policy }» على { $percent }% من البريد الفاشل، منشورة في { $at }
@@ -155,3 +158,45 @@ diagnostics-pinned = الشهادة موثّقة ومطابقة للتثبيت
 diagnostics-run-drafts = المسودات
 diagnostics-run-calendar = التقويم
 diagnostics-run-contacts = جهات الاتصال
+diagnostics-dns-reason =
+    { $code ->
+        [0] خطأ آخر
+        [1] نوع مفتاح DNSSEC غير مدعوم
+        [2] نوع ملخّص DNSSEC غير مدعوم
+        [3] إجابة قديمة
+        [4] إجابة استبدلتها سياسة
+        [5] تعذّر فحص DNSSEC
+        [6] فشل التحقق من DNSSEC
+        [7] انتهت صلاحية توقيع DNSSEC
+        [8] توقيع DNSSEC غير صالح بعد
+        [9] مفتاح DNSSEC مفقود
+        [10] توقيعات DNSSEC مفقودة
+        [11] مفتاح DNSSEC غير مخصص للمناطق
+        [12] إثبات DNSSEC مفقود
+        [13] خطأ محفوظ
+        [14] الخادم غير جاهز
+        [15] حظره مشغّل الخادم
+        [16] محظور بأمر خارجي
+        [17] حظره مرشّح طلبته أنت
+        [18] غير مسموح بسؤال هذا الخادم
+        [19] إجابة قديمة بأن الاسم غير موجود
+        [20] الخادم غير مسؤول عن النطاق
+        [21] سؤال غير مدعوم
+        [22] تعذّر الوصول إلى خوادم أسماء النطاق
+        [23] خطأ في الشبكة
+        [24] بيانات النطاق غير صالحة للاستخدام
+        [25] ينتهي توقيع DNSSEC قبل أن يبدأ
+        [26] سؤال مبكر جدًا
+        [27] عدد تكرارات NSEC3 غير مدعوم
+        [28] تعذّر اتباع السياسة المطلوبة
+        [29] إجابة أنشأها الخادم
+        [30] نوع سجل غير صالح
+        [31] أسئلة كثيرة جدًا
+        [32] نفدت الحصة
+        [33] أُوقف DNSSEC لهذا النطاق
+        [34] يحتاج النطاق إلى نوع أحدث من DNS
+        [35] حظره خادم DNS آخر
+       *[other] سبب غير معروف
+    }
+diagnostics-dns-says = يقول خادم DNS: { $reason } (الرمز { $code })
+diagnostics-dns-says-more = يقول خادم DNS: { $reason } (الرمز { $code })، «{ $text }»

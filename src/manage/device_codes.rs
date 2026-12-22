@@ -8,8 +8,13 @@
 //! something shaped like its code is pointed out, whoever sent it: a
 //! colleague's account already taken is the usual sender.
 //!
-//! Pictures (a QR code) aren't read.
+//! A QR code for such a page is enough by itself: scanning it takes the
+//! person to their phone, away from what checks links here. Codes are read
+//! from pictures the message brings; remote ones aren't fetched for it.
+use crate::manage::backend::Backend;
 use crate::manage::html_tree::{Dom, NodeData};
+use crate::manage::model::{Attachment, InlineParts, Mail};
+use crate::manage::qr;
 use std::borrow::Cow;
 use url::Url;
 
@@ -17,6 +22,15 @@ use url::Url;
 const MAX_TEXT: usize = 512 * 1024;
 /// The longest address looked at.
 const MAX_ADDRESS: usize = 4096;
+/// The most pictures searched of each kind (shown, written into the HTML,
+/// attached), and the largest, in bytes and decoded: every message opened is
+/// searched, so less is allowed than for a picture the person chose.
+const MAX_PICTURES: usize = 24;
+const MAX_PICTURE: usize = 8 * 1024 * 1024;
+const PICTURE_LIMITS: qr::Limits = qr::Limits {
+    side: 8192,
+    memory: 128 * 1024 * 1024,
+};
 
 /// Pages that take a code, by host (without `www.`) and path.
 const PAGES: &[(&str, &str)] = &[
@@ -38,14 +52,27 @@ const HOSTED_PAGES: &[(&str, &str)] = &[
 ];
 
 /// Where a message asks for a sign-in code to be entered, if it has both the
-/// address and a code: the page, as shown to the person.
-pub fn asked_for(subject: &str, body: &str, html: Option<&str>) -> Option<String> {
+/// address and a code, or a QR code for such a page: the page, as shown to
+/// the person. `attached` reads the message's attached pictures, only where
+/// nothing else gave it away.
+pub fn asked_for(
+    subject: &str,
+    body: &str,
+    html: Option<&str>,
+    shown: &InlineParts,
+    attached: impl FnOnce() -> Vec<Vec<u8>>,
+) -> Option<String> {
+    let (html, embedded) = match html.map(without_pictures) {
+        Some((html, embedded)) => (Some(html), embedded),
+        None => (None, Vec::new()),
+    };
+    let html = html.as_deref().map(head);
     let body = head(body);
-    let from_html = html.map(|h| crate::sync::mime::html_to_text(head(h)));
+    let from_html = html.map(crate::sync::mime::html_to_text);
     // Either part may be the one shown, and they can differ.
     let texts = [subject, body, from_html.as_deref().unwrap_or_default()];
     let mut page = None;
-    let links = html.map(|h| hrefs(head(h))).unwrap_or_default();
+    let links = html.map(hrefs).unwrap_or_default();
     let written = texts.iter().flat_map(|t| addresses(t));
     for address in links.iter().map(|l| Cow::from(l.as_str())).chain(written) {
         match page_at(&address) {
@@ -54,7 +81,97 @@ pub fn asked_for(subject: &str, body: &str, html: Option<&str>) -> Option<String
             None => {}
         }
     }
-    page.filter(|_| texts.iter().any(|t| has_code(t)))
+    if page.is_some() && texts.iter().any(|t| has_code(t)) {
+        return page;
+    }
+    in_pictures(shown.each().map(|p| p.as_slice()), &page)
+        .or_else(|| in_pictures(embedded.iter().map(Vec::as_slice), &page))
+        .or_else(|| in_pictures(attached().iter().map(Vec::as_slice), &page))
+}
+
+/// The page a QR code among `pictures` leads to, whether or not a code is
+/// written anywhere: beside a QR code it's often drawn in the picture. Or
+/// `page`, which the message names, where the QR code is the code itself.
+fn in_pictures<'a>(
+    pictures: impl Iterator<Item = &'a [u8]>,
+    page: &Option<String>,
+) -> Option<String> {
+    let mut pictures: Vec<&[u8]> = pictures.filter(|p| p.len() <= MAX_PICTURE).collect();
+    // A QR code is a small file; photos come last, if at all.
+    pictures.sort_unstable_by_key(|p| p.len());
+    pictures
+        .into_iter()
+        .take(MAX_PICTURES)
+        .filter_map(|p| qr::texts(p, PICTURE_LIMITS))
+        .flatten()
+        .find_map(|text| {
+            let leads = addresses(&text).find_map(|a| page_at(&a)).map(|p| match p {
+                Page::Asking(site) | Page::WithCode(site) => site,
+            });
+            leads.or_else(|| page.clone().filter(|_| has_code(&text)))
+        })
+}
+
+/// `html` without the pictures written into it (`data:` addresses), which
+/// would use up `MAX_TEXT`, and those pictures.
+fn without_pictures(html: &str) -> (Cow<'_, str>, Vec<Vec<u8>>) {
+    const START: &str = "data:image/";
+    let lower = html.to_ascii_lowercase();
+    let (mut kept, mut pictures, mut at) = (String::new(), Vec::new(), 0);
+    while let Some(start) = lower[at..].find(START).map(|i| at + i) {
+        let end = lower[start..]
+            .find(['"', '\'', ')', '<', '>'])
+            .map_or(html.len(), |i| start + i);
+        kept.push_str(&html[at..start]);
+        if pictures.len() < MAX_PICTURES
+            && let Some(data) = lower[start..end].find(";base64,").map(|i| start + i + 8)
+            && end - data <= MAX_PICTURE / 3 * 4
+        {
+            let uri = format!("data:;base64,{}", &html[data..end]);
+            pictures.extend(crate::sync::carddav::photo_data(&uri));
+        }
+        at = end;
+    }
+    if at == 0 {
+        return (html.into(), pictures);
+    }
+    kept.push_str(&html[at..]);
+    (kept.into(), pictures)
+}
+
+impl Backend {
+    /// `m`'s attached pictures, from its source where that is here as sent:
+    /// nothing is downloaded, and nothing decrypted, which could ask for a
+    /// security key.
+    pub fn attached_pictures(&self, m: &Mail) -> Vec<Vec<u8>> {
+        let mut parts = m
+            .attachments()
+            .iter()
+            .filter(|a| a.size <= MAX_PICTURE && is_picture(a))
+            .map(|a| a.part)
+            .take(MAX_PICTURES)
+            .peekable();
+        if parts.peek().is_none() {
+            return Vec::new();
+        }
+        let Ok(Some(raw)) = self.store.raw(&m.id) else {
+            return Vec::new();
+        };
+        let Ok(parsed) = mailparse::parse_mail(&raw) else {
+            return Vec::new();
+        };
+        parts
+            .filter_map(|part| crate::sync::mime::part_bytes(&parsed, part).ok())
+            .collect()
+    }
+}
+
+fn is_picture(a: &Attachment) -> bool {
+    let name = a.name.to_ascii_lowercase();
+    a.mime.to_ascii_lowercase().starts_with("image/")
+        || [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+            .iter()
+            .any(|e| name.ends_with(e))
 }
 
 fn head(text: &str) -> &str {
@@ -175,10 +292,65 @@ fn has_code(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manage::qr::testing::picture;
     use std::prelude::v1::test;
 
+    fn asked(subject: &str, body: &str, html: Option<&str>) -> Option<String> {
+        asked_for(subject, body, html, &InlineParts::default(), Vec::new)
+    }
+
     fn text(body: &str) -> Option<String> {
-        asked_for("Shared file", body, None)
+        asked("Shared file", body, None)
+    }
+
+    fn data_uri(png: &[u8]) -> String {
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD.encode(png);
+        format!("data:image/png;base64,{data}")
+    }
+
+    const PAGE: &str = "https://microsoft.com/devicelogin";
+    const SITE: &str = "microsoft.com/devicelogin";
+
+    #[test]
+    fn qr_codes_are_read_from_shown_embedded_and_attached_pictures() {
+        let png = picture(&["https://example.org", PAGE], 4);
+        let mut shown = InlineParts::default();
+        shown.insert("<logo>", picture(&["https://example.org"], 4));
+        assert_eq!(asked_for("Hi", "Scan", None, &shown, Vec::new), None);
+        shown.insert("<qr>", png.clone());
+        let unasked = || panic!("found already");
+        assert_eq!(
+            asked_for("Hi", "Scan", None, &shown, unasked).as_deref(),
+            Some(SITE)
+        );
+        let html = format!("<p>Scan</p><img src=\"{}\">", data_uri(&png));
+        assert_eq!(asked("Hi", "", Some(&html)).as_deref(), Some(SITE));
+        let none = InlineParts::default();
+        let attached = || vec![b"not a picture".to_vec(), png];
+        assert_eq!(
+            asked_for("Hi", "Scan", None, &none, attached).as_deref(),
+            Some(SITE)
+        );
+    }
+
+    #[test]
+    fn a_qr_code_can_hold_the_code_alone() {
+        let html = |text: &str| {
+            let uri = data_uri(&picture(&["WDJB-MJHT"], 4));
+            format!("<p>{text}</p><img src='{uri}'>")
+        };
+        assert_eq!(asked("Hi", "", Some(&html(PAGE))).as_deref(), Some(SITE));
+        assert_eq!(asked("Hi", "", Some(&html("Your ticket"))), None);
+    }
+
+    #[test]
+    fn text_after_a_large_embedded_picture_is_still_read() {
+        let html = format!(
+            "<img src=\"data:image/png;base64,{}\"><a href=\"{PAGE}\">Join</a> HR7KXQ9TP",
+            "A".repeat(2 * MAX_TEXT)
+        );
+        assert_eq!(asked("Hi", "", Some(&html)).as_deref(), Some(SITE));
     }
 
     #[test]
@@ -207,7 +379,7 @@ mod tests {
         ] {
             assert_eq!(text(body).as_deref(), Some(site), "{body}");
         }
-        let in_subject = asked_for("Code HR7KXQ9TP", "https://aka.ms/devicelogin", None);
+        let in_subject = asked("Code HR7KXQ9TP", "https://aka.ms/devicelogin", None);
         assert_eq!(in_subject.as_deref(), Some("aka.ms/devicelogin"));
     }
 
@@ -227,7 +399,7 @@ mod tests {
                 "<p>Your invitation is <b>HR7K</b><b>XQ9TP</b></p><a href=\"{href}\">Join the meeting</a>"
             )
         };
-        let found = |href: &str| asked_for("Meeting", "See the invitation.", Some(&html(href)));
+        let found = |href: &str| asked("Meeting", "See the invitation.", Some(&html(href)));
         let site = Some("microsoft.com/devicelogin".to_owned());
         assert_eq!(found("https://microsoft.com/devicelogin"), site);
         assert_eq!(
@@ -256,7 +428,7 @@ mod tests {
     #[test]
     fn odd_mail_is_no_trouble() {
         let long = format!("https://google.com/device?{}", "é".repeat(MAX_TEXT));
-        assert_eq!(asked_for("", &long, Some(&long)), None);
-        assert_eq!(asked_for("", "", Some("<a href=<a href='//['>")), None);
+        assert_eq!(asked("", &long, Some(&long)), None);
+        assert_eq!(asked("", "", Some("<a href=<a href='//['>")), None);
     }
 }

@@ -888,7 +888,7 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
             let selected = c.select(folder)?;
-            if !selected.keywords || selected.read_only {
+            if !selected.keeps(NOTES_KEYWORD) || selected.read_only {
                 return Ok(false);
             }
             let marked = format!(

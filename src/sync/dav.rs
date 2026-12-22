@@ -10,6 +10,7 @@ mod bind;
 pub mod edit;
 pub mod expand;
 pub mod locks;
+pub mod ordered;
 pub mod proxy;
 pub mod push;
 pub mod sharing;
@@ -77,6 +78,9 @@ pub struct Collection {
     /// Apple's `calendar-order`: where the account's apps list it, lowest
     /// first; `None` where it isn't set.
     pub order: Option<i64>,
+    /// The home it's in, where the server keeps that in an order people
+    /// chose (RFC 3648) and so listed it in its place.
+    pub ordered_home: Option<url::Url>,
     /// A directory (CardDAV's `directory` resource type, as Apple's
     /// CalendarServer marks one): searched, never read whole.
     pub directory: bool,
@@ -752,6 +756,8 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         | "supportedlock"
         // RFC 5995 §3.2.
         | "add-member"
+        // RFC 3648 §4.1.1.
+        | "ordering-type"
         // RFC 3744 §5, §9.
         | "acl"
         | "ace"
@@ -938,6 +944,11 @@ impl Client {
     /// A client signing in with an OAuth access token (RFC 6750 §2.1): a
     /// server signed in to in the browser (`sync::oauth::dav`).
     pub fn with_token(user: &str, token: &str, tls: crate::sync::trust::Tls) -> Result<Self> {
+        // And one bound to a certificate over a connection showing it (RFC 8705 §3).
+        let tls = match crate::sync::oauth::mtls::certificate_for(token) {
+            Some(certificate) => tls.with_client(Some(certificate)),
+            None => tls,
+        };
         Ok(Self {
             scheme: Scheme::Bearer,
             // A token bound to a key goes with its proof (RFC 9449 §7).
@@ -1301,7 +1312,7 @@ impl Client {
     /// The collections of kind `kind` (`addressbook` or `calendar`) at
     /// `home` (Depth 1), or `home` itself if it is one.
     fn collections(&self, home: &url::Url, kind: &str) -> Result<Vec<Collection>> {
-        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/><c:default-alarm-vevent-datetime/><c:default-alarm-vevent-date/><c:default-alarm-vtodo-datetime/><c:default-alarm-vtodo-date/><d:share-access/><c:calendar-description/><r:addressbook-description/></d:prop></d:propfind>";
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/><c:default-alarm-vevent-datetime/><c:default-alarm-vevent-date/><c:default-alarm-vtodo-datetime/><c:default-alarm-vtodo-date/><d:share-access/><c:calendar-description/><r:addressbook-description/><d:ordering-type/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", home, "1", body)?;
         let doc = parse(&text)?;
         let mut out = Vec::new();
@@ -1320,6 +1331,7 @@ impl Client {
             .find(|(href, _)| home.join(href).is_ok_and(|u| u.path() == home.path()))
             .map(|(_, r)| defaults_of(r))
             .unwrap_or_default();
+        let ordered = ordered::ordered_collections(&doc, home);
         for (href, response) in responses(&doc) {
             let is_kind = response
                 .descendants()
@@ -1423,6 +1435,10 @@ impl Client {
                     .collect(),
             };
             out.push(Collection {
+                ordered_home: ordered
+                    .iter()
+                    .find(|h| ordered::segment_in(h, &url).is_some())
+                    .cloned(),
                 href: url,
                 name,
                 writable,
@@ -3087,6 +3103,7 @@ mod tests {
             default_alarms: Default::default(),
             shared_in: false,
             order: None,
+            ordered_home: None,
             directory: false,
             description: String::new(),
         };

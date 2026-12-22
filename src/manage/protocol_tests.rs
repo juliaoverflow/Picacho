@@ -82,6 +82,14 @@ pub(super) fn backend(cert: &[u8]) -> Result<(Backend, Account, PathBuf)> {
 }
 use std::path::PathBuf;
 
+/// Signs out, and ends a fixture server that takes connections until one
+/// says nothing: an operation that fails signs out too, so LOGOUT isn't
+/// the end.
+pub(super) fn end_server(b: &Backend, a: &Account) {
+    b.disconnect(&a.id);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", a.incoming_port));
+}
+
 /// UIDs in an IMAP set such as "1:3,7".
 pub(super) fn expand(set: &str) -> Vec<u32> {
     set.split(',')
@@ -1248,9 +1256,11 @@ fn imap_folder_create_and_rename() -> Result<()> {
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
-            let mut r = BufReader::new(acceptor.accept(socket).unwrap());
+            let Ok(stream) = acceptor.accept(socket) else {
+                break;
+            };
+            let mut r = BufReader::new(stream);
             r.get_mut().write_all(b"* OK local IMAP ready\r\n").unwrap();
-            let mut done = false;
             loop {
                 let mut line = String::new();
                 if !matches!(r.read_line(&mut line), Ok(n) if n > 0) {
@@ -1297,16 +1307,12 @@ fn imap_folder_create_and_rename() -> Result<()> {
                     r.get_mut()
                         .write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes())
                         .unwrap();
-                    done = true;
                     break;
                 } else {
                     panic!("Unexpected IMAP command: {line}");
                 }
                 out.push_str(&format!("{tag} OK done\r\n"));
                 r.get_mut().write_all(out.as_bytes()).unwrap();
-            }
-            if done {
-                break;
             }
         }
         (commands, folders)
@@ -1365,7 +1371,7 @@ fn imap_folder_create_and_rename() -> Result<()> {
     assert!(format!("{standard:#}").contains("standard"), "{standard:#}");
     // Keeping the name changes nothing on the server.
     assert!(b.rename_remote_folder(&a, "Work", "Work")?.moved.is_empty());
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     let (commands, folders) = server.join().unwrap();
     assert_eq!(
         commands,
@@ -1393,12 +1399,15 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
     let server = std::thread::spawn(move || {
         let mut moves = Vec::new();
         // A refused move drops its connection; the next signs in again.
-        'connections: loop {
+        loop {
             let (socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
-            let mut r = BufReader::new(acceptor.accept(socket).unwrap());
+            let Ok(stream) = acceptor.accept(socket) else {
+                break;
+            };
+            let mut r = BufReader::new(stream);
             r.get_mut().write_all(b"* OK local IMAP ready\r\n").unwrap();
             loop {
                 let mut line = String::new();
@@ -1423,7 +1432,7 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
                     r.get_mut()
                         .write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes())
                         .unwrap();
-                    break 'connections;
+                    break;
                 } else {
                     panic!("Unexpected IMAP command: {line}");
                 }
@@ -1466,7 +1475,7 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
             "moved copies leave the cache"
         );
     }
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     // POP3 mailboxes have no server folders.
     let mut pop = a.clone();
     pop.provider = Provider::Pop3;

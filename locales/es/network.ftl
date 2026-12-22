@@ -155,3 +155,19 @@ network-dns-over-https = DNS sobre HTTPS
 network-dns-over-tls = DNS sobre TLS
 
 network-dot-address-caption = El nombre del servicio, con su puerto si no es 853, como dns.example o dns.example:853.
+
+network-dns-over-quic = DNS sobre QUIC
+
+network-doh-network = El de mi red
+
+network-doh-network-caption = Cifrado si el servidor DNS de tu red lo ofrece; si no, se busca como con Desactivado.
+
+network-dns-now-checking = Comprobando qué ofrece tu red…
+
+network-dns-now-encrypted = Cifrado ahora, con { $protocol }, por el servidor DNS de tu red ({ $resolver }).
+
+network-dns-now-not-offered = Sin cifrar ahora: el servidor DNS de tu red no ofrece ninguna conexión cifrada que Picacho pueda usar.
+
+network-dns-now-unverified = Sin cifrar ahora: el servidor DNS de tu red lo ofrece, pero Picacho no pudo confirmar que el servidor sea suyo.
+
+network-dns-now-local = Picacho no lo cifra ahora: responde un servidor DNS de este equipo y Picacho no puede saber si cifra.

@@ -29,6 +29,7 @@ impl MailApp {
                 .chain(self.dav_calendars.inputs())
                 .chain(self.tuta_ui.inputs())
                 .chain(self.tuta_security.inputs())
+                .chain(self.ldap_password.inputs())
                 .chain(self.tuta_templates.inputs())
                 .chain(self.contact_extras.lazy())
                 .chain(self.event_extras.lazy()),

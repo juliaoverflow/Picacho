@@ -244,6 +244,9 @@ applock-policy-sets-authorities = { $count ->
 
 applock-policy-sets-sso = Addresses at { $domains } sign in with { $issuer }.
 
+# $labels: the labels, such as SECRET, separated by commas
+applock-policy-sets-security-labels = Security labels offered when writing: { $labels }.
+
 applock-policy-sets-no-cli-automation = Programs can’t ask Picacho about mail through its command line.
 
 applock-policy-sets-no-mcp = AI agents (Model Context Protocol servers) can’t ask Picacho about mail.

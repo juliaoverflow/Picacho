@@ -139,3 +139,19 @@ network-dns-over-https = DNS על גבי HTTPS
 network-dns-over-tls = DNS על גבי TLS
 
 network-dot-address-caption = שם השירות, עם הפורט אם הוא לא 853, כמו dns.example או dns.example:853.
+
+network-dns-over-quic = DNS על גבי QUIC
+
+network-doh-network = שרת ה-DNS של הרשת שלי
+
+network-doh-network-caption = מוצפן אם שרת ה-DNS של הרשת שלך מציע זאת, ואם לא, החיפוש נעשה כמו במצב כבוי.
+
+network-dns-now-checking = בודק מה הרשת שלך מציעה…
+
+network-dns-now-encrypted = מוצפן עכשיו, עם { $protocol }, דרך שרת ה-DNS של הרשת שלך ({ $resolver }).
+
+network-dns-now-not-offered = לא מוצפן עכשיו: שרת ה-DNS של הרשת שלך לא מציע חיבור מוצפן ש-Picacho יכול להשתמש בו.
+
+network-dns-now-unverified = לא מוצפן עכשיו: שרת ה-DNS של הרשת שלך מציע זאת, אבל Picacho לא הצליח לאמת שהשרת שייך לו.
+
+network-dns-now-local = Picacho לא מצפין עכשיו: שרת DNS במחשב הזה עונה, ו-Picacho לא יכול לדעת אם הוא מצפין.

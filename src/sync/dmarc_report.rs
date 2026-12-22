@@ -15,6 +15,7 @@
 //! Reports come from anyone who can send mail: everything here is bounded
 //! (what an attachment may inflate to, the XML's nodes, the rows kept and
 //! the length of each text) and nothing in one is fetched or followed.
+use crate::sync::auth::a_labels;
 use std::io::Read;
 use std::net::IpAddr;
 
@@ -423,10 +424,10 @@ pub(crate) fn report_from_xml(xml: &[u8]) -> Option<DmarcReport> {
             // Selectors of the domain itself only: a subdomain's keys are
             // under that subdomain.
             if !report.published.domain.is_empty()
-                && r.domain.trim_end_matches('.') == report.published.domain
-                && is_selector(&r.detail)
+                && a_labels(r.domain.trim_end_matches('.')) == a_labels(&report.published.domain)
+                && let selector = a_labels(&r.detail)
+                && is_selector(&selector)
             {
-                let selector = r.detail.to_ascii_lowercase();
                 if let Some((_, n)) = selectors.iter_mut().find(|(s, _)| *s == selector) {
                     *n = n.saturating_add(count);
                 } else if selectors.len() < 4 * MOST_SELECTORS {

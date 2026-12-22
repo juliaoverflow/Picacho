@@ -1434,6 +1434,11 @@ impl MailApp {
         {
             add(state, Keys::Text);
         }
+        for state in self.ldap_password.inputs() {
+            if let Some(state) = state.made() {
+                add(state, Keys::Password);
+            }
+        }
         add(&self.fwd_contact_new, Keys::Email);
         // Masked, so the password keyboard (see `add`): not listed before,
         // they got the platform's plain keyboard.

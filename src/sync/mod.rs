@@ -129,6 +129,7 @@ pub(crate) mod dane;
 pub mod dav;
 pub mod dav_server;
 pub mod discover;
+pub(crate) mod dkim_reports;
 pub(crate) mod dmarc_report;
 /// Name lookups: the system's, or DNS over HTTPS (RFC 8484) or TLS (RFC 7858).
 pub mod dns;
@@ -151,6 +152,7 @@ pub(crate) mod gss;
 pub mod health;
 pub mod ical;
 mod imap;
+pub(crate) mod imap_alerts;
 pub(crate) mod imap_context;
 mod imap_ext;
 mod imap_extra;
@@ -174,6 +176,7 @@ pub(crate) mod pcsc;
 /// Security keys plugged into or held to a phone or tablet.
 pub(crate) mod phone_cards;
 mod pop;
+pub(crate) mod precis;
 /// Problem details for HTTP APIs (RFC 9457): how servers explain refusals.
 pub(crate) mod problem;
 pub(crate) mod proton;
@@ -192,6 +195,14 @@ pub(crate) mod rest;
 pub(crate) mod retry;
 pub(crate) mod sasl;
 pub(crate) mod sieve;
+mod sieve_args;
+mod sieve_convert;
+mod sieve_delivery;
+mod sieve_environment;
+mod sieve_ihave;
+pub(crate) mod sieve_lists;
+mod sieve_needs;
+pub(crate) mod sieve_notify;
 pub(crate) mod sieve_parse;
 pub(crate) mod site_icon;
 pub(crate) mod smtp;

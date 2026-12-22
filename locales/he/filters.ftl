@@ -203,3 +203,31 @@ filters-calendar-public-events = גם אירועים בלי הזמנה
 filters-calendar-delete-cancelled = הסרת אירועים שבוטלו
 
 filters-calendar-caption = רק לשולחים שסומכים עליהם: השרת משנה את לוח השנה שלך בלי לשאול.
+
+filters-test-address-book = { $negate ->
+        [yes] { $field } לא נמצא בפנקס הכתובות
+       *[no] { $field } נמצא בפנקס הכתובות
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field } לא נמצא ברשימה “{ $list }”
+       *[no] { $field } נמצא ברשימה “{ $list }”
+    }
+
+filters-address-book-caption = פנקס הכתובות ששרת הדואר שומר לחשבון הזה. הוא עשוי להיות שונה מאנשי הקשר של Picacho.
+
+filters-notify = התראה
+
+filters-act-notify = התראה אל { $to }
+
+filters-act-notify-with = התראה אל { $to } עם “{ $text }”
+
+filters-notify-subject = נושא (לא חובה)
+
+filters-notify-caption = השרת שולח לכתובת הזו הודעת דואר קצרה על כל הודעה. בלי נושא משלה, היא נושאת את נושא ההודעה.
+
+filters-no-failure-notices = בלי הודעות כשל
+
+filters-no-failure-notices-caption = אם אי אפשר למסור דואר לכתובת הזו, איש לא יקבל על כך הודעה.
+
+filters-act-without-failure-notices = { $action }, בלי הודעות כשל

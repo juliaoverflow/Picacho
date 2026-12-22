@@ -55,6 +55,26 @@ impl MailApp {
             });
         }
         self.watch_open_folder();
+        self.watch_directories();
+    }
+    /// Hears of changes to the LDAP directories whose people are kept, as
+    /// they're made (`Backend::watch_directories`).
+    pub(in crate::display) fn watch_directories(&self) {
+        if self.retired {
+            return;
+        }
+        let changed = self.directories_changed.clone();
+        self.backend
+            .watch_directories(move || drop(changed.unbounded_send(())));
+    }
+    /// A directory's people changed: the address book shown and the
+    /// suggestions are read again.
+    pub(super) fn on_directory_change(&mut self, cx: &mut Context<Self>) {
+        if self.retired {
+            return;
+        }
+        self.contacts_cache.borrow_mut().take();
+        cx.notify();
     }
     /// Pushes the mailbox open in the window too (IDLE on a connection of
     /// its own), unless its account's inbox watcher already hears about

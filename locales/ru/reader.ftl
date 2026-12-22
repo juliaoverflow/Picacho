@@ -367,8 +367,19 @@ reader-feedback-envelope-to = Получатель конверта
 reader-feedback-arrived = Получено
 
 reader-feedback-failed-check = Непройденная проверка
+reader-feedback-check = { $check ->
+        [adsp] домен заявляет, что подписывает всю свою почту (ADSP)
+        [bodyhash] DKIM: текст изменён после подписания
+        [revoked] DKIM: ключ отозван
+        [signature] DKIM: подпись не прошла проверку
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] другое
+    }
 reader-feedback-unaligned = Не выровнено
 reader-feedback-dkim-signature = Подпись DKIM
+reader-feedback-requested = Отчёт запрошен
+reader-feedback-requested-by-signature = подписью DKIM (r=y)
 reader-feedback-spf-record = Запись SPF
 reader-feedback-delivery = Доставка
 

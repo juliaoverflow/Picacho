@@ -5,8 +5,9 @@ use super::{HIDDEN_SUBJECT, from_latin1, latin1};
 
 /// RFC 9788 §2 and §5.2.1: the header fields copied onto the root of the
 /// Cryptographic Payload, so the signature covers them and the encryption
-/// carries them. Bcc is never among them (RFC 9788 §11.4).
-pub(super) const INNER: [&str; 9] = [
+/// carries them. Bcc is never among them (RFC 9788 §11.4). A security label
+/// can itself be sensitive (RFC 7444 §7), so it goes with them.
+pub(super) const INNER: [&str; 10] = [
     "from",
     "to",
     "cc",
@@ -16,12 +17,20 @@ pub(super) const INNER: [&str; 9] = [
     "message-id",
     "in-reply-to",
     "references",
+    "sio-label",
 ];
 
 /// Fields taken off the outside with a hidden subject, beside the Subject
 /// itself (which becomes `HIDDEN_SUBJECT`): what says which conversation
-/// the mail is part of. Keywords go inside then too (RFC 9788 §3.2.1).
-const HIDDEN: [&str; 4] = ["in-reply-to", "references", "reply-to", "keywords"];
+/// the mail is part of, and how sensitive it is. Keywords go inside then too
+/// (RFC 9788 §3.2.1).
+const HIDDEN: [&str; 5] = [
+    "in-reply-to",
+    "references",
+    "reply-to",
+    "keywords",
+    "sio-label",
+];
 
 /// One header field as written: its name, lowercase, and its lines (any
 /// folded ones too), each ended by CRLF.

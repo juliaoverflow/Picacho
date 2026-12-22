@@ -1031,6 +1031,19 @@ impl MailApp {
             }
         })
         .detach();
+        let (directories_changed, mut changes) = futures::channel::mpsc::unbounded::<()>();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while changes.next().await.is_some() {
+                if this
+                    .update(cx, |this, cx| this.on_directory_change(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let mut listed: Listed = messages.into();
         listed.set_loader(Some(listed::Loader::of(&backend)));
         let team_state = team::Team::new(&backend, window, cx);
@@ -1274,6 +1287,7 @@ impl MailApp {
             merge_queue: None,
             merge_composer: None,
             pushed,
+            directories_changed,
             draft_synced: HashMap::new(),
             label_input,
             redirect,
@@ -1436,6 +1450,7 @@ impl MailApp {
             contacts_client_id,
             contacts_kerberos: false,
             contacts_password,
+            ldap_password: Default::default(),
             contacts_busy: false,
             address_books: None,
             contacts_quota: None,
@@ -1726,6 +1741,7 @@ impl MailApp {
         this.load_unsubscribed();
         this.backfill_subscriptions(cx);
         this.refresh_previews(cx);
+        this.backfill_sender_fields(cx);
         this.pack_saved_sources(cx);
         this.index_texts(cx);
         // Multilingual mail in the language read now, where it changed.

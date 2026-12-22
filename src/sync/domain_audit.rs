@@ -708,7 +708,8 @@ pub(crate) fn dmarc(domain: &str) -> anyhow::Result<Option<Dmarc>> {
 }
 
 /// The selectors of `head`'s DKIM signatures made for `domain` (`d=`
-/// the domain itself), as a message's header section has them.
+/// the domain itself), as a message's header section has them. Both may be
+/// in Unicode there (RFC 8616 §5).
 pub(crate) fn signature_selectors(head: &[u8], domain: &str) -> Vec<String> {
     use mailparse::MailHeaderMap as _;
     let Ok((headers, _)) = mailparse::parse_headers(head) else {
@@ -730,13 +731,12 @@ pub(crate) fn signature_selectors(head: &[u8], domain: &str) -> Vec<String> {
             }
         }
         if let (Some(d), Some(s)) = (d, s)
-            && d.trim_end_matches('.').eq_ignore_ascii_case(domain)
+            && auth::a_labels(d.trim_end_matches('.')) == auth::a_labels(domain)
+            && let s = auth::a_labels(&s)
             && crate::sync::dmarc_report::is_selector(&s)
+            && !out.contains(&s)
         {
-            let s = s.to_ascii_lowercase();
-            if !out.contains(&s) {
-                out.push(s);
-            }
+            out.push(s);
         }
     }
     out
@@ -1009,6 +1009,11 @@ mod tests {
         let head = b"DKIM-Signature: v=1; a=rsa-sha256; d=Example.com;\r\n s=fm2; h=from:to; bh=x; b=y\r\nDKIM-Signature: v=1; d=other.example; s=x1; b=z\r\nFrom: a@example.com\r\n\r\n";
         assert_eq!(signature_selectors(head, "example.com"), ["fm2"]);
         assert!(signature_selectors(head, "example.net").is_empty());
+        let head = "DKIM-Signature: v=1; d=bücher.example; s=grün; b=y\r\n\r\n";
+        assert_eq!(
+            signature_selectors(head.as_bytes(), "xn--bcher-kva.example"),
+            ["xn--grn-ioa"]
+        );
     }
 
     #[test]

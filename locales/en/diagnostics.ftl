@@ -147,6 +147,10 @@ diagnostics-health-dkim-testing = { $selector }: testing (t=y), so its signature
 diagnostics-health-dkim-short = { $selector }: RSA with { $bits } bits is weak; use 2048
 # $selector: where the key is published; $kind: RSA or ED25519; $bits: its size
 diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } bits
+# Where a domain asks for reports of failed DKIM signatures (RFC 6651). $percent: the share it wants reported
+diagnostics-health-dkim-reports = Reports of failed signatures go to { $to } ({ $percent }% of failed signatures)
+diagnostics-health-dkim-reports-no-address = The _report._domainkey record names no address (ra=), so no reports are sent
+diagnostics-health-dkim-reports-unusable = The _report._domainkey record can't be read, or there are several, so no reports are sent
 diagnostics-health-dmarc-none = No DMARC policy: receivers decide alone what to do with mail that fails
 diagnostics-health-dmarc-invalid = The DMARC record names no valid policy (p=)
 # $policy: none, quarantine or reject (as DMARC writes them); $percent: of failing mail; $at: the domain it is published at
@@ -199,3 +203,48 @@ diagnostics-pinned = Certificate verified and pinned
 diagnostics-run-drafts = Drafts
 diagnostics-run-calendar = Calendar
 diagnostics-run-contacts = Contacts
+# Why a DNS server says a lookup failed (IANA's "Extended DNS Error Codes").
+# $code: the code's number.
+diagnostics-dns-reason =
+    { $code ->
+        [0] Another error
+        [1] Unsupported DNSSEC key type
+        [2] Unsupported DNSSEC digest type
+        [3] Outdated answer
+        [4] Answer replaced by a policy
+        [5] DNSSEC couldn't be checked
+        [6] DNSSEC validation failed
+        [7] DNSSEC signature expired
+        [8] DNSSEC signature not valid yet
+        [9] DNSSEC key missing
+        [10] DNSSEC signatures missing
+        [11] DNSSEC key not meant for zones
+        [12] DNSSEC proof missing
+        [13] Remembered error
+        [14] Server not ready
+        [15] Blocked by the server's operator
+        [16] Blocked by outside order
+        [17] Blocked by a filter you asked for
+        [18] Not allowed to ask this server
+        [19] Outdated answer that the name doesn't exist
+        [20] Server not responsible for the domain
+        [21] Question not supported
+        [22] The domain's name servers can't be reached
+        [23] Network error
+        [24] The domain's data can't be used
+        [25] DNSSEC signature expires before it starts
+        [26] Asked too early
+        [27] Unsupported NSEC3 iteration count
+        [28] The policy asked for can't be followed
+        [29] Answer made by the server
+        [30] Invalid record type
+        [31] Too many questions
+        [32] Quota used up
+        [33] DNSSEC turned off for the domain
+        [34] The domain needs a newer kind of DNS
+        [35] Blocked by another DNS server
+       *[other] Unknown reason
+    }
+diagnostics-dns-says = The DNS server says: { $reason } (code { $code })
+# $reason: diagnostics-dns-reason. $text: the server's own words.
+diagnostics-dns-says-more = The DNS server says: { $reason } (code { $code }), “{ $text }”

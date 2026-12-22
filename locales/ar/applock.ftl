@@ -187,6 +187,8 @@ applock-policy-sets-authorities = { $count ->
 
 applock-policy-sets-sso = تسجّل العناوين في { $domains } الدخول عبر { $issuer }.
 
+applock-policy-sets-security-labels = وسوم الأمان المتاحة عند الكتابة: { $labels }.
+
 applock-policy-sets-no-cli-automation = لا يمكن للبرامج أن تسأل Picacho عن البريد عبر سطر الأوامر.
 
 applock-policy-sets-no-mcp = لا يمكن لوكلاء الذكاء الاصطناعي (خوادم Model Context Protocol) أن يسألوا Picacho عن البريد.

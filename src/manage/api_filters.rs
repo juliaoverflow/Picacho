@@ -246,10 +246,9 @@ pub(super) fn gmail_filters(
     let mut out = Vec::new();
     for r in rules {
         let tests = r.tests();
-        if let Some(t) = tests
-            .iter()
-            .find(|t| matches!(t.matching, Match::Matches | Match::Regex) && t.field.has_value())
-        {
+        if let Some(t) = tests.iter().find(|t| {
+            matches!(t.matching, Match::Matches | Match::Regex | Match::List) && t.field.has_value()
+        }) {
             return Err(unsupported("Gmail", t.matching.label()));
         }
         let mut f = gmail::Filter::default();
@@ -275,11 +274,20 @@ pub(super) fn gmail_filters(
             f.query = terms.join(" ");
         }
         for act in r.acts() {
+            refuse_silent_redirect("Gmail", act, r)?;
             act_gmail(act, r.keep_copy, &mut label_id, &mut f)?;
         }
         out.push(f);
     }
     Ok(out)
+}
+/// Neither service lets a rule say who hears of a failed delivery (Sieve's
+/// `redirect-dsn`).
+fn refuse_silent_redirect(service: &str, act: &Act, rule: &Rule) -> Result<()> {
+    if rule.no_failure_notices && matches!(act, Act::Redirect(_)) {
+        return Err(unsupported(service, t!("filters-no-failure-notices")));
+    }
+    Ok(())
 }
 fn act_gmail(
     act: &Act,
@@ -317,6 +325,7 @@ fn act_gmail(
         }
         Act::Reject(_) => return Err(unsupported("Gmail", t!("filters-act-refuse"))),
         Act::Calendar(_) => return Err(unsupported("Gmail", t!("filters-act-calendar"))),
+        Act::Notify(_) => return Err(unsupported("Gmail", t!("filters-notify"))),
         Act::Label(name) => add(&mut f.add_labels, label_id(name)),
     }
     Ok(())
@@ -461,7 +470,7 @@ const GRAPH_NAME: &str = "Picacho";
 /// One test as an inbox rule's predicate: its name and value.
 fn graph_test(t: &Test) -> Result<(&'static str, Value)> {
     const SERVICE: &str = "Microsoft 365";
-    if matches!(t.matching, Match::Matches | Match::Regex)
+    if matches!(t.matching, Match::Matches | Match::Regex | Match::List)
         && t.field.has_value()
         && !t.field.is_size()
     {
@@ -580,6 +589,7 @@ pub(super) fn graph_rules(rules: &[Rule], folders: &[MailFolder]) -> Result<Vec<
             add_predicate(&mut actions, key, value, true)
         };
         for act in r.acts() {
+            refuse_silent_redirect(SERVICE, act, r)?;
             match act {
                 Act::Inbox => set("moveToFolder", folder("INBOX")?.into())?,
                 Act::Folder(name) => set("moveToFolder", folder(name)?.into())?,
@@ -599,6 +609,7 @@ pub(super) fn graph_rules(rules: &[Rule], folders: &[MailFolder]) -> Result<Vec<
                 Act::Calendar(_) => {
                     return Err(unsupported(SERVICE, t!("filters-act-calendar")));
                 }
+                Act::Notify(_) => return Err(unsupported(SERVICE, t!("filters-notify"))),
                 Act::Label(name) => set("assignCategories", json!([name]))?,
             }
         }
@@ -1069,6 +1080,23 @@ mod tests {
             .is_err()
         );
         Ok(())
+    }
+
+    /// Sieve's `redirect-dsn` alone says who hears of a failed delivery.
+    #[test]
+    fn mail_sent_on_without_failure_notices_is_refused() {
+        let quiet = |act| Rule {
+            no_failure_notices: true,
+            ..rule(Field::From, "a@example.com", act)
+        };
+        let sent_on = [quiet(Act::Redirect("me@example.net".into()))];
+        let e = gmail_filters(&sent_on, &[], &mut Vec::new()).unwrap_err();
+        assert!(e.to_string().contains("No failure notices"), "{e}");
+        let e = graph_rules(&sent_on, &[]).unwrap_err();
+        assert!(e.to_string().contains("No failure notices"), "{e}");
+        // Nothing sent on: nothing to refuse.
+        let starred = [quiet(Act::Star)];
+        assert!(gmail_filters(&starred, &[], &mut Vec::new()).is_ok());
     }
 
     #[test]

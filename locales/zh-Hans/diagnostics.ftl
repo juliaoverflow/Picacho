@@ -118,6 +118,9 @@ diagnostics-health-dkim-revoked = { $selector }：已吊销（空密钥）
 diagnostics-health-dkim-testing = { $selector }：测试中（t=y），其签名视为未签名
 diagnostics-health-dkim-short = { $selector }：{ $bits } 位 RSA 强度不足；请使用 2048 位
 diagnostics-health-dkim-key = { $selector }：{ $kind }，{ $bits } 位
+diagnostics-health-dkim-reports = 签名失败的报告发送至 { $to }（占失败签名的 { $percent }%）
+diagnostics-health-dkim-reports-no-address = _report._domainkey 记录未指明地址（ra=），因此不会发送报告
+diagnostics-health-dkim-reports-unusable = _report._domainkey 记录无法读取或存在多条，因此不会发送报告
 diagnostics-health-dmarc-none = 没有 DMARC 策略：收件方自行决定如何处理未通过的邮件
 diagnostics-health-dmarc-invalid = DMARC 记录没有指定有效策略（p=）
 diagnostics-health-dmarc-policy = 对 { $percent }% 未通过的邮件采用“{ $policy }”策略，发布于 { $at }
@@ -155,3 +158,45 @@ diagnostics-pinned = 凭证已验证且与固定值一致
 diagnostics-run-drafts = 草稿
 diagnostics-run-calendar = 日历
 diagnostics-run-contacts = 联系人
+diagnostics-dns-reason =
+    { $code ->
+        [0] 其他错误
+        [1] 不支持的 DNSSEC 密钥类型
+        [2] 不支持的 DNSSEC 摘要类型
+        [3] 过期的应答
+        [4] 应答已被策略替换
+        [5] 无法检查 DNSSEC
+        [6] DNSSEC 验证失败
+        [7] DNSSEC 签名已过期
+        [8] DNSSEC 签名尚未生效
+        [9] 缺少 DNSSEC 密钥
+        [10] 缺少 DNSSEC 签名
+        [11] DNSSEC 密钥不适用于区域
+        [12] 缺少 DNSSEC 证明
+        [13] 已记录的错误
+        [14] 服务器尚未就绪
+        [15] 被服务器运营者屏蔽
+        [16] 因外部命令被屏蔽
+        [17] 被你要求的过滤器屏蔽
+        [18] 不允许查询此服务器
+        [19] 名称不存在的过期应答
+        [20] 服务器不负责此域名
+        [21] 不支持的查询
+        [22] 无法连接到域名的名称服务器
+        [23] 网络错误
+        [24] 域名的数据无法使用
+        [25] DNSSEC 签名在生效前就过期
+        [26] 查询过早
+        [27] 不支持的 NSEC3 迭代次数
+        [28] 无法遵循所要求的策略
+        [29] 由服务器生成的应答
+        [30] 无效的记录类型
+        [31] 查询过多
+        [32] 配额已用完
+        [33] 此域名已关闭 DNSSEC
+        [34] 此域名需要更新的 DNS
+        [35] 被另一台 DNS 服务器屏蔽
+       *[other] 未知原因
+    }
+diagnostics-dns-says = DNS 服务器的说明：{ $reason }（代码 { $code }）
+diagnostics-dns-says-more = DNS 服务器的说明：{ $reason }（代码 { $code }），“{ $text }”

@@ -357,7 +357,7 @@ impl Backend {
         let _files = DraftFiles(self.draft_files(&id));
         let attachment = self.forward_as_attachment(a, m, &id)?;
         let protection = self.answering(m).start();
-        let draft = Draft {
+        let mut draft = Draft {
             account: a.id.clone(),
             to: to.join(", "),
             subject: forward_subject(&self.real_subject(m)),
@@ -373,6 +373,7 @@ impl Backend {
             id,
             ..Draft::default()
         };
+        self.label_forward(&mut draft, m);
         self.send(a, &draft)
     }
 }

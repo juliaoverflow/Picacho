@@ -35,6 +35,14 @@ mod changes;
 #[path = "memos.rs"]
 mod memos;
 pub use changes::{Change, Mark};
+#[path = "changed_uids.rs"]
+mod changed_uids;
+#[path = "decrypted_rows.rs"]
+mod decrypted_rows;
+#[path = "draft_copies.rs"]
+mod draft_copies;
+use changed_uids::{as_cached, generation, same_mailbox};
+use draft_copies::{DraftsFolder, draft_copies};
 #[path = "follow_up.rs"]
 pub mod follow_up;
 #[path = "headless_drafts.rs"]
@@ -45,6 +53,10 @@ pub mod journal;
 pub mod message_notes;
 #[path = "notes.rs"]
 pub(crate) mod notes;
+#[path = "older_flags.rs"]
+mod older_flags;
+#[path = "server_alerts.rs"]
+mod server_alerts;
 #[path = "settings_sync.rs"]
 pub mod settings_sync;
 #[path = "shared.rs"]
@@ -373,6 +385,9 @@ mod imap_context_tests;
 #[path = "imap_minor_tests.rs"]
 mod imap_minor_tests;
 #[cfg(test)]
+#[path = "imap_robustness_tests.rs"]
+mod imap_robustness_tests;
+#[cfg(test)]
 #[path = "jmap_tests.rs"]
 mod jmap_tests;
 #[cfg(all(test, unix, not(any(target_os = "android", target_os = "ios"))))]
@@ -630,6 +645,10 @@ pub struct Backend {
     /// The mailbox open in the window, watched by account where NOTIFY
     /// doesn't cover it; see `watch_folder`.
     folder_watchers: Mutex<HashMap<String, Watcher>>,
+    /// Directories listened to, by contacts source.
+    directory_watches: contacts::ldap_watch::Watches,
+    /// When older mail's flags were last compared, by mailbox.
+    older_flags: older_flags::Compared,
     /// Signed-in Proton sessions (keys unlocked) by account, in memory
     /// only; see `proton.rs`.
     proton: Mutex<HashMap<String, Arc<crate::sync::proton::Session>>>,
@@ -746,6 +765,8 @@ impl Backend {
             waiting: Mutex::new(HashMap::new()),
             watchers: Mutex::new(HashMap::new()),
             folder_watchers: Mutex::new(HashMap::new()),
+            directory_watches: Default::default(),
+            older_flags: Default::default(),
             proton: Mutex::new(HashMap::new()),
             proton_opening: Mutex::new(HashMap::new()),
             proton_login: Mutex::new(None),
@@ -895,6 +916,7 @@ impl Backend {
         password: crate::sync::proxy::PasswordChange,
     ) -> Result<()> {
         crate::sync::proxy::save(&self.store, settings, password)?;
+        self.stop_directory_watches();
         let own = crate::sync::proxy::saved_accounts(&self.store);
         let mut proton = false;
         for a in self.store.accounts()? {
@@ -1181,7 +1203,9 @@ impl Backend {
             let mut found = account.clone();
             return self.check_ews(&mut found, secret);
         }
-        let mut session = match self.imap_login(account, secret) {
+        let signed_in = self.imap_login(account, secret);
+        self.tell_alerts(account);
+        let mut session = match signed_in {
             Err(e)
                 if account.oauth
                     && account.provider == Provider::Outlook
@@ -1423,8 +1447,8 @@ impl Backend {
             let route = crate::sync::proxy::Route::account(&a.id).pinned();
             std::thread::spawn(move || {
                 let _route = route.enter();
-                if let Some((endpoint, issuer)) = crate::sync::oauth::revocation_endpoint(&a) {
-                    let _ = crate::sync::oauth::revoke(&endpoint, &issuer, &a.client_id, &secret);
+                if let Some(at) = crate::sync::oauth::revocation_endpoint(&a) {
+                    let _ = crate::sync::oauth::revoke(&at, &a.client_id, &secret);
                 }
             });
         }
@@ -1833,12 +1857,7 @@ impl Backend {
         let readable = self.readable.lock().unwrap();
         for m in messages.iter_mut().filter(|m| m.as_ref().body.is_none()) {
             if let Some(r) = readable.get(&m.as_ref().id) {
-                let m = m.as_mut();
-                m.subject = r.subject.clone();
-                m.reply_to = r.reply_to.clone();
-                m.snippet = r.snippet.clone();
-                m.set_attachments(r.attachments().to_vec());
-                m.has_attachments = r.has_attachments;
+                m.as_mut().show_decrypted(r);
             }
         }
         messages
@@ -1851,11 +1870,7 @@ impl Backend {
                 m.body = r.body.clone();
                 m.html = r.html.clone();
                 m.inline = r.inline.clone();
-                m.subject = r.subject.clone();
-                m.reply_to = r.reply_to.clone();
-                m.snippet = r.snippet.clone();
-                m.set_attachments(r.attachments().to_vec());
-                m.has_attachments = r.has_attachments;
+                m.show_decrypted(r);
             }
         }
         messages
@@ -2744,6 +2759,7 @@ impl Backend {
             Some(r) => (r.vanished, Some(r.changed)),
             None => (Vec::new(), None),
         };
+        let mut checked = None;
         let rows = match (state.modseq, selected.modseq) {
             // The resynchronizing SELECT already sent the changed flags.
             _ if resynced.is_some() => resynced.unwrap_or_default(),
@@ -2764,17 +2780,20 @@ impl Backend {
                     .filter(|m| m.id.starts_with(&prefix))
                     .map(|m| m.uid)
                     .collect();
-                if newest.is_empty() {
+                let rows = if newest.is_empty() {
                     Vec::new()
                 } else {
                     c.fetch_rows(&uid_ranges(&newest), items)?
-                }
+                };
+                checked = Some(newest);
+                rows
             }
         };
+        c.settle_junk(&rows)?;
         let flags: Vec<store::FlagUpdate> = rows
             .iter()
             .filter(|r| r.flags.is_some())
-            .map(|r| flag_update(r, gmail, selected.keywords))
+            .map(|r| flag_update(r, gmail, selected.kept_keywords()))
             .collect();
         let before = (a.sync.days > 0)
             .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
@@ -2784,6 +2803,9 @@ impl Backend {
             .collect();
         self.store
             .apply_changes(mailbox, &a.id, &prefix, &fresh, &flags, &removed, before)?;
+        if let Some(checked) = checked {
+            self.refresh_older(c, a, mailbox, remote, &selected, &checked, false)?;
+        }
         if !removed.is_empty() {
             let gone: std::collections::HashSet<&String> = removed.iter().collect();
             self.readable
@@ -2870,6 +2892,7 @@ impl Backend {
         self.with_imap(a, |c| {
             let remote = remote_name(c.names(false)?, a, mailbox)?;
             let selected = c.selected(&remote)?;
+            self.follow_changed_uids(c, a, &remote, &selected)?;
             let layout = self.layout_for(c, a, mailbox, &remote, &selected)?;
             let prefix = format!("{}:{remote}:{}:", a.id, layout.validity);
             let cached = self.store.cached_ids(&a.id, &prefix)?;
@@ -2919,6 +2942,10 @@ impl Backend {
         }
         self.with_imap(a, |c| {
             let selected = c.selected(&layout.remote)?;
+            if selected.uids_change && selected.validity != layout.validity {
+                // Rows without a header yet: the catalog lists them anew.
+                return Ok(Vec::new());
+            }
             ensure!(
                 selected.validity == layout.validity,
                 t!("manage-backend-the-server-reset-this-mailboxs-message")
@@ -3267,6 +3294,7 @@ impl Backend {
         // Taken up where a server limiting how many messages one command
         // names (MESSAGELIMIT, RFC 9738) stopped.
         let rows = c.fetch_rows(set, &items)?;
+        c.settle_junk(&rows)?;
         let mut result: Vec<Mail> = Vec::new();
         let mut bytes = 0;
         for row in rows {
@@ -3593,7 +3621,7 @@ impl Backend {
                 Provider::Jmap if m.has_attachments => Some(self.read_jmap_parts(a, m)?),
                 Provider::Proton | Provider::Jmap | Provider::Tuta => None,
                 _ => self.with_imap(a, |c| {
-                    c.select_for(m)?;
+                    let (_, m) = &c.here(m)?;
                     // A structure that can't be read: the message
                     // downloads whole instead.
                     let leaves = match structure(&mut c.session, m.uid) {
@@ -3677,7 +3705,7 @@ impl Backend {
                 let _operation = lock.lock().unwrap();
                 drop(waiting);
                 let result = self.with_imap(a, |c| {
-                    c.select_for(chunk[0])?;
+                    let (_, chunk) = c.all_here(chunk)?;
                     let uids: Vec<u32> = chunk.iter().map(|m| m.uid).collect();
                     let mut got = 0;
                     let fetched = crate::sync::transport::fetch_sources(&mut c.session, &uids)?;
@@ -3691,7 +3719,7 @@ impl Backend {
                         if raw.len() > MAX_MESSAGE {
                             continue;
                         }
-                        self.keep_source(a, m, raw)?;
+                        self.keep_source(a, &as_cached(m.clone()), raw)?;
                         got += 1;
                     }
                     Ok(got)
@@ -4056,7 +4084,7 @@ impl Backend {
                 // Large messages download in pieces that resume after an
                 // interruption; others in one request.
                 None => self.with_imap(a, |c| {
-                    c.select_for(m)?;
+                    let (_, m) = &c.here(m)?;
                     if m.size as usize > large::CHUNK {
                         return self.download_resumable(c, m);
                     }
@@ -4110,6 +4138,7 @@ impl Backend {
                     outer.get_first_value("Reply-To").unwrap_or_default(),
                 )
             });
+        let outside = decrypted_rows::outer_sender_fields(&raw);
         let (protection, plain) = self.plaintext_of(a, Some(&m.id), raw)?;
         // Keys the sender passed along inside the encryption for the
         // other recipients (Autocrypt-Gossip), only where OpenPGP
@@ -4179,6 +4208,7 @@ impl Backend {
             kept.snippet.clear();
             kept.set_attachments(Vec::new());
             kept.set_reaction(None);
+            kept.keep_outer_sender_fields(outside);
             // The headers the encryption protected (a hidden subject) as
             // the envelope has them, which the server sees anyway: the
             // decrypted ones were kept on disk, and snoozing sent the
@@ -4214,7 +4244,7 @@ impl Backend {
         readable.insert(mail.id.clone(), mail);
         while order.len() > READABLE_BODIES {
             if let Some(old) = order.pop_front().and_then(|id| readable.get_mut(&id)) {
-                *old = readable_preview(old);
+                *old = decrypted_rows::readable_preview(old);
             }
         }
     }
@@ -4840,47 +4870,29 @@ impl Backend {
     /// mailbox (and UIDVALIDITY), committed to the cache chunk by chunk.
     /// UIDs the server no longer has change nothing. Callers hold the lock.
     fn erase_imap(&self, c: &mut Connection, a: &Account, mails: &[Mail]) -> Result<()> {
-        let mut groups: Vec<(&Mail, Vec<u32>)> = Vec::new();
-        for m in mails {
-            match groups.iter_mut().find(|(first, _)| {
-                first.remote_folder == m.remote_folder && same_validity(first, m)
-            }) {
-                Some((_, uids)) => uids.push(m.uid),
-                None => groups.push((m, vec![m.uid])),
-            }
-        }
-        for (first, uids) in groups {
-            let selected = c.select_for(first)?;
+        for group in same_mailbox(mails) {
+            let first = group[0];
+            // As the cache has them, and as they are there now.
+            let validity = generation(first)?;
+            let (_, group) = c.all_here(&group)?;
             c.require_rights(
                 &first.remote_folder,
                 "te",
                 t!("manage-backend-delete-messages"),
             )?;
-            for chunk in uids.chunks(c.batch(200, false)) {
-                c.erase(chunk)?;
+            for chunk in group.chunks(c.batch(200, false)) {
+                let uids: Vec<u32> = chunk.iter().map(|m| m.uid).collect();
+                c.erase(&uids)?;
+                let gone: Vec<Mail> = chunk.iter().cloned().map(as_cached).collect();
+                let uids: Vec<u32> = gone.iter().map(|m| m.uid).collect();
                 if let Some(mut state) = self.store.mailbox_state(&a.id, &first.remote_folder)?
-                    && state.validity == selected.validity
+                    && state.validity == validity
                 {
                     state.exists = state.exists.saturating_sub(chunk.len() as u32);
                     self.store
                         .save_mailbox_state(&a.id, &first.remote_folder, Some(&state))?;
                 }
-                self.extend_layout(
-                    a,
-                    &first.mailbox(),
-                    selected.validity,
-                    std::iter::empty(),
-                    chunk,
-                );
-                let gone: Vec<Mail> = mails
-                    .iter()
-                    .filter(|m| {
-                        m.remote_folder == first.remote_folder
-                            && same_validity(m, first)
-                            && chunk.contains(&m.uid)
-                    })
-                    .cloned()
-                    .collect();
+                self.extend_layout(a, &first.mailbox(), validity, std::iter::empty(), &uids);
                 self.store.commit_changes(&gone, true)?;
             }
         }
@@ -5426,12 +5438,12 @@ impl Backend {
             return Ok(());
         }
         let gmail = c.extensions()?.gmail;
-        let keeps = c.current().is_some_and(|s| s.keywords);
+        let kept = c.current().map(|s| s.kept_keywords()).unwrap_or_default();
         let flags: Vec<store::FlagUpdate> = c
             .fetch_rows(&uid_ranges(&theirs), flag_items(gmail))?
             .iter()
             .filter(|r| r.flags.is_some() && theirs.contains(&r.uid))
-            .map(|r| flag_update(r, gmail, keeps))
+            .map(|r| flag_update(r, gmail, kept))
             .collect();
         let prefix = format!("{}:{}:{validity}:", a.id, first.remote_folder);
         self.store.apply_changes(
@@ -5505,17 +5517,12 @@ impl Backend {
             Change::Label(label, _) => Some(keyword(label)?),
             _ => None,
         };
-        let mut groups: Vec<(&Mail, Vec<u32>)> = Vec::new();
-        for m in current {
-            match groups.iter_mut().find(|(first, _)| {
-                first.remote_folder == m.remote_folder && same_validity(first, m)
-            }) {
-                Some((_, uids)) => uids.push(m.uid),
-                None => groups.push((m, vec![m.uid])),
-            }
-        }
-        for (first, uids) in groups {
-            let selected = c.select_for(first)?;
+        for group in same_mailbox(current) {
+            let first = group[0];
+            // As the cache has them, and as they are there now.
+            let validity = generation(first)?;
+            let (selected, group) = c.all_here(&group)?;
+            let uids: Vec<u32> = group.iter().map(|m| m.uid).collect();
             // The HIGHESTMODSEQ the cache had seen of this mailbox when a
             // queued change was made, where the server keeps them.
             let unchanged_since = match &since {
@@ -5526,11 +5533,11 @@ impl Backend {
                     .map(|x| x.modseq),
                 _ => None,
             };
-            // A pin the mailbox can't keep (read-only, no `w` right, or no
-            // new keywords: PERMANENTFLAGS without \*) is kept on this
-            // computer instead (`manage::pins`).
-            let pin_here = matches!(change, Change::Pin(_))
-                && !(selected.keywords
+            // A pin the mailbox can't keep (read-only, no `w` right, or not
+            // among its PERMANENTFLAGS) is kept on this computer instead
+            // (`manage::pins`).
+            let mut pin_here = matches!(change, Change::Pin(_))
+                && !(selected.keeps(PINNED_KEYWORD)
                     && !selected.read_only
                     && c.has_rights(&first.remote_folder, "w")?);
             if !matches!(change, Change::Pin(_)) {
@@ -5547,10 +5554,10 @@ impl Backend {
                     t!("manage-backend-remove-messages"),
                 )?;
             }
-            if matches!(change, Change::Label(_, true)) && !gmail {
-                // Servers say in SELECT whether new keywords stick.
+            if let (Change::Label(_, true), false, Some(label)) = (&change, gmail, &label) {
+                // Servers say in SELECT which keywords stick.
                 ensure!(
-                    selected.keywords,
+                    selected.keeps(label),
                     t!(
                         "manage-backend-this-server-doesnt-allow-new-labels",
                         folder = decode_name(&first.remote_folder)
@@ -5592,7 +5599,7 @@ impl Backend {
                 _ => None,
             }
             // Gmail learns from the move into or out of Spam itself.
-            .filter(|_| selected.keywords && !gmail);
+            .filter(|_| !gmail);
             // RFC 9738: no more in one command than the server takes (a
             // copy, where moves are copies, by SAVELIMIT).
             let saving =
@@ -5603,15 +5610,10 @@ impl Backend {
                 let mut moved_to: Option<(u32, Vec<(u32, u32)>)> = None;
                 // A pin stays with its folder: the copy moved elsewhere
                 // isn't pinned there (MOVE and COPY keep keywords).
-                if change.moves() && selected.keywords {
-                    let pinned: Vec<u32> = current
+                if change.moves() && selected.keeps(PINNED_KEYWORD) {
+                    let pinned: Vec<u32> = group
                         .iter()
-                        .filter(|m| {
-                            m.pinned()
-                                && m.remote_folder == first.remote_folder
-                                && same_validity(m, first)
-                                && chunk.contains(&m.uid)
-                        })
+                        .filter(|m| m.pinned() && chunk.contains(&m.uid))
                         .map(|m| m.uid)
                         .collect();
                     if !pinned.is_empty() {
@@ -5626,17 +5628,14 @@ impl Backend {
                     }
                 }
                 if let Some((add, remove)) = training {
-                    // A server that refuses the keywords still moves the mail.
-                    optional(
-                        c.session
-                            .uid_store(&set, format!("+FLAGS.SILENT ({add})"))
-                            .map(|_| ()),
-                    )?;
-                    optional(
-                        c.session
-                            .uid_store(&set, format!("-FLAGS.SILENT ({remove})"))
-                            .map(|_| ()),
-                    )?;
+                    // A server that refuses the keywords still moves the
+                    // mail. The other goes first: never both at once.
+                    for (sign, keyword) in [('-', remove), ('+', add)] {
+                        if selected.keeps(keyword) {
+                            let item = format!("{sign}FLAGS.SILENT ({keyword})");
+                            optional(c.session.uid_store(&set, item))?;
+                        }
+                    }
                 }
                 // The STORE for a change of marks; conditional where a queued
                 // change says what the cache had seen (`unchanged_since`).
@@ -5665,9 +5664,9 @@ impl Backend {
                 match change {
                     Change::Mark(mark) => {
                         let (flag, keyword) = mark.flag();
-                        // Keywords stick only where the mailbox allows new
-                        // ones; elsewhere the mark stays on this computer.
-                        if !keyword || selected.keywords {
+                        // Keywords stick only where the mailbox keeps them;
+                        // elsewhere the mark stays on this computer.
+                        if !keyword || selected.keeps(flag) {
                             store(c, format!("+FLAGS.SILENT ({flag})"), true)?;
                         }
                     }
@@ -5681,7 +5680,7 @@ impl Backend {
                     // Gmail makes keywords labels: they stay here.
                     Change::Keywords { .. } if !keywords::kept_by(a) => {}
                     Change::Keywords { add, remove } => {
-                        for item in keywords::stores(add, remove, selected.keywords) {
+                        for item in keywords::stores(add, remove, selected.kept_keywords()) {
                             store(c, item, true)?;
                         }
                     }
@@ -5689,7 +5688,12 @@ impl Backend {
                     Change::Pin(_) if pin_here => {}
                     Change::Pin(pin) => {
                         let sign = if pin { '+' } else { '-' };
-                        store(c, format!("{sign}FLAGS.SILENT ({PINNED_KEYWORD})"), false)?;
+                        let item = format!("{sign}FLAGS.SILENT ({PINNED_KEYWORD})");
+                        match store(c, item, false) {
+                            // A server that didn't say it keeps no keywords.
+                            Err(e) if crate::sync::transport::refused(&e) => pin_here = true,
+                            result => result?,
+                        }
                     }
                     Change::Label(_, add) => {
                         let label = label.as_deref().unwrap_or_default();
@@ -5720,7 +5724,7 @@ impl Backend {
                         // saved state in step so the next check stays incremental.
                         if let Some(mut state) =
                             self.store.mailbox_state(&a.id, &first.remote_folder)?
-                            && state.validity == selected.validity
+                            && state.validity == validity
                         {
                             state.exists = state.exists.saturating_sub(chunk.len() as u32);
                             self.store.save_mailbox_state(
@@ -5729,22 +5733,18 @@ impl Backend {
                                 Some(&state),
                             )?;
                         }
-                        self.extend_layout(
-                            a,
-                            &first.mailbox(),
-                            selected.validity,
-                            std::iter::empty(),
-                            chunk,
-                        );
+                        let left: Vec<u32> = group
+                            .iter()
+                            .filter(|m| chunk.contains(&m.uid))
+                            .map(|m| as_cached(m.clone()).uid)
+                            .collect();
+                        let mailbox = first.mailbox();
+                        self.extend_layout(a, &mailbox, validity, std::iter::empty(), &left);
                     }
                 }
-                let confirmed: Vec<_> = current
+                let confirmed: Vec<Mail> = group
                     .iter()
-                    .filter(|m| {
-                        m.remote_folder == first.remote_folder
-                            && same_validity(m, first)
-                            && chunk.contains(&m.uid)
-                    })
+                    .filter(|m| chunk.contains(&m.uid))
                     .cloned()
                     .collect();
                 if let Change::Pin(pin) = change
@@ -5755,7 +5755,8 @@ impl Backend {
                     self.store.set_local_pins(&confirmed, pin)?;
                 }
                 if commit {
-                    self.commit_change(&confirmed, change.clone(), true)?;
+                    let kept: Vec<Mail> = confirmed.iter().cloned().map(as_cached).collect();
+                    self.commit_change(&kept, change.clone(), true)?;
                     if let (Some((validity, pairs)), Some(target)) = (moved_to.take(), &target) {
                         self.place_moved(a, &confirmed, &change, target, validity, &pairs)?;
                     }
@@ -5998,7 +5999,8 @@ impl Backend {
         self.with_imap(a, |c| {
             let mut stored = shared;
             for group in groups {
-                c.select_for(group[0])
+                let (_, group) = c
+                    .all_here(&group)
                     .with_context(|| t!("manage-backend-could-not-download-messages-from-their"))?;
                 let uids: Vec<u32> = group.iter().map(|m| m.uid).collect();
                 for chunk in uids.chunks(10) {
@@ -6011,7 +6013,7 @@ impl Backend {
                     // has its text alone read now (`Prefetch::Text`), and
                     // the rest downloads when it is opened.
                     let mut whole: Vec<u32> = chunk.to_vec();
-                    if plan.prefetch_of(group[0]) == Prefetch::Text {
+                    if plan.prefetch_of(&group[0]) == Prefetch::Text {
                         // A message whose structure can't be read downloads
                         // whole instead.
                         let (parts, unreadable) = crate::sync::transport::structures_or_unreadable(
@@ -6075,7 +6077,7 @@ impl Backend {
                         )
                         .ok()
                         .map(|mut parsed| {
-                            let mut next = (*m).clone();
+                            let mut next = as_cached(m.clone());
                             next.has_attachments = !parsed.attachments().is_empty();
                             next.set_attachments(parsed.take_attachments());
                             if next.snippet.is_empty() {
@@ -6677,6 +6679,7 @@ impl Backend {
         // theirs (kept as mail arrives, so cheap to ask), for an outgoing
         // server that checks; only one that says RRVS is told.
         routed.valid_since = self.recipients_known_since(a, &routed);
+        routed.to_list = self.writes_to_list(a, &routed);
         let d = &routed;
         // Encrypting: look up keys not yet known for its recipients first,
         // and note those whose key nobody checked.
@@ -7340,43 +7343,6 @@ impl Backend {
         d.outbox = outbox;
         Ok(self.store.update_draft(&d)?.then_some(d))
     }
-    /// Notes a draft's server copy to be removed at the next draft sync.
-    pub(super) fn queue_draft_removal(&self, account: &str, remote: RemoteDraft) -> Result<()> {
-        let _guard = DRAFT_REMOVALS.lock().unwrap_or_else(|e| e.into_inner());
-        let mut pending = self.draft_removals(account);
-        if !pending.contains(&remote) {
-            pending.push(remote);
-        }
-        self.save_draft_removals(account, &pending)
-    }
-    /// Forgets the removals `done`, keeping any queued since they were read.
-    pub(super) fn clear_draft_removals(&self, account: &str, done: &[RemoteDraft]) -> Result<()> {
-        if done.is_empty() {
-            return Ok(());
-        }
-        let _guard = DRAFT_REMOVALS.lock().unwrap_or_else(|e| e.into_inner());
-        let mut pending = self.draft_removals(account);
-        pending.retain(|r| !done.contains(r));
-        self.save_draft_removals(account, &pending)
-    }
-    /// Records a draft's new server copy after an upload. Returns false when
-    /// the draft was discarded meanwhile: the caller removes that copy (or,
-    /// failing that, queues it), so it doesn't come back as a draft.
-    /// A composer may have saved a newer version meanwhile; it keeps its
-    /// words, and uploads again next time.
-    pub(super) fn finish_draft_upload(
-        &self,
-        d: &Draft,
-        remote: RemoteDraft,
-        fingerprint: String,
-    ) -> Result<bool> {
-        let Some(mut current) = self.store.draft(&d.id)? else {
-            return Ok(false);
-        };
-        current.remote = Some(remote);
-        current.uploaded = fingerprint;
-        self.store.update_draft(&current)
-    }
     /// The copy of a draft kept in the server's Drafts folder. A draft to
     /// be encrypted with OpenPGP is encrypted to your own key first, so the
     /// server never has it readable; other devices with your key open it.
@@ -7584,18 +7550,6 @@ impl Backend {
         }
         Ok(target)
     }
-    fn draft_removals(&self, account: &str) -> Vec<RemoteDraft> {
-        self.store
-            .preference(&format!("draft_removals:{account}"))
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-    fn save_draft_removals(&self, account: &str, pending: &[RemoteDraft]) -> Result<()> {
-        self.store.set_preference(
-            &format!("draft_removals:{account}"),
-            &serde_json::to_string(pending)?,
-        )
-    }
     /// Where the attachments of a draft found on the server are kept.
     fn draft_files(&self, id: &str) -> std::path::PathBuf {
         self.store.path.join("draft-files").join(draft_folder(id))
@@ -7666,13 +7620,17 @@ impl Backend {
             };
             let selected = c.select(&mailbox)?;
             let here = |r: &RemoteDraft| r.mailbox == mailbox && r.validity == selected.validity;
+            let folder = DraftsFolder {
+                mailbox: &mailbox,
+                validity: selected.validity,
+            };
+            self.follow_drafts(c, a, &mailbox, &selected)?;
             // Drafts sent or deleted here: their server copies go.
-            let pending = self.draft_removals(&a.id);
-            let gone: Vec<u32> = pending.iter().filter(|r| here(r)).map(|r| r.uid).collect();
-            c.erase(&gone)?;
-            self.clear_draft_removals(&a.id, &pending)?;
+            let going = self.send_draft_removals(c, a, folder)?;
             // What the server has, and which of Picacho's drafts each is.
-            let mut on_server: Vec<u32> = c.uid_search("ALL")?.into_iter().collect();
+            // One marked deleted is one no longer, expunged yet or not.
+            let mut on_server: Vec<u32> = c.uid_search("UNDELETED")?.into_iter().collect();
+            on_server.retain(|uid| !going.contains(uid));
             on_server.sort_unstable();
             let present: HashSet<u32> = on_server.iter().copied().collect();
             let mut tagged: HashMap<u32, String> = HashMap::new();
@@ -7748,8 +7706,8 @@ impl Backend {
                 )?;
                 let Some(raw) = rows
                     .into_iter()
-                    .find(|r| r.uid == uid)
-                    .and_then(|r| r.header)
+                    .filter(|r| r.uid == uid)
+                    .find_map(|r| r.header)
                 else {
                     continue;
                 };
@@ -7784,8 +7742,8 @@ impl Backend {
                 let Some(raw) = self.draft_upload(a, d)? else {
                     // Its earlier copy (perhaps readable) is no longer it.
                     if let Some(old) = d.remote.as_ref().filter(|r| here(r)) {
-                        c.erase(&[old.uid])?;
                         self.keep_draft_here(d)?;
+                        self.retire_draft_copies(c, a, folder, &[old.uid])?;
                     }
                     continue;
                 };
@@ -7837,19 +7795,20 @@ impl Backend {
                     .collect();
                 old.sort_unstable();
                 old.dedup();
-                c.erase(&old)?;
                 let remote = RemoteDraft {
                     mailbox: mailbox.clone(),
                     validity: selected.validity,
                     uid,
                 };
-                if !self.finish_draft_upload(d, remote.clone(), fingerprint)?
-                    && c.erase(&[uid]).is_err()
-                {
+                // Recorded before the earlier copies go: failing to remove
+                // them mustn't have it uploaded again.
+                if !self.finish_draft_upload(d, remote, fingerprint)? {
                     // Discarded while uploading: its new copy goes too.
-                    self.queue_draft_removal(&a.id, remote)?;
+                    old.push(uid);
                 }
+                self.retire_draft_copies(c, a, folder, &old)?;
             }
+            self.note_draft_places(c, a, &selected)?;
             Ok(changed)
         })
     }
@@ -7950,6 +7909,7 @@ impl Backend {
             d.read_receipt = read;
             d.delivery_receipt = delivery;
             d.expires_at = Some(m.expires()).filter(|at| *at > 0);
+            d.security_label = m.security_label().cloned();
             // Written from a plus address of the account's, or of one of
             // its other addresses: it goes from there again.
             let from = crate::sync::smtp::recipients(&header("From"))
@@ -8045,6 +8005,9 @@ impl Backend {
             d.html = content;
             d.body = text;
         }
+        if own {
+            crate::manage::message_context::read_back(&mut d, m.context());
+        }
         Ok(d)
     }
     pub fn attachment(&self, a: &Account, m: &Mail, part: usize) -> Result<Vec<u8>> {
@@ -8074,7 +8037,7 @@ impl Backend {
                 return self.api_attachment(a, m, &attachment);
             }
             return self.with_imap(a, |c| {
-                c.select_for(m)?;
+                let (_, m) = &c.here(m)?;
                 self.fetch_attachment(c, m, &attachment)
             });
         }
@@ -8107,26 +8070,6 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         Ok(self.plaintext(a, raw)?.1)
     }
-}
-
-/// What `Backend::readable` keeps of a decrypted message past the latest
-/// `READABLE_BODIES`: what lists show of it (`with_readable_previews`,
-/// `real_subject`) and whose and where it is, not its text nor the rest of
-/// its headers. Kept as long as the message is (an encrypted mailbox read
-/// through over a long session adds one for each).
-fn readable_preview(m: &mut Mail) -> Mail {
-    let mut kept = Mail {
-        id: std::mem::take(&mut m.id),
-        account: std::mem::take(&mut m.account),
-        remote_folder: std::mem::take(&mut m.remote_folder),
-        subject: std::mem::take(&mut m.subject),
-        reply_to: std::mem::take(&mut m.reply_to),
-        snippet: std::mem::take(&mut m.snippet),
-        has_attachments: m.has_attachments,
-        ..Mail::default()
-    };
-    kept.set_attachments(m.attachments().to_vec());
-    kept
 }
 
 /// A draft's HTML as the formatted composer keeps it, and its text: what
@@ -8326,60 +8269,6 @@ pub(super) fn message_id_of(raw: &[u8]) -> String {
         .unwrap_or_default()
 }
 
-/// Held while a pending list of draft removals is read and written back.
-static DRAFT_REMOVALS: Mutex<()> = Mutex::new(());
-
-/// The UIDs of the selected Drafts folder's copies of draft `id`, by its
-/// `X-Picacho-Draft` header. The server is asked to search for the header;
-/// one that finds nothing (some don't search arbitrary headers) has the
-/// messages above `floor` read instead, keeping those that carry the id.
-fn draft_copies(
-    session: &mut ImapSession,
-    esearch: bool,
-    id: &str,
-    floor: u32,
-) -> Result<Vec<u32>> {
-    let header = crate::sync::smtp::DRAFT_HEADER;
-    let found = match uid_search_any(session, esearch, &format!("HEADER {header} {}", quote(id)?)) {
-        Ok(found) => found,
-        Err(ImapError::No(_) | ImapError::Bad(_)) => Default::default(),
-        Err(e) => return Err(e.into()),
-    };
-    if !found.is_empty() {
-        let mut found: Vec<u32> = found.into_iter().collect();
-        found.sort_unstable();
-        return Ok(found);
-    }
-    // `n:*` always includes the highest UID, even below n.
-    let newer: Vec<u32> = uid_search_any(
-        session,
-        esearch,
-        &format!("UID {}:*", floor.saturating_add(1)),
-    )?
-    .into_iter()
-    .filter(|u| *u > floor)
-    .collect();
-    if newer.is_empty() {
-        return Ok(vec![]);
-    }
-    let items = format!("(UID BODY.PEEK[HEADER.FIELDS ({header})])");
-    let mut out: Vec<u32> = uid_fetch_rows(session, &uid_ranges(&newer), &items)?
-        .into_iter()
-        .filter(|row| newer.contains(&row.uid) && draft_id(row.header.as_deref()) == Some(id))
-        .map(|row| row.uid)
-        .collect();
-    out.sort_unstable();
-    Ok(out)
-}
-/// The draft id in a fetched `X-Picacho-Draft` header, if any.
-fn draft_id(header: Option<&[u8]>) -> Option<&str> {
-    let text = std::str::from_utf8(header?).ok()?;
-    let (name, value) = text.split_once(':')?;
-    name.trim()
-        .eq_ignore_ascii_case(crate::sync::smtp::DRAFT_HEADER)
-        .then(|| value.trim())
-        .filter(|v| !v.is_empty())
-}
 /// What a flags-only FETCH asks for: with Gmail, its labels too.
 fn flag_items(gmail: bool) -> &'static str {
     if gmail {
@@ -8389,7 +8278,11 @@ fn flag_items(gmail: bool) -> &'static str {
     }
 }
 /// A flag update from a FETCH row, for the cache.
-fn flag_update(r: &crate::sync::transport::Row, gmail: bool, keeps: bool) -> store::FlagUpdate {
+fn flag_update(
+    r: &crate::sync::transport::Row,
+    gmail: bool,
+    kept: keywords::Keywords,
+) -> store::FlagUpdate {
     store::FlagUpdate {
         uid: r.uid,
         unread: !r.seen(),
@@ -8400,7 +8293,7 @@ fn flag_update(r: &crate::sync::transport::Row, gmail: bool, keeps: bool) -> sto
         mdn_sent: r.mdn_sent(),
         pinned: r.pinned(),
         keywords: r.keywords(),
-        keeps_keywords: keeps,
+        kept,
     }
 }
 /// UIDs of the selected mailbox's messages within the account's sync

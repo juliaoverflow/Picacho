@@ -11,6 +11,7 @@ A completed snapshot invalidates previous generations across standard, custom an
 SEARCH describes the entire retention window. Only the newest requested headers need to be fetched (and only those not already cached;
 cached ones get a flags-only FETCH); older cached messages within that window remain.
 FETCH may contain unsolicited flag updates. Only requested UIDs with actual headers become summaries.
+A second reply about one message isn't an error: its latest flags hold, and a part or source is taken from whichever reply has it.
 If requested headers are missing, repeat SEARCH: confirmed expunges can be reconciled, while omitted but still-present messages fail the snapshot and preserve the cache.
 A new message arriving after SEARCH is picked up on the next refresh.
 
@@ -65,13 +66,21 @@ the mail it describes has committed. A check SELECTs the mailbox (with
 - Flags: with CONDSTORE, `UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE <modseq>)`,
   or nothing when HIGHESTMODSEQ is unchanged; without it, the flags of the
   newest cached messages.
+- Older mail's flags (`manage/older_flags.rs`): without CONDSTORE, every ten minutes at most, `UID SEARCH UNSEEN` and `UID SEARCH FLAGGED` are compared with the cache, and the flags of the messages that differ are fetched (5,000 per check).
+  Every flag of another 2,000 messages is read with them, going round the mailbox from the newest, which finds labels and other keywords changed elsewhere.
+  A full snapshot does it too, on any server, since the state it saves says nothing of older changes; with CONDSTORE, by `CHANGEDSINCE` from the state before.
 - Removals: without QRESYNC there is no list of expunged UIDs, but the count
   shows them. If EXISTS is not the old count plus the new messages, the check
   falls back to the full SEARCH snapshot above, which reconciles them.
 
 The full snapshot also runs on the first check, after UIDVALIDITY or the sync
 window changes, without UIDNEXT, or when more new mail arrived than a check
-lists (the catalog lists the rest). A confirmed MOVE lowers the source's saved
+lists (the catalog lists the rest).
+Where SELECT says `[UIDNOTSTICKY]` (RFC 4315: another UIDVALIDITY each time), the snapshot and the catalog first match cached mail to the server's by Message-ID (and size, where several share one) and move it to its new UIDs with its source (`manage/changed_uids.rs`).
+Opening or changing a message after another selection finds it there the same way (`Connection::here`), its cached id kept until the next check: by `UID SEARCH HEADER Message-ID`, or for more than ten, or where that finds nothing, by reading every Message-ID.
+Mail without a Message-ID is told by its size, sender and date; of copies alike, the one marked the same is taken, else the first.
+Drafts and removals waiting follow what the Drafts folder held after the last check (`draft_places:<account>`), and moving an account's mail follows what it listed (`changed_uids::Followed`).
+A confirmed MOVE lowers the source's saved
 count, so moving mail does not force the next check into a search. An
 unchanged mailbox costs one SELECT.
 
@@ -79,12 +88,19 @@ unchanged mailbox costs one SELECT.
 
 Each account keeps one signed-in IMAP connection (`connection.rs`), taken by
 an operation under the account lock and put back when it succeeds. A failed
-operation drops it. A connection idle for 20 seconds is checked with NOOP
+operation drops it, with `LOGOUT` where the connection still works
+(`Connection`'s `Drop`, `ImapSession::sign_off`). A watch stopped from another
+thread has its read ended (`wire::Interrupter`), then sends `DONE` and `LOGOUT`
+without waiting for the answer. On Windows, where nothing ends a waiting read
+but closing, waits look every second whether they were stopped. A connection idle for 20 seconds is checked with NOOP
 before use, so STORE/MOVE (never replayed) are not sent on a closed one; after
 ten idle minutes it is replaced. The mailbox list (LIST) is read once per
 connection except by sync, which refreshes the folder list, and a mailbox stays
 selected between operations. Replacing an account's sign-in or removing it
 signs the connection out.
+
+`[ALERT]`s (RFC 9051 §7.1) are noted as the session reads them, by account (`sync/imap_alerts.rs`): in the greeting (not before STARTTLS, which anyone could write), signing in, any untagged or tagged reply, BYE and IDLE.
+`Backend::tell_alerts` shows them as a notification, also where the account's notifications are off; the same text again within a day isn't shown again (`server_alerts:<account>`).
 
 IMAP, POP3, SMTP and ManageSieve connections check the server's certificate names as RFC 9525 (which replaced RFC 6125) has it.
 The host name configured or discovered for the account must be one of the certificate's DNS names (a `*` only as the whole leftmost label, standing for exactly one label), or for an address one of its IP addresses, octet for octet.
@@ -99,6 +115,7 @@ After signing in, a session sends `ID` where offered and turns on
 
 - `SPECIAL-USE`: LIST asks servers to mark standard folders by role
   (`RETURN (SPECIAL-USE)`), rather than guessing from names.
+  Marked or found by name, a `\Noselect` or `\NonExistent` folder isn't one.
 - `OBJECTID` with `LIST-STATUS`: the listing's counters include each
   folder's `MAILBOXID` (RFC 8474 §4.1), and sync follows a folder renamed
   elsewhere from the listing before checking any folder
@@ -109,7 +126,7 @@ After signing in, a session sends `ID` where offered and turns on
   checked, as on servers without `LIST-STATUS`.
 - `NAMESPACE`: new top-level folders go in the personal namespace's prefix
   (`INBOX.` on servers that keep everything inside the inbox); without it,
-  the folder list's own shape decides.
+  the folder list's own shape decides. Prefixes are kept in modified UTF-7 as folder names are, read as UTF-8 where UTF8=ACCEPT is on.
 - `ACL`: `MYRIGHTS` is checked before folder changes (k, x), moves (i on the
   target, t and e on the source), deleting messages (t, e) and labels (w), so
   a refusal changes nothing and says which right is missing. RFC 2086's older
@@ -134,19 +151,21 @@ After signing in, a session sends `ID` where offered and turns on
 - `QUOTA`: `GETQUOTAROOT INBOX` reports storage for Settings. Settings → account → Storage limits (servers listing `QUOTASET`) lists the inbox's roots, asking `GETQUOTA "root"` for one the GETQUOTAROOT reply names without its limits (at most 16 roots), and sets a root's storage with `SETQUOTA "root" (STORAGE n MESSAGE m)`, its MESSAGE limit kept (SETQUOTA replaces every limit), then reads it back.
   Folder sizes (`STATUS=SIZE`) ask `DELETED` too where the server lists `QUOTA=RES-MESSAGE` (or speaks IMAP4rev2) and `DELETED-STORAGE` (in KiB) where it lists `QUOTA=RES-STORAGE` (RFC 9208 §4.2;
   `reads_status_deleted`); a server answering BAD to them is asked `SIZE` alone for the rest.
+  A folder whose STATUS is refused is left out.
 - `APPENDLIMIT`: drafts and sent copies larger than the server keeps are not
   uploaded.
+- `PERMANENTFLAGS` says which flags and keywords a mailbox keeps (`Selected::keeps`): those listed, any with `\*`, and any where the server doesn't send it (RFC 9051 §7.1).
 - Labels: Gmail's `X-GM-LABELS` (fetched with headers and flags, set with
   `UID STORE ±X-GM-LABELS`), else keywords among `FLAGS` (set with
-  `±FLAGS.SILENT`, refused where `PERMANENTFLAGS` lacks `\*`). System
+  `±FLAGS.SILENT`, refused where the mailbox doesn't keep it). System
   keywords (`$Forwarded`, `$MDNSent`, junk markers…) aren't shown. Labels
   travel in the server's form; Gmail's are modified UTF-7 like folder names.
 - Pins (`manage/pins.rs`): Pin to Top is the `$Pinned` keyword
   (`sync::imap::PINNED_KEYWORD`; no registered keyword says so), read with
   the flags and set with `UID STORE ±FLAGS.SILENT ($Pinned)` in the message's
   own mailbox, so a pin belongs to its folder. It isn't a label and can't
-  be made one. Where the mailbox won't keep it (`PERMANENTFLAGS` without
-  `\*`, `[READ-ONLY]`, or MYRIGHTS without `w`), the pin is kept on this
+  be made one. Where the mailbox won't keep it (by its `PERMANENTFLAGS`,
+  `[READ-ONLY]`, MYRIGHTS without `w`, or the STORE refused), the pin is kept on this
   computer instead (`shared_pins`, by Message-ID and folder), without a
   STORE, and shared with the account's other computers as a list
   (`pins::PINS_LIST`, through `backend::shared` as message notes are:
@@ -164,12 +183,14 @@ After signing in, a session sends `ID` where offered and turns on
   `singleValueExtendedProperties/Any` filter and EWS's `FindItem`
   restriction on PR_RENEW_TIME), so pins not cached here count. A server
   that doesn't answer leaves the cache to count.
+- `$Junk` and `$NotJunk`: moving mail into Spam takes `$NotJunk` off, then sets `$Junk`; out of it (but to Trash) the other way.
+  A message found with both, which together say nothing (RFC 9051 §2.3.2), has both taken off (`Connection::settle_junk`).
 - RFC 9979's keywords (`manage/keywords.rs`, see `docs/architecture/rfc9979-keywords.md`) are read with the flags, case-insensitively, and kept on the message (`Mail::keywords`), never as labels.
-  `Change::Keywords` sends `UID STORE -FLAGS.SILENT (...)` for what it removes and, where `PERMANENTFLAGS` has `\*`, `+FLAGS.SILENT (...)` for what it adds, in the registered spelling (`$MailFlagBit0`, `$muted`…);
+  `Change::Keywords` sends `UID STORE -FLAGS.SILENT (...)` for what it removes and, where the mailbox keeps them, `+FLAGS.SILENT (...)` for what it adds, in the registered spelling (`$MailFlagBit0`, `$muted`…);
   elsewhere an addition stays on this computer.
   Unstarring is `-FLAGS.SILENT (\Flagged $MailFlagBit0 $MailFlagBit1 $MailFlagBit2)` (§3.2).
   `$hasattachment` and `$hasnoattachment` decide `has_attachments` over the header's guess.
-  Where `PERMANENTFLAGS` lacks `\*`, flags read again keep the keywords set here (flag colors, `$muted`, `$followed`, `$unsubscribed`), which the server can't show.
+  Flags read again keep the keywords set here that the mailbox doesn't keep (flag colors, `$muted`, `$followed`, `$unsubscribed`), which the server can't show.
   A mailbox marked `\Memos` isn't a folder here; `\Snoozed` is where snoozing moves mail.
   A message with `$hasmemo` and no note of Picacho's is searched for its memo when opened: `UID SEARCH KEYWORD $memo OR HEADER In-Reply-To <id> HEADER References <id>` in the `\Memos` mailbox (else the message's own), the newest read whole if it is at most 256 KB.
   Editing it APPENDs a new memo there with `(\Seen $memo)` (refused where the mailbox takes no new keywords) and erases the old ones (`+FLAGS.SILENT (\Deleted)`, UID EXPUNGE); removing it erases them and takes `$hasmemo` off the message.
@@ -207,8 +228,8 @@ opens the inbox read-only (`EXAMINE`) and waits in IDLE, renewed every nine
 minutes. Any change it hears makes Display run the regular inbox check, so
 the cache only changes under the usual rules. While waiting, the wire allows
 reads to wait for the IDLE period instead of its usual limits; sending
-anything restores them. Stopping a watch closes its socket from another
-thread. Failures back off from 30 seconds to 15 minutes (the longest for
+anything restores them. Stopping a watch ends its read from another
+thread, and it signs out (Connections). Failures back off from 30 seconds to 15 minutes (the longest for
 rejected sign-ins and server limits) and trigger a check, since mail may
 have arrived meanwhile. Polling continues as the fallback.
 
@@ -221,7 +242,9 @@ UIDVALIDITY and UID plus a fingerprint of what was uploaded. In order:
 
 1. Copies of drafts sent or discarded here (queued by `discard_draft`, which
    reads the stored draft since a composer's copy may predate an upload) are
-   removed with the safe expunge above.
+   removed with the safe expunge above. Where that can't be done yet, they're
+   marked `\Deleted` and stay queued, holding nothing else up.
+   Messages marked `\Deleted` aren't drafts: the folder is read with `UID SEARCH UNDELETED`.
 2. A local draft whose copy is gone is deleted if unchanged since upload (it
    was sent or deleted elsewhere); a changed one uploads again.
 3. Server messages no local draft claims (by UID or header id) become drafts,
@@ -229,7 +252,9 @@ UIDVALIDITY and UID plus a fingerprint of what was uploaded. In order:
    (saved under `draft-files/` in the data directory).
 4. Drafts not uploaded in their current form are appended (`\Draft \Seen`);
    the new copy is found as the UID that appeared, and earlier copies of the
-   same draft (by UID or header id) are removed. If a composer saved a newer
+   same draft (by UID or header id) are removed. The upload is recorded first,
+   and copies that can't be removed yet are marked and queued as in step 1,
+   so it isn't uploaded again (`manage/draft_copies.rs`). If a composer saved a newer
    version meanwhile, it keeps its words and uploads next time.
 
 It runs when the Drafts view opens or refreshes, when a composer closes or
@@ -710,9 +735,50 @@ This bounds the IMAP library's otherwise unbounded response buffering, even when
 TLS handshake writes can also restart this wire budget. The decoded-message limit remains 25 MiB.
 POP3 status lines and multiline responses have separate length/completeness checks.
 
-Name resolution (`sync/dns.rs`: the system's, or DNS over HTTPS or TLS) has no limit of its own beyond that budget with the system's resolver;
+Name resolution (`sync/dns.rs`: the system's, or DNS over HTTPS, TLS or QUIC) has no limit of its own beyond that budget with the system's resolver;
 an encrypted lookup has 10 seconds, 4 per try.
 DNS over TLS (RFC 7858) goes to port 853 unless the custom service names another, with the certificate checked against the service's name (RFC 8310 §8.1's strict profile: a failed check fails the lookup, nothing is asked in the clear).
+
+DNS over QUIC (RFC 9250) goes to UDP port 853 the same way, port 53 refused, for Quad9 and custom services; of the known ones only Quad9 documents it.
+hickory sends each query with ID 0 on a stream of its own, with the length first and a FIN after, agrees on `doq`, and refuses an answer with another ID or cut short.
+It sends no `edns-tcp-keepalive` and no 0-RTT data.
+The rest is Picacho-Patches' `hickory-net`, so it goes for mail-auth's queries (DKIM, SPF, DMARC) too:
+
+- Queries are padded to a multiple of 128 octets (§5.4, RFC 8467).
+- A protocol error closes the connection with DOQ_PROTOCOL_ERROR (§4.3.3): an ID other than 0, an answer cut short or missing, bytes after it, or `edns-tcp-keepalive` in it (§5.5.2).
+  An answer that can't be read ends only its own lookup, since its records are a zone's, whose owner could end everyone else's with one.
+- A lookup given up on is cancelled with DOQ_REQUEST_CANCELLED (§4.3.1).
+- Once this computer's address toward the service changed, the next query makes a new connection (§5.5.4), and nothing of the old one is sent from the new address. TLS sessions aren't resumed at all (§5.5.3).
+- A connection that idled for three quarters of its timeout isn't used again (§4.4).
+  quinn doesn't tell the server's timeout, so it's taken for the 30 seconds offered until a connection is found closed sooner.
+- A server that timed out, refused or failed the handshake is left alone (§5.2): 30 seconds at first, doubled each time up to an hour.
+  Not an hour at once, as one lost handshake would then end every lookup for as long: a chosen service has nothing to fall back to.
+  One that answered within the last hour isn't left alone, and neither is any from another address of this computer's, or once the setting is saved again.
+
+DNS over HTTPS, TLS and QUIC connections are hickory's, made straight to the service and not through the proxy (`sync/proxy`), over UDP for QUIC.
+So the protocol changes nothing about which lookups are made: the same callers ask, and none does for an account on Tor (`proxy::local_dns_allowed`).
+
+The network's own resolver encrypted (Discovery of Designated Resolvers, RFC 9462, `sync/dns_ddr.rs`) is a choice of its own, off by default:
+
+- Each of the system's resolvers is asked for `_dns.resolver.arpa`'s SVCB records (RFC 9461) by plain DNS, once per network.
+  They're read by priority, those with an unknown `mandatory` key, no `alpn`, or a TargetName of `.` or in `resolver.arpa` passed over; aliases are followed up to 8 times.
+  `dot`, `doq` and `h2` (with `dohpath`) are used, not `h3`. Ports other than 443, 853 and those above 1023 that Fetch doesn't block are refused (RFC 9461 §4.2).
+- Verified Discovery only (§4.2): a server is used once it has answered over a connection whose certificate chains to Mozilla's roots and has the asked resolver's IP address in its subjectAltName. Every later connection is checked the same way.
+  That address is DNS over HTTPS's host too, an IPv6 one in brackets, with the port where it isn't 443; no SNI is sent (§6.3).
+- A resolver's servers (at most 6) are tried at once, for 2.5 seconds together; one that proved itself is taken 500 ms later at most, unless one with a better priority did by then.
+  The records are waited for 2 seconds before that, so the first lookup on a network waits 4.5 seconds at most.
+  Discovery starts when the setting is loaded or saved, except with Tor, which looks names up itself.
+- Opportunistic Discovery (§4.3) isn't done: a private address can't be verified, and Picacho would be calling encrypted what anyone on the network may have answered.
+- All of the system's resolvers (at most 8) must have such a server, since a designation stands only for the one that made it (§4.1).
+  A resolver on this computer counts as having none, except systemd-resolved's, whose own servers (`/run/systemd/resolve/resolv.conf`) are asked instead.
+- What's found is kept for the records' TTL (1 minute to 24 hours), a refusal for at most an hour, nothing offered for 10 minutes and no answer for 1, then looked for again while the old result is used.
+  Servers that didn't answer in time are tried again after 10 minutes at most, as that's no failed check.
+  Another resolver, another address of this computer or, on Linux, another router (its hardware address, from `/proc/net/route` and `/proc/net/arp`) lets it go at once, as does a server that stops answering.
+  They're looked at every 5 seconds at most, while names are looked up.
+  Elsewhere, and where the router isn't known (IPv6 alone, a VPN), two networks that give the same resolver and the same address can't be told apart.
+- Without one, and after one stops answering, lookups go to the system's resolver, and Settings says so. Services chosen by name never fall back.
+- Names in `resolver.arpa` are never looked up as servers.
+
 Web clients' lookups (`dns::Resolver`) also ask for the name's HTTPS record (RFC 9460, `sync/dns_svcb.rs`) for up to 3 seconds:
 AliasMode is followed up to 8 times (a target with no records of its own is reached at its addresses), ServiceMode records are taken by priority (at most 4), and their targets' addresses, else their `ipv4hint`/`ipv6hint`, come before the name's own, which follow as the fallback (§3).
 A record with a `port` other than the address's own, an `alpn` without `h2` or `http/1.1` under `no-default-alpn`, or a `mandatory` key other than `alpn`, `no-default-alpn`, `port`, the hints and an `ech` that can be used is passed over;
@@ -732,7 +798,8 @@ Elsewhere connections are made as they were.
   Without it, every site that publishes ECH would be out of reach behind such inspection.
 - A connection offering ECH takes TLS 1.3 only, as the hidden ClientHello may offer nothing older (§6.1). A server that speaks only TLS 1.2 though its record offers ECH is an error.
 - ECH is used whether or not DNS is encrypted. RFC 9849 §10.2 finds forged records no worse than forged addresses, and says hiding the name is worth less where lookups show it; the lookup and the connection may also cross different networks.
-  With encrypted DNS, a failed lookup of the record (SERVFAIL, a timeout, a lost connection) fails the connection (RFC 9460 §3.1), since someone in between could have caused it to have the name shown.
+  With an encrypted DNS service chosen, a failed lookup of the record (SERVFAIL, a timeout, a lost connection) fails the connection (RFC 9460 §3.1), since someone in between could have caused it to have the name shown.
+  With the network's own resolver it doesn't, as that one may give way to the system's anyway.
 - Through a proxy, records and ECH aren't used: the proxy is told the name anyway, and RFC 9460 §3.2 has clients leave the records alone there.
 - What comes after the first connection hides the name as well: the verifying handshake while exceptions exist, the one that reads a chain for DANE, a JMAP WebSocket's own connection, and Settings' look at a web server's certificate.
 - Mail protocols don't use it: RFC 9460 §2.4.3 has each protocol define how it uses these records, and none does for IMAP, POP3, SMTP, ManageSieve or LDAP.
@@ -800,6 +867,9 @@ Not used, on purpose:
 - DKIM signing and ARC sealing (RFC 6376, RFC 8617): a signature counts only under a key published in the sending domain's DNS, which its mail service holds and signs with as it takes the message.
   Picacho always sends through that service, or hands mail it relays straight to the inbox (ODMR), so it never sends where a signature of its own would be checked first.
   Redirects keep the original's signature valid (`manage/redirect.rs`). Incoming signatures are verified (`sync/auth.rs`).
+  In mail with internationalized headers (RFC 8616), domains in Unicode are looked up and compared as A-labels: the From, the envelope sender and HELO (SPF's macros too), a signature's `d=` and `s=`, BIMI, one-click unsubscribing and a server's `Authentication-Results`.
+  SPF terms with `%{s}` or `%{l}` match nothing where the local part isn't ASCII.
+  One gap, in mail-auth: a signature whose `i=` and `d=` write the same domain differently (one in Unicode, one in A-labels) fails.
 
 A server that refuses EHLO with 500 or 502 gets HELO and no extensions; over STARTTLS that means it is refused, since STARTTLS is an extension.
 
@@ -808,7 +878,7 @@ The reply to the end of the message is waited for up to ten minutes (RFC 5321).
 IMAP asks for `CAPABILITY` before signing in, or reads it from the greeting. A `* PREAUTH` greeting over implicit TLS (RFC 9051 §7.1.4) is a session signed in already: nothing is sent to sign in, and ID, LANGUAGE and COMPRESS follow as after any sign-in.
 Before STARTTLS it closes the connection (§7.1.4: a client that requires STARTTLS must), sending nothing;
 `* BYE` or any other greeting is a refusal. It does this directly on the stream, a line at a time, before the session starts.
-SCRAM is used where offered, otherwise `LOGIN` unless `LOGINDISABLED` is listed, then `AUTHENTICATE` with PLAIN, LOGIN or CRAM-MD5.
+SCRAM is used where offered, then `AUTHENTICATE PLAIN`, then the `LOGIN` command unless `LOGINDISABLED` is listed (RFC 9051 §6.2.3 advises against it), then `AUTHENTICATE` with LOGIN, NTLM or CRAM-MD5.
 An IMAP or POP3 account set to act as another identity (`Account::act_as`, Settings → account → Act as) sends it as SASL's authorization identity (RFC 4422 §2) to the incoming, outgoing and ManageSieve servers: SCRAM's and GS2's `a=`, PLAIN's first field, EXTERNAL's message, GSSAPI's security-layer answer and OAUTHBEARER's GS2 header.
 Only those mechanisms are used then (`Mechanism::carries_authzid`): never IMAP's `LOGIN`, POP3's `USER`/`PASS` or `APOP`, nor LOGIN, CRAM-MD5, NTLM, XOAUTH2 or ANONYMOUS, which would sign in to the user's own mailbox;
 a server offering none of them is refused with nothing sent. The name is trimmed, at most 255 bytes and without control characters.
@@ -852,19 +922,26 @@ That is the flow Picacho takes:
 - Client: the id an administrator gave, else one the provider registers for this sign-in (RFC 7591, a public native client for the loopback redirect). The id is kept with the account for renewing tokens.
 - The browser step is the same as for Gmail and JMAP: PKCE (S256), a random state, a loopback redirect on `127.0.0.1`, and a `login_hint`. Scopes: `openid email profile offline_access` where listed, plus those the account or the domain's configuration names, always.
 - Mail servers get the access token with OAUTHBEARER, else XOAUTH2 (IMAP, POP3 AUTH, SMTP, ManageSieve), as the sign-in name if one is set, else the address. POP3 never sends the token as a password. Tokens renew at the issuer's token endpoint.
-- Client keys (RFC 7523 §2.2): an administrator's registration with a key instead of a secret takes a PEM private key (RSA of 2048 bits or more, or P-256), with its certificate where the provider wants it named.
+- Client keys (RFC 7523 §2.2): an administrator's registration with a key instead of a secret takes a PEM private key (RSA of 2048 bits or more, P-256, Ed25519 or Ed448), with its certificate where the provider wants it named.
   Each token, exchange, renewal, revocation, device and pushed request then carries `client_assertion` (`iss` and `sub` the client id, five minutes;
   `x5t` and `x5t#S256` from the certificate) in place of `client_secret`.
   As RFC 10070 has it, `aud` is the authorization server's issuer identifier alone, a string exactly as its metadata has it, whichever endpoint is asked, and `typ` is `client-authentication+jwt`; no assertion is made where the issuer isn't known.
   Two providers document the endpoint asked as `aud` instead, and get that with `typ` `JWT`: Microsoft Entra (issuer and endpoint both at `login.microsoftonline.com`, `login.microsoftonline.us`, `login.partner.microsoftonline.cn` or `sts.windows.net`) and Okta (issuer and endpoint at the same host under `okta.com`, `oktapreview.com`, `okta-emea.com`, `okta-gov.com` or `okta.mil`).
   Okta behind an organization's own domain can't be told apart and gets the issuer.
   A service account's grant isn't client authentication (RFC 10070 §4, case A): it keeps `aud` the key file's `token_uri` and `typ` `JWT`, the only values Google documents.
+  Ed25519 and Ed448 keys sign as `Ed25519` and `Ed448` (RFC 9864), never as the deprecated `EdDSA`. Where the metadata's `token_endpoint_auth_signing_alg_values_supported` doesn't list that name, nothing is sent and the sign-in says so: a server listing only `EdDSA` doesn't say which curve it takes. RSA and P-256 keys are sent whatever is listed.
   A client's key lives where a client secret does (`Secret::client_secret`, in the keychain);
   `oauth::assertion::Credential` tells the two apart.
+- Mutual TLS (RFC 8705, `oauth/mtls.rs`): a key file with its certificate can authenticate the client in the TLS handshake (`tls_client_auth`, `self_signed_tls_client_auth`) instead of with an assertion.
+  That is used where the metadata lists one of those and not `private_key_jwt`, or lists both and answers the assertion with `invalid_client` or `unauthorized_client`; the request is then made once more with the certificate, and by it from then on while Picacho runs.
+  Such a request goes to the endpoint's alias in `mtls_endpoint_aliases` where there is one (token, revocation, pushed request and device endpoints), with `client_id` and no `client_assertion` or `client_secret`, the certificate's chain sent with it. The server is verified before the certificate is shown, and a redirect to another origin isn't followed.
+  A token issued so is bound to the certificate where its `cnf` has the certificate's `x5t#S256` (another certificate's is refused), or where it isn't a JWT and the metadata says `tls_client_certificate_bound_access_tokens`.
+  A bound token goes to Exchange (EWS and ActiveSync, not Autodiscover's guesses), JMAP, and the CalDAV or CardDAV server it was exchanged for over connections showing that certificate, in place of the account's own client certificate if it has one.
+  IMAP, POP3, SMTP and ManageSieve get such a token as any other: RFC 8705 has no binding for them, so a mail server that insists on one refuses it.
 - Pushed authorization requests (RFC 9126): where the metadata names a `pushed_authorization_request_endpoint`, the request's parameters are POSTed there first, authenticated as a token request, and the browser opens the authorization endpoint with only `client_id` and the `request_uri` it answered.
   A refused push falls back to the parameters in the address unless the metadata says `require_pushed_authorization_requests`.
   The same goes for JMAP's browser sign-in, CalDAV and CardDAV servers' (`oauth/dav.rs`).
-- Signed authorization requests (RFC 9101, `oauth/jar.rs`): where the client secret is a private key whose algorithm (ES256 or RS256) the metadata lists in `request_object_signing_alg_values_supported`, or the metadata says `require_signed_request_object` and lists none, the parameters go as one request object (`typ` `oauth-authz-req+jwt`, the parameters as claims with `iss` and `client_id` the client, `aud` the issuer, `jti`, ten minutes;
+- Signed authorization requests (RFC 9101, `oauth/jar.rs`): where the client secret is a private key whose algorithm (ES256, RS256, Ed25519 or Ed448, each by that name) the metadata lists in `request_object_signing_alg_values_supported`, or the metadata says `require_signed_request_object` and lists none, the parameters go as one request object (`typ` `oauth-authz-req+jwt`, the parameters as claims with `iss` and `client_id` the client, `aud` the issuer, `jti`, ten minutes;
   `x5t` and `x5t#S256` from the certificate).
   It's pushed as `request` where pushing is used, else sent in the address with `client_id`, and `response_type` and `scope` repeated for OpenID Connect (Core §6.1).
   A server requiring signed requests gets no unsigned one: without a key it takes, the sign-in stops with an error.
@@ -1286,6 +1363,13 @@ this keep using IMAP.
   `calendar_order.rs`) renumber the source's own calendars from 0 and PROPPATCH only those whose number changed.
   A calendar made here, where the others have an order, gets one past the highest by a PROPPATCH after MKCALENDAR (which would fail whole on a property refused);
   a refusal is ignored.
+- A calendar home the server keeps in an order (RFC 3648, `sync/dav/ordered.rs`) says where its calendars go when none of the source's own has a `calendar-order`:
+  - Read: every Depth 1 listing asks for `DAV:ordering-type`. A home on the same origin that answers with anything but `DAV:unordered` is ordered, and its calendars are listed as they came. With some numbered by `calendar-order`, those come first and the rest follow in the home's order. Address books keep their ordered home's order wherever they're listed (`BookLimits::place`); others are listed as before.
+  - Write: **Move Up** and **Move Down** ask the home's own OPTIONS for the `ordered-collections` class, then send one ORDERPATCH with one `order-member`, before or after the calendar it passes. This needs every calendar of the source's own to be directly in that one home, on its origin (percent-encoding aside); otherwise they're numbered as above.
+  - A move changes only one of the two, and `calendar-order` wins when read, so they can't give two answers. `DAV:ordering-type` is never sent: an unordered home stays so, and its calendars are numbered.
+  - No class, a 207 naming a failure, 403, 404, 405, 409, 412, another 4xx, 500, 501 or a redirect is a refusal: the calendars are numbered by `calendar-order` instead. If that fails too, or the home is locked (423), the order is kept here (`calendar_order_here`) through later syncs, until a move is accepted or the server lists them in another order than it did. The next move then sends the whole order. A server out of reach or busy (502, 503, 504, 408) fails the move and changes nothing.
+  - Bounds: 1,000 members an ORDERPATCH, 1 KiB a segment or ordering type, 1 MiB of answer. A 207 is read for its statuses alone.
+  - A server that doesn't say its home is ordered gets no request it didn't get before, but for the one property asked.
 - Repeats a server can work out (RFC 4791 §9.6.5–§9.6.6, `sync/caldav/expansion.rs`): a series whose rule no expander here reads (`ical::expands_here`: an RSCALE calendar system not known here, a FREQ none of them takes) is asked for again by `calendar-multiget` with `<C:expand>` over the range read (at most 50 series a calendar a sync), and shown at the server's occurrences (`Event::served_starts`, at most 4,000, by RECURRENCE-ID);
   outside that range (`served_within`) it shows at its first time alone, as before.
   The series itself is kept and written as it came. A calendar the account can only read is asked with `<C:limit-recurrence-set>` from the range's start to its `max-date-time` (else 2200), so only the changed occurrences from then on come;
@@ -1383,6 +1467,62 @@ this keep using IMAP.
 - Default reminders for all-day events (`default-alarm-vevent-date`) are set the way timed ones are (`caldav::set_default_all_day_alarms`, PROPPATCH;
   at most 10), in seconds before the day starts, negative for a time on the day. Tasks' (`default-alarm-vtodo-datetime` and `-date`, the calendar's or else its home's) are read, set (`caldav::set_default_task_alarms`, written relative to DUE) and given to tasks made here in that list that are due (`Backend::with_task_defaults`), marked DEFAULT-ALARM;
   tasks made before keep theirs.
+
+## LDAP directories
+
+`sync/ldap.rs` and `sync/ldap/`. Read-only, but for the signed-in user's own password.
+What the server offers is read from its root DSE after signing in (`features.rs`), since a server may offer more to someone it knows.
+
+- Sorting (RFC 2891, `sort.rs`): the people kept, searched for and suggested are asked for in order, as a limit may cut each.
+  The one key is `cn`: every person and group has it, and Active Directory takes a single key.
+  The rule is named, `caseIgnoreOrderingMatch`, as `cn` has no ordering rule in the schema and OpenLDAP won't sort without one.
+  Active Directory takes only rules of its own, so it's asked without one: when its root DSE says what it is, or once it answers `inappropriateMatching`.
+  The control is never critical and goes with every page.
+  A search that fails, ends at a limit before its first entry or loses its connection while sorting is made again without it, and that server isn't asked to sort until Picacho restarts.
+  Cards are put in order of name here whatever the server did.
+- "Who am I?" (RFC 4532, `whoami.rs`) is asked last when a directory is set up, and by a read where the answer isn't known or no user name decides it (Kerberos, a client certificate, anonymous).
+  It's asked only of servers that list it, and its failure never fails the sign-in or the read.
+  The answer is cleaned, cut to 300 characters and only shown.
+- Changing the password (RFC 3062, `password.rs`): offered for a simple bind whose server lists the extension, over TLS or to this computer only, where the sign-in has already sent the password the same way (an SSH tunnel's end).
+  Picacho signs in with the current password as typed, then sends it with the new one. `userIdentity` is never sent: the request is about the user signed in.
+  A server whose root DSE can't be read then (an expired password can leave only this allowed) is asked anyway.
+  If no answer comes, signing in with the new password tells whether it was changed.
+  A password the server makes up is the one saved, and is shown once.
+  The keychain gets the new password only after the server has it. If the keychain fails, the password stays in memory, is used, and is saved again at each sign-in; Settings says so.
+  - Every other contacts source with the same sign-in gets it too, each its own keychain entry by the same rules, and Settings names the ones that couldn't be saved.
+    The same sign-in (`url::same_sign_in`) is the same user, password-based, at the same server as typed: the same host name, port and protection, or its two standard ports (389 with StartTLS, 636 with TLS), or, without a host, the same domain to find it by.
+    Users are compared as DNs are, ignoring case and spaces around separators. Names that merely lead to one address, and other ports of this computer (tunnels), are different servers.
+- A directory only searched (nobody kept) is signed in to by a read just for "Who am I?" and whether passwords can be changed, while either isn't known or no user name decides it.
+  Being out of reach or refused isn't an error then: what was known stays, and the next search says what's wrong.
+- Content synchronization (RFC 4533, `sync.rs`), where the server lists the control: `refreshOnly` when contacts are read, and `refreshAndPersist` to hear of changes (below).
+  - Entries are told apart by entryUUID, kept in the card's `etag`. A person keeps their contact UID when renamed.
+    Someone new under a DN whose former holder is still there gets a UID from their entryUUID. All other UIDs come from the DN, as before.
+  - Present and delete phases, UUID sets and cookies are applied as they come. Only a successful end with a Sync Done control makes the result count.
+  - The people are saved before the cookie, so a read cut short is repeated, never skipped.
+    Where they weren't built from those kept before, the old cookie is removed first.
+  - The cookie is good only for the same server, address, user, way of signing in, base, scope, filter and attributes, and while everyone it describes is still kept here (someone deleted here comes back with the next read).
+  - `e-syncRefreshRequired` with a cookie goes on from that cookie, once (§3.8 allows it in the refresh stage, so in `refreshOnly` too), keeping what came before it.
+    Without one, or if that fails as well, everything is read again from no cookie. So it is where an entry said to be there never comes.
+    `reloadHint` stays false: with it a server sends everyone again instead of naming a cookie.
+  - An empty cookie counts as none, and the one sent still stands (OpenLDAP sends one when nothing changed).
+  - Entries sent in answer to a cookie, ending in a delete phase and without a new cookie, aren't taken as changes: OpenLDAP answers a cookie it can't read that way, with everyone. Everything is read again from no cookie, so nobody who left stays.
+  - More people than are kept, any other refusal, an answer that can't be read or a lost connection end in the paged read (RFC 2696).
+    A directory with too many people is read by pages until it's seen to fit. A server that refuses from the start is asked again after 24 reads.
+  - Servers without the control, Active Directory among them, are read by pages as before.
+- Hearing of changes (`refreshAndPersist`, `persist.rs`, `manage/ldap_watch.rs`): on a desktop, one connection for each directory whose people are kept, for as long as inboxes are watched, by the window or the background process, with the app lock on too.
+  Not on phones, where an open connection costs battery.
+  - The refresh stage follows the rules above, under the lock a read holds. Its end is the Sync Info with `refreshDone`, which is TRUE when left out.
+  - Then each change is applied by itself to the people as they're kept at that moment. Changes that come together (300 ms apart, for up to 2 s, 250 messages or 4 MB) are saved together, the people before the cookie.
+    Anything that belongs to a phase (a present entry or set, the end of a phase) is refused there.
+  - If what's kept isn't what the changes are to (someone else read the directory, or a person was deleted here), it connects again and goes on from what's kept.
+  - News of the server's progress alone is saved at most once a minute.
+  - After 4 minutes of silence the root DSE is asked for on the same connection, and an answer must come within 60 s. TCP keepalive isn't used: it ends at a proxy.
+  - A lost connection is made again after 30 s, doubling to 15 minutes, each give or take a quarter; the wait starts afresh once a connection has lasted 5 minutes.
+  - A refused sign-in isn't tried again, as that can lock an account: only after the password or settings change, a read works, or Picacho restarts.
+  - Where the server refuses, gives no cookie, has more people than are kept, or breaks off 5 times in a row as it's asked, the directory is read now and then as before.
+  - It stops at once, with Abandon and Unbind, when the directory is disconnected or set up differently, its password or client certificate changes, or the proxy or DNS settings do; the last ones start it again. On Windows the connection is closed without them.
+
+Limits: 256 values of each root DSE attribute, 4096 octets of identity, 1024 of a password the server makes up, 16 KB of cookie, 100,000 entries named in one poll, 64 servers remembered for how they sort.
 
 ## Serving apps on this device (CalDAV, CardDAV)
 
@@ -1656,12 +1796,21 @@ IMAP:
   A second sign-in on one connection (after `UNAUTHENTICATE`) uses `tls-server-end-point`, as `tls-exporter` is for one only (§4.1).
   A server that doesn't offer `-PLUS` gets `n,,`, not `y,,`, since TLS-ending proxies would otherwise refuse the sign-in; one that took a `-PLUS` sign-in before gets `y,,`, which it must refuse if someone in between hid its `-PLUS` mechanisms.
   NTLM's and Kerberos' Extended Protection (Exchange, LDAP) stay with `tls-server-end-point`, which is what those servers expect.
+- SCRAM hashes the password as OpaqueString (RFC 8265 §4.2: any space as a space, NFC, and only characters of RFC 8264's FreeformClass; `sync/precis.rs`), in IMAP, SMTP, POP3 and ManageSieve.
+  Servers that kept it as SASLprep has it (RFC 4013, NFKC) get that form on another connection where they refuse the first, only for passwords the two prepare differently (`½`, `ﬁ`, `Ⅳ`, full-width letters) and only once a proof was sent.
+  The form a server took is remembered for a day by server and user name, while Picacho runs; one that was taken before and is now refused isn't followed by the other.
+  So a wrong password with one form costs no attempt more than it did, and one with two costs one more, three in all where the binding is unknown too.
+  With both unknown and no reason given, the order is OpaqueString, then SASLprep, then SASLprep with the other binding; where the binding is refused before a proof, the other binding with OpaqueString, then with SASLprep.
+  A password only one of them allows goes in that form (a soft hyphen: SASLprep's, without it); one neither allows (a control character) isn't sent.
+  A second sign-in on one connection uses the form known, else SASLprep's.
+  User names go as typed: RFC 5802 §5.1 has the server prepare them. So do passwords sent whole (`LOGIN`, `PLAIN`, `USER`/`PASS`, HTTP Basic and Digest, LDAP).
 - Commands with literals of any bytes go through `stream::Literals`. The session sends the command up to its first synchronizing literal (`{n}`), and each later piece when the server answers `+` (imap-next). After a refusal nothing more is sent.
 - `REPLACE` (RFC 8508): a draft's new version replaces its copy (`UID REPLACE`). The `APPENDUID` gives the new UID, and the old copy is not expunged separately.
 - `MULTIAPPEND` (RFC 3502): imports go 50 messages or 4 MB per APPEND, and are listed at once from `APPENDUID`'s set. A refused batch is retried one message at a time.
 - `CREATE-SPECIAL-USE` (RFC 6154): a Sent, Archive, Trash, Junk or Drafts folder the server lacks is made with `CREATE … (USE (\Sent))` in the personal namespace (`Connection::standard_folder`).
 - `STATUS=SIZE` (RFC 8438): without QUOTA, Settings shows the space all mailboxes use, with no limit. The size is asked where the parser reads it (`reads_status_size`, imap-codec's `ext_status_size`).
 - `UNSELECT` (RFC 3691) leaves a mailbox without expunging it.
+  Without it, `EXAMINE` and then `CLOSE`, which removes nothing from a mailbox opened read-only.
 - `SEARCHRES` (RFC 5182): waking a snoozed message searches with `RETURN (SAVE ALL)`, then STOREs and MOVEs `$`, exactly the messages found.
 - `CATENATE` (RFC 4469), `URLAUTH` (RFC 4467) and SMTP's `BURL` (RFC 4468): sending through an IMAP account's own outgoing server with attachments of 1 MB or more works as follows.
   When both servers can, the message is first filed in Sent (APPEND, or CATENATE with the original's IMAP URL where a forward attaches it whole).
@@ -1751,10 +1900,51 @@ Later additions:
   Loading the filters renames, in the rules and the away reply's copy, a folder no longer listed whose id now belongs to another name (`sieve::follow_renames`).
 - Sieve `processcalendar` (RFC 9671): `Act::Calendar` writes `processcalendar [:allowpublic] :addresses [the account's addresses] [:updatesonly] [:deletecancelled];`, only where the server lists the extension.
   At most one in the script, and none where any rule refuses mail (§4.9); another app's is read as a rule only with those switches (`:calendarid`, `:organizers`, `:outcome`, `:reason` or `:addresses` leave it out of the rules).
+- Sieve `extlists` (RFC 6134, `sync/sieve_lists.rs`): `Match::List` writes `:list` in `address`, `envelope` and `header` tests, only where the server lists the extension and the value is an absolute URI or starts with `:`.
+  The filter editor offers the default address book (`:addrbook:default`, §2.5, in any spelling when read back); another list named in a script is kept and shown by its name.
+  Proton gets its own name for the account's contacts, `:addrbook:personal`, in the `header` tests it documents (`proton_run`).
+  `redirect :list` is never written, and another app's isn't read as a rule: it can send a message to everyone in the address book.
+- Sieve `enotify` by mail (RFC 5435, RFC 5436, `sync/sieve_notify.rs`): `Act::Notify` writes `notify [:message "subject"] "mailto:address";`, one address, percent-encoded, its domain in A-labels.
+  It is offered where the server lists `enotify` and `mailto` among its methods (ManageSieve's `NOTIFY`, JMAP's `notificationMethods`), or doesn't say which it has.
+  The server writes the notification, marks it `Auto-Submitted: auto-notified` and guards against loops.
+  Another app's is read as a rule only with one address and at most `:message`; other tags, methods and URI headers leave it out.
+- Sieve scripts written by hand are refused, with the line, where they use an extension no `require` or `ihave` makes available (`sync/sieve_needs.rs`; what isn't known there is left to the server).
+- Sieve `ihave` (RFC 5463, `sync/sieve_ihave.rs`): an extension an `ihave` test found needs no `require`, from there to the script's end.
+  Tests are followed left to right through `allof`, `anyof` and `not`, and through `elsif` and `else`; `variables` and `encoded-character` can't be turned on this way (§4).
+  Only sure mistakes are refused: a use that no way through the script reaches with the extension found, and one every message reaches on a server that doesn't list it.
+  `error` takes one message. Nothing that depends on `ihave`, and nothing after a top-level `error`, is read as a rule.
+- An `elsif` is read as a rule only where each branch before it is a rule that stops; otherwise it applies to less mail than the rule would.
+- Sieve `environment` (RFC 5183, `sync/sieve_environment.rs`): its name, keys, match type and comparator are checked, any item's name is allowed (§4), and it is never read as a rule.
+  The editor offers none: most items are the same for all of an account's mail, and `remote-host` and `remote-ip` usually name the provider's own relay.
+- Sieve `redirect-dsn` (RFC 6009, `sync/sieve_delivery.rs`): `Rule::no_failure_notices` writes `redirect [:copy] :notify "NEVER" "address";`, only where the server lists the extension; Gmail, Microsoft 365 and Exchange refuse such a rule.
+  Another app's `redirect` is read as a rule only with one address, `:copy` and `:notify "NEVER"`, the same for every `redirect` in the rule; `:ret`, other `:notify` values, `:bytimerelative`, `:bytimeabsolute`, `:bymode`, `:bytrace` and unknown tags leave it out, as do the envelope parts of `envelope-dsn` and `envelope-deliverby`.
+  In a script written by hand their values and combinations are checked: no address part with the new envelope parts, `:zone` as `+hhmm`, one time limit, and `:bymode` or `:bytrace` only with one.
+- Sieve `convert` (RFC 6558, `sync/sieve_convert.rs`): two media types and a list of `name=value` parameters (RFC 5259), checked as an action and as a test, inside `foreverypart` or not. Never written, and never read as a rule.
 - SMTP: `MT-PRIORITY=-4|4` for low/high priority (`Draft::priority`, also as Importance and X-Priority headers), `BY=<seconds>;R` from `Account::deliver_within_hours` where `DELIVERBY` is listed, never below the server's minimum.
 - Expires (RFC 10080): `Draft::expires_at` goes out as one `Expires` header in RFC 5322's date format, in the message and in a draft's copy (read back as the draft's expiry).
   It is read into `Mail::expires` from IMAP's listing headers (`EXPIRES` in `HEADER.FIELDS`), Gmail's metadata headers, JMAP's `header:Expires:asDate`, and the source once downloaded (Graph, Exchange, Proton);
   an unreadable date counts as none. Nothing is deleted, moved or refused for it (§5). `is:expired` asks IMAP for `HEADER Expires ""` and JMAP for `{"header": ["Expires"]}`, and compares the date here.
+- Author, SIO-Label and Message-Context (`sync/mime/sender_fields.rs`) are asked for in every listing that can give headers:
+  IMAP's `HEADER.FIELDS`, Gmail's metadata headers, JMAP's `header:<name>:asRaw:all` (with `header:List-Id:asRaw`), and Graph's and Exchange Web Services' named properties of internet headers, where Exchange keeps them.
+  Such a property 255 characters long may have been cut and is left for the message itself. ActiveSync, Proton and Tuta give them once the message is downloaded.
+  A listing without them never takes away what the message said.
+- Author (RFC 9057): one field, a mailbox list of at most 10 without groups; repeated, malformed or longer ones are ignored whole.
+  It is never used in place of From: not for DKIM, DMARC, BIMI, the junk filter, VIPs, the Screener, contacts, remote images, blocking, encryption keys or replies.
+  The reader shows it under From's name and address where it names someone else.
+  A row shows its name, beside From's address, only where List-Id is of From's domain or List-Post is From's address, and the look-alike check finds nothing against the name coming from From's address.
+  Without such a list, that check's warning covers the name too.
+- Author is sent only to a mailing list: a To or Cc address that is the List-Post of mail the account got among its latest 5,000 with List-Unsubscribe.
+  It is identical to From (§3), never written in a draft's copy or on mail sent as an alias, and mail redirected keeps the one it has or goes without.
+- SIO-Label (RFC 7444): RFC 2231 parameters in at most 32 KiB; marking at most 200 characters without control, direction or invisible ones, `#rrggbb` or the RFC's color names (`fuchsia` too), type and label (8 KiB) only together.
+  Colors without a marking are ignored, unknown parameters too. Of several fields the topmost that can be read is shown, and the message says there are more.
+  Text that can't be read on its background (contrast under 3) is drawn black or white. An ESS or X.411 label's classification is shown; no policy is applied, and nothing is allowed, refused or protected less by a label.
+  SIO-Label-History is read when a message's details open, at most 20 changes, and only shown.
+- A label goes out as one `SIO-Label`, folded, in ASCII (percent-encoded UTF-8 otherwise), in the message and in a draft's copy, which gives the draft its label back.
+  With OpenPGP and S/MIME it is a protected header: copied inside, and with the subject hidden, only inside (no HP-Outer names it) and never in the cache.
+  Proton's API and Tuta write the message themselves and have no place for it: sending a labelled message through them is refused, before anything is sent.
+- Message-Context (RFC 3458): the registered values without regard to case; any other is none, and it changes nothing about how a message is shown (§6).
+  A voice recording made in the composer goes as `voice-message` when it is the only file and nothing is written beside it; a forward keeps the original's value.
+  `has:fax` asks IMAP for `HEADER Message-Context "fax-message"` and JMAP for `{"header": ["Message-Context", "fax-message"]}`; mail Gmail and Exchange find is checked here.
 - Reactions (RFC 9078, and Gmail's): a message is a reaction when its In-Reply-To names exactly one Message-ID and it has RFC 9078's part (text/plain with `Content-Disposition: reaction`, the message's body or a part of its outermost multipart: one line of emoji, each checked on its own as a UTS #51 sequence) or Gmail's (`text/vnd.google.email-reaction+json`, not an attachment, within four multipart levels: `{"emoji": one emoji, "version": the integer 1}`).
   Both are read only from a downloaded source (`sync::mime::reaction`), never from listing headers, and kept as `Mail::reaction` (target and at most 20 emoji); decrypted mail's stays in memory.
   A reaction is sent as a reply to everyone the message went to, from the address it came to (`Backend::send_reaction`): a multipart/alternative of RFC 9078's text/plain part first, Gmail's JSON part, then an HTML part with the emoji, In-Reply-To and References set, no signature, receipts or quote, and the original isn't marked answered.
@@ -1886,7 +2076,7 @@ More recent additions:
   `CONVERT` (RFC 5259, with BINARY; its replies read as text, `reads_convert`): an attachment the preview can't show is converted by the server: `UID CONVERT uid (NIL) (AVAILABLECONVERSIONS[section])` lists what it can make, then `UID CONVERT uid ("application/pdf") BINARY[section]` (else `text/plain` with `charset utf-8` and `unknown-character-replacement ?`, else `text/html`), at most 64 MB;
   a part's section is its BODYSTRUCTURE leaf's (checked against the type or name listed) where the message was downloaded whole.
   An `ERROR` phrase or NO is no conversion. Whether a server converts is noted as connections learn its capabilities, in memory only.
-  `UNAUTHENTICATE` (RFC 8437) is used when an account's password changes: the pooled connection asks `CAPABILITY` again once signed out and signs in as a new connection would (`imap::password_sign_in`: SCRAM, then `LOGIN` unless `LOGINDISABLED`, then PLAIN, LOGIN, NTLM, CRAM-MD5, with SASL-IR and the connection's own server, a login referral's where one was followed (`ImapStream::server`), and channel binding;
+  `UNAUTHENTICATE` (RFC 8437) is used when an account's password changes: the pooled connection asks `CAPABILITY` again once signed out and signs in as a new connection would (`imap::password_sign_in`: SCRAM, then PLAIN, then the `LOGIN` command unless `LOGINDISABLED`, then LOGIN, NTLM, CRAM-MD5, with SASL-IR and the connection's own server, a login referral's where one was followed (`ImapStream::server`), and channel binding;
   `ImapSession::authenticate`), then everything learned of the session is forgotten (capabilities, folders and their counters, namespaces, rights, APPENDLIMITs, ENABLE's state, the selected mailbox) and LANGUAGE, the comparator and ENABLE are sent again;
   COMPRESS stays. Without it, or if any of that fails, the connection is closed as before.
 - IMAP, smaller pieces: a change queued offline keeps how far the cache had seen each mailbox (`QueuedChange::seen`, its HIGHESTMODSEQ) and is replayed as `UID STORE set (UNCHANGEDSINCE modseq) …` (CONDSTORE, RFC 7162 §3.1.3): messages the server says changed since (`[MODIFIED set]`, at most 100,000 UIDs read) keep the other app's change and have their flags read into the cache, but for those the replay changed itself, which get the change unconditionally.
@@ -1923,11 +2113,13 @@ More recent additions:
   never to an address the message gives.
   It says `Feedback-Type: abuse` with `Original-Mail-From`, `Original-Rcpt-To`, `Arrival-Date`, `Source-IP`, `Authentication-Results` (Picacho's own checks) and `Reported-Domain` where known, the same in plain English, and the message whole or its header block alone (RFC 5965 §2 (d) allows either and recommends the first), or the headers where a line is too long to attach;
   it goes from the account's own address, so replies arrive, through its usual way of sending, once per confirmation and never by a rule, command or agent;
+  A report of a failed DKIM signature says whether that signature asked for it (RFC 6651's `r=y`, found in the reported copy's `DKIM-Signature` with the report's domain and selector).
+  Picacho sends no such reports itself: that is for the server that takes the mail in, and each would tell the signer when a message was read;
   a JMAP server's S/MIME verdict (RFC 9219 `smimeStatus`, `smimeErrors`, `smimeStatusAtDelivery`, `smimeVerifiedAt`) is kept and shown in the details (the verdict at delivery where it differs, and when it was last checked), and requests reading mail name the `smimeverify` capability;
   parts a server converted (RFC 4141 §8 `Content-Previous`, with `Content-Features`) are listed in the details.
   Search: `is:signed` (a Content-Type of multipart/signed or signed-data) and `is:verified` (JMAP's `hasVerifiedSmime`, RFC 9219 §4.2, where the server verifies;
   checked here on what other servers find, so only such servers' mail matches). The account's Settings checks its own domain's health, for accounts on other providers (Domain health;
-  `manage::diagnostics::checks::check_domain`, also run by Diagnostics): SPF (RFC 7208: one `v=spf1` record, DNS-querying terms counted across `include`/`redirect` to the limit of 10, `ptr`, how it ends), DKIM keys (RFC 6376/8463: `k=`, key size, `p=` empty, `t=y`) under the selectors seen in the newest downloaded Sent mail's `DKIM-Signature` headers and in DMARC reports, then common ones (24 at most), DMARC (RFC 9989: the record found by its DNS tree walk, at most eight names from the domain up, `psd=` settling the organizational domain, several records at one name read as none;
+  `manage::diagnostics::checks::check_domain`, also run by Diagnostics): SPF (RFC 7208: one `v=spf1` record, DNS-querying terms counted across `include`/`redirect` to the limit of 10, `ptr`, how it ends), DKIM keys (RFC 6376/8463: `k=`, key size, `p=` empty, `t=y`) under the selectors seen in the newest downloaded Sent mail's `DKIM-Signature` headers and in DMARC reports, then common ones (24 at most), where the domain asks for reports of failed signatures (RFC 6651's `_report._domainkey` TXT, optional; one with several records or bad tags is said to be unusable), DMARC (RFC 9989: the record found by its DNS tree walk, at most eight names from the domain up, `psd=` settling the organizational domain, several records at one name read as none;
   `t=y` is test mode and not enforcing, `np=` is shown, and RFC 7489's `pct=` is pointed out as dropped;
   `<domain>._report._dmarc.<rua host>` for report addresses whose organizational domain, found the same way, differs, RFC 9990 §4), MX (null MX, RFC 7505), MTA-STS, TLS-RPT (`_smtp._tls` TXT, RFC 8460 §3), DANE for the MX hosts (RFC 7672), BIMI (record, HTTPS SVG logo address, mark certificate verified) and WKD (the policy file and the address's key, checked for a usable key naming it).
   Lookups run several at once on the DNS runtime (`auth::txt_many`); the groups on threads of their own, going the account's network way.
@@ -2002,7 +2194,7 @@ Old labels are taken off before new ones go on. The newest message with any of t
 a newer message without them reopens a waiting or resolved conversation, written back as it's opened.
 Internal notes on IMAP servers with METADATA are `/shared/vendor/tech.pinal.picacho/team-notes/<hash>` on the team folder (`<hash>`: 32 hex digits of the SHA-256 of the conversation's first Message-ID), a `Stamped` list of that conversation's notes and removals (note ids start with the hash), read and merged on open, written back merged when it differs.
 On IMAP servers without METADATA (or once one refuses SETMETADATA there) the team folder keeps a note message itself: found by `UID SEARCH HEADER X-Picacho-Note team-notes` (else `KEYWORD $TeamNotes`), the newest 10 under 1 MB read and merged, and a new one APPENDed with `\Seen $TeamNotes` holding the folder's notes and every removal, then the ones read erased (left where that's refused, merged again next time);
-read at most every two minutes unless notes changed here. A folder whose PERMANENTFLAGS take no new keywords, or opened read-only, isn't written to;
+read at most every two minutes unless notes changed here. A folder that doesn't keep `$TeamNotes` (PERMANENTFLAGS), or opened read-only, isn't written to;
 the `team-notes` list in the account's Picacho folder is used instead, as on every other provider.
 Every two minutes the window also writes back the state of conversations among each team folder's newest 500 cached messages (`carry_team_folder`).
 Who is replying is `/shared/vendor/tech.pinal.picacho/replying/<hash>` on the folder, a JSON array of `{who, name, until}` renewed every minute and stale after three;
@@ -2124,6 +2316,7 @@ cargo test --locked dovecot_matches -- --ignored --test-threads=1
 
 `scripts/local-mail-server.py` creates a temporary Maildir, generates a certificate, binds ephemeral loopback TLS ports and launches unprivileged Dovecot workers.
 The TLS gateway accepts synthetic fixture logins; Dovecot implements mailbox commands.
+`PICACHO_FIXTURE_CAPABILITY` (`IMAP4rev1`, say) has it offer fewer extensions, which `dovecot_matches_without_its_extensions` uses to check what Picacho does without them.
 This checks protocol interoperability, not Dovecot's authentication daemon. Production certificate verification stays enabled;
 only test builds accept the fixture's certificate.
 

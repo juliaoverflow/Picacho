@@ -267,6 +267,8 @@ mod store_notes;
 mod store_pins;
 #[path = "store_reactions.rs"]
 mod store_reactions;
+#[path = "store_rekey.rs"]
+mod store_rekey;
 pub use store_keywords::FlagUpdate;
 pub use store_notes::{JournalRow, JournalState, MOST_JOURNAL_NOTES, journal_revision};
 pub use store_pins::{
@@ -275,6 +277,8 @@ pub use store_pins::{
 };
 #[path = "store_rules.rs"]
 mod store_rules;
+#[path = "store_sender_fields.rs"]
+mod store_sender_fields;
 #[path = "store_senders.rs"]
 mod store_senders;
 #[path = "store_storage.rs"]
@@ -1602,10 +1606,10 @@ impl Store {
         for key in [
             format!("pop_erased:{id}"),
             format!("pop_downloaded:{id}"),
-            // Changes and draft removals waiting for a connection that
-            // will never come, the picture, and traffic and folder order.
+            // Changes and draft removals still waiting, and the like.
             format!("offline_changes:{id}"),
             format!("draft_removals:{id}"),
+            format!("draft_places:{id}"),
             // What couldn't be applied of them, the folder layout new
             // folders are named by offline, and the filter server's
             // capabilities shown with filters saved offline.
@@ -1627,8 +1631,9 @@ impl Store {
             format!("mtrk:{id}"),
             format!("relay_domains:{id}"),
             format!("relay_offer:{id}"),
-            // Whether its server shares mailboxes (ACL).
+            // Whether its server shares mailboxes (ACL), and its alerts.
             format!("imap_acl:{id}"),
+            format!("server_alerts:{id}"),
             // Sent mail waited on for a reply.
             format!("follow_ups:{id}"),
             format!("follow_ups_gone:{id}"),
@@ -1731,6 +1736,7 @@ impl Store {
             format!("offline_replayed:{id}"),
             format!("folder_layout:{id}"),
             format!("draft_removals:{id}"),
+            format!("draft_places:{id}"),
             format!("folder_order:{id}"),
             format!("gmail_history:{id}"),
             format!("activesync:{id}"),

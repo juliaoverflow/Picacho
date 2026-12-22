@@ -53,7 +53,8 @@ const MAX_NAME: usize = 320;
 pub enum Credential {
     None,
     Secret,
-    /// A PEM private key, for `private_key_jwt`.
+    /// A PEM private key, for `private_key_jwt` or, with its certificate,
+    /// mutual TLS (`mtls`).
     Key,
     /// A service account's JSON key file.
     ServiceAccount,
@@ -79,26 +80,56 @@ pub struct ClientKey {
     /// SHA-1 and SHA-256 thumbprints of the certificate (`x5t`,
     /// `x5t#S256`, RFC 7515 §4.1.7-8), which Entra finds the key by.
     x5t: Option<String>,
-    x5t_s256: Option<String>,
+    certificate: Option<Certificate>,
+}
+/// A client's certificate, as a TLS handshake shows it.
+pub(super) struct Certificate {
+    /// The certificate, then the others the text had, in PEM.
+    pub(super) chain: String,
+    /// The key, in PKCS #8 PEM.
+    pub(super) key: zeroize::Zeroizing<String>,
+    pub(super) x5t_s256: String,
 }
 impl ClientKey {
     /// The key and the certificate that goes with it, from PEM text.
     pub fn parse(text: &str) -> Result<Self> {
         let key = SigningKey::from_pem(text.as_bytes())?;
-        let cert = openssl::x509::X509::stack_from_pem(text.as_bytes())
-            .unwrap_or_default()
-            .into_iter()
-            .find(|c| key.matches(c));
+        let mut certs = openssl::x509::X509::stack_from_pem(text.as_bytes()).unwrap_or_default();
+        let own = certs.iter().position(|c| key.matches(c));
+        // The client's own first, as a handshake sends them.
+        if let Some(own) = own {
+            certs[..=own].rotate_right(1);
+        }
+        let cert = own.and_then(|_| certs.first());
         let thumb = |digest| {
-            cert.as_ref()
-                .and_then(|c| c.digest(digest).ok())
+            cert.and_then(|c| c.digest(digest).ok())
                 .map(|d| URL_SAFE_NO_PAD.encode(d))
+        };
+        let certificate = match thumb(openssl::hash::MessageDigest::sha256()) {
+            Some(x5t_s256) => {
+                let mut chain = String::new();
+                for cert in &certs {
+                    chain.push_str(&String::from_utf8(cert.to_pem()?)?);
+                }
+                Some(Certificate {
+                    chain,
+                    key: key.to_pem()?,
+                    x5t_s256,
+                })
+            }
+            None => None,
         };
         Ok(Self {
             x5t: thumb(openssl::hash::MessageDigest::sha1()),
-            x5t_s256: thumb(openssl::hash::MessageDigest::sha256()),
+            certificate,
             key,
         })
+    }
+    pub(super) fn certificate(&self) -> Option<&Certificate> {
+        self.certificate.as_ref()
+    }
+    pub(super) fn edwards(&self) -> bool {
+        self.key.edwards()
     }
     pub fn alg(&self) -> &'static str {
         self.key.alg()
@@ -109,8 +140,8 @@ impl ClientKey {
         if let Some(x5t) = &self.x5t {
             header["x5t"] = x5t.clone().into();
         }
-        if let Some(x5t) = &self.x5t_s256 {
-            header["x5t#S256"] = x5t.clone().into();
+        if let Some(certificate) = &self.certificate {
+            header["x5t#S256"] = certificate.x5t_s256.clone().into();
         }
         header
     }
@@ -272,6 +303,7 @@ pub(super) fn grant(
             secret: "",
             auth: ClientAuth::Post,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         },
     )
@@ -291,6 +323,7 @@ pub fn authorize(account: &Account, more: &[&str]) -> Result<Grant> {
         token: String::new(),
         issuer: None,
         client_auth: ClientAuth::Post,
+        keys: Default::default(),
         scope: scope(account, &extra),
         dpop_key: String::new(),
         tokens: Some(Box::new((secret, value))),

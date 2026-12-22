@@ -1166,7 +1166,7 @@ impl Backend {
                 c.extensions()?.convert,
                 t!("manage-extras-this-server-cant-convert")
             );
-            c.select_for(m)?;
+            let (_, m) = &c.here(m)?;
             let section = if attachment.section.is_empty() {
                 let leaves = crate::sync::transport::structure(&mut c.session, m.uid)?;
                 // The part as listed here: same place, and the same type or

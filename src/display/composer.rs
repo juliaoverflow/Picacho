@@ -32,6 +32,8 @@ mod proton_options;
 #[path = "composer/rules.rs"]
 mod rules;
 pub(super) use rules::RulesState;
+#[path = "composer/security_label.rs"]
+mod security_label;
 #[path = "composer/server_files.rs"]
 mod server_files;
 #[path = "composer/spelling.rs"]
@@ -245,6 +247,8 @@ pub(super) struct Composer {
     /// The picker open is the expiry date's (`composer/expiry.rs`), not
     /// Send Later's.
     picking_expiry: bool,
+    /// The security label's choices are shown.
+    label_open: bool,
     /// Reads a time typed into Send Later (Local AI), when it is on.
     pub(super) when: Option<Rc<crate::manage::local_ai::when::Parser>>,
     accounts: Vec<Account>,
@@ -588,6 +592,7 @@ impl Composer {
             later_picker: None,
             later_subscription: None,
             picking_expiry: false,
+            label_open: false,
             when: None,
             accounts,
             aliases,
@@ -1684,7 +1689,11 @@ impl Composer {
         }
         // Custom headers being written that can't go: said before sending,
         // not sent without them.
-        if let Some(problem) = self.headers_problem().or_else(|| self.proton_problem()) {
+        if let Some(problem) = self
+            .headers_problem()
+            .or_else(|| self.proton_problem())
+            .or_else(|| self.security_label_problem())
+        {
             self.error = Some(problem);
             cx.notify();
             return;
@@ -4899,6 +4908,7 @@ impl Render for Composer {
         self.refresh_rules_readiness(cx);
         root = root.children(self.schedule_banner(cx));
         root = root.children(self.expiry_banner(cx));
+        root = root.children(self.security_label_bar(cx));
         root = root.children(self.follow_up_banner(cx));
         root = root.children(self.sender_row(cx));
         root = root.child(self.recipient_row(TO, cx));

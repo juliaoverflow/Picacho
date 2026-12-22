@@ -5,7 +5,8 @@
 //! (Script), for what rules can't say.
 use super::*;
 use crate::manage::backend::ServerNotes;
-use crate::sync::sieve::{Act, CalendarOptions, Field, Filters, State, Test};
+use crate::sync::sieve::{Act, CalendarOptions, Field, Filters, Match, Notice, State, Test};
+use crate::sync::sieve_lists;
 
 /// One account's filters as shown in Settings.
 #[derive(Default)]
@@ -29,6 +30,8 @@ pub(super) struct FiltersUi {
     pub(super) new_tests: Vec<Test>,
     pub(super) new_acts: Vec<Act>,
     pub(super) new_any: bool,
+    /// Mail the new rule sends on goes without failure notices.
+    pub(super) new_no_failure_notices: bool,
     /// The text fields still show another account's (or nothing): fill
     /// them from `draft` at the next chance.
     pub(super) populate: bool,
@@ -52,6 +55,8 @@ pub(super) struct FilterInputs {
     /// on to, the refusal's reason, the label.
     pub(super) extra: Entity<InputState>,
     pub(super) act_text: Entity<InputState>,
+    /// The subject of the mail Notify sends.
+    pub(super) notice: Entity<InputState>,
     pub(super) subject: Entity<InputState>,
     pub(super) body: Entity<TextareaState>,
     /// The formatted version a JMAP server keeps beside the text, as HTML.
@@ -69,6 +74,7 @@ impl FilterInputs {
             value: input(t!("filters-text-to-look-for"), false, window, cx),
             extra: input(t!("filters-header-name"), false, window, cx),
             act_text: input(t!("filters-address-reason-or-label"), false, window, cx),
+            notice: input(t!("filters-notify-subject"), false, window, cx),
             subject: input(t!("filters-out-of-office"), false, window, cx),
             body: textarea(t!("filters-im-away-until-monday-and-will"), window, cx),
             html: textarea(t!("filters-vacation-html-placeholder"), window, cx),
@@ -99,6 +105,7 @@ pub(super) enum FilterAction {
     NewAct(String, Act),
     NewMatch(String, crate::sync::sieve::Match),
     ToggleNegate(String),
+    ToggleFailureNotices(String),
     ToggleStop(String, usize),
     ToggleVacation(String),
     VacationDays(String, u32),
@@ -464,6 +471,8 @@ impl MailApp {
                 rule.set_tests(tests);
                 rule.any = ui.new_any && !rule.more.is_empty();
                 rule.set_acts(acts);
+                rule.no_failure_notices = std::mem::take(&mut ui.new_no_failure_notices)
+                    && rule.acts().any(|a| matches!(a, Act::Redirect(_)));
                 ui.draft.rules.push(rule);
                 ui.new_any = false;
                 ui.new_act = Act::Inbox;
@@ -534,6 +543,9 @@ impl MailApp {
             FilterAction::NewField(id, field) => {
                 if let Some(ui) = self.filters.get_mut(&id) {
                     ui.new_field = field;
+                    if ui.new_match == Match::List && !field.is_address() {
+                        ui.new_match = Match::default();
+                    }
                 }
             }
             FilterAction::NewAct(id, act) => {
@@ -550,6 +562,11 @@ impl MailApp {
             FilterAction::ToggleNegate(id) => {
                 if let Some(ui) = self.filters.get_mut(&id) {
                     ui.new_negate = !ui.new_negate;
+                }
+            }
+            FilterAction::ToggleFailureNotices(id) => {
+                if let Some(ui) = self.filters.get_mut(&id) {
+                    ui.new_no_failure_notices = !ui.new_no_failure_notices;
                 }
             }
             FilterAction::ToggleStop(id, i) => {
@@ -607,6 +624,13 @@ impl MailApp {
         let Some(ui) = self.filters.get_mut(id) else {
             return Ok(());
         };
+        // The address book needs no text: it's the account's default one.
+        let in_book = ui.new_match == Match::List && ui.new_field.is_address();
+        let value = if in_book {
+            sieve_lists::DEFAULT_BOOK.to_owned()
+        } else {
+            value
+        };
         if value.is_empty() && ui.new_field.has_value() {
             return Err(t!("filters-type-what-the-filter-looks-for"));
         }
@@ -637,6 +661,9 @@ impl MailApp {
             ui.new_tests.push(test);
         }
         ui.new_negate = false;
+        if in_book {
+            ui.new_match = Match::default();
+        }
         ui.error = None;
         Self::set(&self.filter_inputs.value, "", w, cx);
         Self::set(&self.filter_inputs.extra, "", w, cx);
@@ -653,6 +680,9 @@ impl MailApp {
         let act_text = Self::value(&self.filter_inputs.act_text, cx)
             .trim()
             .to_owned();
+        let notice = Self::value(&self.filter_inputs.notice, cx)
+            .trim()
+            .to_owned();
         let Some(ui) = self.filters.get_mut(id) else {
             return Ok(());
         };
@@ -665,6 +695,13 @@ impl MailApp {
                 return Err(t!("filters-write-why-mail-is-refused"));
             }
             Act::Label(_) if act_text.is_empty() => return Err(t!("filters-name-the-label")),
+            Act::Notify(_) if act_text.is_empty() => {
+                return Err(t!("sync-sieve-enter-the-address-notified"));
+            }
+            Act::Notify(_) => Act::Notify(Notice {
+                to: act_text,
+                text: notice,
+            }),
             Act::Redirect(_) => Act::Redirect(act_text),
             Act::Reject(_) => Act::Reject(act_text),
             Act::Label(_) => Act::Label(act_text),
@@ -694,6 +731,7 @@ impl MailApp {
         ui.new_act = Act::Inbox;
         ui.error = None;
         Self::set(&self.filter_inputs.act_text, "", w, cx);
+        Self::set(&self.filter_inputs.notice, "", w, cx);
         Ok(())
     }
     /// Rules read from the script written by hand, in its place.
@@ -1016,11 +1054,11 @@ impl MailApp {
             Act::MarkRead => t!("filters-mark-as-read").to_owned(),
             Act::Star => t!("filters-act-star").to_owned(),
             Act::Discard => t!("filters-act-delete").to_owned(),
-            Act::Redirect(to) if r.keep_copy => t!("filters-send-a-copy-to", to = to),
-            Act::Redirect(to) => t!("filters-send-on-to", to = to),
+            Act::Redirect(to) => describe_redirect(to, r.keep_copy, r.no_failure_notices),
             Act::Reject(_) => t!("filters-act-refuse").to_owned(),
             Act::Label(l) => t!("filters-label", l = l),
             Act::Calendar(o) => describe_calendar(o),
+            Act::Notify(n) => describe_notice(n),
         };
         let describe_test = |t: &Test| {
             let negate = if t.negate { "yes" } else { "no" };
@@ -1034,6 +1072,18 @@ impl MailApp {
                     } else {
                         t.field.label().to_owned()
                     };
+                    if t.matching == Match::List {
+                        return if sieve_lists::is_default_book(&t.value) {
+                            t!("filters-test-address-book", field = field, negate = negate)
+                        } else {
+                            t!(
+                                "filters-test-list",
+                                field = field,
+                                negate = negate,
+                                list = t.value
+                            )
+                        };
+                    }
                     t!(
                         "filters-test",
                         field = field,
@@ -1245,6 +1295,16 @@ impl MailApp {
             )),
             matches!(ui.new_act, Act::Redirect(_)),
         ));
+        if state.notifies_by_mail() {
+            acts.push((
+                t!("filters-notify").into(),
+                act(FilterAction::NewAct(
+                    id.clone(),
+                    Act::Notify(Notice::default()),
+                )),
+                matches!(ui.new_act, Act::Notify(_)),
+            ));
+        }
         if state.has("reject") {
             acts.push((
                 t!("filters-refuse").into(),
@@ -1276,6 +1336,7 @@ impl MailApp {
                 ),
             );
         }
+        let in_book = ui.new_match == Match::List && ui.new_field.is_address();
         let mut form = div()
             .flex()
             .flex_col()
@@ -1346,9 +1407,12 @@ impl MailApp {
                                 &format!("filter-match-{id}"),
                                 crate::sync::sieve::Match::ALL
                                     .iter()
-                                    .filter(|m| {
-                                        **m != crate::sync::sieve::Match::Regex
-                                            || state.has("regex")
+                                    .filter(|m| match m {
+                                        Match::Regex => state.has("regex"),
+                                        Match::List => {
+                                            state.has("extlists") && ui.new_field.is_address()
+                                        }
+                                        _ => true,
                                     })
                                     .map(|m| {
                                         (
@@ -1362,9 +1426,11 @@ impl MailApp {
                             ),
                         )
                     })
-                    .child(div().flex_1().when(ui.new_field.has_value(), |d| {
-                        d.child(field(Input::new(&self.filter_inputs.value), c, false))
-                    }))
+                    .when(!in_book, |d| {
+                        d.child(div().flex_1().when(ui.new_field.has_value(), |d| {
+                            d.child(field(Input::new(&self.filter_inputs.value), c, false))
+                        }))
+                    })
                     .child(self.button(
                         format!("filter-add-test-{id}"),
                         t!("filters-add-test"),
@@ -1374,6 +1440,14 @@ impl MailApp {
                         cx,
                     )),
             )
+            .when(in_book, |d| {
+                d.child(
+                    div()
+                        .text_size(c.ts(11.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("filters-address-book-caption")),
+                )
+            })
             .child(
                 div()
                     .text_size(c.ts(12.))
@@ -1385,7 +1459,9 @@ impl MailApp {
                     ui.new_acts.iter().enumerate().map(|(i, a)| {
                         let text = match a {
                             Act::Folder(name) => t!("filters-move-to", folder = folder_label(name)),
-                            Act::Redirect(to) => t!("filters-send-on-to", to = to),
+                            Act::Redirect(to) => {
+                                describe_redirect(to, false, ui.new_no_failure_notices)
+                            }
                             Act::Label(l) => t!("filters-label", l = l),
                             Act::MarkRead => t!("filters-mark-as-read").to_owned(),
                             Act::Star => t!("filters-act-star").to_owned(),
@@ -1393,6 +1469,7 @@ impl MailApp {
                             Act::Reject(_) => t!("filters-act-refuse").to_owned(),
                             Act::Inbox => t!("filters-keep-in-the-inbox").to_owned(),
                             Act::Calendar(o) => describe_calendar(o),
+                            Act::Notify(n) => describe_notice(n),
                         };
                         self.filter_chip(
                             format!("filter-new-act-{id}-{i}"),
@@ -1407,13 +1484,31 @@ impl MailApp {
         // The action's own text.
         if matches!(
             ui.new_act,
-            Act::Redirect(_) | Act::Reject(_) | Act::Label(_)
+            Act::Redirect(_) | Act::Reject(_) | Act::Label(_) | Act::Notify(_)
         ) {
             form = form.child(div().max_w(px(360.)).child(field(
                 Input::new(&self.filter_inputs.act_text),
                 c,
                 false,
             )));
+        }
+        // RFC 6009: where the server has `redirect-dsn`.
+        if matches!(ui.new_act, Act::Redirect(_)) && state.has("redirect-dsn") {
+            form = form.child(self.failure_notices_option(&id, ui.new_no_failure_notices, cx));
+        }
+        if matches!(ui.new_act, Act::Notify(_)) {
+            form = form
+                .child(div().max_w(px(360.)).child(field(
+                    Input::new(&self.filter_inputs.notice),
+                    c,
+                    false,
+                )))
+                .child(
+                    div()
+                        .text_size(c.ts(11.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("filters-notify-caption")),
+                );
         }
         if let Act::Calendar(options) = ui.new_act {
             form = form.child(self.calendar_options(&id, options, cx));
@@ -1886,6 +1981,91 @@ impl MailApp {
         page.child(self.filters_footer(id, ui, state, Some(check), cx))
     }
 
+    /// The dev driver's `filters [redirect]`: the first account's Settings page with a
+    /// server that looks in address books, notifies and sends mail on without
+    /// failure notices, in memory only.
+    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn stage_filters(&mut self, redirect: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.accounts.is_empty() {
+            let mut a = Account::new(Provider::Imap);
+            a.id = "sample-imap".into();
+            a.email = "alex@example.com".into();
+            a.name = "Alex Kim".into();
+            self.accounts.push(a);
+        }
+        let id = self.accounts[0].id.clone();
+        let state = State {
+            extensions: [
+                "fileinto",
+                "imap4flags",
+                "extlists",
+                "enotify",
+                "reject",
+                "copy",
+                "redirect-dsn",
+            ]
+            .map(String::from)
+            .to_vec(),
+            scripted: true,
+            ..State::default()
+        };
+        let rule = |matching, value: &str, negate, act| crate::sync::sieve::Rule {
+            matching,
+            value: value.into(),
+            negate,
+            act,
+            ..Default::default()
+        };
+        let notice = Notice {
+            to: "me@phone.example".into(),
+            text: "Someone you know".into(),
+        };
+        let draft = Filters {
+            rules: vec![
+                rule(
+                    Match::List,
+                    sieve_lists::DEFAULT_BOOK,
+                    true,
+                    Act::Folder("\\Junk".into()),
+                ),
+                rule(
+                    Match::Contains,
+                    "boss@example.com",
+                    false,
+                    Act::Notify(notice),
+                ),
+                crate::sync::sieve::Rule {
+                    keep_copy: true,
+                    no_failure_notices: true,
+                    ..rule(
+                        Match::Contains,
+                        "alerts@example.com",
+                        false,
+                        Act::Redirect("me@phone.example".into()),
+                    )
+                },
+            ],
+            ..Filters::default()
+        };
+        self.filters.insert(
+            id.clone(),
+            FiltersUi {
+                state: Some(state),
+                draft,
+                new_match: Match::List,
+                new_act: if redirect {
+                    Act::Redirect(String::new())
+                } else {
+                    Act::Notify(Notice::default())
+                },
+                new_no_failure_notices: redirect,
+                populate: true,
+                ..FiltersUi::default()
+            },
+        );
+        self.handle(Action::AccountSettings(id), w, cx);
+    }
+
     /// A test or action added to the new filter, with a button removing it.
     /// What `Act::Calendar` does, as switches, and who it is safe for.
     fn calendar_options(&self, id: &str, options: CalendarOptions, cx: &Context<Self>) -> Div {
@@ -1929,23 +2109,13 @@ impl MailApp {
                     .flex_wrap()
                     .gap_1()
                     .children(choices.into_iter().map(|(key, label, on, next)| {
-                        self.button(
+                        self.act_option(
                             format!("filter-calendar-{key}-{id}"),
                             label,
-                            if on { "check" } else { "plus" },
-                            Action::Filters(FilterAction::NewAct(
-                                id.to_owned(),
-                                Act::Calendar(next),
-                            )),
-                            false,
+                            on,
+                            FilterAction::NewAct(id.to_owned(), Act::Calendar(next)),
                             cx,
                         )
-                        .role(Role::CheckBox)
-                        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                        .h(px(26.))
-                        .border_1()
-                        .border_color(rgb(if on { c.accent } else { c.border }))
-                        .when(on, |d| d.bg(rgb(c.soft)))
                     })),
             )
             .child(
@@ -1954,6 +2124,52 @@ impl MailApp {
                     .text_color(rgb(c.muted))
                     .child(t!("filters-calendar-caption")),
             )
+    }
+    /// Whether mail sent on goes without failure notices, and what that means.
+    fn failure_notices_option(&self, id: &str, off: bool, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().flex().child(self.act_option(
+                format!("filter-no-failure-notices-{id}"),
+                t!("filters-no-failure-notices"),
+                off,
+                FilterAction::ToggleFailureNotices(id.to_owned()),
+                cx,
+            )))
+            .child(
+                div()
+                    .text_size(c.ts(11.))
+                    .text_color(rgb(c.muted))
+                    .child(t!("filters-no-failure-notices-caption")),
+            )
+    }
+    /// A choice of an action's own, on or off.
+    fn act_option(
+        &self,
+        id: String,
+        label: &str,
+        on: bool,
+        toggle: FilterAction,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        self.button(
+            id,
+            label,
+            if on { "check" } else { "plus" },
+            Action::Filters(toggle),
+            false,
+            cx,
+        )
+        .role(Role::CheckBox)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .when(!c.touch, |d| d.h(px(26.)))
+        .border_1()
+        .border_color(rgb(if on { c.accent } else { c.border }))
+        .when(on, |d| d.bg(rgb(c.soft)))
     }
     fn filter_chip(
         &self,
@@ -1994,6 +2210,29 @@ impl MailApp {
                         cx.listener(move |this, _, w, cx| this.handle(remove.clone(), w, cx)),
                     ),
             )
+    }
+}
+
+/// `Act::Redirect` in a filter's description.
+fn describe_redirect(to: &str, keep_copy: bool, no_failure_notices: bool) -> String {
+    let action = if keep_copy {
+        t!("filters-send-a-copy-to", to = to)
+    } else {
+        t!("filters-send-on-to", to = to)
+    };
+    if no_failure_notices {
+        t!("filters-act-without-failure-notices", action = action)
+    } else {
+        action
+    }
+}
+
+/// `Act::Notify` in a filter's description.
+fn describe_notice(n: &Notice) -> String {
+    if n.text.is_empty() {
+        t!("filters-act-notify", to = n.to)
+    } else {
+        t!("filters-act-notify-with", to = n.to, text = n.text)
     }
 }
 

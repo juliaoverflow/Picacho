@@ -49,7 +49,7 @@ pub fn same_issuer(a: &str, b: &str) -> bool {
 pub(super) fn exchange_for(
     token_endpoint: &str,
     issuer: &str,
-    auth: ClientAuth,
+    (auth, keys): (ClientAuth, &mtls::KeyMethods),
     subject: &Subject,
     resource: Option<&str>,
     scope: &str,
@@ -75,6 +75,7 @@ pub(super) fn exchange_for(
         secret: &subject.client_secret,
         auth,
         issuer,
+        keys,
         dpop: None,
     };
     let answer = ask_token(token_endpoint, &fields, &client)?;
@@ -88,6 +89,6 @@ pub(super) fn exchange_for(
         kind == ACCESS_TOKEN || kind == JWT,
         t!("sync-oauth-exchange-not-an-access-token")
     );
-    let (secret, _) = issued(answer.value, false)?;
+    let (secret, _) = issued(answer, &client)?;
     Ok(secret)
 }

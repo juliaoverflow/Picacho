@@ -101,7 +101,13 @@ pub struct Metadata {
     pub require_signed_request: bool,
     /// The token endpoint exchanges tokens (RFC 8693 §2.1).
     pub token_exchange: bool,
+    /// How a client with a key in place of a secret authenticates
+    /// (RFC 7523, RFC 8705).
+    pub keys: mtls::KeyMethods,
 }
+/// The most algorithms read of one of a server's lists: JOSE registers
+/// some twenty for signatures.
+const MAX_ALGS: usize = 64;
 /// How a client with a secret authenticates at the token endpoint
 /// (RFC 6749 §2.3.1, RFC 8414 §2 `token_endpoint_auth_methods_supported`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -120,11 +126,12 @@ pub enum ClientAuth {
 /// protects nothing against a code seen in transit). One that lists none
 /// is used, with S256 sent anyway: many servers that check PKCE omit it.
 pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
-    let https = |key: &str| -> Option<String> {
+    let https_of = |v: &serde_json::Value, key: &str| -> Option<String> {
         let u = v[key].as_str()?;
         let parsed = url::Url::parse(u).ok()?;
         (parsed.scheme() == "https" || cfg!(test)).then(|| u.to_owned())
     };
+    let https = |key: &str| https_of(v, key);
     ensure!(
         v["jwks_uri"].is_null() || https("jwks_uri").is_some(),
         t!("sync-oauth-the-servers-sign-in-keys-jwks")
@@ -146,7 +153,7 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
             .into_iter()
             .flatten()
             .filter_map(|s| s.as_str().map(str::to_owned))
-            .take(16)
+            .take(MAX_ALGS)
             .collect()
     };
     let client_auth = if v["token_endpoint_auth_methods_supported"].is_array()
@@ -178,6 +185,11 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
         request_object_algs: algs("request_object_signing_alg_values_supported"),
         require_signed_request: v["require_signed_request_object"].as_bool() == Some(true),
         token_exchange: listed("grant_types_supported", token_exchange::GRANT_TYPE),
+        keys: mtls::KeyMethods::parse(
+            v,
+            algs("token_endpoint_auth_signing_alg_values_supported"),
+            https_of,
+        ),
         issuer: v["issuer"].as_str().map(str::to_owned),
         scopes: v["scopes_supported"]
             .as_array()
@@ -592,15 +604,24 @@ fn endpoints(account: &Account) -> (&'static str, &'static str, &'static str) {
         ),
     }
 }
-/// Gives up a token (RFC 7009 §2.1) at `endpoint`, so it can't be used
+/// Where a server gives tokens up (RFC 7009), and what a client that
+/// authenticates there needs of its metadata.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Revocation {
+    pub endpoint: String,
+    /// The server's issuer identifier, empty where it isn't needed.
+    pub issuer: String,
+    pub keys: mtls::KeyMethods,
+}
+/// Gives up a token (RFC 7009 §2.1) `at` its server, so it can't be used
 /// once the account is removed here: the refresh token where there is one
 /// (which also ends its access tokens, §2.1), else the access token. A
 /// client with a secret authenticates with it (§2.1: confidential clients
-/// must). `issuer`: the server's identifier, where it's known. Best effort:
-/// a server that can't is left alone; the token expires there in time.
-pub fn revoke(endpoint: &str, issuer: &str, client_id: &str, secret: &Secret) -> Result<()> {
+/// must). Best effort: a server that can't is left alone; the token expires
+/// there in time.
+pub fn revoke(at: &Revocation, client_id: &str, secret: &Secret) -> Result<()> {
     ensure!(
-        endpoint.starts_with("https://") || cfg!(test),
+        at.endpoint.starts_with("https://") || cfg!(test),
         t!("sync-oauth-tokens-are-only-given-up-over")
     );
     let (token, hint) = if !secret.refresh_token.is_empty() {
@@ -616,15 +637,26 @@ pub fn revoke(endpoint: &str, issuer: &str, client_id: &str, secret: &Secret) ->
         id: client_id,
         secret: &secret.client_secret,
         auth: ClientAuth::Post,
-        issuer,
+        issuer: &at.issuer,
+        keys: &at.keys,
         dpop: None,
     };
+    let answer = mtls::authenticated(&client, |way| {
+        let response = token_request(way, &at.endpoint, &fields, &client)?
+            .timeout(Duration::from_secs(10))
+            .send()?;
+        Ok(TokenAnswer {
+            status: response.status(),
+            // §2.2: only a refusal has one to read.
+            value: bounded_json(response).unwrap_or_default(),
+            shown: None,
+        })
+    })?;
     // §2.2: 200 whether or not the token was still good; §2.2.1's
     // `unsupported_token_type` and the like are errors.
-    token_request(&http()?, endpoint, &fields, &client)?
-        .timeout(Duration::from_secs(10))
-        .send()?
-        .error_for_status()?;
+    if !answer.status.is_success() {
+        return Err(refusal(&answer));
+    }
     Ok(())
 }
 /// Where to send the browser to end its session with the issuer (OpenID
@@ -663,10 +695,9 @@ pub fn logout_url(
 /// such an endpoint: Google's own; a JMAP server's, an organization's
 /// identity provider's or Pinal's, from its metadata's
 /// `revocation_endpoint` (RFC 8414 §2). Microsoft's identity platform has
-/// none (tokens are revoked from the account's own page). Beside it, the
-/// issuer's identifier, empty where it isn't needed (Google's and Pinal's
-/// clients sign no assertions).
-pub fn revocation_endpoint(account: &Account) -> Option<(String, String)> {
+/// none (tokens are revoked from the account's own page). Google's and
+/// Pinal's clients sign no assertions, so theirs names no issuer.
+pub fn revocation_endpoint(account: &Account) -> Option<Revocation> {
     if !account.oauth {
         return None;
     }
@@ -674,14 +705,26 @@ pub fn revocation_endpoint(account: &Account) -> Option<(String, String)> {
         return pinal_endpoints(&http().ok()?)
             .ok()?
             .revocation
-            .map(|u| (u.to_string(), String::new()));
+            .map(|u| Revocation {
+                endpoint: u.to_string(),
+                ..Default::default()
+            });
     }
-    let named = |m: Metadata| Some((m.revocation?, m.issuer.unwrap_or_default()));
+    let named = |m: Metadata| {
+        Some(Revocation {
+            endpoint: m.revocation?,
+            issuer: m.issuer.unwrap_or_default(),
+            keys: m.keys,
+        })
+    };
     if let Some(sso) = &account.sso {
         return named(sso_metadata(&sso.issuer).ok()?);
     }
     match account.provider {
-        Provider::Gmail => Some(("https://oauth2.googleapis.com/revoke".into(), String::new())),
+        Provider::Gmail => Some(Revocation {
+            endpoint: "https://oauth2.googleapis.com/revoke".into(),
+            ..Default::default()
+        }),
         Provider::Jmap => named(jmap_metadata(&account.incoming_host, account.incoming_port).ok()?),
         _ => None,
     }
@@ -1256,8 +1299,9 @@ pub struct Grant {
     /// The issuer the ID token must name: the server's own (from its
     /// metadata), or Google's or Microsoft's.
     issuer: Option<String>,
-    /// How the server's token endpoint takes a client secret.
+    /// How the server's token endpoint takes a client secret, and a key.
     client_auth: ClientAuth,
+    keys: mtls::KeyMethods,
     /// The scopes asked for, to compare with those granted.
     scope: String,
     /// The DPoP key (`DpopKey::to_text`) the code is bound to and the
@@ -1397,6 +1441,7 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         token: String::new(),
         issuer: None,
         client_auth: ClientAuth::Post,
+        keys: Default::default(),
         scope: scope.to_owned(),
         dpop_key: String::new(),
         tokens: None,
@@ -1513,6 +1558,7 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
             secret: &account.client_secret,
             auth: metadata.client_auth,
             issuer: metadata.issuer.as_deref().unwrap_or_default(),
+            keys: &metadata.keys,
             dpop: dpop.as_ref(),
         },
     )?;
@@ -1525,6 +1571,7 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
         token: metadata.token,
         issuer: metadata.issuer,
         client_auth: metadata.client_auth,
+        keys: metadata.keys,
         scope,
         dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
         tokens: None,
@@ -1606,6 +1653,7 @@ fn authorize_sso(
             secret: if given { &account.client_secret } else { "" },
             auth: metadata.client_auth,
             issuer: metadata.issuer.as_deref().unwrap_or_default(),
+            keys: &metadata.keys,
             dpop: dpop.as_ref(),
         },
     )?;
@@ -1618,6 +1666,7 @@ fn authorize_sso(
         token: metadata.token,
         issuer: metadata.issuer,
         client_auth: metadata.client_auth,
+        keys: metadata.keys,
         scope,
         dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
         tokens: None,
@@ -1704,6 +1753,7 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
             ClientAuth::Post
         },
         issuer: grant.issuer.as_deref().unwrap_or_default(),
+        keys: &grant.keys,
         dpop: dpop.as_ref(),
     };
     let (mut secret, value) = match grant.tokens.as_deref() {
@@ -1973,6 +2023,7 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<PinalSignedIn> {
             secret: "",
             auth: ClientAuth::Basic,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         },
     )?;
@@ -2131,24 +2182,29 @@ struct TokenClient<'a> {
     /// The server's issuer identifier (RFC 8414), exactly as its metadata
     /// has it: whom an assertion is for. Empty where the client signs none.
     issuer: &'a str,
+    /// What the server takes of a client with a key.
+    keys: &'a mtls::KeyMethods,
     dpop: Option<&'a dpop::DpopKey>,
 }
 /// A token request: `fields` and the client, which a public client names
 /// in the body (RFC 6749 §3.2.1) and a confidential one authenticates as
 /// its server asks (§2.3.1): with HTTP Basic, the id and secret each
 /// form-encoded first, or both in the body; or with a JWT it signs for
-/// this server (RFC 7523 §2.2). A service account's key file is never
-/// sent: it signs grants (`assertion::ServiceAccount`), not requests.
+/// this server (RFC 7523 §2.2), or the certificate `way` shows (RFC 8705
+/// §2: named in the body all the same). A service account's key file is
+/// never sent: it signs grants (`assertion::ServiceAccount`), not requests.
 fn token_request(
-    http: &reqwest::blocking::Client,
+    way: &mtls::Way,
     endpoint: &str,
     fields: &[(&str, &str)],
     client: &TokenClient<'_>,
 ) -> Result<reqwest::blocking::RequestBuilder> {
     let mut fields = fields.to_vec();
-    let mut request = http.post(endpoint);
+    let endpoint = way.endpoint(client, endpoint);
+    let mut request = way.http()?.post(endpoint);
     let assertion;
     match assertion::Credential::of(client.secret) {
+        _ if matches!(way, mtls::Way::Certificate(_)) => fields.push(("client_id", client.id)),
         assertion::Credential::None | assertion::Credential::ServiceAccount => {
             if !client.id.is_empty() {
                 fields.push(("client_id", client.id));
@@ -2183,19 +2239,40 @@ fn token_request(
 struct TokenAnswer {
     status: reqwest::StatusCode,
     value: serde_json::Value,
+    /// The thumbprint of the certificate it was asked with, if one.
+    shown: Option<String>,
 }
-/// Asks `endpoint`, once more with the nonce a server wants in DPoP
-/// proofs where it asks for one (RFC 9449 §8).
+impl TokenAnswer {
+    /// Whether the client itself wasn't taken (RFC 6749 §5.2). Some servers
+    /// say `unauthorized_client` for it (Keycloak).
+    fn refuses_client(&self) -> bool {
+        !self.status.is_success()
+            && matches!(
+                self.value["error"].as_str(),
+                Some("invalid_client" | "unauthorized_client")
+            )
+    }
+}
+/// Asks `endpoint`, the client authenticated as the server takes it.
 fn ask_token(
     endpoint: &str,
     fields: &[(&str, &str)],
     client: &TokenClient<'_>,
 ) -> Result<TokenAnswer> {
-    let http = http()?;
+    mtls::authenticated(client, |way| ask_token_by(way, endpoint, fields, client))
+}
+/// Asks `endpoint`, once more with the nonce a server wants in DPoP
+/// proofs where it asks for one (RFC 9449 §8).
+fn ask_token_by(
+    way: &mtls::Way,
+    endpoint: &str,
+    fields: &[(&str, &str)],
+    client: &TokenClient<'_>,
+) -> Result<TokenAnswer> {
     let mut tries = 0;
     loop {
         tries += 1;
-        let response = token_request(&http, endpoint, fields, client)?.send()?;
+        let response = token_request(way, endpoint, fields, client)?.send()?;
         dpop::note(response.url(), response.headers());
         let status = response.status();
         let value: serde_json::Value = bounded_json(response)?;
@@ -2206,7 +2283,11 @@ fn ask_token(
         {
             continue;
         }
-        return Ok(TokenAnswer { status, value });
+        return Ok(TokenAnswer {
+            status,
+            value,
+            shown: way.thumbprint(),
+        });
     }
 }
 /// The error a token endpoint's refusal is shown as. Not the whole
@@ -2243,21 +2324,22 @@ fn exchange(
     if !answer.status.is_success() {
         return Err(refusal(&answer));
     }
-    issued(answer.value, client.dpop.is_some())
+    issued(answer, client)
 }
 /// The tokens a successful answer issued. RFC 6749 §5.1 and §7.1: the
 /// token's type is required. A bearer token (RFC 6750 §4, compared
 /// without case) goes as it is; a DPoP-bound one (RFC 9449 §5) only
-/// where the request was signed with a key for it (`dpop_sent`), which
-/// every request it goes with is then signed with. Another kind (MAC)
-/// would be sent wrongly.
-fn issued(value: serde_json::Value, dpop_sent: bool) -> Result<(Secret, serde_json::Value)> {
+/// where the request was signed with a key for it, which every request it
+/// goes with is then signed with. Another kind (MAC) would be sent wrongly.
+/// Either may be bound to the certificate shown (RFC 8705 §3).
+fn issued(answer: TokenAnswer, client: &TokenClient<'_>) -> Result<(Secret, serde_json::Value)> {
+    let value = answer.value;
     let access_token = value["access_token"]
         .as_str()
         .with_context(|| t!("sync-oauth-provider-did-not-return-an-access"))?
         .to_string();
     let kind = value["token_type"].as_str().unwrap_or_default();
-    let bound = dpop_sent && kind.eq_ignore_ascii_case("dpop");
+    let bound = client.dpop.is_some() && kind.eq_ignore_ascii_case("dpop");
     ensure!(
         bound || kind.eq_ignore_ascii_case("bearer"),
         t!(
@@ -2265,8 +2347,13 @@ fn issued(value: serde_json::Value, dpop_sent: bool) -> Result<(Secret, serde_js
             kind = if kind.is_empty() { "untyped" } else { kind }
         )
     );
+    let certificate_bound = match &answer.shown {
+        Some(shown) => mtls::binds(&access_token, shown, client.keys.bound_tokens && !bound)?,
+        None => false,
+    };
     let secret = Secret {
         access_token,
+        certificate_bound,
         refresh_token: value["refresh_token"].as_str().unwrap_or_default().into(),
         expires_at: chrono::Utc::now().timestamp() + value["expires_in"].as_i64().unwrap_or(3600),
         dpop: bound,
@@ -2383,6 +2470,7 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
     }
     let found_token;
     let mut issuer = None;
+    let mut keys = mtls::KeyMethods::default();
     let (token, scope, auth) = if account.service == Service::Pinal {
         found_token = pinal_endpoints(&http()?)?.token.to_string();
         (found_token.as_str(), "", ClientAuth::Basic)
@@ -2390,11 +2478,13 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
         let metadata = jmap_metadata(&account.incoming_host, account.incoming_port)?;
         found_token = metadata.token;
         issuer = metadata.issuer;
+        keys = metadata.keys;
         (found_token.as_str(), "", metadata.client_auth)
     } else if let Some(sso) = &account.sso {
         let metadata = sso_metadata(&sso.issuer)?;
         found_token = metadata.token;
         issuer = metadata.issuer;
+        keys = metadata.keys;
         (found_token.as_str(), "", metadata.client_auth)
     } else {
         let (_, token, scope) = endpoints(account);
@@ -2426,6 +2516,7 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
         secret: &secret.client_secret,
         auth,
         issuer: issuer.as_deref().unwrap_or_default(),
+        keys: &keys,
         dpop: dpop.as_ref(),
     };
     let (next, _) = exchange(token, &fields, &client)?;
@@ -2433,6 +2524,7 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
     secret.access_token = next.access_token;
     secret.expires_at = next.expires_at;
     secret.dpop = next.dpop;
+    secret.certificate_bound = next.certificate_bound;
     if !next.refresh_token.is_empty() {
         secret.refresh_token = next.refresh_token;
     }
@@ -2447,6 +2539,9 @@ mod jar;
 #[cfg(test)]
 mod jar_exchange_tests;
 pub(crate) mod jose;
+#[cfg(test)]
+mod jose_tests;
+pub mod mtls;
 #[cfg(test)]
 mod rfc_tests;
 pub mod step_up;
@@ -2670,11 +2765,16 @@ mod tests {
     /// and not where it has no endpoint (Microsoft, metadata without one).
     #[test]
     fn tokens_are_revoked_where_the_issuer_advertises_it() {
+        let at = |server: &str, issuer: &str| Revocation {
+            endpoint: format!("{server}/revoke"),
+            issuer: issuer.into(),
+            ..Default::default()
+        };
         let mut gmail = Account::new(Provider::Gmail);
         gmail.oauth = true;
         assert_eq!(
             revocation_endpoint(&gmail),
-            Some(("https://oauth2.googleapis.com/revoke".into(), String::new()))
+            Some(at("https://oauth2.googleapis.com", ""))
         );
         let mut outlook = Account::new(Provider::Outlook);
         outlook.oauth = true;
@@ -2713,7 +2813,7 @@ mod tests {
         });
         assert_eq!(
             revocation_endpoint(&sso),
-            Some((format!("{origin}/with/revoke"), format!("{origin}/with")))
+            Some(at(&format!("{origin}/with"), &format!("{origin}/with")))
         );
         sso.sso = Some(crate::manage::model::Sso {
             issuer: format!("{origin}/without"),
@@ -2733,12 +2833,12 @@ mod tests {
             client_secret: "cs".into(),
             ..Default::default()
         };
-        revoke(&format!("{origin}/revoke"), "", "picacho", &secret).unwrap();
+        revoke(&at(&origin, ""), "picacho", &secret).unwrap();
         let access_only = Secret {
             access_token: "at".into(),
             ..Default::default()
         };
-        revoke(&format!("{origin}/revoke"), "", "picacho", &access_only).unwrap();
+        revoke(&at(&origin, ""), "picacho", &access_only).unwrap();
         let seen = server.join().unwrap();
         assert!(
             seen[0].ends_with(
@@ -2754,7 +2854,7 @@ mod tests {
         let (origin, server) = http_server(1, |_, _, _| {
             (400, r#"{"error":"unsupported_token_type"}"#.into())
         });
-        assert!(revoke(&format!("{origin}/revoke"), "", "picacho", &secret).is_err());
+        assert!(revoke(&at(&origin, ""), "picacho", &secret).is_err());
         server.join().unwrap();
     }
 
@@ -2763,13 +2863,17 @@ mod tests {
     /// names itself in the body.
     #[test]
     fn token_requests_authenticate_the_client_as_the_server_asks() {
-        let http = reqwest::blocking::Client::new();
         let fields = [("grant_type", "refresh_token"), ("refresh_token", "rt")];
         let build = |client: TokenClient<'_>| {
-            let r = token_request(&http, "https://id.example/token", &fields, &client)
-                .unwrap()
-                .build()
-                .unwrap();
+            let r = token_request(
+                &mtls::Way::InRequest,
+                "https://id.example/token",
+                &fields,
+                &client,
+            )
+            .unwrap()
+            .build()
+            .unwrap();
             let auth = r
                 .headers()
                 .get("authorization")
@@ -2782,6 +2886,7 @@ mod tests {
             secret: "sécret/+",
             auth: ClientAuth::Basic,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         });
         let expected = format!(
@@ -2795,6 +2900,7 @@ mod tests {
             secret: "s",
             auth: ClientAuth::Post,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         });
         assert_eq!(auth, None);
@@ -2807,6 +2913,7 @@ mod tests {
             secret: "",
             auth: ClientAuth::Basic,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         });
         assert_eq!(auth, None);
@@ -2854,6 +2961,7 @@ mod tests {
             secret: "",
             auth: ClientAuth::Basic,
             issuer: "",
+            keys: &mtls::UNKNOWN,
             dpop: None,
         };
         assert!(exchange(&format!("{origin}/t"), &[], &client).is_ok());
@@ -3203,6 +3311,7 @@ mod tests {
                 token: String::new(),
                 issuer: Some(issuer.into()),
                 client_auth: ClientAuth::Basic,
+                keys: Default::default(),
                 scope: String::new(),
                 dpop_key: String::new(),
                 tokens: None,

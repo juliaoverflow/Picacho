@@ -1,6 +1,6 @@
 //! IMAP extensions and SMTP options over loopback TLS: what the app sends
 //! to servers that offer them, and how it behaves on servers that don't.
-use super::protocol_tests::{backend, tls_fixture};
+use super::protocol_tests::{backend, end_server, tls_fixture};
 use super::*;
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use std::{
@@ -79,9 +79,10 @@ impl Peer {
     pub(super) fn send(&mut self, text: &str) {
         self.send_bytes(text.as_bytes());
     }
+    /// A client gone meanwhile isn't an error: `line` ends then.
     pub(super) fn send_bytes(&mut self, data: &[u8]) {
         match &mut self.deflate {
-            None => self.tls.write_all(data).unwrap(),
+            None => drop(self.tls.write_all(data)),
             Some((deflate, _)) => {
                 let mut out = Vec::new();
                 let mut consumed = 0;
@@ -96,7 +97,7 @@ impl Peer {
                         break;
                     }
                 }
-                self.tls.write_all(&out).unwrap();
+                let _ = self.tls.write_all(&out);
             }
         }
     }
@@ -106,8 +107,7 @@ impl Peer {
             Decompress::new(false),
         ));
     }
-    /// The next command as (tag, command); a trailing literal (`{n}`) is
-    /// accepted with a continuation and returned too.
+    /// The next command as (tag, command), and a trailing literal (`{n}`).
     pub(super) fn command(&mut self) -> Option<(String, String, Vec<u8>)> {
         let line = self.line()?;
         let line = line.trim_end();
@@ -144,7 +144,7 @@ fn capable_server_extensions_are_used() -> Result<()> {
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut compressed = 0;
-        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+        while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
                 let upper = command.to_ascii_uppercase();
                 seen.push(command.clone());
@@ -192,7 +192,7 @@ fn capable_server_extensions_are_used() -> Result<()> {
                     continue;
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
-                    break 'connections;
+                    break;
                 } else {
                     panic!("Unexpected IMAP command: {command}");
                 }
@@ -223,7 +223,7 @@ fn capable_server_extensions_are_used() -> Result<()> {
             ..Quota::default()
         })
     );
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     let (seen, compressed) = server.join().unwrap();
     let creates: Vec<_> = seen.iter().filter(|c| c.starts_with("CREATE")).collect();
     assert_eq!(
@@ -353,7 +353,7 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
         let port = listener.local_addr()?.port();
         let server = std::thread::spawn(move || {
             let mut stores = Vec::new();
-            'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some(mut p) = Peer::accept(&listener, &acceptor) {
                 while let Some((tag, command, _)) = p.command() {
                     let upper = command.to_ascii_uppercase();
                     if upper.starts_with("LOGIN") {
@@ -398,7 +398,7 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
                         stores.push(command);
                     } else if upper == "LOGOUT" {
                         p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
-                        break 'connections;
+                        break;
                     } else {
                         panic!("Unexpected IMAP command: {command}");
                     }
@@ -448,7 +448,7 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
             // Removing still works.
             b.change(&a, &m, Change::Label("Urgent".into(), false))?;
         }
-        b.disconnect(&a.id);
+        end_server(&b, &a);
         let stores = server.join().unwrap();
         if gmail {
             assert_eq!(
@@ -509,7 +509,7 @@ fn drafts_sync_with_the_drafts_folder() -> Result<()> {
                         "* {} EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n",
                         drafts.len()
                     ));
-                } else if upper == "UID SEARCH ALL" {
+                } else if upper == "UID SEARCH UNDELETED" {
                     let uids: String = drafts.iter().map(|(u, _)| format!(" {u}")).collect();
                     p.send(&format!("* SEARCH{uids}\r\n"));
                 } else if let Some(id) = upper.strip_prefix("UID SEARCH HEADER X-PICACHO-DRAFT ") {
@@ -2304,7 +2304,7 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
         // A refused change drops its connection: each of the four signs in.
-        'connections: for _ in 0..4 {
+        for _ in 0..4 {
             let Some(mut p) = Peer::accept(&listener, &acceptor) else {
                 break;
             };
@@ -2320,7 +2320,7 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
                     continue;
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
-                    break 'connections;
+                    break;
                 } else if !upper.starts_with("LOGIN") {
                     seen.push(command);
                 }
@@ -2357,7 +2357,7 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
         "{refused:#}"
     );
     assert!(b.store.message(&m.id)?.is_some());
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     let seen = server.join().unwrap();
     assert!(
         !seen.iter().any(|c| {
@@ -2942,7 +2942,7 @@ fn mailbox_access_lists() -> Result<()> {
     let port = listener.local_addr()?.port();
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
-        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+        while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, literal)) = p.command() {
                 // A name sent as a literal, shown where it went: before
                 // the rest of the line, or last.
@@ -2990,7 +2990,7 @@ fn mailbox_access_lists() -> Result<()> {
                     seen.push(command.clone());
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
-                    break 'connections;
+                    break;
                 } else if upper.starts_with("ENABLE")
                     || upper.starts_with("NOOP")
                     || upper.starts_with("ID")
@@ -3077,7 +3077,7 @@ fn mailbox_access_lists() -> Result<()> {
     assert_eq!(inbox.mailbox, "INBOX");
     assert_eq!(inbox.mine, None);
     assert!(!inbox.administers && inbox.entries.is_empty());
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     let seen = server.join().unwrap();
     let read_team = ["MYRIGHTS \"Team\"", "GETACL \"Team\""];
     let mut wanted: Vec<&str> = read_team.to_vec();
@@ -3250,7 +3250,7 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
     let port = listener.local_addr()?.port();
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
-        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+        while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
                 let upper = command.to_ascii_uppercase();
                 if upper.starts_with("LOGIN") {
@@ -3278,7 +3278,7 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
                     p.send("* 1 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" \"Call Bo\" \"value.shared\" NIL)))\r\n");
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
-                    break 'connections;
+                    break;
                 } else if upper.starts_with("ENABLE")
                     || upper.starts_with("NOOP")
                     || upper.starts_with("ID")
@@ -3328,7 +3328,7 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
         b.folder_comments(&a)?,
         [("Spam".to_owned(), "Checked weekly".to_owned())]
     );
-    b.disconnect(&a.id);
+    end_server(&b, &a);
     let seen = server.join().unwrap();
     for wanted in [
         "SETMETADATA \"Spam\" (/shared/imapsieve/script \"learn\")",

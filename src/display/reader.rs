@@ -8,6 +8,10 @@ pub(super) use expiry::expired_now;
 /// Emoji reactions under a message (RFC 9078, Gmail's).
 #[path = "reactions.rs"]
 pub(super) mod reactions;
+/// Security labels, other writers and kinds of message (RFC 7444, RFC
+/// 9057, RFC 3458).
+#[path = "sender_fields.rs"]
+pub(super) mod sender_fields;
 
 /// What the selection summary keeps between frames (`selection_summary`).
 pub(super) struct SelectionCache {
@@ -567,6 +571,7 @@ impl MailApp {
             }))
             .pt_6()
             .pb_10()
+            .children(sender_fields::security_label_banner(m, c))
             .child(
                 div()
                     .flex()
@@ -678,8 +683,16 @@ impl MailApp {
                                             alias,
                                             c,
                                         )))
-                                    }),
+                                    })
+                                    .children(self.context_note(m)),
                             )
+                            .children(sender_fields::author_line(
+                                sender_fields::author_text(m).map(|t| match &mask {
+                                    Some(k) => k.apply(&t).into_owned(),
+                                    None => t,
+                                }),
+                                c,
+                            ))
                             .child(self.details_toggle(m, cx)),
                     )
                     .child(
@@ -1841,6 +1854,18 @@ impl MailApp {
         if m.expires() > 0 {
             panel_rows.push(row("expires:", text(date_full(m.expires()))).into_any_element());
         }
+        let history = details.map_or(&[][..], |d| &d.details.label_history);
+        for (i, (label, value)) in self
+            .sender_field_details(m, history)
+            .into_iter()
+            .enumerate()
+        {
+            let value = div()
+                .debug_selector(move || format!("details-sender-field-{i}"))
+                .child(text(masked(&value)))
+                .into_any_element();
+            panel_rows.push(row(label, value).into_any_element());
+        }
         if let Some(list) = self.mailing_list_row(m, cx) {
             panel_rows.push(row("list:", list).into_any_element());
         }
@@ -1912,11 +1937,14 @@ impl MailApp {
             Some(Ok(original)) => {
                 let d = &original.details;
                 if let Some(domain) = &d.mailed_by {
-                    panel_rows.push(row("mailed-by:", text(domain.clone())).into_any_element());
+                    panel_rows.push(
+                        row("mailed-by:", text(links::shown_domain(domain))).into_any_element(),
+                    );
                 }
                 if !d.signed_by.is_empty() {
-                    panel_rows
-                        .push(row("signed-by:", text(d.signed_by.join(", "))).into_any_element());
+                    let signers: Vec<String> =
+                        d.signed_by.iter().map(|d| links::shown_domain(d)).collect();
+                    panel_rows.push(row("signed-by:", text(signers.join(", "))).into_any_element());
                 }
                 let (icon, color) = match d.security {
                     Security::EndToEnd | Security::Tls => ("lock", 0x1e8e3e),
@@ -2608,7 +2636,11 @@ impl MailApp {
                         t!("reader-couldnt-verify-the-signing-key-may").into()
                     }
                     (Some(v), Some(d)) => {
-                        t!("reader-with-domain", to_uppercase = v.to_uppercase(), d = d)
+                        t!(
+                            "reader-with-domain",
+                            to_uppercase = v.to_uppercase(),
+                            d = links::shown_domain(d)
+                        )
                     }
                     (Some(v), None) => v.to_uppercase(),
                     (None, _) if !checked => t!("reader-not-checked-use-check-sender-in").into(),
@@ -3130,6 +3162,7 @@ impl MailApp {
                                 }),
                         ),
                 )
+                .children(self.sender_field_marks(x, 13.))
                 .child(
                     div()
                         .flex_shrink_0()

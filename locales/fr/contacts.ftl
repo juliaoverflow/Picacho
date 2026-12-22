@@ -310,6 +310,38 @@ contacts-ldap-live-on = L'annuaire est interrogé pendant la saisie.
 
 contacts-ldap-live-off = L'annuaire n'est plus interrogé pendant la saisie.
 
+contacts-ldap-signed-in-as = Connecté en tant que { $who }
+
+contacts-ldap-signed-in-as-no-one = L'annuaire vous considère comme un utilisateur anonyme.
+
+contacts-ldap-password = Mot de passe de l'annuaire
+
+contacts-ldap-password-hint = Le change dans l'annuaire, pour tout ce qui l'utilise.
+
+contacts-ldap-change-password = Changer le mot de passe
+
+contacts-ldap-current-password = Mot de passe actuel
+
+contacts-ldap-new-password = Nouveau mot de passe
+
+contacts-ldap-new-password-again = Nouveau mot de passe, à nouveau
+
+contacts-ldap-passwords-differ = Les nouveaux mots de passe ne correspondent pas.
+
+contacts-ldap-password-changed = Mot de passe changé
+
+contacts-ldap-password-not-saved = Le mot de passe a été changé, mais cet appareil n'a pas pu l'enregistrer. Notez-le : Picacho l'oublie quand vous quittez. { $error }
+
+contacts-ldap-password-not-saved-for = Le nouveau mot de passe n'a pas pu être enregistré pour { $directory }, qui utilise la même connexion. Notez-le : Picacho l'oublie quand vous quittez. { $error }
+
+contacts-ldap-password-chosen = L'annuaire a choisi un autre mot de passe
+
+contacts-ldap-password-chosen-hint = C'est maintenant votre mot de passe. Il n'est affiché qu'ici.
+
+contacts-ldap-password-copy = Copier
+
+contacts-ldap-password-done = Terminé
+
 crm-people = Personnes
 crm-companies = Entreprises
 crm-keep-in-touch = Garder le contact

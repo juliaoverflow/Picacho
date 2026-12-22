@@ -197,3 +197,31 @@ filters-calendar-public-events = 也包括沒有邀請的活動
 filters-calendar-delete-cancelled = 移除已取消的活動
 
 filters-calendar-caption = 僅用於你信任的寄件者：伺服器會直接變更你的行事曆，不會詢問。
+
+filters-test-address-book = { $negate ->
+        [yes] { $field }不在通訊錄中
+       *[no] { $field }在通訊錄中
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field }不在清單「{ $list }」中
+       *[no] { $field }在清單「{ $list }」中
+    }
+
+filters-address-book-caption = 郵件伺服器為此帳號保存的通訊錄，可能與 Picacho 的聯絡人不同。
+
+filters-notify = 通知
+
+filters-act-notify = 通知 { $to }
+
+filters-act-notify-with = 通知 { $to }，主旨為「{ $text }」
+
+filters-notify-subject = 主旨（選填）
+
+filters-notify-caption = 每收到一封郵件，伺服器就會向此地址寄一封簡短郵件。未填寫主旨時，使用原郵件的主旨。
+
+filters-no-failure-notices = 不傳送失敗通知
+
+filters-no-failure-notices-caption = 如果郵件無法送達此地址，不會通知任何人。
+
+filters-act-without-failure-notices = { $action }，不傳送失敗通知

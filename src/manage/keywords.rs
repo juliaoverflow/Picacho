@@ -29,6 +29,7 @@ pub struct Keywords(u16);
 
 impl Keywords {
     pub const NONE: Self = Self(0);
+    pub const ALL: Self = Self((1 << 15) - 1);
     pub const FLAG_BIT0: Self = Self(1);
     pub const FLAG_BIT1: Self = Self(1 << 1);
     pub const FLAG_BIT2: Self = Self(1 << 2);
@@ -225,15 +226,10 @@ pub fn kept_by(a: &crate::manage::model::Account) -> bool {
 }
 
 /// The keywords a cached message has after its server's flags are read
-/// again: the server's (`server`), and, where its mailbox takes no new
-/// keywords (`keeps` false), those set here, which it couldn't keep and so
-/// never shows.
-pub(crate) fn merged(server: Keywords, cached: Keywords, keeps: bool) -> Keywords {
-    if keeps {
-        server
-    } else {
-        server.union(cached.intersection(Keywords::SET_HERE))
-    }
+/// again: the server's (`server`), and of those set here, the ones its
+/// mailbox doesn't keep (`kept` has those it does) and so never shows.
+pub(crate) fn merged(server: Keywords, cached: Keywords, kept: Keywords) -> Keywords {
+    server.union(cached.intersection(Keywords::SET_HERE).without(kept))
 }
 
 /// The IMAP STORE that unstars a message: `\Flagged`, with its color's
@@ -249,14 +245,15 @@ pub(crate) fn unflag(kept: bool) -> String {
 }
 
 /// The IMAP STOREs that add `add` and remove `remove`: keywords are added
-/// only where the mailbox takes new ones (`new_ones`, PERMANENTFLAGS `\*`).
-pub(crate) fn stores(add: Keywords, remove: Keywords, new_ones: bool) -> Vec<String> {
+/// only where the mailbox keeps them (`kept`, by its PERMANENTFLAGS).
+pub(crate) fn stores(add: Keywords, remove: Keywords, kept: Keywords) -> Vec<String> {
+    let add = add.intersection(kept);
     let list = |k: Keywords| k.names().collect::<Vec<_>>().join(" ");
     let mut out = Vec::new();
     if !remove.is_empty() {
         out.push(format!("-FLAGS.SILENT ({})", list(remove)));
     }
-    if !add.is_empty() && new_ones {
+    if !add.is_empty() {
         out.push(format!("+FLAGS.SILENT ({})", list(add)));
     }
     out

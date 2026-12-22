@@ -1538,6 +1538,18 @@ sync-sieve-matches = соответствует
 
 sync-sieve-matches-the-pattern = соответствует шаблону
 
+sync-sieve-address-book = адресная книга
+
+sync-sieve-this-server-cant-look-in-lists = Этот сервер не может искать в адресных книгах и списках для этого фильтра.
+
+sync-sieve-isnt-a-list-filters-can-use = «{ $list }» — не список, который могут использовать фильтры.
+
+sync-sieve-this-server-cant-notify = Этот сервер не может никого уведомлять из фильтра.
+
+sync-sieve-this-server-cant-leave-out-failure-notices = Этот сервер не может отключить уведомления о недоставке для писем, которые пересылает фильтр.
+
+sync-sieve-enter-the-address-notified = Введите один адрес для уведомлений.
+
 sync-sieve-the-account-has-no-room-for = в учётной записи нет места для новых фильтров
 
 sync-sieve-the-server-is-busy-try-again = сервер занят; повторите попытку позже
@@ -1575,6 +1587,22 @@ sync-sieve-parse-comes-only-after-an-if = «{ $command }» может стоят
 sync-sieve-parse-needs-a-test-and-a-block = «{ $command }» записана не так, как в Sieve: «if» и «elsif» принимают условие и блок, «else» — только блок.
 
 sync-sieve-parse-takes-no-test = «{ $command }» не принимает условие: не пропущена ли «;» в её конце?
+
+sync-sieve-parse-needs-the-extension = Для «{ $command }» нужно расширение «{ $extension }» в «require».
+
+sync-sieve-parse-ihave-names-extensions = «ihave» принимает названия расширений в виде строки или списка строк.
+
+sync-sieve-parse-error-takes-a-message = «error» принимает одно сообщение.
+
+sync-sieve-parse-environment-takes = «environment» принимает название параметра и значения для сравнения.
+
+sync-sieve-parse-convert-takes = «convert» принимает исходный тип, конечный тип и список параметров.
+
+sync-sieve-parse-argument-doesnt-fit = У «{ $command }» здесь не может быть «{ $argument }».
+
+sync-sieve-parse-write-it-like = Пишите «{ $argument }» так: { $example }
+
+sync-sieve-parse-needs-a-time-limit = Для «{ $argument }» нужен также «:bytimerelative» или «:bytimeabsolute».
 
 sync-sieve-the-script-is-too-long = Скрипт слишком длинный: Picacho загружает скрипты до { $kb } КБ.
 
@@ -2110,6 +2138,23 @@ sync-ldap-type-part-of-a-name-or-address = Введите часть имени 
 sync-ldap-no-directory-server-was-found = Сервер каталога не найден.
 
 sync-ldap-name-the-directorys-server-or-its = Назовите сервер каталога (ldaps://ldap.example.com) либо укажите базовое DN с его доменом (ldap:///dc=example,dc=com) или войдите как user@domain, чтобы его можно было найти.
+
+sync-ldap-the-current-password-is-wrong = Текущий пароль неверен.
+
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] Каталог отклонил новый пароль.
+       *[why] Каталог отклонил новый пароль: { $message }
+    }
+
+sync-ldap-the-directory-doesnt-let-you-change = Каталог не позволяет вам изменить этот пароль.
+
+sync-ldap-changing-the-password-needs-encryption = Пароль можно изменить только по зашифрованному соединению.
+
+sync-ldap-the-directory-doesnt-change-passwords = Каталог не предлагает смену паролей.
+
+sync-ldap-the-directory-didnt-say-whether-the-password = Каталог не сообщил, изменён ли пароль. Если старый перестанет работать, используйте новый.
+
+sync-ldap-write-a-new-password = Введите новый пароль.
 
 sync-google-share-not-someone-to-share-with = Это не тот, кому можно предоставить доступ: введите его адрес.
 
@@ -2707,6 +2752,14 @@ sync-dns-address-not-tls = Укажите имя сервиса, наприме�
 
 sync-dns-tls-address-invalid = Это не адрес DNS поверх TLS.
 
+sync-dns-address-not-quic = Укажите имя сервиса, например dns.example, или адрес quic://.
+
+sync-dns-quic-address-invalid = Это не адрес DNS поверх QUIC.
+
+sync-dns-quic-port-refused = DNS поверх QUIC не может использовать порт 53.
+
+sync-dns-service-without-quic = Этот сервис не поддерживает DNS поверх QUIC.
+
 sync-dns-encrypted-unavailable = Не удаётся использовать сервис зашифрованного DNS.
 
 sync-dns-encrypted-timed-out = Сервис зашифрованного DNS не ответил вовремя.
@@ -2716,7 +2769,11 @@ sync-oauth-signed-request-needs-key = Этот вход принимает то�
 
 sync-oauth-exchange-not-an-access-token = Сервер входа не выдал токен доступа для этого сервера.
 
-sync-oauth-key-unsupported = Picacho принимает ключи RSA от 2048 бит или ключи P-256.
+sync-oauth-key-kind-unsupported = Picacho принимает ключи RSA от 2048 бит, а также ключи P-256, Ed25519 и Ed448.
+
+sync-oauth-key-alg-not-taken = Служба входа не принимает ключи { $alg }. Попросите у администратора ключ RSA или P-256.
+
+sync-oauth-token-bound-to-another-certificate = Служба входа привязала свой токен к другому сертификату.
 
 sync-oauth-key-unreadable = В файле нет закрытого ключа, который Picacho может прочитать. Ключи с парольной фразой не поддерживаются.
 

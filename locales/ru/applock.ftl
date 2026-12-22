@@ -256,6 +256,8 @@ applock-policy-sets-authorities = { $count ->
 
 applock-policy-sets-sso = Адреса на { $domains } входят через { $issuer }.
 
+applock-policy-sets-security-labels = Метки безопасности при написании писем: { $labels }.
+
 applock-policy-sets-no-cli-automation = Программы не могут спрашивать Picacho о почте через его командную строку.
 
 applock-policy-sets-no-mcp = ИИ-агенты (серверы Model Context Protocol) не могут спрашивать Picacho о почте.

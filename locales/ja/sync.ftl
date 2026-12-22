@@ -1498,6 +1498,18 @@ sync-sieve-matches = に一致する
 
 sync-sieve-matches-the-pattern = のパターンに一致する
 
+sync-sieve-address-book = アドレス帳
+
+sync-sieve-this-server-cant-look-in-lists = このサーバーは、このフィルターでアドレス帳やリストを調べることができません。
+
+sync-sieve-isnt-a-list-filters-can-use = 「{ $list }」はフィルターで使用できるリストではありません。
+
+sync-sieve-this-server-cant-notify = このサーバーはフィルターから通知を送信できません。
+
+sync-sieve-this-server-cant-leave-out-failure-notices = このサーバーでは、フィルターが転送したメールの配信失敗通知をオフにできません。
+
+sync-sieve-enter-the-address-notified = 通知先のアドレスを 1 つ入力してください。
+
 sync-sieve-the-account-has-no-room-for = アカウントにこれ以上フィルターを追加する空きがありません
 
 sync-sieve-the-server-is-busy-try-again = サーバーはビジー状態です。後でもう一度お試しください
@@ -1535,6 +1547,22 @@ sync-sieve-parse-comes-only-after-an-if = 「{ $command }」は「if」または
 sync-sieve-parse-needs-a-test-and-a-block = 「{ $command }」が Sieve の書式に従っていません。「if」と「elsif」には条件とブロック、「else」にはブロックのみを指定します。
 
 sync-sieve-parse-takes-no-test = 「{ $command }」は条件を取りません。末尾に「;」がありませんか？
+
+sync-sieve-parse-needs-the-extension = 「{ $command }」を使うには、「require」に「{ $extension }」拡張機能が必要です。
+
+sync-sieve-parse-ihave-names-extensions = 「ihave」には、拡張機能の名前を文字列または文字列のリストで指定します。
+
+sync-sieve-parse-error-takes-a-message = 「error」には、メッセージを1つ指定します。
+
+sync-sieve-parse-environment-takes = 「environment」には、項目の名前と、比較する値を指定します。
+
+sync-sieve-parse-convert-takes = 「convert」には、変換元の形式、変換後の形式、パラメーターのリストを指定します。
+
+sync-sieve-parse-argument-doesnt-fit = ここでは「{ $command }」に「{ $argument }」を付けられません。
+
+sync-sieve-parse-write-it-like = 「{ $argument }」は次のように書きます：{ $example }
+
+sync-sieve-parse-needs-a-time-limit = 「{ $argument }」には、「:bytimerelative」か「:bytimeabsolute」も必要です。
 
 sync-sieve-the-script-is-too-long = スクリプトが長すぎます。Picacho がアップロードできるスクリプトは { $kb } KB までです。
 
@@ -2047,6 +2075,23 @@ sync-ldap-type-part-of-a-name-or-address = ディレクトリで検索する名�
 sync-ldap-no-directory-server-was-found = ディレクトリサーバーが見つかりませんでした。
 
 sync-ldap-name-the-directorys-server-or-its = 見つけられるよう、ディレクトリのサーバー（ldaps://ldap.example.com）を指定するか、ドメインを含むベース DN（ldap:///dc=example,dc=com）を指定するか、user@domain としてサインインしてください。
+
+sync-ldap-the-current-password-is-wrong = 現在のパスワードが違います。
+
+sync-ldap-the-directory-refused-the-new-password = { $said ->
+        [nothing] ディレクトリが新しいパスワードを拒否しました。
+       *[why] ディレクトリが新しいパスワードを拒否しました: { $message }
+    }
+
+sync-ldap-the-directory-doesnt-let-you-change = ディレクトリはこのパスワードの変更を許可していません。
+
+sync-ldap-changing-the-password-needs-encryption = パスワードは暗号化された接続でのみ変更できます。
+
+sync-ldap-the-directory-doesnt-change-passwords = ディレクトリはパスワードの変更に対応していません。
+
+sync-ldap-the-directory-didnt-say-whether-the-password = パスワードが変更されたかどうか、ディレクトリから応答がありませんでした。古いパスワードが使えなくなったら、新しいパスワードを使ってください。
+
+sync-ldap-write-a-new-password = 新しいパスワードを入力してください。
 
 sync-google-share-not-someone-to-share-with = 共有できる相手ではありません。相手のアドレスを入力してください。
 
@@ -2644,6 +2689,14 @@ sync-dns-address-not-tls = dns.example のようなサービス名か、tls:// �
 
 sync-dns-tls-address-invalid = DNS over TLS のアドレスではありません。
 
+sync-dns-address-not-quic = dns.example のようなサービス名か、quic:// アドレスを入力してください。
+
+sync-dns-quic-address-invalid = DNS over QUIC のアドレスではありません。
+
+sync-dns-quic-port-refused = DNS over QUIC ではポート 53 を使えません。
+
+sync-dns-service-without-quic = このサービスは DNS over QUIC に対応していません。
+
 sync-dns-encrypted-unavailable = 暗号化 DNS サービスを使用できません。
 
 sync-dns-encrypted-timed-out = 暗号化 DNS サービスが時間内に応答しませんでした。
@@ -2653,7 +2706,11 @@ sync-oauth-signed-request-needs-key = このサインインは署名付きリク
 
 sync-oauth-exchange-not-an-access-token = サインインサーバーがこのサーバー用のアクセストークンを発行しませんでした。
 
-sync-oauth-key-unsupported = Picacho が使えるのは 2048 ビット以上の RSA 鍵か P-256 鍵です。
+sync-oauth-key-kind-unsupported = Picacho が使えるのは 2048 ビット以上の RSA 鍵と、P-256、Ed25519、Ed448 の鍵です。
+
+sync-oauth-key-alg-not-taken = このサインインサービスは { $alg } 鍵を受け付けません。RSA 鍵か P-256 鍵を管理者に依頼してください。
+
+sync-oauth-token-bound-to-another-certificate = サインインサービスがトークンを別の証明書に結び付けました。
 
 sync-oauth-key-unreadable = ファイルに Picacho が読める秘密鍵がありません。パスフレーズ付きの鍵には対応していません。
 

@@ -210,6 +210,7 @@ impl Backend {
             draft.encrypt = true;
             draft.encrypt_subject = start.hide_subject;
         }
+        self.label_answer(draft, m);
         // Answer as the alias the message was sent to.
         let aliases = forwarding::sendable(services);
         if let Some(alias) = composing::alias_addressed(m, &aliases) {

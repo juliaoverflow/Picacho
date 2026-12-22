@@ -9,6 +9,7 @@ fn public(id: &str) -> TokenClient<'_> {
         secret: "",
         auth: ClientAuth::Basic,
         issuer: "",
+        keys: &mtls::UNKNOWN,
         dpop: None,
     }
 }

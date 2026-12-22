@@ -118,6 +118,9 @@ diagnostics-health-dkim-revoked = { $selector }：已撤銷（空金鑰）
 diagnostics-health-dkim-testing = { $selector }：測試中（t=y），其簽章視為未簽署
 diagnostics-health-dkim-short = { $selector }：{ $bits } 位元 RSA 強度不足；請使用 2048 位元
 diagnostics-health-dkim-key = { $selector }：{ $kind }，{ $bits } 位元
+diagnostics-health-dkim-reports = 簽章失敗的報告寄至 { $to }（占失敗簽章的 { $percent }%）
+diagnostics-health-dkim-reports-no-address = _report._domainkey 記錄未指明地址（ra=），因此不會寄送報告
+diagnostics-health-dkim-reports-unusable = _report._domainkey 記錄無法讀取或有多筆，因此不會寄送報告
 diagnostics-health-dmarc-none = 沒有 DMARC 政策：收件方自行決定如何處理未通過的郵件
 diagnostics-health-dmarc-invalid = DMARC 記錄沒有指定有效政策（p=）
 diagnostics-health-dmarc-policy = 對 { $percent }% 未通過的郵件採用「{ $policy }」政策，發布於 { $at }
@@ -155,3 +158,45 @@ diagnostics-pinned = 憑證已驗證且與釘選值相符
 diagnostics-run-drafts = 草稿
 diagnostics-run-calendar = 行事曆
 diagnostics-run-contacts = 聯絡人
+diagnostics-dns-reason =
+    { $code ->
+        [0] 其他錯誤
+        [1] 不支援的 DNSSEC 金鑰類型
+        [2] 不支援的 DNSSEC 摘要類型
+        [3] 過期的回應
+        [4] 回應已被政策取代
+        [5] 無法檢查 DNSSEC
+        [6] DNSSEC 驗證失敗
+        [7] DNSSEC 簽章已過期
+        [8] DNSSEC 簽章尚未生效
+        [9] 缺少 DNSSEC 金鑰
+        [10] 缺少 DNSSEC 簽章
+        [11] DNSSEC 金鑰不適用於區域
+        [12] 缺少 DNSSEC 證明
+        [13] 已記錄的錯誤
+        [14] 伺服器尚未就緒
+        [15] 遭伺服器營運者封鎖
+        [16] 因外部命令遭封鎖
+        [17] 遭你要求的過濾器封鎖
+        [18] 不允許查詢此伺服器
+        [19] 名稱不存在的過期回應
+        [20] 伺服器不負責此網域
+        [21] 不支援的查詢
+        [22] 無法連線到網域的名稱伺服器
+        [23] 網路錯誤
+        [24] 網域的資料無法使用
+        [25] DNSSEC 簽章在生效前就過期
+        [26] 查詢過早
+        [27] 不支援的 NSEC3 疊代次數
+        [28] 無法遵循所要求的政策
+        [29] 由伺服器產生的回應
+        [30] 無效的記錄類型
+        [31] 查詢過多
+        [32] 配額已用完
+        [33] 此網域已關閉 DNSSEC
+        [34] 此網域需要較新的 DNS
+        [35] 遭另一部 DNS 伺服器封鎖
+       *[other] 不明原因
+    }
+diagnostics-dns-says = DNS 伺服器的說明：{ $reason }（代碼 { $code }）
+diagnostics-dns-says-more = DNS 伺服器的說明：{ $reason }（代碼 { $code }），「{ $text }」

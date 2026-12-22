@@ -221,6 +221,10 @@ pub struct Calendar {
     /// first; `None` where the server doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<i64>,
+    /// The calendar home it's in, where the server keeps that in an order
+    /// people chose (`dav::ordered`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ordered_home: String,
     /// The server answered a query asking it to expand repeats (RFC 4791
     /// §9.6.5 `expand`) with them unexpanded, or refused it: not asked
     /// again.
@@ -357,12 +361,24 @@ pub fn set_calendar_order(
     )
 }
 
+/// Makes `moves` in turn in the order the server keeps calendar home `home`
+/// in (RFC 3648).
+pub fn reorder_home(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    home: &url::Url,
+    moves: &[(&url::Url, dav::ordered::Place)],
+) -> Result<dav::ordered::Reordered> {
+    client(server, password, tls)?.reorder(home, moves)
+}
+
 /// Apple's iCal namespace (`calendar-order`, `calendar-color`).
 const APPLE_ICAL: &str = "http://apple.com/ns/ical/";
 
 /// Calendars in the order the account's apps list them (Apple's
 /// `calendar-order`, lowest first), those without one after them as the
-/// server listed them.
+/// server listed them: in their home's order, where it has one.
 pub fn in_order(cals: &mut [Calendar]) {
     cals.sort_by_key(|c| (c.order.is_none(), c.order));
 }
@@ -439,6 +455,7 @@ fn from_collection(c: dav::Collection) -> Calendar {
         delegated_address: String::new(),
         delegated_name: String::new(),
         order: c.order,
+        ordered_home: c.ordered_home.map(String::from).unwrap_or_default(),
         no_expand: false,
         no_limit_set: false,
         description: c.description,
@@ -983,6 +1000,7 @@ pub fn sync(
             default_alarms: Default::default(),
             shared_in: false,
             order: None,
+            ordered_home: None,
             directory: false,
             description: String::new(),
         };

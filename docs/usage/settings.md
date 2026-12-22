@@ -153,12 +153,17 @@ Proton Mail accounts follow them as well; where a proxy is set that the system's
 
 **Encrypted DNS** (below the proxy) chooses how Picacho looks up names: **Off** uses the system's resolver;
 **Cloudflare**, **Google** or **Quad9**, or **Custom**, sends each lookup to that service encrypted instead, so the network in between sees neither the names Picacho asks for nor the answers.
-**Protocol** chooses **DNS over HTTPS** or **DNS over TLS**.
+**My network's resolver** keeps the resolver your network gives this computer and encrypts lookups to it where it offers that (RFC 9462).
+A line below says whether they're encrypted now, and where they aren't, why; they then go to the system's resolver, as with **Off**.
+The resolver has to prove it's the same one with a certificate for its own IP address, which public resolvers can have and a home router's private address can't.
+With more than one resolver, each has to.
+**Protocol** chooses **DNS over HTTPS**, **DNS over TLS** or, for Quad9 and custom services, **DNS over QUIC**, which needs a network that lets UDP port 853 through.
 Over HTTPS, a custom service is its `https://` address (RFC 8484's URI template, such as `https://dns.example/dns-query{?dns}`, is taken as is);
-over TLS, its name, with the port where it isn't 853 (`dns.example`, `dns.example:853`, or `tls://dns.example`).
+over TLS or QUIC, its name, with the port where it isn't 853 (`dns.example`, `dns.example:853`, `tls://dns.example` or `quic://dns.example`).
 It covers the mail, calendar and web servers Picacho connects to, the images in mail, and the records it checks itself (DKIM, SPF, DMARC, MX, DANE).
 Names only your network knows (`localhost`, names without a dot, `.local`, `.home.arpa`, `.internal`) are still asked of the system;
 any other name a public service can't answer fails rather than going to the system.
+Lookups go straight to the service, not through the proxy set above.
 A custom service's own name is looked up once with the system's resolver, and its certificate is checked.
 
 On Linux and Android, with OpenSSL 4 or later, web connections also hide the server's name from the network where the server publishes how (Encrypted Client Hello): JMAP, calendars, contacts, pictures in mail and the like, not mail servers over IMAP, POP3 or SMTP, nor connections through a proxy.

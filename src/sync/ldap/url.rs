@@ -139,6 +139,50 @@ pub fn parse(url: &str) -> Result<Target> {
     })
 }
 
+/// Whether signing in at address `a.0` as user `a.1` is the same as at
+/// `b.0` as `b.1`: the same server and the same user, so one password is
+/// both's. Told from what was typed alone, as names that merely lead to one
+/// address may be two servers', and strict: a password must never reach a
+/// server it isn't for.
+///
+/// The port must be the same too, but for LDAP's two (389 with StartTLS,
+/// 636 with TLS), where the certificate says it's the named server. A name
+/// for this computer has no certificate, and another port on it is another
+/// tunnel. Addresses without a host are the same where they are found in
+/// DNS by the same domain.
+pub fn same_sign_in(a: (&str, &str), b: (&str, &str)) -> bool {
+    let user = |user: &str| {
+        // Names and values in a DN are compared ignoring case, and spaces
+        // around the separators don't count (RFC 4514 §2, §3).
+        let parts = user.split(',').map(|part| match part.split_once('=') {
+            Some((kind, value)) => format!("{}={}", kind.trim(), value.trim()),
+            None => part.trim().to_owned(),
+        });
+        parts.collect::<Vec<_>>().join(",").to_lowercase()
+    };
+    if user(a.1).is_empty() || user(a.1) != user(b.1) {
+        return false;
+    }
+    let (Ok(x), Ok(y)) = (parse(a.0), parse(b.0)) else {
+        return false;
+    };
+    let host = |t: &Target| t.host.trim_end_matches('.').to_lowercase();
+    let own_ports = |t: &Target| {
+        matches!(
+            (t.security, t.port),
+            (Security::StartTls, 389) | (Security::Tls, 636)
+        )
+    };
+    let port = x.port == y.port && x.security == y.security || own_ports(&x) && own_ports(&y);
+    let named = if host(&x).is_empty() {
+        let domain = super::domain_of(&x, a.1);
+        domain.is_some() && domain == super::domain_of(&y, b.1)
+    } else {
+        true
+    };
+    host(&x) == host(&y) && port && named
+}
+
 /// `host[:port]` or `[v6][:port]`.
 fn host_port(authority: &str) -> Option<(String, Option<u16>)> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
@@ -215,6 +259,62 @@ mod tests {
             (t.host.as_str(), t.port, t.security),
             ("", 636, Security::Tls)
         );
+    }
+
+    #[test]
+    fn a_password_is_shared_only_with_the_same_server_and_user() {
+        let ana = "uid=ana,ou=People,dc=example,dc=com";
+        let same = |a, b| same_sign_in((a, ana), (b, ana)) && same_sign_in((b, ana), (a, ana));
+        let at = "ldaps://ldap.example.com/dc=example,dc=com";
+        for other in [
+            "ldaps://LDAP.example.com:636/ou=Staff,dc=example,dc=com??one",
+            "ldaps://ldap.example.com.",
+            // Its other port, the certificate still its own.
+            "ldap://ldap.example.com",
+        ] {
+            assert!(same(at, other), "{other}");
+        }
+        for other in [
+            "ldaps://ldap2.example.com",
+            "ldaps://example.com",
+            "ldaps://ldap.example.com.evil.test",
+            "ldaps://ldap.example.com:1636",
+            "ldap://ldap.example.com:3389",
+            "ldaps:///dc=example,dc=com",
+            "https://ldap.example.com",
+            "",
+        ] {
+            assert!(!same(at, other), "{other}");
+        }
+        // This computer: each port its own tunnel.
+        assert!(same(
+            "ldap://localhost:3389/dc=a",
+            "ldap://localhost:3389/dc=b"
+        ));
+        assert!(!same("ldap://localhost:3389", "ldap://localhost:3390"));
+        assert!(!same("ldap://localhost", "ldaps://localhost"));
+        assert!(!same("ldap://localhost", "ldap://127.0.0.1"));
+        // Found in DNS: by the same domain.
+        assert!(same(
+            "ldap:///ou=a,dc=example,dc=com",
+            "ldaps:///dc=Example,dc=com"
+        ));
+        assert!(!same(
+            "ldap:///dc=example,dc=com",
+            "ldap:///dc=example,dc=net"
+        ));
+        assert!(!same("ldap:///o=x", "ldap:///o=x"));
+        assert!(same_sign_in(
+            ("ldap:///", "ana@corp.example"),
+            ("ldap:///", "Ana@corp.example")
+        ));
+        // Someone else, or no one.
+        let as_user = |a, b| same_sign_in((at, a), (at, b));
+        assert!(as_user(ana, "UID=Ana, ou = people, DC=example,dc=com"));
+        assert!(!as_user(ana, "uid=bo,ou=People,dc=example,dc=com"));
+        assert!(!as_user(ana, "ana@example.com"));
+        assert!(!as_user("", ""));
+        assert!(!as_user(" ", ""));
     }
 
     #[test]

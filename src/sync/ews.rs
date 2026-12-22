@@ -54,8 +54,9 @@ const PARTS_BATCH: usize = 20;
 /// The largest message read whole (`MimeContent`): it comes base64 in
 /// XML, and no answer is read past `MOST`.
 pub const WHOLE_MOST: usize = (MOST as usize) / 4 * 3 - 64 * 1024;
-/// What the message list shows of a message.
-const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/>"#;
+/// What the message list shows of a message, with the headers
+/// `mime::sender_fields` reads, where Exchange keeps them as properties.
+const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/><t:ExtendedFieldURI DistinguishedPropertySetId="InternetHeaders" PropertyName="Author" PropertyType="String"/><t:ExtendedFieldURI DistinguishedPropertySetId="InternetHeaders" PropertyName="SIO-Label" PropertyType="String"/><t:ExtendedFieldURI DistinguishedPropertySetId="InternetHeaders" PropertyName="Message-Context" PropertyType="String"/>"#;
 
 /// How the server is signed in to.
 #[derive(Clone)]
@@ -314,6 +315,8 @@ pub struct Message {
     pub item_class: String,
     /// How urgent its sender marked it: "Low", "Normal" or "High".
     pub importance: String,
+    /// The headers Exchange keeps as properties, by name.
+    pub headers: Vec<(String, String)>,
 }
 impl Message {
     fn of(n: Node) -> Self {
@@ -356,6 +359,13 @@ impl Message {
                 .and_then(|u| u.attribute("PropertyTag"))
                 .and_then(property_tag);
             let raw = text(p, "Value");
+            if let Some(name) = child(p, "ExtendedFieldURI")
+                .filter(|u| u.attribute("DistinguishedPropertySetId") == Some("InternetHeaders"))
+                .and_then(|u| u.attribute("PropertyName"))
+            {
+                m.headers.push((name.to_owned(), raw));
+                continue;
+            }
             let value: Option<i64> = raw.parse().ok();
             match tag {
                 Some(0x1090) => m.flagged = value == Some(2),

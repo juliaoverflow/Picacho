@@ -25,6 +25,16 @@ const FAMILIAR_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(10 
 /// Verdicts kept; all are forgotten past it (each is quick to make again).
 const MAX_VERDICTS: usize = 2_000;
 
+/// What was found of one message.
+#[derive(Clone, Default)]
+struct Verdict {
+    /// What makes its sender pass for someone else.
+    sender: Option<Impersonation>,
+    /// The writer it names (RFC 9057's Author) goes by a known person's
+    /// name, from an address that isn't theirs: From's.
+    author: Option<Impersonation>,
+}
+
 pub(super) struct SenderChecks {
     /// Senders who could pass for someone else are pointed out (Settings).
     pub(super) warn: bool,
@@ -36,7 +46,7 @@ pub(super) struct SenderChecks {
     read_with: Vec<String>,
     reading: bool,
     /// Each message's verdict, by id, made once against `familiar`.
-    verdicts: RefCell<HashMap<String, Option<Impersonation>>>,
+    verdicts: RefCell<HashMap<String, Verdict>>,
     device_codes: device_codes::DeviceCodes,
 }
 
@@ -66,29 +76,52 @@ impl SenderChecks {
                 || self.read_with != vips)
     }
 
-    /// What makes `m`'s sender pass for someone else, if anything.
+    /// What makes `m`'s sender pass for someone else, if anything. A
+    /// message no mailing list seems to have sent on is judged by the
+    /// writer it names too: a list's From speaks for its writers, as in
+    /// "Ana via Team".
     pub(super) fn verdict(&self, m: &Mail) -> Option<Impersonation> {
+        let found = self.checked(m)?;
+        found
+            .sender
+            .or(found.author.filter(|_| !m.sent_by_its_list()))
+    }
+
+    /// Whether the writer `m` names was checked and passes for no one else.
+    pub(super) fn author_clear(&self, m: &Mail) -> bool {
+        self.checked(m)
+            .is_some_and(|v| v.sender.is_none() && v.author.is_none())
+    }
+
+    /// Both checks of `m`; `None` where nothing is checked (yet).
+    fn checked(&self, m: &Mail) -> Option<Verdict> {
         if !self.warn || matches!(m.folder, Folder::Sent | Folder::Drafts) || m.pending {
             return None;
         }
         let familiar = self.familiar.as_ref()?;
         if let Some(found) = self.verdicts.borrow().get(&m.id) {
-            return found.clone();
+            return Some(found.clone());
         }
         let address = crate::manage::categories::addresses_in(&m.from)
             .last()
             .unwrap_or_default();
         let found = if self.trusted.contains(&address) {
-            None
+            Verdict::default()
         } else {
-            familiar.check(&m.sender, &m.from)
+            Verdict {
+                sender: familiar.check(&m.sender, &m.from),
+                author: m
+                    .other_authors()
+                    .iter()
+                    .find_map(|a| familiar.check_author(&a.name, &m.from)),
+            }
         };
         let mut verdicts = self.verdicts.borrow_mut();
         if verdicts.len() >= MAX_VERDICTS {
             verdicts.clear();
         }
         verdicts.insert(m.id.clone(), found.clone());
-        found
+        Some(found)
     }
 }
 

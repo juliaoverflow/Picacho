@@ -435,8 +435,21 @@ reader-feedback-envelope-to = Envelope recipient
 reader-feedback-arrived = Arrived
 
 reader-feedback-failed-check = Failed check
+# $check: the check that failed, from the standard's registry (RFC 6591)
+reader-feedback-check = { $check ->
+        [adsp] the domain says it signs all its mail (ADSP)
+        [bodyhash] DKIM: the text changed after signing
+        [revoked] DKIM: the key was revoked
+        [signature] DKIM: the signature doesn't verify
+        [spf] SPF
+        [dmarc] DMARC
+        *[other] other
+    }
 reader-feedback-unaligned = Not aligned
 reader-feedback-dkim-signature = DKIM signature
+# Whether the failed signature itself asked for reports (RFC 6651): the row's name and value
+reader-feedback-requested = Report requested
+reader-feedback-requested-by-signature = by the DKIM signature (r=y)
 reader-feedback-spf-record = SPF record
 reader-feedback-delivery = Delivery
 

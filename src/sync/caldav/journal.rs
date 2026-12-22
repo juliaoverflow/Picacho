@@ -593,6 +593,7 @@ pub fn read_journals(
         default_alarms: Default::default(),
         shared_in: false,
         order: None,
+        ordered_home: None,
         directory: false,
         description: String::new(),
     };

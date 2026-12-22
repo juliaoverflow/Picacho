@@ -207,3 +207,31 @@ filters-calendar-public-events = والأحداث بلا دعوة أيضًا
 filters-calendar-delete-cancelled = إزالة الأحداث الملغاة
 
 filters-calendar-caption = للمرسلين الموثوقين فقط: يغيّر الخادم تقويمك دون أن يسأل.
+
+filters-test-address-book = { $negate ->
+        [yes] { $field } ليس في دفتر العناوين
+       *[no] { $field } في دفتر العناوين
+    }
+
+filters-test-list = { $negate ->
+        [yes] { $field } ليس في القائمة «{ $list }»
+       *[no] { $field } في القائمة «{ $list }»
+    }
+
+filters-address-book-caption = دفتر العناوين الذي يحتفظ به خادم بريدك لهذا الحساب، وقد يختلف عن جهات الاتصال في Picacho.
+
+filters-notify = إشعار
+
+filters-act-notify = إشعار { $to }
+
+filters-act-notify-with = إشعار { $to } بالموضوع «{ $text }»
+
+filters-notify-subject = الموضوع (اختياري)
+
+filters-notify-caption = يرسل الخادم إلى هذا العنوان بريدًا قصيرًا عن كل رسالة. وإن لم تكتب موضوعًا، حمل موضوع الرسالة نفسها.
+
+filters-no-failure-notices = بلا إشعارات فشل
+
+filters-no-failure-notices-caption = إذا تعذر تسليم البريد إلى هذا العنوان، فلن يُبلَّغ أحد.
+
+filters-act-without-failure-notices = { $action }، بلا إشعارات فشل
