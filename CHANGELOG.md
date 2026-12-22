@@ -13,6 +13,11 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Files inside winmail.dat.** Some Outlook senders' attachments arrive
+  locked in a file called winmail.dat. Picacho now shows the files in it as
+  the message's own attachments, so they open, preview, save, forward and are
+  found by a search. Where the message's text is only in there, that shows
+  too. Mail you already have shows them once you open it.
 - **Security labels.** Mail an organization marks for its sensitivity (RFC
   7444), such as SECRET, shows the marking in its own colors across the top
   of the message, in the list and on paper. It's the sender's claim, and

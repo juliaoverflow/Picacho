@@ -794,10 +794,18 @@ fn sealed(a: &Account, raw: &[u8]) -> bool {
 pub(super) fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
     use crate::sync::mime::is_nested;
     // A file inside one language of a multilingual message (RFC 8255) is
-    // inside a message of its own there, which isn't rewritten.
+    // inside a message of its own there, and one packed inside a part
+    // (winmail.dat) inside another format: neither is rewritten.
     let inside = |x: &Attachment| is_nested(x.part);
+    let refused = || {
+        if m.languages().is_empty() {
+            t!("manage-detach-inside-another-part")
+        } else {
+            t!("manage-detach-inside-a-language-version")
+        }
+    };
     if listed.iter().any(inside) {
-        bail!(t!("manage-detach-inside-a-language-version"));
+        bail!(refused());
     }
     let all: Vec<Attachment> = if listed.is_empty() {
         m.attachments()
@@ -809,7 +817,7 @@ pub(super) fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>>
         listed.to_vec()
     };
     if all.is_empty() && m.attachments().iter().any(inside) {
-        bail!(t!("manage-detach-inside-a-language-version"));
+        bail!(refused());
     }
     ensure!(
         !all.is_empty(),

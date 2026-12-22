@@ -605,4 +605,74 @@ mod tests {
         std::fs::remove_dir_all(path)?;
         Ok(())
     }
+
+    /// Files packed in winmail.dat open, save, forward and are found as
+    /// attached ones are, also where the message was listed before they
+    /// were read; only removing them is refused.
+    #[test]
+    fn packed_files_are_attachments() -> Result<()> {
+        use crate::sync::mime::tnef::tests::{Tnef, carrying};
+        let path = std::env::temp_dir().join(format!("picacho-packed-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
+        let a = Account::new(Provider::Pop3);
+        b.store.save_account(&a)?;
+        let stream = Tnef::new(1252)
+            .plain_file(b"notes.txt", b"The aardvark notes")
+            .plain_file(b"notes.txt", b"More notes")
+            .build();
+        let raw = carrying(&stream, Some("See attached"), "application/ms-tnef");
+        let id = format!("{}:pop:1", a.id);
+        let mut old = parse_message(&raw, &a, &id, Folder::Inbox, "", 0)?;
+        old.set_attachments(vec![Attachment {
+            name: "winmail.dat".into(),
+            size: stream.len(),
+            mime: "application/ms-tnef".into(),
+            part: 1,
+            section: String::new(),
+            encoding: String::new(),
+        }]);
+        b.store.save_messages(std::slice::from_ref(&old))?;
+        b.store.save_raw(&id, &raw)?;
+        let m = b.read(&a, &old)?;
+        let files = m.attachments();
+        assert_eq!(files.len(), 2);
+        assert_eq!(b.store.message(&id)?.unwrap().attachments().len(), 2);
+
+        let opened = b.attachment_file(&a, &m, files[0].part, "notes.txt")?;
+        assert_eq!(std::fs::read(&opened)?, b"The aardvark notes");
+        assert_eq!(b.attachment(&a, &m, files[1].part)?, b"More notes");
+        let saved = path.join("saved.txt");
+        b.attachment_to(&a, &m, files[1].part, &saved)?;
+        assert_eq!(std::fs::read(&saved)?, b"More notes");
+        let part = crate::manage::attachment_files::saved_part(
+            &raw,
+            files[0].part,
+            "notes.txt",
+            &files[0].mime,
+        )?;
+        assert_eq!(part.unwrap(), b"The aardvark notes");
+
+        for forwarded in [
+            b.forward_files(&a, &m, "forward")?,
+            b.draft_parts(&a, "again", &raw, false)?.attachments,
+        ] {
+            let read: Vec<_> = forwarded
+                .iter()
+                .map(|f| std::fs::read(f).unwrap())
+                .collect();
+            assert_eq!(read, [b"The aardvark notes".to_vec(), b"More notes".into()]);
+        }
+
+        assert_eq!(b.store.index_attachments(&mut String::new(), 10)?, 1);
+        assert!(
+            !b.store
+                .attachment_text_matches(&["aardvark".to_owned()], 10)?
+                .is_empty()
+        );
+        let refused = b.delete_attachments(&a, &m, files).unwrap_err();
+        assert_eq!(refused.to_string(), t!("manage-detach-inside-another-part"));
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
 }

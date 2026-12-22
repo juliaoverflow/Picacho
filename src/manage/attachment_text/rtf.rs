@@ -63,11 +63,36 @@ struct State {
     encoding: &'static Encoding,
     /// Inside the font table (whose fonts' charsets are noted).
     fonts: bool,
+    /// Inside an `\*\htmltag`: a piece of the HTML the RTF was written from.
+    tag: bool,
+    /// Written for RTF readers alone (`\htmlrtf`), not part of the HTML.
+    rtf_only: bool,
+}
+impl State {
+    fn hidden(&self) -> bool {
+        self.skip || self.rtf_only
+    }
 }
 
 /// The text of the RTF document `rtf`, stopping at `limit` bytes.
 pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
+    read(rtf, limit, false)
+}
+
+/// The HTML an RTF body was written from, as Outlook and Exchange keep it
+/// inside the RTF (MS-OXRTFEX §2.2.3.2), stopping at `limit` bytes; `None`
+/// where it wasn't written from HTML.
+pub(crate) fn rtf_html(rtf: &[u8], limit: usize) -> Option<String> {
+    memchr::memmem::find(rtf, b"\\fromhtml1")?;
+    let html = read(rtf, limit, true);
+    let html = html.trim();
+    html.contains('<').then(|| html.to_owned())
+}
+
+/// The text shown by `rtf`, or (`html`) the HTML kept in it.
+fn read(rtf: &[u8], limit: usize, html: bool) -> String {
     let mut r = Reader {
+        html,
         out: String::new(),
         bytes: Vec::new(),
         high: None,
@@ -83,6 +108,8 @@ pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
         uc: 1,
         encoding: encoding_rs::WINDOWS_1252,
         fonts: false,
+        tag: false,
+        rtf_only: false,
     };
     // Groups deeper than `MAX_DEPTH` are counted, not kept.
     let mut overflow = 0usize;
@@ -155,9 +182,16 @@ pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
                         i = i.saturating_add(n).min(rtf.len());
                         continue;
                     }
-                    if r.to_skip > 0 && !st.skip {
+                    if r.to_skip > 0 && !st.hidden() && word != "htmlrtf" {
                         // A control word standing in for a `\u` character.
                         r.to_skip -= 1;
+                        continue;
+                    }
+                    if first && starred && html && word == "htmltag" && !st.skip {
+                        st.tag = true;
+                        st.rtf_only = false;
+                        st.encoding = r.default;
+                        starred = false;
                         continue;
                     }
                     if first && (starred || SKIPPED.contains(&word)) {
@@ -189,7 +223,7 @@ pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
                                 group_start = false;
                                 if r.to_skip > 0 {
                                     r.to_skip -= 1;
-                                } else if !st.skip {
+                                } else if !st.hidden() {
                                     r.bytes.push(b);
                                 }
                             }
@@ -203,11 +237,13 @@ pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
                         r.to_skip -= 1;
                         continue;
                     }
-                    if st.skip {
+                    if st.hidden() {
                         continue;
                     }
                     match next {
                         b'\\' | b'{' | b'}' => r.text(&st, next),
+                        b'~' if html => r.push(&st, "\u{a0}"),
+                        b'_' if html => r.push(&st, "\u{ad}"),
                         b'~' => r.text(&st, b' '),
                         b'_' => r.text(&st, b'-'),
                         // An end of line after a backslash is a paragraph.
@@ -225,7 +261,7 @@ pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
                     i += 1;
                     continue;
                 }
-                if st.skip {
+                if st.hidden() {
                     // A font table without groups: its fonts end at `;`.
                     if st.fonts
                         && c == b';'
@@ -270,6 +306,8 @@ pub(crate) fn rtf_text(rtf: &[u8], limit: usize) -> String {
 }
 
 struct Reader {
+    /// Reading the HTML kept in the RTF rather than its text.
+    html: bool,
     out: String,
     /// Bytes in the code page not yet decoded (`\'hh`): a character of a
     /// double-byte code page comes as two.
@@ -331,12 +369,19 @@ impl Reader {
                     *charset = n;
                 }
             }
+            "htmlrtf" if self.html => {
+                self.flush(st);
+                st.rtf_only = param != Some(0);
+            }
+            // The HTML's own pieces are in the document's code page.
+            "f" if st.tag => {}
+            // Kept track of in what's for RTF readers alone too.
             "f" => {
                 self.flush(st);
                 let charset = param.and_then(|f| self.font_charsets.get(&f).copied());
                 st.encoding = charset.and_then(charset_encoding).unwrap_or(self.default);
             }
-            _ if st.skip => {}
+            _ if st.hidden() => {}
             "u" => {
                 self.flush(st);
                 let n = param.unwrap_or(0);
@@ -358,6 +403,8 @@ impl Reader {
                 }
                 self.to_skip = st.uc;
             }
+            "par" | "line" if self.html => self.push(st, "\n"),
+            "sect" | "page" | "row" | "outlinelevel" | "cell" | "nestcell" if self.html => {}
             "par" | "line" | "sect" | "page" | "row" | "outlinelevel" => self.push(st, "\n"),
             "tab" | "cell" | "nestcell" => self.push(st, "\t"),
             "emdash" => self.push(st, "\u{2014}"),
@@ -374,8 +421,9 @@ impl Reader {
 }
 
 /// The encoding of Windows code page `cp`, where encoding_rs has it.
-fn code_page(cp: i64) -> Option<&'static Encoding> {
+pub(crate) fn code_page(cp: i64) -> Option<&'static Encoding> {
     Some(match cp {
+        866 => encoding_rs::IBM866,
         874 => encoding_rs::WINDOWS_874,
         932 => encoding_rs::SHIFT_JIS,
         936 => encoding_rs::GBK,
@@ -392,7 +440,21 @@ fn code_page(cp: i64) -> Option<&'static Encoding> {
         1258 => encoding_rs::WINDOWS_1258,
         10000 => encoding_rs::MACINTOSH,
         20866 => encoding_rs::KOI8_R,
-        28591 | 28605 => encoding_rs::WINDOWS_1252,
+        20932 | 51932 => encoding_rs::EUC_JP,
+        21866 => encoding_rs::KOI8_U,
+        20127 | 28591 | 28605 => encoding_rs::WINDOWS_1252,
+        28592 => encoding_rs::ISO_8859_2,
+        28594 => encoding_rs::ISO_8859_4,
+        28595 => encoding_rs::ISO_8859_5,
+        28596 => encoding_rs::ISO_8859_6,
+        28597 => encoding_rs::ISO_8859_7,
+        28598 | 38598 => encoding_rs::ISO_8859_8,
+        28599 => encoding_rs::WINDOWS_1254,
+        28603 => encoding_rs::ISO_8859_13,
+        50220..=50222 => encoding_rs::ISO_2022_JP,
+        51949 => encoding_rs::EUC_KR,
+        51936 => encoding_rs::GBK,
+        54936 => encoding_rs::GB18030,
         65001 => encoding_rs::UTF_8,
         _ => return None,
     })
@@ -446,6 +508,37 @@ mod tests {
     fn fields_objects_and_binary_left_out() {
         let rtf = r"{\rtf1 {\field{\*\fldinst HYPERLINK http://x.example}{\fldrslt Click here}} {\pict\pngblip 89504e47}{\object{\*\objdata 0102}{\result shown}} \bin4 {}}x done}";
         assert_eq!(text(rtf), "Click here shown  done");
+    }
+
+    /// The shape of MS-OXRTFEX §3.1's example: what `\htmlrtf` marks is left
+    /// out, fonts named there still count, and tags are in the document's
+    /// code page.
+    #[test]
+    fn html_kept_in_rtf_is_read() {
+        let rtf = r#"{\rtf1\ANSI\ansicpg1251\fromhtml1 \deff0
+{\fonttbl {\f0\fmodern Courier New;}{\f1\fswiss Arial;}{\f2\fswiss\fcharset161 Arial;}}
+{\colortbl\red0\green0\blue0;\red0\green0\blue255;}
+{\*\htmltag64}
+\uc1\pard\plain\deftab360 \f0\fs24
+{\*\htmltag <HTML><head>\par
+<style>\par
+ p.MsoNormal \{font-family:Arial;\}\par
+</style>\par
+\tab <title>\'cf\'f0</title></head>\par
+<p class="MsoNormal">}
+{\htmlrtf \f1 \htmlrtf0 A line. {\*\htmltag <b>}{\htmlrtf \b
+\htmlrtf0 bold \'cf{\*\htmltag </b>}} \htmlrtf\par\htmlrtf0}
+{\*\mhtmltag <img src="x">}
+{\htmlrtf \f2 \htmlrtf0 {\*\htmltag &nbsp;}\htmlrtf \'a0\htmlrtf0 {\*\htmltag &lt;}\htmlrtf <\htmlrtf0 \'e1\u8364 ?{\*\htmltag <br>\par}\htmlrtf\line\htmlrtf0
+\{\}\\\lquote x\~y}
+{\*\htmltag </p></HTML>\par }}"#;
+        assert_eq!(
+            rtf_html(rtf.as_bytes(), 1 << 20).as_deref(),
+            Some(
+                "<HTML><head>\n<style>\n p.MsoNormal {font-family:Arial;}\n</style>\n\t<title>Пр</title></head>\n<p class=\"MsoNormal\">A line. <b>bold П</b> &nbsp;&lt;α€<br>\n{}\\‘x\u{a0}y</p></HTML>"
+            )
+        );
+        assert_eq!(rtf_html(b"{\\rtf1 plain}", 1 << 20), None);
     }
 
     #[test]

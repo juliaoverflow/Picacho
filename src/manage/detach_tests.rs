@@ -416,6 +416,11 @@ fn files_inside_a_language_version_are_left_out() {
     assert!(crate::sync::mime::is_nested(nested.part));
     let mut m = Mail::default();
     m.set_attachments(vec![file("all.csv", 3), nested.clone()]);
+    m.set_languages(vec![LanguageVersion {
+        tag: "es".into(),
+        translation: String::new(),
+        shown: true,
+    }]);
     let all = chosen(&m, &[]).unwrap();
     let names: Vec<_> = all.iter().map(|x| x.name.as_str()).collect();
     assert_eq!(names, ["all.csv"]);

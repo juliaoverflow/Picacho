@@ -446,6 +446,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = このアカウント�
 
 manage-detach-this-message-has-no-attachments = このメッセージには添付ファイルがありません。
 manage-detach-inside-a-language-version = メッセージの言語版の中にあるファイルは削除できません。
+manage-detach-inside-another-part = メッセージの別のパートに格納されているファイルは削除できません。
 
 manage-detach-drafts-attachments-are-changed-in-the = 下書きの添付ファイルは作成画面で変更します。削除するには下書きを開いてください。
 

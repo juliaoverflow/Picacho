@@ -522,6 +522,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = La dirección de esta 
 
 manage-detach-this-message-has-no-attachments = Este mensaje no tiene adjuntos.
 manage-detach-inside-a-language-version = Los archivos dentro de un idioma de un mensaje no se pueden quitar.
+manage-detach-inside-another-part = Los archivos empaquetados dentro de otra parte del mensaje no se pueden quitar.
 
 manage-detach-drafts-attachments-are-changed-in-the = Los adjuntos de un borrador se cambian en el editor. Abre el borrador para quitarlos.
 

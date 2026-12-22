@@ -29,11 +29,11 @@ use mailparse::MailHeaderMap;
 use std::io::Read;
 use std::time::{Duration, Instant};
 
-pub(crate) use rtf::rtf_text;
+pub(crate) use rtf::{code_page, rtf_html, rtf_text};
 
 /// The version of what is read: text read by an earlier one (which read
 /// fewer kinds of file) is read again (`Store::index_attachments`).
-pub const READER: i64 = 1;
+pub const READER: i64 = 2;
 
 /// The most text kept of one message's attachments, and of one attachment.
 const MAX_TEXT: usize = 4 << 20;
@@ -216,10 +216,11 @@ pub fn is_document(mime: &str, name: &str) -> bool {
 pub fn read_differently(mime: &str, name: &str) -> (bool, bool) {
     let k = kind(&mime.to_ascii_lowercase(), name);
     (
-        matches!(
-            k,
-            Kind::Rtf | Kind::Legacy(_) | Kind::Archive(_) | Kind::Email
-        ),
+        crate::sync::mime::tnef::is_tnef_named(mime, name)
+            || matches!(
+                k,
+                Kind::Rtf | Kind::Legacy(_) | Kind::Archive(_) | Kind::Email
+            ),
         matches!(k, Kind::Image | Kind::Pdf),
     )
 }
@@ -372,6 +373,15 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String, reading: &mu
         let attachment =
             name.is_some() || disposition.disposition == mailparse::DispositionType::Attachment;
         let mime = part.ctype.mimetype.to_ascii_lowercase();
+        // Files packed inside it (winmail.dat): read as the message's own.
+        if depth < MAX_DEPTH
+            && let Some(opened) = crate::sync::mime::inside::open(part, whole)
+        {
+            message(&opened.entity, depth + 1, whole, out, reading);
+            if !opened.keep_part {
+                continue;
+            }
+        }
         if !attachment {
             // An attached email's own text.
             if whole && mime == "text/plain" {

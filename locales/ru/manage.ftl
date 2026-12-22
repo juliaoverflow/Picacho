@@ -455,6 +455,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = В адресе это
 
 manage-detach-this-message-has-no-attachments = В этом сообщении нет вложений.
 manage-detach-inside-a-language-version = Файлы внутри одной из языковых версий письма удалить нельзя.
+manage-detach-inside-another-part = Файлы, упакованные внутри другой части письма, удалить нельзя.
 
 manage-detach-drafts-attachments-are-changed-in-the = Вложения черновика меняются в редакторе. Откройте черновик, чтобы удалить их.
 

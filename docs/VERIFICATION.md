@@ -776,3 +776,20 @@ Both Dovecot comparisons pass with Dovecot 2.4.1 (Debian's 2.4.1+dfsg1-6+deb13u7
 A stopped wait on Windows: `sync/wire.rs`'s tests pass under Wine, built alone for `x86_64-pc-windows-gnu`, and `cargo check -q` of the whole app passes for it.
 
 Not verified here: a real server with `[UIDNOTSTICKY]` or `[ALERT]`s, Windows itself, an alert's notification on a desktop or phone, and an alert in a greeting, which no test sends.
+
+## Files packed in winmail.dat (December 22, 2026)
+
+Tests build TNEF streams as MS-OXTNEF lays them out (`sync/mime/tnef_tests.rs`):
+files in attributes alone and with MAPI properties around named, multi-valued and padded ones, a long Unicode name, MIME type and Content-ID, an empty file, contents ending in line breaks;
+names in Windows-1251, ISO 8859-5 and Shift_JIS by each source of the code page;
+a message attached to a message attached;
+the only body as HTML in Windows-1251, as HTML kept in compressed RTF, and as RTF; a message's own text winning;
+streams that aren't TNEF, are cut at every byte, or have any byte changed; counts that claim more than there is; streams nested 500 deep; 261 files;
+names and types trying to add headers, folders, or a type that would hide the file.
+`opened.rs` checks opening, saving, forwarding, Edit as New, the index, and that removing one is refused, on a message first listed with winmail.dat alone.
+HTML kept in RTF follows MS-OXRTFEX §3.1's example.
+
+Read once, not added here: 27 samples from the test suites of Apache POI and verdammelt/tnef, some of them real mail.
+The files named in the lists that come with 15 of them are all shown, and streams with nothing in them stay winmail.dat.
+
+Not verified here: mail from a current Outlook or Exchange server.
