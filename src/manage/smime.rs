@@ -14,6 +14,8 @@ mod address;
 mod capabilities;
 mod constraints;
 mod der;
+/// Signatures on documents (`manage::esign`), checked with what's here.
+pub(crate) mod document;
 mod ess;
 /// Which algorithm a key is for, and what it can do.
 mod keys;

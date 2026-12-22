@@ -411,7 +411,7 @@ impl Render for MessageWindow {
         let to = super::thread::short_names(&unreversed(&m.to), &self.own);
         let cc = super::thread::short_names(&unreversed(m.cc()), &self.own);
         // A sender who could pass for someone else, as the reader warns.
-        let (impersonation, code, stale, unchecked) = self
+        let (impersonation, code, stale, unchecked, unsigned, signatures) = self
             .app
             .upgrade()
             .map(|app| {
@@ -422,9 +422,19 @@ impl Render for MessageWindow {
                     app.device_code_warning(m),
                     app.sender_checks.stale(&app.control.vips),
                     app.device_code_unchecked(m),
+                    app.signed_documents_unchecked(m),
+                    (0..m.attachments().len())
+                        .map(|i| app.document_signature_lines(m, i))
+                        .collect::<Vec<_>>(),
                 )
             })
-            .unwrap_or((None, None, false, false));
+            .unwrap_or_default();
+        if unsigned {
+            let (app, m) = (self.app.clone(), m.clone());
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.check_signed_documents(&m, cx));
+            });
+        }
         if unchecked {
             let (app, m) = (self.app.clone(), m.clone());
             cx.defer(move |cx| {
@@ -585,8 +595,9 @@ impl Render for MessageWindow {
                 ),
             );
         }
-        let attachments = m.attachments().iter().map(|a| {
-            div()
+        let attachments = m.attachments().iter().enumerate().map(|(i, a)| {
+            let signatures = signatures.get(i).into_iter().flatten();
+            let row = div()
                 .mt_2()
                 .px_3()
                 .py_2()
@@ -598,7 +609,17 @@ impl Render for MessageWindow {
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
                 .child(icon_el("paperclip", 14., c.muted))
-                .child(format!("{}  ·  {}", a.name, human_size(a.size as u64)))
+                .child(format!("{}  ·  {}", a.name, human_size(a.size as u64)));
+            // Signed PDFs and XML: whose, as the reader says it.
+            let signatures = signatures.map(|(text, color)| {
+                div()
+                    .mt_1()
+                    .px_3()
+                    .text_size(px(11.))
+                    .text_color(rgb(*color))
+                    .child(text.clone())
+            });
+            div().child(row).children(signatures.collect::<Vec<_>>())
         });
         let content = panes::scroll_frame(
             div()

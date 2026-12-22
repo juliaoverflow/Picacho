@@ -601,6 +601,8 @@ pub struct MailApp {
     pub(super) find: tools::Find,
     /// Attached images shown in the reader: (message, attachment index).
     pub(super) image_previews: HashMap<(String, usize), Arc<gpui::Image>>,
+    /// Signatures on attached PDFs and XML files (`esign.rs`).
+    pub(super) signed_documents: reader::esign::SignedDocuments,
     /// The voice note loaded in the reader, and whether its player is
     /// being drawn again as it plays (`voice_notes.rs`).
     pub(super) voice_note: Option<voice_notes::VoiceNote>,

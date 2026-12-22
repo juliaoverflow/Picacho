@@ -8060,7 +8060,7 @@ impl Backend {
     }
     /// Message `m`'s downloaded source, decrypted where it must be: one
     /// copy of it, not the cached one and the readable one both.
-    fn cached_readable_source(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+    pub(crate) fn cached_readable_source(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
         let raw = self
             .store
             .raw(&m.id)?

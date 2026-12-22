@@ -5,6 +5,9 @@ use super::*;
 #[path = "expiry.rs"]
 mod expiry;
 pub(super) use expiry::expired_now;
+/// Signatures on attached PDFs and XML files.
+#[path = "esign.rs"]
+pub(super) mod esign;
 /// Emoji reactions under a message (RFC 9078, Gmail's).
 #[path = "reactions.rs"]
 pub(super) mod reactions;
@@ -810,6 +813,13 @@ impl MailApp {
                 let _ = view.update(cx, |this, cx| this.check_device_code(&m, cx));
             });
         }
+        if !locked && self.signed_documents_unchecked(m) {
+            let m = m.clone();
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.check_signed_documents(&m, cx));
+            });
+        }
         // A team inbox's conversation: its notes and who is replying.
         if self.team_check_due(m) {
             let view = cx.entity().downgrade();
@@ -1101,6 +1111,7 @@ impl MailApp {
                 );
                 content = content.children(self.image_preview(i));
                 content = content.children(self.voice_note_player(i, a, cx));
+                content = content.children(self.document_signatures(m, i, cx));
                 if let Some(text) = preview {
                     content = content.child(
                         div()

@@ -131,6 +131,13 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - Files sent from old Macs (AppleDouble, AppleSingle, and BinHex's `.hqx`) show as the file itself, under its own name.
   Their resource fork, which only classic Mac apps used, isn't saved with them.
   A damaged one shows as it was sent.
+- **Signed documents**: a PDF or XML file signed electronically (PAdES, XAdES, as European companies and authorities do) says so under its row, with whose signature it is.
+  **Signature Details** lists what was checked, each on its own: whether what was signed is unchanged, whether the signature covers the whole file, who issued the signer's certificate and whether anyone trusted vouches for it, whether it was revoked, when it was signed, and whether it is a qualified signature or seal under eIDAS.
+  What Picacho didn't check or can't tell says so.
+  Opening mail asks nobody.
+  **Check Online**, in the details, asks the certificate's issuer whether it was revoked (which tells it the document was opened) and downloads the EU's trusted lists it needs, which are kept in the cache for a day before they are downloaded again.
+  "Signed in the name of" means that nobody trusted here confirms who that is.
+  Files without a signature show nothing, nor do those in encrypted mail. Detached signatures, ASiC containers and `.p7m` files aren't read.
 - **Voice notes**: an Ogg Opus attachment (`.opus`, or `.ogg`/`.oga` sent as `audio/ogg`) gets a player under its row on Windows, macOS and Linux: **Play** downloads it, draws its waveform and plays it, and a click on the waveform goes there.
   One plays at a time; it stops when another message opens or the app locks. Recordings past 15 minutes play their first 15.
   Phones open them with the system's player, as other attachments.

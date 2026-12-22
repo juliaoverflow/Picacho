@@ -83,7 +83,7 @@ impl Backend {
     }
     /// The check S/MIME reading makes with the lists you added, or `None`
     /// when there are none.
-    pub(super) fn smime_crl_check(&self) -> Option<crate::manage::smime::CrlCheck> {
+    pub(crate) fn smime_crl_check(&self) -> Option<crate::manage::smime::CrlCheck> {
         let files = self.crl_files();
         (!files.is_empty()).then_some(crate::manage::smime::CrlCheck { files })
     }

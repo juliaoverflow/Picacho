@@ -776,3 +776,21 @@ Both Dovecot comparisons pass with Dovecot 2.4.1 (Debian's 2.4.1+dfsg1-6+deb13u7
 A stopped wait on Windows: `sync/wire.rs`'s tests pass under Wine, built alone for `x86_64-pc-windows-gnu`, and `cargo check -q` of the whole app passes for it.
 
 Not verified here: a real server with `[UIDNOTSTICKY]` or `[ALERT]`s, Windows itself, an alert's notification on a desktop or phone, and an alert in a greeting, which no test sends.
+
+## Files old Macs sent, and signatures on documents (December 22, 2026)
+
+AppleDouble, AppleSingle and BinHex: tests cover a BinHex file written by Python 3.10's `binascii` (names in Mac OS Roman, repeated bytes, literal `0x90`s), RFC 1741's own run-length examples, any one character changed and any cut, lengths that promise more than there is;
+AppleDouble with names on its data fork, its header, its multipart, in Real Name and nowhere, names with quotes, line breaks and slashes, header or data missing or not what they say;
+AppleSingle whose type is only the Finder's; a program under another name on the part; a wrapped picture in the HTML;
+opening, saving, forwarding, the search index, and Delete Attachment taking both forks and leaving the other parts' numbers alone.
+
+Canonical XML: the examples of C14N 1.0 §3.1 to §3.4 and §3.6 (without their DTDs, which Picacho refuses) and of Exclusive C14N §2.1 and §2.2, and a document with every kind of node as libxml2 2.15.4 writes it in each mode.
+Signatures: files signed by xmlsec1 1.3.13 (C14N 1.0, 1.1 and exclusive, RSA, RSA-PSS and ECDSA, enveloped, enveloping, over one element, two signers) and by pyHanko 0.29.1 (PAdES, PKCS#7, signature and document timestamps, two signers), made by `tests/fixtures/esign/make.py`;
+changed content, wrapped elements, ids given twice, forged and overflowing ByteRanges, a SHA-1 signature, a certificate swapped, DTDs, deep nesting and many namespaces.
+Trusted lists: ETSI TS 119 615's Tables 1 and 2 cell by cell, qualifiers and criteria, histories, a list signed by someone else, changed, wrapped in another, expired or older, and a pivot.
+Qualified is shown to be refused for a revoked certificate, no answer about revocation, no list, a withdrawn service and an ended certificate.
+
+The EU's own lists as published on December 22, 2026 (`PICACHO_EU_LISTS=… cargo test the_eus_own_lists_are_read -- --ignored`): the LOTL (number 399, signed by a certificate of Official Journal C/2026/1944, whose six certificates were compared with the notice from the Publications Office), and the 30 country lists that could be downloaded (the United Kingdom's closed one among them), each with its signature checked and every service read. Portugal's server refused the connection.
+Real signed PDFs, asked online: the Czech list's (a qualified signature, with a timestamp by a listed service), the Norwegian (issuer not on the list, not qualified), the Spanish and Luxembourg (self-signed, unknown).
+
+On the headless desktop, in light and dark and in the phone's layout: the details open under an attachment, with two signatures, before and after asking (`signedfile` and `signedfile asked` in the dev driver, which shows made-up results).

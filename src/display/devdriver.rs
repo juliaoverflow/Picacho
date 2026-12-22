@@ -312,6 +312,9 @@ fn run(
         // only.
         Some("devicecode") => this.stage_device_code(),
         Some("codemail") => this.stage_device_code_mail(),
+        // `signedfile`: the open message's first attachment signed; `asked`
+        // as after Check Online.
+        Some("signedfile") => this.stage_signed_document(words.get(1) == Some(&"asked")),
         Some("dohcustom") => this.stage_doh_custom(),
         // `feedback dkim`: a DKIM failure's report rather than spam's.
         Some("feedback") => this.stage_feedback_report(words.get(1) == Some(&"dkim")),

@@ -1,0 +1,14 @@
+<?first one   two ?>
+<!-- before
+the root -->
+<r xmlns="urn:d" xmlns:a="urn:a" xmlns:b="urn:b" a="4 tab line &#x9;&#xA;&#xD;&quot;'&lt;>&amp;" z="1" xml:lang="en" a:z="2" b:a="3">
+  text &#xD; &gt; ]]&gt; &lt;raw&gt; &amp; "q" tail
+  <a:e><a:f b:q="1"></a:f><plain></plain></a:e>
+  <none xmlns=""><inner xmlns:b="urn:b2" b:x="y"></inner><b:deep><back xmlns="urn:d"></back></b:deep></none>
+  <!-- inside --><?pi?><?pi data ?>
+  <b:g><c:h xmlns:c="urn:c" three="3" xml:space="preserve" b:two="2" c:one="1"></c:h></b:g>
+  <same><a:x xmlns:a="urn:other"></a:x></same>
+  <u é="ü">😀 é</u>
+</r>
+<!-- after -->
+<?last?>
