@@ -2644,3 +2644,9 @@ sync-oauth-device-unreadable = The sign-in service sent a code Picacho can't use
 sync-oauth-device-expired = The code expired. Try again.
 
 sync-oauth-device-not-offered = This account can't sign in on another device.
+
+sync-oauth-step-up-sign-in-again = The server wants a newer or stronger sign-in. Sign in again.
+
+sync-oauth-step-up-still-refused = The server still doesn't accept this sign-in. Ask its administrator what it needs.
+
+sync-oauth-step-up-unmet = The sign-in service can't sign you in the way the server wants. Ask your administrator.

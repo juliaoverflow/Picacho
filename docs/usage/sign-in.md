@@ -12,12 +12,13 @@ For another provider, settings discovery follows Thunderbird's order: the domain
 Where the domain's autoconfig file says its servers take OAuth2 tokens and names the identity provider (Thunderbird's `<oAuth2>`), this is set up by itself.
 Otherwise turn on **Sign in with your organization** under **Server settings** and enter the sign-in service's address (its issuer URL), and the client id your administrator registered for Picacho where the provider doesn't let apps register themselves (a public client, PKCE, redirect `http://127.0.0.1`).
 The mail servers have to accept the provider's tokens (OAUTHBEARER or XOAUTH2).
-Where the administrator registered Picacho with a key instead of a client secret, **Choose key file…** under the client id takes the private key in PEM (with its certificate in the same file, which Microsoft Entra asks for): Picacho signs a short-lived assertion with it at each token request (RFC 7523, `private_key_jwt`).
+Where the administrator registered Picacho with a key instead of a client secret, **Choose key file…** under the client id takes the private key in PEM (with its certificate in the same file, which Microsoft Entra asks for): Picacho signs a short-lived assertion with it at each token request (RFC 7523, `private_key_jwt`), addressed to that sign-in service alone (RFC 10070).
 The key is kept in the system keychain, never in the database.
 
 **Sign in on another device.** Microsoft accounts, JMAP servers and organizations' sign-ins whose identity provider offers it can sign in without a browser on this computer (a server, a remote session, a computer without a browser): **Sign in on another device** under the sign-in button, or **Sign in again** on an account, shows an address and a code.
 Open the address on a phone or another computer, enter the code and sign in there;
 Picacho finishes by itself (RFC 8628). **Copy code** copies it, and **Open here** opens the address in this computer's browser after all.
+Only enter a code you see in Picacho yourself. A code someone sends you signs them in to your account.
 Where no browser can be opened here, Picacho shows the code by itself. Google doesn't let mail apps sign in this way.
 
 **Google Workspace service accounts.** An administrator can sign a Workspace mailbox in without the browser, with a service account that has domain-wide delegation for `https://mail.google.com/` (and, for the Gmail API, `https://www.googleapis.com/auth/gmail.settings.basic`): on Gmail's sign-in, **Choose key file…** under **Google Workspace service account** takes its JSON key file, and **Address it acts for** the mailbox.
@@ -28,6 +29,10 @@ The key file is kept in the system keychain.
 IMAP, POP3 and SMTP tokens stay bearer tokens, as those protocols have no place for a proof.
 Where a sign-in uses a private key in place of a client secret and the identity provider takes them, the request itself is signed with that key (RFC 9101), so nothing in it can be changed on the way;
 a provider that only takes signed requests says so if there's no key.
+
+**When a server wants a newer or stronger sign-in.** Some organizations' servers refuse a sign-in that's too old, or that was made without, say, a security key (RFC 9470).
+Picacho then says the server wants a newer or stronger sign-in: sign in to the account, or to the calendar or contacts server, again, and Picacho asks the sign-in service for what the server named.
+If the server still refuses, Picacho says so instead of asking you over and over; its administrator knows what it needs.
 
 **Calendars and contacts with your organization's sign-in.** When you sign in to a CalDAV or CardDAV server with the browser, and its sign-in is the same identity provider an organization account already uses, Picacho first asks the provider to exchange that account's token for one for the server (RFC 8693).
 If the provider allows it, no browser opens; if not, the browser opens as before.

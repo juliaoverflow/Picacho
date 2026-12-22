@@ -430,6 +430,9 @@ impl Api {
         if status.is_success() {
             return Ok(response);
         }
+        if let Some(e) = self.rest.step_up(&response) {
+            return Err(e);
+        }
         let retry = response
             .headers()
             .get(reqwest::header::RETRY_AFTER)

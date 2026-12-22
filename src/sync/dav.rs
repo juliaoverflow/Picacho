@@ -613,6 +613,10 @@ fn hex(bytes: &[u8]) -> String {
 /// `WWW-Authenticate` value, which may hold other schemes' challenges
 /// too (RFC 9110 §11.6.1): those after `Bearer`, up to the next scheme.
 pub(crate) fn bearer_challenges(header: &str) -> Vec<Vec<(String, String)>> {
+    challenges(header, "bearer")
+}
+/// As `bearer_challenges`, for `scheme` (in lower case).
+pub(crate) fn challenges(header: &str, scheme: &str) -> Vec<Vec<(String, String)>> {
     /// The longest header value read: challenges are short.
     const MAX_CHALLENGE: usize = 8 * 1024;
     if header.len() > MAX_CHALLENGE {
@@ -623,17 +627,17 @@ pub(crate) fn bearer_challenges(header: &str) -> Vec<Vec<(String, String)>> {
     loop {
         let lower = rest.to_ascii_lowercase();
         // A scheme starts the value or follows a comma.
-        let Some(at) = lower.match_indices("bearer").map(|(i, _)| i).find(|&i| {
+        let Some(at) = lower.match_indices(scheme).map(|(i, _)| i).find(|&i| {
             let before = lower[..i].trim_end();
             (before.is_empty() || before.ends_with(','))
-                && lower[i + 6..]
+                && lower[i + scheme.len()..]
                     .chars()
                     .next()
                     .is_none_or(|c| c == ' ' || c == ',')
         }) else {
             break;
         };
-        let after = &rest[at + 6..];
+        let after = &rest[at + scheme.len()..];
         // Up to another scheme: a token followed by a space, not `=`.
         let mut end = after.len();
         let mut quoted = false;
@@ -1104,6 +1108,11 @@ impl Client {
             // A token the server no longer takes (revoked, or its sign-in
             // changed) is signed in again for, in the browser.
             if self.scheme == Scheme::Bearer {
+                if let Some(e) =
+                    crate::sync::oauth::step_up::refused(&self.password, response.headers())
+                {
+                    return Err(e);
+                }
                 return Err(
                     anyhow::anyhow!(t!("sync-oauth-dav-sign-in-to-the-server-again"))
                         .context(crate::manage::status::AccessFailure::Authentication),

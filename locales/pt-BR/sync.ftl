@@ -2679,6 +2679,12 @@ sync-oauth-device-expired = O código expirou. Tente de novo.
 
 sync-oauth-device-not-offered = Esta conta não pode entrar em outro dispositivo.
 
+sync-oauth-step-up-sign-in-again = O servidor pede um login mais recente ou mais forte. Entre de novo.
+
+sync-oauth-step-up-still-refused = O servidor ainda não aceita este login. Pergunte ao administrador dele o que é preciso.
+
+sync-oauth-step-up-unmet = O serviço de login não consegue fazer o login que o servidor pede. Fale com seu administrador.
+
 sync-sieve-this-server-cant-add-invitations = Este servidor não consegue adicionar convites à agenda a partir de um filtro.
 
 sync-sieve-only-one-filter-can-add = Só um filtro pode adicionar convites à agenda.

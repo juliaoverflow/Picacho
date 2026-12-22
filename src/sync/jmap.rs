@@ -1065,11 +1065,10 @@ impl Session {
                 url = next;
                 continue;
             }
-            if status == reqwest::StatusCode::UNAUTHORIZED
-                || status == reqwest::StatusCode::FORBIDDEN
-            {
-                return Err(anyhow::Error::new(AccessFailure::Authentication)
-                    .context(t!("sync-jmap-the-jmap-server-didnt-accept-the")));
+            let token = (auth == Auth::Bearer).then_some(password);
+            let why = t!("sync-jmap-the-jmap-server-didnt-accept-the");
+            if let Some(e) = crate::sync::oauth::step_up::refusal(token, &response, why) {
+                return Err(e);
             }
             if status == reqwest::StatusCode::NOT_FOUND {
                 bail!(t!("sync-jmap-doesnt-offer-jmap-no-well-known", host = host));
@@ -1423,6 +1422,12 @@ impl Session {
             (Auth::Bearer, Some(key)) => crate::sync::oauth::dpop::send(r, key, password),
             _ => Self::authorize(r, auth, login, password, dpop).send(),
         }
+    }
+    /// The error for an answer that refuses the sign-in, if it does.
+    fn refused(&self, response: &reqwest::blocking::Response) -> Option<anyhow::Error> {
+        let token = (self.auth == Auth::Bearer).then_some(&*self.password);
+        let why = t!("sync-jmap-the-jmap-server-no-longer-accepts");
+        crate::sync::oauth::step_up::refusal(token, response, why)
     }
     fn signed(&self, r: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
         Self::authorize(
@@ -1915,9 +1920,8 @@ impl Session {
         )
         .map_err(|e| transport(e, "request"))?;
         let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(anyhow::Error::new(AccessFailure::Authentication)
-                .context(t!("sync-jmap-the-jmap-server-no-longer-accepts")));
+        if let Some(e) = self.refused(&response) {
+            return Err(e);
         }
         let text = crate::sync::public_net::bounded_text(response, REPLY_LIMIT)
             .with_context(|| t!("sync-jmap-couldnt-read-the-jmap-servers-reply"))?;
@@ -3179,9 +3183,8 @@ impl Session {
         );
         let response = self.get_following(&url)?;
         let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(anyhow::Error::new(AccessFailure::Authentication)
-                .context(t!("sync-jmap-the-jmap-server-no-longer-accepts")));
+        if let Some(e) = self.refused(&response) {
+            return Err(e);
         }
         if status == reqwest::StatusCode::NOT_FOUND {
             bail!(t!("sync-jmap-message-no-longer-exists-on-the"));
@@ -3372,9 +3375,8 @@ impl Session {
             .send()
             .map_err(|e| transport(e, "upload"))?;
         let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(anyhow::Error::new(AccessFailure::Authentication)
-                .context(t!("sync-jmap-the-jmap-server-no-longer-accepts")));
+        if let Some(e) = self.refused(&response) {
+            return Err(e);
         }
         let text = crate::sync::public_net::bounded_text(response, SESSION_LIMIT)
             .with_context(|| t!("sync-jmap-couldnt-read-the-jmap-servers-answer"))?;
@@ -4912,9 +4914,8 @@ impl Session {
             .send()
             .map_err(|e| transport(e, "event-stream"))?;
         let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(anyhow::Error::new(AccessFailure::Authentication)
-                .context(t!("sync-jmap-the-jmap-server-no-longer-accepts")));
+        if let Some(e) = self.refused(&response) {
+            return Err(e);
         }
         ensure!(
             status.is_success(),

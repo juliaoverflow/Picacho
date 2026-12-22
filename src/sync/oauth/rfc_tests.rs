@@ -152,6 +152,7 @@ fn token_requests_carry_proofs_and_take_the_servers_nonce() {
         id: "app",
         secret: "",
         auth: ClientAuth::Basic,
+        issuer: "",
         dpop: Some(&key),
     };
     let (secret, _) = exchange(&format!("{origin}/token"), &[("grant_type", "x")], &client)
@@ -235,6 +236,7 @@ fn authorization_requests_are_pushed_where_the_server_takes_them() {
         id: "app",
         secret: "",
         auth: ClientAuth::Basic,
+        issuer: "",
         dpop: None,
     };
     let params = [("state", "s1"), ("code_challenge_method", "S256")];
@@ -288,7 +290,7 @@ fn key_files_are_told_from_secrets() {
 }
 
 /// RFC 7523 §2.2: a private key authenticates the client with a JWT for
-/// the token endpoint, naming its certificate; the key itself is never sent.
+/// the server, naming its certificate; the key itself is never sent.
 #[test]
 fn a_private_key_signs_the_clients_assertion() {
     let (pem, sha256) = key_and_certificate();
@@ -297,6 +299,7 @@ fn a_private_key_signs_the_clients_assertion() {
         id: "app-id",
         secret: &pem,
         auth: ClientAuth::Basic,
+        issuer: "https://id.example/tenant/",
         dpop: None,
     };
     let request = token_request(
@@ -328,12 +331,141 @@ fn a_private_key_signs_the_clients_assertion() {
     assert!(header["x5t"].is_string());
     assert_eq!(claims["iss"], "app-id");
     assert_eq!(claims["sub"], "app-id");
-    assert_eq!(claims["aud"], "https://id.example/token");
+    // RFC 10070 §4: the issuer as its metadata has it, alone and as text.
+    assert_eq!(header["typ"], "client-authentication+jwt");
+    assert_eq!(claims["aud"], "https://id.example/tenant/");
     let (iat, exp) = (
         claims["iat"].as_i64().unwrap(),
         claims["exp"].as_i64().unwrap(),
     );
     assert!(exp > iat && exp - iat <= 300);
+}
+
+/// RFC 10070 §4, §5: whichever endpoint an assertion goes to, it's for the
+/// issuer; none is made where the issuer isn't known.
+#[test]
+fn every_client_assertion_is_for_the_issuer() {
+    let pem = rsa_pem();
+    let (origin, server) = serve(4, |r| {
+        let assertion = r.form()["client_assertion"].clone();
+        assert_eq!(part(&assertion, 0)["typ"], "client-authentication+jwt");
+        assert_eq!(part(&assertion, 1)["aud"], "https://id.example");
+        match r.path.as_str() {
+            "/par" => json(
+                201,
+                serde_json::json!({ "request_uri": "urn:example:1", "expires_in": 60 }),
+            ),
+            _ => json(
+                200,
+                serde_json::json!({
+                    "access_token": "at", "token_type": "Bearer",
+                    "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                }),
+            ),
+        }
+    });
+    let metadata = Metadata {
+        authorization: "https://id.example/authorize".into(),
+        par: Some(format!("{origin}/par")),
+        require_par: true,
+        issuer: Some("https://id.example".into()),
+        ..Default::default()
+    };
+    let client = TokenClient {
+        id: "app",
+        secret: &pem,
+        auth: ClientAuth::Basic,
+        issuer: "https://id.example",
+        dpop: None,
+    };
+    authorization_url(&metadata, &[("state", "s1")], &client).unwrap();
+    exchange(&format!("{origin}/token"), &[("code", "c")], &client).unwrap();
+    // A device's request for a code goes the same way.
+    ask_token(&format!("{origin}/device"), &[("scope", "mail")], &client).unwrap();
+    token_exchange::exchange_for(
+        &format!("{origin}/exchange"),
+        "https://id.example",
+        ClientAuth::Basic,
+        &token_exchange::Subject {
+            account: "a".into(),
+            access_token: "mail".into(),
+            client_id: "app".into(),
+            client_secret: pem.clone(),
+            issuer: "https://id.example".into(),
+        },
+        None,
+        "",
+    )
+    .unwrap();
+    server.join().unwrap();
+
+    let unknown = TokenClient {
+        issuer: "",
+        ..client
+    };
+    assert!(exchange("https://id.example/token", &[], &unknown).is_err());
+}
+
+/// Microsoft Entra and Okta document the endpoint as the audience: they
+/// get it, typed as before RFC 10070, and only for endpoints of their own.
+#[test]
+fn entra_and_okta_get_the_audience_they_document() {
+    let key = assertion::ClientKey::parse(&rsa_pem()).unwrap();
+    let made = |issuer: &str, endpoint: &str| {
+        let jwt = key.assertion("app", issuer, endpoint).unwrap();
+        let text = |i, name: &str| part(&jwt, i)[name].as_str().unwrap().to_owned();
+        (text(0, "typ"), text(1, "aud"))
+    };
+    for (issuer, endpoint) in [
+        (
+            "https://login.microsoftonline.com/72f988bf/v2.0",
+            "https://login.microsoftonline.com/72f988bf/oauth2/v2.0/token",
+        ),
+        (
+            "https://sts.windows.net/72f988bf/",
+            "https://login.microsoftonline.com/72f988bf/oauth2/token",
+        ),
+        (
+            "https://login.microsoftonline.us/72f988bf/v2.0",
+            "https://login.microsoftonline.us/72f988bf/oauth2/v2.0/token",
+        ),
+        (
+            "https://acme.okta.com/oauth2/default",
+            "https://acme.okta.com/oauth2/default/v1/token",
+        ),
+    ] {
+        assert_eq!(
+            made(issuer, endpoint),
+            ("JWT".to_owned(), endpoint.to_owned())
+        );
+    }
+    // Another server naming their endpoints as its own (the attack RFC 10070
+    // is about), one organization's another's, and lookalikes.
+    for (issuer, endpoint) in [
+        (
+            "https://evil.example",
+            "https://login.microsoftonline.com/72f988bf/oauth2/v2.0/token",
+        ),
+        ("https://evil.okta.com", "https://acme.okta.com/v1/token"),
+        (
+            "https://login.microsoftonline.com/72f988bf/v2.0",
+            "https://evil.example/token",
+        ),
+        ("https://notokta.com", "https://notokta.com/v1/token"),
+        (
+            "https://login.microsoftonline.com.evil.example",
+            "https://login.microsoftonline.com.evil.example/token",
+        ),
+        (
+            "https://id.example/realms/staff",
+            "https://id.example/realms/staff/protocol/openid-connect/token",
+        ),
+    ] {
+        assert_eq!(
+            made(issuer, endpoint),
+            ("client-authentication+jwt".to_owned(), issuer.to_owned())
+        );
+    }
 }
 
 /// RFC 7523 §2.1: a service account's grant names the address it acts
@@ -385,6 +517,8 @@ fn a_service_account_signs_in_and_renews_without_a_browser() {
         let jwt = &request.form()["assertion"];
         let (header, claims) = (part(jwt, 0), part(jwt, 1));
         assert_eq!(header["kid"], "kid-1");
+        // A grant, not a client's assertion: as Google documents it.
+        assert_eq!(header["typ"], "JWT");
         assert_eq!(claims["iss"], "robot@project.iam.gserviceaccount.com");
         assert_eq!(claims["sub"], "ana@example.com");
         assert_eq!(claims["aud"], format!("{origin}/token"));
@@ -409,12 +543,16 @@ fn revoking_with_a_key_sends_an_assertion() {
     let (origin, server) = serve(1, |r| {
         let form = r.form();
         assert!(!form.contains_key("client_secret"));
-        assert!(form.contains_key("client_assertion"));
+        assert_eq!(
+            part(&form["client_assertion"], 1)["aud"],
+            "https://id.example"
+        );
         assert_eq!(form["token"], "rt");
         json(200, serde_json::json!({}))
     });
     revoke(
         &format!("{origin}/revoke"),
+        "https://id.example",
         "app",
         &Secret {
             refresh_token: "rt".into(),

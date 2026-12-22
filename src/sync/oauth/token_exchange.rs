@@ -24,6 +24,8 @@ pub struct Subject {
     pub client_id: String,
     /// The client's secret or key, where it has one.
     pub client_secret: String,
+    /// The issuer the account signs in with, as the account has it.
+    pub issuer: String,
 }
 impl std::fmt::Debug for Subject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -40,12 +42,13 @@ pub fn same_issuer(a: &str, b: &str) -> bool {
     a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
 }
 
-/// Asks `token_endpoint` for an access token for `resource` (RFC 8707,
+/// Asks `token_endpoint`, `issuer`'s, for an access token for `resource` (RFC 8707,
 /// where known) and `scope`, in exchange for `subject`'s (§2.1). Only an
 /// access token is taken back (§2.2.1 `issued_token_type`), and only one
 /// sent as Bearer: the request has no DPoP key to bind one to.
 pub(super) fn exchange_for(
     token_endpoint: &str,
+    issuer: &str,
     auth: ClientAuth,
     subject: &Subject,
     resource: Option<&str>,
@@ -71,6 +74,7 @@ pub(super) fn exchange_for(
         id: &subject.client_id,
         secret: &subject.client_secret,
         auth,
+        issuer,
         dpop: None,
     };
     let answer = ask_token(token_endpoint, &fields, &client)?;

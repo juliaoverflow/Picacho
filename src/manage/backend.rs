@@ -1133,7 +1133,8 @@ impl Backend {
             self.check_login(&account, &mut secret)
         };
         if let Err(e) = checked {
-            if keep {
+            // Not for tokens whose sign-in the server wants made again.
+            if keep && !crate::sync::oauth::step_up::needs_sign_in(&e) {
                 *self.pending.lock().unwrap() = Some(Pending {
                     account,
                     taken: taken.to_vec(),
@@ -1239,6 +1240,10 @@ impl Backend {
         let _route = crate::sync::proxy::scope(&who.id);
         if crate::sync::oauth::refresh(who, &mut s)? {
             self.save_credentials(&who.id, &s)?;
+        }
+        if who.oauth {
+            use crate::sync::oauth::step_up::{Holder, used};
+            used(&s.access_token, Holder::account(who));
         }
         Ok(s)
     }
@@ -1418,8 +1423,8 @@ impl Backend {
             let route = crate::sync::proxy::Route::account(&a.id).pinned();
             std::thread::spawn(move || {
                 let _route = route.enter();
-                if let Some(endpoint) = crate::sync::oauth::revocation_endpoint(&a) {
-                    let _ = crate::sync::oauth::revoke(&endpoint, &a.client_id, &secret);
+                if let Some((endpoint, issuer)) = crate::sync::oauth::revocation_endpoint(&a) {
+                    let _ = crate::sync::oauth::revoke(&endpoint, &issuer, &a.client_id, &secret);
                 }
             });
         }

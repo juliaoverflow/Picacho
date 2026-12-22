@@ -1840,6 +1840,12 @@ sync-oauth-device-expired = תוקף הקוד פג. נסה שוב.
 
 sync-oauth-device-not-offered = החשבון הזה לא יכול להיכנס במכשיר אחר.
 
+sync-oauth-step-up-sign-in-again = השרת דורש כניסה עדכנית או חזקה יותר. היכנסו שוב.
+
+sync-oauth-step-up-still-refused = השרת עדיין לא מקבל את הכניסה הזאת. שאלו את מנהל השרת מה נדרש.
+
+sync-oauth-step-up-unmet = שירות הכניסה לא יכול לבצע את הכניסה שהשרת דורש. פנו למנהל המערכת שלכם.
+
 sync-sieve-this-server-cant-add-invitations = השרת הזה אינו יכול להוסיף הזמנות ללוח השנה ממסנן.
 
 sync-sieve-only-one-filter-can-add = רק מסנן אחד יכול להוסיף הזמנות ללוח השנה.

@@ -2671,6 +2671,12 @@ sync-oauth-device-expired = コードの有効期限が切れました。もう�
 
 sync-oauth-device-not-offered = このアカウントは別のデバイスでサインインできません。
 
+sync-oauth-step-up-sign-in-again = サーバーがより新しい、またはより強力なサインインを求めています。もう一度サインインしてください。
+
+sync-oauth-step-up-still-refused = サーバーはまだこのサインインを受け付けません。必要な条件をサーバーの管理者に確認してください。
+
+sync-oauth-step-up-unmet = サインインサービスは、サーバーが求める方法でサインインできません。管理者に問い合わせてください。
+
 sync-sieve-this-server-cant-add-invitations = このサーバーはフィルターで招待をカレンダーに追加できません。
 
 sync-sieve-only-one-filter-can-add = 招待をカレンダーに追加できるフィルターは1つだけです。

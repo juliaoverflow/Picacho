@@ -2777,6 +2777,12 @@ sync-oauth-device-expired = El código caducó. Inténtalo de nuevo.
 
 sync-oauth-device-not-offered = Esta cuenta no puede iniciar sesión en otro dispositivo.
 
+sync-oauth-step-up-sign-in-again = El servidor pide un inicio de sesión más reciente o más seguro. Vuelve a iniciar sesión.
+
+sync-oauth-step-up-still-refused = El servidor sigue sin aceptar este inicio de sesión. Pregunta a su administrador qué necesita.
+
+sync-oauth-step-up-unmet = El servicio de inicio de sesión no puede cumplir lo que pide el servidor. Consulta a tu administrador.
+
 sync-sieve-this-server-cant-add-invitations = Este servidor no puede añadir invitaciones al calendario desde un filtro.
 
 sync-sieve-only-one-filter-can-add = Solo un filtro puede añadir invitaciones al calendario.

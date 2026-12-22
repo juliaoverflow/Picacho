@@ -583,3 +583,35 @@ changed ciphertexts, ephemeral keys and wrapped keys opening nothing, small-orde
 key usage, separate signing and encryption certificates in either order, half an identity, which certificate signs and which is written to, SMIMEEncryptionKeyPreference and SMIMECapabilities sent and learned, a stranger's ML-KEM certificate not displacing a kept one, a given-up ML-KEM certificate dropped on newer mail only.
 
 Not verified here: certificates from a real authority, or another mail app reading or writing this mail (Outlook, Apple Mail and Thunderbird weren't tried); importing such a file through the window; X25519 against anything but Bouncy Castle, since `openssl cms` can't; Ed25519 and X25519 keys on security keys, which aren't supported; OpenSSL 3.1 to 3.5; Android, iOS, macOS and Windows builds.
+
+## OAuth: step-up authentication (RFC 9470), client assertions (RFC 10070), cross-device review (RFC 10027) (December 21, 2026)
+
+Verified on Linux x86_64: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh` and `python3 scripts/l10n/coverage.py --check` pass.
+`cargo test -q --locked`: 5058 passed, 48 ignored, 15 failed, none of them about sign-in.
+Fourteen need the trained `otp-v2.bin`, which isn't in Git, and fail the same way without these changes; `sorting_a_large_inbox_is_quick` measures time and failed on a busy computer, passing in a smaller run.
+The code for another device looked at on the headless desktop in light and dark (the `devicecode` dev driver command).
+Microsoft's, Okta's and Google's documentation read for the audience and type of their assertions, on this date.
+
+Tests cover, against loopback servers: a step-up challenge reported by the JMAP, CalDAV, Gmail and Graph (`rest.rs`) and Exchange clients and a WebSocket's handshake;
+an organization's sign-in refused, made again with `acr_values` and `max_age` in a signed, pushed request, and refused again without another request or sign-in;
+a CalDAV server wanting a newer sign-in given a browser's token and not an exchanged one, with `max_age` in the address; the parameters in a request for a device's code;
+malformed, repeated, oversized and unterminated challenges, other schemes' and other errors'; a renewed token counted as the same sign-in; `unmet_authentication_requirements`;
+`aud` and `typ` of the assertions sent to the token, pushed request, device, exchange and revocation endpoints; Entra's and Okta's exceptions, and other servers naming their endpoints; a service account's grant as before.
+
+The two changes together, with the trained models in place: `cargo test -q --locked --no-fail-fast` passes.
+
+Not verified here: a real server sending a step-up challenge, or a real sign-in service taking `acr_values`, `max_age` or either form of assertion (no provider was contacted with credentials); Okta behind an organization's own domain, AD FS and other older servers with the issuer as `aud`; Pinal's API sending the challenge; Android, iOS, macOS and Windows builds.
+
+## S/MIME capabilities in certificates: RFC 4262 (December 21, 2026)
+
+Verified on Linux x86_64 with OpenSSL 4.1.1: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh` and `cargo test -q --locked smime` (142 passed, 1 ignored) pass.
+`cargo test -q --locked` run twice: 5053 passed, 14 failed, 48 ignored, then 5051 passed, 16 failed, 48 ignored.
+The 14 are `local_ai` tests wanting the trained `otp-v2.bin`, which isn't in Git; the same 14 fail without this change.
+The other two, `the_background_waits_for_the_command_line_to_finish` and `a_note_moves_whole_on_its_caldav_server`, failed only in the second run, on a busy machine, and each passed three times alone.
+
+Tests cover, with certificates made for them that carry the extension: AES-256 GCM and CBC listed first, for RSA, EC, X25519, X448 and ML-KEM-768 keys, the mail sent and opened again; no extension; only weak, unknown or unrelated algorithms, or none; an OID with an arc past 64 bits;
+malformed lists, every truncation of a good one and each of its octets changed, one over 4096 octets, the extension twice, and marked critical;
+a list learned from signed mail a second before the certificate began, at that second and a minute later, each way round; a real signed message whose list goes to the encryption certificate it names; mail from before a renewal with the same key, which verifies with the new certificate;
+one message to recipients known by their certificate, by their mail and not at all.
+
+Not verified here: a certificate from a real authority that carries the extension, or another mail app opening mail sent because of one; OpenSSL older than 4.1.1; Android, iOS, macOS and Windows builds.

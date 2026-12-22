@@ -8,6 +8,7 @@ fn public(id: &str) -> TokenClient<'_> {
         id,
         secret: "",
         auth: ClientAuth::Basic,
+        issuer: "",
         dpop: None,
     }
 }
@@ -51,6 +52,7 @@ fn the_code_is_shown_and_the_tokens_come_once_allowed() {
         &format!("{origin}/device"),
         &public("app"),
         "mail offline_access",
+        None,
     )
     .unwrap();
     assert_eq!(pending.prompt.user_code, "WDJB-MJHT");
@@ -75,6 +77,37 @@ fn the_code_is_shown_and_the_tokens_come_once_allowed() {
     assert_eq!(secret.access_token, "at");
     assert_eq!(secret.refresh_token, "rt");
     assert_eq!(polls.load(Ordering::SeqCst), 2);
+    server.join().unwrap();
+}
+
+/// What a server wanted of the sign-in (RFC 9470) goes with the request
+/// for a code.
+#[test]
+fn a_step_up_is_asked_for_on_the_other_device_too() {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::WWW_AUTHENTICATE,
+        r#"Bearer error="insufficient_user_authentication", acr_values="gold", max_age="60""#
+            .parse()
+            .unwrap(),
+    );
+    let holder = step_up::Holder::dav("device-test");
+    step_up::used("device-token", holder.clone());
+    step_up::refused("device-token", &headers).unwrap();
+    let wanted = step_up::wanted(&holder);
+    let (origin, server) = serve(1, |r| {
+        let form = r.form();
+        assert_eq!(form["acr_values"], "gold");
+        assert_eq!(form["max_age"], "60");
+        json(400, serde_json::json!({ "error": "invalid_request" }))
+    });
+    let asked = start(
+        &format!("{origin}/device"),
+        &public("app"),
+        "mail",
+        wanted.as_ref(),
+    );
+    assert!(asked.is_err());
     server.join().unwrap();
 }
 
@@ -124,7 +157,7 @@ fn answers_without_a_usable_code_are_refused() {
         serde_json::json!({ "device_code": "d", "user_code": "U\u{7}", "verification_uri": "https://id.example/d" }),
     ] {
         let (origin, server) = serve(1, move |_| json(200, answer.clone()));
-        assert!(start(&format!("{origin}/device"), &public("app"), "").is_err());
+        assert!(start(&format!("{origin}/device"), &public("app"), "", None).is_err());
         server.join().unwrap();
     }
 }

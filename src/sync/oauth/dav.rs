@@ -89,8 +89,13 @@ impl DavTokens {
         self.expires_at <= now + RENEW_BEFORE
     }
     /// Makes the access token's DPoP key known to the clients it's used
-    /// with (`dav::Client::with_token`), where it's bound to one.
+    /// with (`dav::Client::with_token`), where it's bound to one, and whose
+    /// sign-in the token is, for a server that wants another (RFC 9470).
     pub fn bind(&self) {
+        step_up::used(
+            &self.access_token,
+            step_up::Holder::dav(&self.token_endpoint),
+        );
         if self.dpop {
             dpop::remember(&self.access_token, &self.dpop_key);
         }
@@ -314,7 +319,9 @@ fn dav_scopes(found: &DavSignIn) -> String {
 /// the sign-in page, where given. `subjects` gives the signed-in accounts'
 /// tokens from an issuer: where the server's authorization server is one
 /// of theirs and exchanges tokens, one of them is exchanged instead
-/// (RFC 8693), and the browser opens only if none is taken.
+/// (RFC 8693), and the browser opens only if none is taken. Not where the
+/// server wants a more recent or stronger sign-in (RFC 9470): an exchanged
+/// token stands for the account's.
 pub fn sign_in(
     given: &str,
     service: &str,
@@ -326,7 +333,11 @@ pub fn sign_in(
 ) -> Result<DavTokens> {
     let found = find_sign_in(given, service, tls)?;
     let metadata = &found.metadata;
-    if let Some(tokens) = exchanged(&found, subjects) {
+    let holder = step_up::Holder::dav(&metadata.token);
+    let step_up = step_up::wanted(&holder);
+    if step_up.is_none()
+        && let Some(tokens) = exchanged(&found, subjects)
+    {
         return Ok(tokens);
     }
     let kept = metadata
@@ -369,14 +380,16 @@ pub fn sign_in(
     if let Some(jkt) = &jkt {
         params.push(("dpop_jkt", jkt));
     }
+    params.extend(step_up.iter().flat_map(|wanted| wanted.params()));
     let client = TokenClient {
         id: &client_id,
         secret: "",
         auth: metadata.client_auth,
+        issuer: metadata.issuer.as_deref().unwrap_or_default(),
         dpop: dpop.as_ref(),
     };
     let url = authorization_url(metadata, &params, &client)?;
-    let code = zeroize::Zeroizing::new(browser.code(&url, &cancel)?);
+    let code = zeroize::Zeroizing::new(step_up::answered(&holder, browser.code(&url, &cancel))?);
     let mut fields = vec![
         ("code", code.as_str()),
         ("redirect_uri", browser.redirect.as_str()),
@@ -404,6 +417,7 @@ pub fn sign_in(
         ..Default::default()
     };
     check_lengths(&tokens)?;
+    step_up::signed_in(&tokens.access_token, holder, step_up);
     tokens.bind();
     Ok(tokens)
 }
@@ -424,6 +438,7 @@ pub(super) fn exchanged(
     subjects(issuer).into_iter().find_map(|subject| {
         let secret = token_exchange::exchange_for(
             &metadata.token,
+            issuer,
             metadata.client_auth,
             &subject,
             found.resource.as_deref(),
@@ -443,6 +458,7 @@ pub(super) fn exchanged(
             ..Default::default()
         };
         check_lengths(&tokens).ok()?;
+        tokens.bind();
         Some(tokens)
     })
 }
@@ -455,8 +471,14 @@ pub fn renew_exchanged(tokens: &mut DavTokens, subject: &token_exchange::Subject
     if !tokens.expiring(chrono::Utc::now().timestamp()) {
         return Ok(false);
     }
+    // Only an assertion names the issuer; found again from the account's.
+    let issuer = match assertion::Credential::of(&subject.client_secret) {
+        assertion::Credential::Key => sso_metadata(&subject.issuer)?.issuer,
+        _ => None,
+    };
     let secret = token_exchange::exchange_for(
         &tokens.token_endpoint,
+        issuer.as_deref().unwrap_or_default(),
         ClientAuth::Basic,
         subject,
         Some(tokens.resource.as_str()),
@@ -517,6 +539,7 @@ pub fn renew(tokens: &mut DavTokens) -> Result<bool> {
         id: &tokens.client_id,
         secret: "",
         auth: ClientAuth::Basic,
+        issuer: "",
         dpop: dpop.as_ref(),
     };
     let (next, _) = exchange(&tokens.token_endpoint, &fields, &client)?;
@@ -531,6 +554,7 @@ pub fn renew(tokens: &mut DavTokens) -> Result<bool> {
         renewed.refresh_token = next.refresh_token;
     }
     check_lengths(&renewed)?;
+    step_up::renewed(&tokens.access_token, &renewed.access_token);
     renewed.bind();
     *tokens = renewed;
     Ok(true)
@@ -545,6 +569,7 @@ pub fn give_up(tokens: &DavTokens) -> Result<()> {
     }
     revoke(
         &tokens.revocation_endpoint,
+        "",
         &tokens.client_id,
         &Secret {
             access_token: tokens.access_token.clone(),

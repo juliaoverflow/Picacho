@@ -596,9 +596,9 @@ fn endpoints(account: &Account) -> (&'static str, &'static str, &'static str) {
 /// once the account is removed here: the refresh token where there is one
 /// (which also ends its access tokens, §2.1), else the access token. A
 /// client with a secret authenticates with it (§2.1: confidential clients
-/// must). Best effort: a server that can't is left alone; the token
-/// expires there in time.
-pub fn revoke(endpoint: &str, client_id: &str, secret: &Secret) -> Result<()> {
+/// must). `issuer`: the server's identifier, where it's known. Best effort:
+/// a server that can't is left alone; the token expires there in time.
+pub fn revoke(endpoint: &str, issuer: &str, client_id: &str, secret: &Secret) -> Result<()> {
     ensure!(
         endpoint.starts_with("https://") || cfg!(test),
         t!("sync-oauth-tokens-are-only-given-up-over")
@@ -616,6 +616,7 @@ pub fn revoke(endpoint: &str, client_id: &str, secret: &Secret) -> Result<()> {
         id: client_id,
         secret: &secret.client_secret,
         auth: ClientAuth::Post,
+        issuer,
         dpop: None,
     };
     // §2.2: 200 whether or not the token was still good; §2.2.1's
@@ -662,8 +663,10 @@ pub fn logout_url(
 /// such an endpoint: Google's own; a JMAP server's, an organization's
 /// identity provider's or Pinal's, from its metadata's
 /// `revocation_endpoint` (RFC 8414 §2). Microsoft's identity platform has
-/// none (tokens are revoked from the account's own page).
-pub fn revocation_endpoint(account: &Account) -> Option<String> {
+/// none (tokens are revoked from the account's own page). Beside it, the
+/// issuer's identifier, empty where it isn't needed (Google's and Pinal's
+/// clients sign no assertions).
+pub fn revocation_endpoint(account: &Account) -> Option<(String, String)> {
     if !account.oauth {
         return None;
     }
@@ -671,18 +674,15 @@ pub fn revocation_endpoint(account: &Account) -> Option<String> {
         return pinal_endpoints(&http().ok()?)
             .ok()?
             .revocation
-            .map(|u| u.to_string());
+            .map(|u| (u.to_string(), String::new()));
     }
+    let named = |m: Metadata| Some((m.revocation?, m.issuer.unwrap_or_default()));
     if let Some(sso) = &account.sso {
-        return sso_metadata(&sso.issuer).ok()?.revocation;
+        return named(sso_metadata(&sso.issuer).ok()?);
     }
     match account.provider {
-        Provider::Gmail => Some("https://oauth2.googleapis.com/revoke".into()),
-        Provider::Jmap => {
-            jmap_metadata(&account.incoming_host, account.incoming_port)
-                .ok()?
-                .revocation
-        }
+        Provider::Gmail => Some(("https://oauth2.googleapis.com/revoke".into(), String::new())),
+        Provider::Jmap => named(jmap_metadata(&account.incoming_host, account.incoming_port).ok()?),
         _ => None,
     }
 }
@@ -1033,6 +1033,9 @@ impl Browser {
             ))));
         }
         if let Some(error) = params.get("error") {
+            if let Some(unmet) = step_up::unmet(error) {
+                return Some(Err(unmet));
+            }
             return Some(Err(anyhow::anyhow!(if error == "access_denied" {
                 t!("sync-oauth-sign-in-was-cancelled").to_owned()
             } else {
@@ -1266,6 +1269,8 @@ pub struct Grant {
     /// Issued for a service account acting as the account's address, which
     /// no ID token names.
     asserted: bool,
+    /// What a server wanted of this sign-in, asked for with it (RFC 9470).
+    step_up: Option<step_up::Requirements>,
 }
 impl Grant {
     fn issuer(&self, provider: Provider, own_endpoints: bool) -> Issuer<'_> {
@@ -1378,7 +1383,12 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         url.query_pairs_mut()
             .append_pair("prompt", "select_account");
     }
-    let code = browser.code(&url, &cancel)?;
+    let holder = step_up::Holder::account(account);
+    let step_up = step_up::wanted(&holder);
+    if let Some(wanted) = &step_up {
+        url.query_pairs_mut().extend_pairs(wanted.params());
+    }
+    let code = step_up::answered(&holder, browser.code(&url, &cancel))?;
     Ok(Grant {
         code,
         redirect: browser.redirect.clone(),
@@ -1391,6 +1401,7 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         dpop_key: String::new(),
         tokens: None,
         asserted: false,
+        step_up,
     })
 }
 
@@ -1491,6 +1502,9 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
     if let Some(jkt) = &jkt {
         params.push(("dpop_jkt", jkt));
     }
+    let holder = step_up::Holder::account(account);
+    let step_up = step_up::wanted(&holder);
+    params.extend(step_up.iter().flat_map(|wanted| wanted.params()));
     let url = authorization_url(
         &metadata,
         &params,
@@ -1498,10 +1512,11 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
             id: &client_id,
             secret: &account.client_secret,
             auth: metadata.client_auth,
+            issuer: metadata.issuer.as_deref().unwrap_or_default(),
             dpop: dpop.as_ref(),
         },
     )?;
-    let code = browser.code(&url, &cancel)?;
+    let code = step_up::answered(&holder, browser.code(&url, &cancel))?;
     Ok(Grant {
         code,
         redirect: browser.redirect.clone(),
@@ -1514,6 +1529,7 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
         dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
         tokens: None,
         asserted: false,
+        step_up,
     })
 }
 
@@ -1579,6 +1595,9 @@ fn authorize_sso(
     if let Some(jkt) = &jkt {
         params.push(("dpop_jkt", jkt));
     }
+    let holder = step_up::Holder::account(account);
+    let step_up = step_up::wanted(&holder);
+    params.extend(step_up.iter().flat_map(|wanted| wanted.params()));
     let url = authorization_url(
         &metadata,
         &params,
@@ -1586,10 +1605,11 @@ fn authorize_sso(
             id: &client_id,
             secret: if given { &account.client_secret } else { "" },
             auth: metadata.client_auth,
+            issuer: metadata.issuer.as_deref().unwrap_or_default(),
             dpop: dpop.as_ref(),
         },
     )?;
-    let code = browser.code(&url, &cancel)?;
+    let code = step_up::answered(&holder, browser.code(&url, &cancel))?;
     Ok(Grant {
         code,
         redirect: browser.redirect.clone(),
@@ -1602,6 +1622,7 @@ fn authorize_sso(
         dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
         tokens: None,
         asserted: false,
+        step_up,
     })
 }
 
@@ -1682,12 +1703,18 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
         } else {
             ClientAuth::Post
         },
+        issuer: grant.issuer.as_deref().unwrap_or_default(),
         dpop: dpop.as_ref(),
     };
     let (mut secret, value) = match grant.tokens.as_deref() {
         Some((secret, value)) => (secret.clone(), value.clone()),
         None => exchange(token, &fields, &client)?,
     };
+    step_up::signed_in(
+        &secret.access_token,
+        step_up::Holder::account(account),
+        grant.step_up.clone(),
+    );
     secret.client_secret = account.client_secret.clone();
     secret.dpop_key = grant.dpop_key.clone();
     if grant.asserted {
@@ -1868,6 +1895,9 @@ struct PinalRequest {
     nonce: String,
     /// The scopes asked for.
     scope: String,
+    /// What a server wanted of this sign-in (RFC 9470), and whose it is.
+    step_up: Option<step_up::Requirements>,
+    holder: step_up::Holder,
 }
 /// What a Pinal sign-in asks for beyond the mail scopes: a key grant to
 /// `zk_pub` (`sync::za::grant`), and `extra` scopes (`PINAL_PIM_SCOPES`).
@@ -1912,12 +1942,19 @@ fn pinal_request(hint: &str, hosted: bool, ask: PinalAsk<'_>) -> Result<PinalReq
     if let Some(zk_pub) = ask.zk_pub {
         url.query_pairs_mut().append_pair("zk_pub", zk_pub);
     }
+    let holder = step_up::Holder::pinal(hint);
+    let step_up = step_up::wanted(&holder);
+    if let Some(wanted) = &step_up {
+        url.query_pairs_mut().extend_pairs(wanted.params());
+    }
     Ok(PinalRequest {
         url,
         endpoints,
         browser,
         nonce,
         scope,
+        step_up,
+        holder,
     })
 }
 /// Turns Pinal's code into tokens and says whose mailbox they open.
@@ -1935,9 +1972,15 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<PinalSignedIn> {
             id: &client_id,
             secret: "",
             auth: ClientAuth::Basic,
+            issuer: "",
             dpop: None,
         },
     )?;
+    step_up::signed_in(
+        &secret.access_token,
+        request.holder.clone(),
+        request.step_up.clone(),
+    );
     let (mut who, mut subject) = checked_identity(
         value["id_token"].as_str().unwrap_or_default(),
         &client_id,
@@ -2051,7 +2094,7 @@ pub fn pinal(
     answered: &dyn Fn(),
 ) -> Result<PinalSignedIn> {
     let request = pinal_request(hint, bundled(), ask)?;
-    let code = request.browser.code(&request.url, &cancel)?;
+    let code = step_up::answered(&request.holder, request.browser.code(&request.url, &cancel))?;
     answered();
     let signed_in = pinal_redeem(&request, &code)?;
     ensure!(
@@ -2085,13 +2128,16 @@ struct TokenClient<'a> {
     id: &'a str,
     secret: &'a str,
     auth: ClientAuth,
+    /// The server's issuer identifier (RFC 8414), exactly as its metadata
+    /// has it: whom an assertion is for. Empty where the client signs none.
+    issuer: &'a str,
     dpop: Option<&'a dpop::DpopKey>,
 }
 /// A token request: `fields` and the client, which a public client names
 /// in the body (RFC 6749 §3.2.1) and a confidential one authenticates as
 /// its server asks (§2.3.1): with HTTP Basic, the id and secret each
 /// form-encoded first, or both in the body; or with a JWT it signs for
-/// this endpoint (RFC 7523 §2.2). A service account's key file is never
+/// this server (RFC 7523 §2.2). A service account's key file is never
 /// sent: it signs grants (`assertion::ServiceAccount`), not requests.
 fn token_request(
     http: &reqwest::blocking::Client,
@@ -2110,7 +2156,7 @@ fn token_request(
         }
         assertion::Credential::Key => {
             let key = assertion::ClientKey::parse(client.secret)?;
-            assertion = key.assertion(client.id, endpoint)?;
+            assertion = key.assertion(client.id, client.issuer, endpoint)?;
             fields.push(("client_id", client.id));
             fields.push(("client_assertion_type", assertion::CLIENT_ASSERTION_TYPE));
             fields.push(("client_assertion", &assertion));
@@ -2336,16 +2382,19 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
         );
     }
     let found_token;
+    let mut issuer = None;
     let (token, scope, auth) = if account.service == Service::Pinal {
         found_token = pinal_endpoints(&http()?)?.token.to_string();
         (found_token.as_str(), "", ClientAuth::Basic)
     } else if account.provider == Provider::Jmap {
         let metadata = jmap_metadata(&account.incoming_host, account.incoming_port)?;
         found_token = metadata.token;
+        issuer = metadata.issuer;
         (found_token.as_str(), "", metadata.client_auth)
     } else if let Some(sso) = &account.sso {
         let metadata = sso_metadata(&sso.issuer)?;
         found_token = metadata.token;
+        issuer = metadata.issuer;
         (found_token.as_str(), "", metadata.client_auth)
     } else {
         let (_, token, scope) = endpoints(account);
@@ -2376,9 +2425,11 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
         id: &account.client_id,
         secret: &secret.client_secret,
         auth,
+        issuer: issuer.as_deref().unwrap_or_default(),
         dpop: dpop.as_ref(),
     };
     let (next, _) = exchange(token, &fields, &client)?;
+    step_up::renewed(&secret.access_token, &next.access_token);
     secret.access_token = next.access_token;
     secret.expires_at = next.expires_at;
     secret.dpop = next.dpop;
@@ -2398,6 +2449,7 @@ mod jar_exchange_tests;
 pub(crate) mod jose;
 #[cfg(test)]
 mod rfc_tests;
+pub mod step_up;
 #[cfg(test)]
 pub(crate) mod test_server;
 pub mod token_exchange;
@@ -2621,8 +2673,8 @@ mod tests {
         let mut gmail = Account::new(Provider::Gmail);
         gmail.oauth = true;
         assert_eq!(
-            revocation_endpoint(&gmail).as_deref(),
-            Some("https://oauth2.googleapis.com/revoke")
+            revocation_endpoint(&gmail),
+            Some(("https://oauth2.googleapis.com/revoke".into(), String::new()))
         );
         let mut outlook = Account::new(Provider::Outlook);
         outlook.oauth = true;
@@ -2661,7 +2713,7 @@ mod tests {
         });
         assert_eq!(
             revocation_endpoint(&sso),
-            Some(format!("{origin}/with/revoke"))
+            Some((format!("{origin}/with/revoke"), format!("{origin}/with")))
         );
         sso.sso = Some(crate::manage::model::Sso {
             issuer: format!("{origin}/without"),
@@ -2681,12 +2733,12 @@ mod tests {
             client_secret: "cs".into(),
             ..Default::default()
         };
-        revoke(&format!("{origin}/revoke"), "picacho", &secret).unwrap();
+        revoke(&format!("{origin}/revoke"), "", "picacho", &secret).unwrap();
         let access_only = Secret {
             access_token: "at".into(),
             ..Default::default()
         };
-        revoke(&format!("{origin}/revoke"), "picacho", &access_only).unwrap();
+        revoke(&format!("{origin}/revoke"), "", "picacho", &access_only).unwrap();
         let seen = server.join().unwrap();
         assert!(
             seen[0].ends_with(
@@ -2702,7 +2754,7 @@ mod tests {
         let (origin, server) = http_server(1, |_, _, _| {
             (400, r#"{"error":"unsupported_token_type"}"#.into())
         });
-        assert!(revoke(&format!("{origin}/revoke"), "picacho", &secret).is_err());
+        assert!(revoke(&format!("{origin}/revoke"), "", "picacho", &secret).is_err());
         server.join().unwrap();
     }
 
@@ -2729,6 +2781,7 @@ mod tests {
             id: "app:1",
             secret: "sécret/+",
             auth: ClientAuth::Basic,
+            issuer: "",
             dpop: None,
         });
         let expected = format!(
@@ -2741,6 +2794,7 @@ mod tests {
             id: "app",
             secret: "s",
             auth: ClientAuth::Post,
+            issuer: "",
             dpop: None,
         });
         assert_eq!(auth, None);
@@ -2752,6 +2806,7 @@ mod tests {
             id: "app",
             secret: "",
             auth: ClientAuth::Basic,
+            issuer: "",
             dpop: None,
         });
         assert_eq!(auth, None);
@@ -2798,6 +2853,7 @@ mod tests {
             id: "app",
             secret: "",
             auth: ClientAuth::Basic,
+            issuer: "",
             dpop: None,
         };
         assert!(exchange(&format!("{origin}/t"), &[], &client).is_ok());
@@ -3151,6 +3207,7 @@ mod tests {
                 dpop_key: String::new(),
                 tokens: None,
                 asserted: false,
+                step_up: None,
             };
             assert!(matches!(grant.issuer(Provider::Jmap, true), Issuer::Exact(i) if i == issuer));
             let grant = Grant {

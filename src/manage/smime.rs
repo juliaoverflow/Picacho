@@ -25,6 +25,8 @@ pub mod piv;
 mod profile;
 pub mod revocation;
 #[cfg(test)]
+mod rfc4262_tests;
+#[cfg(test)]
 pub(crate) mod rfc8550_tests;
 /// Ed25519 (RFC 8419) and ML-DSA (RFC 9882) signatures.
 mod signatures;

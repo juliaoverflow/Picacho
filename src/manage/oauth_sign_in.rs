@@ -116,3 +116,49 @@ fn kept_extra_scopes(account: &Account) -> String {
         .map(|s| s.extra_scopes)
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    /// A server's step-up challenge (RFC 9470) finds the account its token
+    /// was read for, so its next sign-in asks for what the server wants.
+    #[test]
+    fn a_challenge_is_noted_for_the_account_whose_token_it_refuses() -> Result<()> {
+        use crate::sync::oauth::step_up::{Holder, refused, wanted};
+        let path = std::env::temp_dir().join(format!("picacho-step-up-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(Store::open(&path)?));
+        let account = |email: &str| Account {
+            id: email.into(),
+            oauth: true,
+            email: email.into(),
+            incoming_host: "jmap.example".into(),
+            ..Account::new(Provider::Jmap)
+        };
+        let (ana, bo) = (account("ana@noted.example"), account("bo@noted.example"));
+        for a in [&ana, &bo] {
+            let secret = Secret {
+                access_token: format!("token of {}", a.email),
+                expires_at: chrono::Utc::now().timestamp() + 3600,
+                ..Default::default()
+            };
+            b.credentials
+                .lock()
+                .unwrap()
+                .insert(a.id.clone(), Ok(secret));
+            b.credentials(a)?;
+        }
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::WWW_AUTHENTICATE,
+            r#"Bearer error="insufficient_user_authentication", max_age="60""#.parse()?,
+        );
+        assert!(refused("token of ana@noted.example", &headers).is_some());
+        assert!(wanted(&Holder::account(&ana)).is_some());
+        assert!(wanted(&Holder::account(&bo)).is_none());
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+}

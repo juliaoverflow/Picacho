@@ -13,6 +13,11 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Servers can ask for a newer or stronger sign-in.** When a mail,
+  calendar or contacts server refuses a sign-in because it's too old or
+  wasn't strong enough (RFC 9470), Picacho says so, and signing in again
+  asks your organization's sign-in service for what the server wants. If
+  the server still refuses, Picacho tells you instead of asking again.
 - **Report Abuse.** A message's menu, under Sender, can report it to someone
   who can act on it: your own mail provider, or a domain that provably sent
   the message (its signature or server checks out, whatever the From line
@@ -35,6 +40,11 @@ same version in `Cargo.toml`.
   and your signed mail tells others which to encrypt to. Mail goes to
   someone's ML-KEM certificate when you have one, and as before otherwise.
   Settings → Encryption names each certificate's key.
+- **S/MIME certificates that say what their holder's app reads.** Where
+  someone's certificate lists it (RFC 4262), your first encrypted message to
+  them already uses AES-256 GCM if they prefer it, before they have sent you
+  signed mail. What their signed mail says since then counts over the
+  certificate. Encryption is never weaker than AES-256.
 - **Blocklist warnings in Sync Diagnostics.** Run Checks and Domain health
   now have a DNSBL row: it turns red when Spamhaus, SpamCop or PSBL lists
   your domain, its mail servers or your outgoing server, and shows the
@@ -3322,6 +3332,11 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **Client keys sign for one sign-in service only.** Where your
+  administrator gave Picacho a key instead of a client secret, what it signs
+  now names the sign-in service itself rather than an address the service
+  gave (RFC 10070), so another service can't get one it could use there.
+  Microsoft Entra and Okta get the address they document.
 - **Mail servers' certificates must name them properly.** IMAP, POP3,
   SMTP and ManageSieve connections accept a certificate only if its DNS
   names (or IP addresses) include the server, as RFC 9525 has it. One that

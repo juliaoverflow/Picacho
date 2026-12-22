@@ -69,6 +69,7 @@ fn a_client_with_a_key_signs_its_authorization_request() {
         id: "app",
         secret: &pem,
         auth: ClientAuth::Basic,
+        issuer: "",
         dpop: None,
     };
     let url = authorization_url(&metadata, &PARAMS, &client).unwrap();
@@ -100,6 +101,31 @@ fn a_client_with_a_key_signs_its_authorization_request() {
     assert!(!url.query_pairs().any(|(k, _)| k == "request"));
 }
 
+/// RFC 9101 §4: a number among the parameters is a JSON number.
+#[test]
+fn a_signed_requests_max_age_is_a_number() {
+    let pem = ec_pem();
+    let metadata = Metadata {
+        authorization: "https://id.example/authorize".into(),
+        issuer: Some("https://id.example".into()),
+        request_object_algs: vec!["ES256".into()],
+        ..Default::default()
+    };
+    let client = TokenClient {
+        id: "app",
+        secret: &pem,
+        auth: ClientAuth::Basic,
+        issuer: "https://id.example",
+        dpop: None,
+    };
+    let params = [("acr_values", "gold silver"), ("max_age", "300")];
+    let url = authorization_url(&metadata, &params, &client).unwrap();
+    let (_, object) = url.query_pairs().find(|(k, _)| k == "request").unwrap();
+    let claims = part(&object, 1);
+    assert_eq!(claims["max_age"], serde_json::json!(300));
+    assert_eq!(claims["acr_values"], "gold silver");
+}
+
 /// RFC 9126 §3 with RFC 9101: the signed request is what's pushed.
 #[test]
 fn a_signed_request_is_pushed() {
@@ -126,6 +152,7 @@ fn a_signed_request_is_pushed() {
         id: "app",
         secret: &pem,
         auth: ClientAuth::Basic,
+        issuer: "https://id.example",
         dpop: None,
     };
     let url = authorization_url(&metadata, &PARAMS, &client).unwrap();
@@ -150,6 +177,7 @@ fn signed_requests_required_need_a_key() {
             id: "app",
             secret,
             auth: ClientAuth::Basic,
+            issuer: "",
             dpop: None,
         };
         assert!(authorization_url(&metadata, &PARAMS, &client).is_err());
@@ -162,6 +190,7 @@ fn subject() -> token_exchange::Subject {
         access_token: "mail-token".into(),
         client_id: "picacho".into(),
         client_secret: String::new(),
+        issuer: "https://id.example".into(),
     }
 }
 
@@ -220,6 +249,7 @@ fn an_accounts_token_is_exchanged_for_a_dav_servers() {
     // Something other than an access token isn't kept.
     let wrong = token_exchange::exchange_for(
         &format!("{origin}/wrong"),
+        "https://id.example/",
         ClientAuth::Basic,
         &subject(),
         Some("https://dav.example/dav"),

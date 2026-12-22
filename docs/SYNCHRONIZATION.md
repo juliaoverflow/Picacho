@@ -853,8 +853,13 @@ That is the flow Picacho takes:
 - The browser step is the same as for Gmail and JMAP: PKCE (S256), a random state, a loopback redirect on `127.0.0.1`, and a `login_hint`. Scopes: `openid email profile offline_access` where listed, plus those the account or the domain's configuration names, always.
 - Mail servers get the access token with OAUTHBEARER, else XOAUTH2 (IMAP, POP3 AUTH, SMTP, ManageSieve), as the sign-in name if one is set, else the address. POP3 never sends the token as a password. Tokens renew at the issuer's token endpoint.
 - Client keys (RFC 7523 §2.2): an administrator's registration with a key instead of a secret takes a PEM private key (RSA of 2048 bits or more, or P-256), with its certificate where the provider wants it named.
-  Each token, revocation and pushed request then carries `client_assertion` (`iss` and `sub` the client id, `aud` the endpoint, five minutes;
-  `x5t` and `x5t#S256` from the certificate) in place of `client_secret`. The key lives where a client secret does (`Secret::client_secret`, in the keychain);
+  Each token, exchange, renewal, revocation, device and pushed request then carries `client_assertion` (`iss` and `sub` the client id, five minutes;
+  `x5t` and `x5t#S256` from the certificate) in place of `client_secret`.
+  As RFC 10070 has it, `aud` is the authorization server's issuer identifier alone, a string exactly as its metadata has it, whichever endpoint is asked, and `typ` is `client-authentication+jwt`; no assertion is made where the issuer isn't known.
+  Two providers document the endpoint asked as `aud` instead, and get that with `typ` `JWT`: Microsoft Entra (issuer and endpoint both at `login.microsoftonline.com`, `login.microsoftonline.us`, `login.partner.microsoftonline.cn` or `sts.windows.net`) and Okta (issuer and endpoint at the same host under `okta.com`, `oktapreview.com`, `okta-emea.com`, `okta-gov.com` or `okta.mil`).
+  Okta behind an organization's own domain can't be told apart and gets the issuer.
+  A service account's grant isn't client authentication (RFC 10070 §4, case A): it keeps `aud` the key file's `token_uri` and `typ` `JWT`, the only values Google documents.
+  A client's key lives where a client secret does (`Secret::client_secret`, in the keychain);
   `oauth::assertion::Credential` tells the two apart.
 - Pushed authorization requests (RFC 9126): where the metadata names a `pushed_authorization_request_endpoint`, the request's parameters are POSTed there first, authenticated as a token request, and the browser opens the authorization endpoint with only `client_id` and the `request_uri` it answered.
   A refused push falls back to the parameters in the address unless the metadata says `require_pushed_authorization_requests`.
@@ -863,9 +868,17 @@ That is the flow Picacho takes:
   `x5t` and `x5t#S256` from the certificate).
   It's pushed as `request` where pushing is used, else sent in the address with `client_id`, and `response_type` and `scope` repeated for OpenID Connect (Core §6.1).
   A server requiring signed requests gets no unsigned one: without a key it takes, the sign-in stops with an error.
+- Step-up authentication (RFC 9470, `oauth/step_up.rs`): a refusal whose Bearer or DPoP challenge says `insufficient_user_authentication` (JMAP and its WebSocket's handshake, CalDAV and CardDAV, Exchange with a token, the Gmail API and Microsoft Graph, Pinal's zero-access API) is `AccessFailure::Authentication` with a message of its own, and the token isn't renewed for it.
+  The next sign-in for that account, or that CalDAV or CardDAV server, asks for the challenge's `acr_values` and `max_age`, in the pushed or signed request where those are used (`max_age` a JSON number in a request object); on another device they go with the request for the code.
+  From a challenge, at most 8 `acr_values` of at most 256 visible ASCII characters (no `"` or `\`) and a `max_age` of digits that fits 32 bits are taken; a value that isn't one, or a parameter given twice, is left out. A `scope` in the challenge isn't asked for.
+  What's wanted is kept in memory, by a hash of the token refused, for at most 64 sign-ins; after a restart the server says it again.
+  Picacho never opens the browser for it by itself. A sign-in that asked for the same and is refused again says so instead of asking for another; one whose `max_age` has passed since (at least a minute) asks again.
+  An authorization server answering `unmet_authentication_requirements` is said to be unable to, and the next sign-in asks for nothing more until the server refuses again.
+  A token exchanged for an account's (RFC 8693) stands for that account's sign-in, so a CalDAV or CardDAV server wanting more is signed in to in the browser.
 - Signing in on another device (RFC 8628): where the metadata names a `device_authorization_endpoint` (and for Microsoft's own accounts, at `…/common/oauth2/v2.0/devicecode`), `oauth::device` asks it for a code with the same scopes, shows the code and `verification_uri` (`Backend::sign_in_device`), and polls the token endpoint at the interval given (5 s by default, `slow_down` adding 5 s, at most 60 s;
   at most 30 minutes in all) until `access_denied`, `expired_token` or tokens. Servers that register apps register Picacho once more for the device grant (no redirect), kept apart from the browser's registration.
   It's chosen on the sign-in screen, and taken by itself where the system browser can't be opened (`oauth::NoBrowser`).
+  **Open here** opens the address on this device too, which RFC 10027 (§5, §6.2.1.5) advises against; `docs/architecture/oauth.md` has why, and the review against that RFC.
   Google's device grant doesn't allow mail scopes, so Gmail isn't offered it.
 - Discovery: an autoconfig file whose incoming server lists only `OAuth2` authentication, with an `<oAuth2>` block, sets single sign-on up.
   Its `<issuer>` (a host, in Thunderbird's files) and `<authURL>` give the issuer, for example `https://login.example.edu/realms/staff` from Keycloak's `…/realms/staff/protocol/openid-connect/auth`.
@@ -1948,7 +1961,7 @@ More recent additions:
   the request is pushed first where the authorization server takes that (RFC 9126).
   Where it lists ES256 for DPoP, the tokens are bound to a key of the sign-in's own (RFC 9449, as for JMAP): `DavTokens::bind` makes the key known by the token (`dpop::remember`, at most 64 kept), so the calendar's and contacts' clients (`dav::Client::with_token`) send it as `DPoP` with a proof and answer `use_dpop_nonce` once.
   Otherwise only `Bearer` tokens are taken, at most 16 KiB each. The tokens, token endpoint, revocation endpoint, client id, resource and DPoP key are kept as JSON in the source's keychain entry (`DavTokens`), renewed with the refresh token from 120 seconds before they expire (one renewal at a time), and given up (RFC 7009) when the source is disconnected.
-  A 401 to a Bearer request, or a renewal without a refresh token or refused (`invalid_grant`), is `AccessFailure::Authentication`: sign in again.
+  A 401 to a Bearer request, or a renewal without a refresh token or refused (`invalid_grant`), is `AccessFailure::Authentication`: sign in again, asking for what the server wants where it says (RFC 9470, see single sign-on).
   Token exchange (RFC 8693, `oauth/token_exchange.rs`): before the browser opens, where the authorization server's metadata lists `urn:ietf:params:oauth:grant-type:token-exchange` in `grant_types_supported`, each organization account signed in with the same issuer (`Sso::issuer`, a trailing slash ignored, whose tokens aren't DPoP-bound) offers its access token as `subject_token` (`subject_token_type` and `requested_token_type` access tokens), with `resource` and the scopes, its own client authenticating.
   The first answer whose `issued_token_type` is an access token or JWT, and whose `token_type` is Bearer, is kept, naming the account (`exchanged_from`) and scope;
   without a refresh token it's exchanged again with the account's current token when it expires. If none is taken, the browser opens as before.
@@ -2070,6 +2083,15 @@ The code is described in `docs/architecture/smime-algorithms.md`.
   A vouched-for signer's SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3) for another kind removes a kept ML-KEM one only when the message was signed after that certificate began and after they last asked for it.
 - Your own signatures name your ML-KEM certificate in SMIMEEncryptionKeyPreference where you have one, and carry your other encryption certificate as well, for those who can't use the first.
 - SMIMECapabilities lists Ed25519 and, where the OpenSSL linked has it, ML-DSA; X25519 (RFC 8418 §8, with either key wrap) and ML-KEM (RFC 9936 §2.4) only when the message carries a certificate of yours of that kind.
+- Content is encrypted with AES-256 GCM where every recipient is known to prefer it to AES-256 CBC, and with AES-256 CBC otherwise.
+  Nothing weaker is sent, whatever a recipient lists.
+  What someone prefers comes from the SMIMECapabilities of their signed mail (RFC 8551 §2.7.1), kept for each certificate, or from the certificate's own smimeCapabilities extension (RFC 4262).
+- The list from signed mail is used over the certificate's (RFC 4262 §3: not where more reliable information is available), unless it was signed before the certificate's notBefore: the extension says what was so at issuance (§4), so it is then the newer of the two.
+  A list learned under another certificate of the same person isn't compared: RFC 8551 §2.7.1 keeps lists by public key, and the other certificate may be one nobody vouches for.
+- The extension is ignored, and the certificate still used, where it is given twice (RFC 5280 §4.2), marked critical (RFC 4262 §2 forbids it), longer than 4096 octets or malformed.
+  Algorithms Picacho doesn't know are passed over.
+  The key encryption (RSA, ECDH, X25519, ML-KEM) follows from the certificate's key, not from the list.
+  Picacho issues no certificates and makes no certificate requests, so it never writes the extension.
 
 ## Reference implementation review
 

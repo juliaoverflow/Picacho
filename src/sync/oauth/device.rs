@@ -53,11 +53,20 @@ fn web_address(text: &str) -> Option<String> {
 }
 
 /// Asks `endpoint` for a code (§3.1), authenticated as a token request is.
-fn start(endpoint: &str, client: &TokenClient<'_>, scope: &str) -> Result<Pending> {
+/// What a server wants of the sign-in (RFC 9470) goes with it: that's only
+/// defined for the browser's request, but §3.1 has servers ignore what they
+/// don't know.
+fn start(
+    endpoint: &str,
+    client: &TokenClient<'_>,
+    scope: &str,
+    step_up: Option<&step_up::Requirements>,
+) -> Result<Pending> {
     let mut fields = Vec::new();
     if !scope.is_empty() {
         fields.push(("scope", scope));
     }
+    fields.extend(step_up.into_iter().flat_map(|wanted| wanted.params()));
     let answer = ask_token(endpoint, &fields, client)?;
     if !answer.status.is_success() {
         return Err(refusal(&answer));
@@ -278,6 +287,7 @@ pub fn authorize(
         id: &route.client_id,
         secret: &account.client_secret,
         auth: route.client_auth,
+        issuer: route.issuer.as_deref().unwrap_or_default(),
         dpop: route.dpop.as_ref(),
     };
     // A proof belongs to token requests only (RFC 9449 §5).
@@ -285,7 +295,8 @@ pub fn authorize(
         dpop: None,
         ..client
     };
-    let pending = start(&route.device, &asking, &route.scope)?;
+    let step_up = step_up::wanted(&step_up::Holder::account(account));
+    let pending = start(&route.device, &asking, &route.scope, step_up.as_ref())?;
     shown(Some(pending.prompt.clone()));
     let tokens = wait(&pending, &route.token, &client, &cancel);
     shown(None);
@@ -307,6 +318,7 @@ pub fn authorize(
         scope: route.scope,
         tokens: Some(Box::new(tokens)),
         asserted: false,
+        step_up,
     })
 }
 

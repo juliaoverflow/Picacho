@@ -42,7 +42,7 @@ fn pem_der(pem: &[u8]) -> Vec<u8> {
 
 /// Whether the OpenSSL linked has ML-DSA and ML-KEM in CMS; with an older
 /// one the tests that need them pass by doing nothing.
-fn post_quantum() -> bool {
+pub(super) fn post_quantum() -> bool {
     let has = Algorithm::MlDsa65.supported() && Algorithm::MlKem768.supported();
     if !has {
         eprintln!(
@@ -80,7 +80,7 @@ fn cli_signs(algorithm: Algorithm) -> bool {
     .is_ok_and(|o| o.status.success())
 }
 
-fn generate(algorithm: Algorithm) -> PKey<Private> {
+pub(super) fn generate(algorithm: Algorithm) -> PKey<Private> {
     let mut seed = [0; 64];
     openssl::rand::rand_bytes(&mut seed).unwrap();
     match algorithm {
@@ -97,7 +97,7 @@ fn generate(algorithm: Algorithm) -> PKey<Private> {
 
 /// The key usage each algorithm's certificates have (RFC 8410 §5, RFC 9881
 /// §5, RFC 9935 §5).
-fn usage(algorithm: Algorithm) -> KeyUsage {
+pub(super) fn usage(algorithm: Algorithm) -> KeyUsage {
     let mut usage = KeyUsage::new();
     usage.critical();
     if algorithm.signs() {
@@ -110,12 +110,12 @@ fn usage(algorithm: Algorithm) -> KeyUsage {
     usage
 }
 
-struct Ca {
-    cert: X509,
-    key: PKey<Private>,
+pub(super) struct Ca {
+    pub cert: X509,
+    pub key: PKey<Private>,
 }
 
-fn ca() -> Ca {
+pub(super) fn ca() -> Ca {
     let key = ec();
     Ca {
         cert: authority(&key),
@@ -123,7 +123,7 @@ fn ca() -> Ca {
     }
 }
 
-type Pair = (X509, PKey<Private>);
+pub(super) type Pair = (X509, PKey<Private>);
 
 impl Ca {
     fn certify(&self, address: &str, key: PKey<Private>, usage: &KeyUsage) -> Pair {
@@ -139,11 +139,11 @@ impl Ca {
         });
         (cert, key)
     }
-    fn identity(&self, address: &str, algorithm: Algorithm) -> Pair {
+    pub fn identity(&self, address: &str, algorithm: Algorithm) -> Pair {
         self.certify(address, generate(algorithm), &usage(algorithm))
     }
     /// An RSA or EC identity that signs and encrypts.
-    fn both(&self, address: &str, algorithm: Algorithm) -> Pair {
+    pub fn both(&self, address: &str, algorithm: Algorithm) -> Pair {
         let mut usage = KeyUsage::new();
         usage.digital_signature();
         if algorithm == Algorithm::Rsa {
@@ -153,7 +153,7 @@ impl Ca {
         }
         self.certify(address, generate(algorithm), &usage)
     }
-    fn own(&self, pairs: &[&Pair]) -> Certificates {
+    pub fn own(&self, pairs: &[&Pair]) -> Certificates {
         Certificates {
             own: pairs
                 .iter()
@@ -162,12 +162,12 @@ impl Ca {
             ..Default::default()
         }
     }
-    fn store(&self) -> openssl::x509::store::X509Store {
+    pub fn store(&self) -> openssl::x509::store::X509Store {
         store(&[&self.cert])
     }
 }
 
-fn others(certs: &[&X509]) -> Certificates {
+pub(super) fn others(certs: &[&X509]) -> Certificates {
     Certificates {
         others: certs
             .iter()
@@ -177,7 +177,7 @@ fn others(certs: &[&X509]) -> Certificates {
     }
 }
 
-fn enveloped(message: &[u8]) -> Vec<u8> {
+pub(super) fn enveloped(message: &[u8]) -> Vec<u8> {
     mailparse::parse_mail(message)
         .unwrap()
         .get_body_raw()

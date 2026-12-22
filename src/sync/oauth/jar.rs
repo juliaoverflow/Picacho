@@ -42,7 +42,12 @@ pub(super) fn request_object(
     let now = chrono::Utc::now().timestamp();
     let mut claims = serde_json::Map::new();
     for (name, value) in params {
-        claims.insert((*name).to_owned(), (*value).into());
+        // §4: a number is a JSON number.
+        let value = match (*name, value.parse::<u32>()) {
+            ("max_age", Ok(seconds)) => seconds.into(),
+            _ => serde_json::Value::from(*value),
+        };
+        claims.insert((*name).to_owned(), value);
     }
     // §4: issued by the client, for the server (its issuer identifier).
     let audience = metadata

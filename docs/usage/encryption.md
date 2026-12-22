@@ -30,6 +30,7 @@ Keys, certificates, signing, encrypting, reading protected mail.
     Mail is encrypted to someone's ML-KEM certificate when you have one of theirs, and to their other one otherwise: nobody is sent post-quantum encryption they have no key for.
     With several of one kind, the one valid longest is used. Your own copy goes to your ML-KEM certificate too, if you have one.
     An ML-KEM certificate of theirs is dropped when they send newer signed mail asking for another; to stop using one yourself, remove it from the list.
+    The message itself is always encrypted with AES-256: in its newer GCM mode when everyone it goes to is known to prefer that, from their signed mail or from what their certificate lists, and in CBC mode, which older apps read too, otherwise.
     A message is only as safe from a future quantum computer as its weakest recipient: one to an ML-KEM and an RSA certificate at once can be opened by breaking the RSA one.
     A revocation list a signed message carries, from the signer's authority, is checked as the message is read, and kept so that **Check sender** uses it without fetching.
   - Reading: PGP/MIME (`multipart/encrypted`, `multipart/signed`) and S/MIME (`application/pkcs7-mime` enveloped or signed data, `multipart/signed` with `pkcs7-signature`) mail is decrypted with your keys, its readable content held in memory only, as Pinal Mail's is.

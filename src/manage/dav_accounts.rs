@@ -185,6 +185,7 @@ impl Backend {
             access_token: secret.access_token,
             client_id: a.client_id,
             client_secret: secret.client_secret,
+            issuer: a.sso.map(|s| s.issuer).unwrap_or_default(),
         })
     }
 

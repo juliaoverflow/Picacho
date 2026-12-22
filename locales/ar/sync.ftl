@@ -1768,6 +1768,12 @@ sync-oauth-device-expired = انتهت صلاحية الرمز. حاول مرة 
 
 sync-oauth-device-not-offered = لا يمكن لهذا الحساب تسجيل الدخول على جهاز آخر.
 
+sync-oauth-step-up-sign-in-again = يطلب الخادم تسجيل دخول أحدث أو أقوى. سجّل الدخول مرة أخرى.
+
+sync-oauth-step-up-still-refused = ما زال الخادم لا يقبل تسجيل الدخول هذا. اسأل مسؤوله عمّا يتطلبه.
+
+sync-oauth-step-up-unmet = لا تستطيع خدمة تسجيل الدخول تلبية ما يطلبه الخادم. اسأل المسؤول لديك.
+
 sync-sieve-this-server-cant-add-invitations = لا يستطيع هذا الخادم إضافة الدعوات إلى التقويم من عامل تصفية.
 
 sync-sieve-only-one-filter-can-add = يمكن لعامل تصفية واحد فقط إضافة الدعوات إلى التقويم.

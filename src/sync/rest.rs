@@ -167,6 +167,9 @@ impl Rest {
         if status.is_success() {
             return Ok(response);
         }
+        if let Some(e) = self.step_up(&response) {
+            return Err(e);
+        }
         let retry = response
             .headers()
             .get(reqwest::header::RETRY_AFTER)
@@ -174,6 +177,14 @@ impl Rest {
             .map(str::to_owned);
         let body = read_text(response).unwrap_or_default();
         Err(self.problem(status, &body, retry.as_deref()))
+    }
+
+    /// The error for a refusal that wants a more recent or stronger sign-in
+    /// (RFC 9470), if `response` is one.
+    pub fn step_up(&self, response: &reqwest::blocking::Response) -> Option<anyhow::Error> {
+        (response.status() == reqwest::StatusCode::UNAUTHORIZED)
+            .then(|| crate::sync::oauth::step_up::refused(&self.token, response.headers()))
+            .flatten()
     }
 
     /// What a refusal means, as an error.

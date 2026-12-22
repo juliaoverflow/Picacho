@@ -1052,7 +1052,15 @@ fn send_as(
             let token = b64(format!("{user}:{password}").as_bytes());
             checked(request(Some(format!("Basic {token}")), true)?)
         }
-        Auth::Bearer(token) => checked(request(Some(format!("Bearer {token}")), true)?),
+        Auth::Bearer(token) => {
+            let response = request(Some(format!("Bearer {token}")), true)?;
+            if response.status().as_u16() == 401
+                && let Some(e) = crate::sync::oauth::step_up::refused(token, response.headers())
+            {
+                return Err(e);
+            }
+            checked(response)
+        }
         Auth::Ntlm(id) => {
             // Signed in already: sent as it is, unless the server asks again.
             if let Some(kept) = kept

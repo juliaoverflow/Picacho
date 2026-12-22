@@ -2258,6 +2258,12 @@ sync-oauth-device-expired = 代码已过期，请重试。
 
 sync-oauth-device-not-offered = 此账号无法在其他设备上登录。
 
+sync-oauth-step-up-sign-in-again = 服务器要求更近期或更强的登录验证。请重新登录。
+
+sync-oauth-step-up-still-refused = 服务器仍不接受此登录。请向其管理员询问所需条件。
+
+sync-oauth-step-up-unmet = 登录服务无法按服务器的要求让你登录。请联系你的管理员。
+
 sync-sieve-this-server-cant-add-invitations = 此服务器无法通过筛选器将邀请添加到日历。
 
 sync-sieve-only-one-filter-can-add = 只能有一个筛选器将邀请添加到日历。

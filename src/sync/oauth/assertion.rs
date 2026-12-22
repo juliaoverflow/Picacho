@@ -1,21 +1,46 @@
-//! JWT bearer assertions (RFC 7523), signed with a key the person gives in
-//! place of a client secret or a browser sign-in. Kept where a client
+//! JWT bearer assertions (RFC 7523, as RFC 10070 updates it), signed with a
+//! key the person gives in place of a client secret or a browser sign-in. Kept where a client
 //! secret is (`Account::client_secret` while signing in, then
 //! `Secret::client_secret` in the keychain), never in the database.
 //!
 //! - A private key in PEM, with its certificate where the identity
 //!   provider wants that named (Microsoft Entra): the client authenticates
-//!   at the token endpoint with a JWT it signs for that endpoint (§2.2,
-//!   OpenID Connect's `private_key_jwt`) instead of a secret.
+//!   with a JWT it signs (§2.2, OpenID Connect's `private_key_jwt`)
+//!   instead of a secret. The JWT is for the authorization server's issuer
+//!   identifier alone, whichever endpoint it goes to (RFC 10070 §4, §5):
+//!   an endpoint's address comes from metadata another server may have
+//!   written, and naming it would make an assertion that server could use
+//!   elsewhere. `endpoint_audience` has the providers that need otherwise.
 //! - A service account's key file (Google's JSON): the account's tokens
 //!   come from a JWT the service account signs, naming the address it acts
 //!   for (§2.1). Nothing opens in the browser, and there's no refresh
-//!   token: each renewal signs another.
+//!   token: each renewal signs another. A grant may name the token
+//!   endpoint (RFC 10070 §4, case A), and Google takes nothing else.
 use super::jose::{self, SigningKey};
 use super::*;
 
 pub const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 pub const CLIENT_ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+/// The type of a client's assertion (RFC 10070 §4), and what assertions
+/// were typed as before it.
+const CLIENT_TYPE: &str = "client-authentication+jwt";
+const PLAIN_TYPE: &str = "JWT";
+/// Microsoft Entra's sign-in hosts: its global and national clouds, and
+/// the issuer of its v1 endpoint.
+const ENTRA_HOSTS: [&str; 4] = [
+    "login.microsoftonline.com",
+    "login.microsoftonline.us",
+    "login.partner.microsoftonline.cn",
+    "sts.windows.net",
+];
+/// The domains Okta gives organizations theirs on.
+const OKTA_DOMAINS: [&str; 5] = [
+    ".okta.com",
+    ".oktapreview.com",
+    ".okta-emea.com",
+    ".okta-gov.com",
+    ".okta.mil",
+];
 /// How long a client's assertion is good for: one request's time.
 const CLIENT_LIFETIME: i64 = 300;
 /// How long a grant's is: Google's longest (an hour).
@@ -93,16 +118,27 @@ impl ClientKey {
     pub(super) fn sign(&self, typ: &str, claims: &serde_json::Value) -> Result<String> {
         self.key.sign(self.header(typ), claims)
     }
-    /// The assertion `client_id` authenticates with at `endpoint` (§3):
-    /// issued by and about the client, for that endpoint, briefly.
-    pub fn assertion(&self, client_id: &str, endpoint: &str) -> Result<String> {
+    /// The assertion `client_id` authenticates with to the authorization
+    /// server `issuer` (§3), in a request to `endpoint`: issued by and about
+    /// the client, for that server only, briefly.
+    pub fn assertion(&self, client_id: &str, issuer: &str, endpoint: &str) -> Result<String> {
+        ensure!(
+            !issuer.is_empty(),
+            t!("sync-oauth-its-sign-in-settings-name-no")
+        );
+        // The new type says the audience is the issuer (RFC 10070 §4).
+        let (typ, audience) = if endpoint_audience(issuer, endpoint) {
+            (PLAIN_TYPE, endpoint)
+        } else {
+            (CLIENT_TYPE, issuer)
+        };
         let now = chrono::Utc::now().timestamp();
         self.sign(
-            "JWT",
+            typ,
             &serde_json::json!({
                 "iss": client_id,
                 "sub": client_id,
-                "aud": endpoint,
+                "aud": audience,
                 "jti": jose::token_id(),
                 "iat": now,
                 "nbf": now,
@@ -110,6 +146,28 @@ impl ClientKey {
             }),
         )
     }
+}
+
+/// Whether the server `issuer` is one whose documentation has the client
+/// name the endpoint it asks (`endpoint`) and not the issuer, against
+/// RFC 10070: Microsoft Entra ("certificate credentials": `aud` the token
+/// endpoint, `typ` `JWT`) and Okta ("client authentication methods": `aud`
+/// "the full URL of the resource"). Only where the endpoint is the
+/// provider's own too, so no other server's metadata can have an
+/// assertion made for it.
+fn endpoint_audience(issuer: &str, endpoint: &str) -> bool {
+    let host = |address: &str| {
+        let url = url::Url::parse(address).ok()?;
+        (url.scheme() == "https" && url.port().is_none())
+            .then(|| url.host_str().map(str::to_owned))
+            .flatten()
+    };
+    let (Some(issuer), Some(endpoint)) = (host(issuer), host(endpoint)) else {
+        return false;
+    };
+    let entra = |host: &str| ENTRA_HOSTS.contains(&host);
+    (entra(&issuer) && entra(&endpoint))
+        || (issuer == endpoint && OKTA_DOMAINS.iter().any(|d| issuer.ends_with(d)))
 }
 
 /// A service account's key file: who it is, its key, and where it asks
@@ -155,10 +213,12 @@ impl ServiceAccount {
             token_uri,
         })
     }
-    /// The grant (§3) for acting as `subject` with `scope`.
+    /// The grant (§3) for acting as `subject` with `scope`, for Google: its
+    /// documentation has `aud` "always" the token endpoint and `typ` only
+    /// `JWT`.
     fn assertion(&self, subject: &str, scope: &str) -> Result<String> {
         let now = chrono::Utc::now().timestamp();
-        let mut header = serde_json::json!({ "typ": "JWT" });
+        let mut header = serde_json::json!({ "typ": PLAIN_TYPE });
         if let Some(kid) = &self.key_id {
             header["kid"] = kid.clone().into();
         }
@@ -211,6 +271,7 @@ pub(super) fn grant(
             id: "",
             secret: "",
             auth: ClientAuth::Post,
+            issuer: "",
             dpop: None,
         },
     )
@@ -234,6 +295,7 @@ pub fn authorize(account: &Account, more: &[&str]) -> Result<Grant> {
         dpop_key: String::new(),
         tokens: Some(Box::new((secret, value))),
         asserted: true,
+        step_up: None,
     })
 }
 

@@ -2258,6 +2258,12 @@ sync-oauth-device-expired = 代碼已過期，請重試。
 
 sync-oauth-device-not-offered = 此帳戶無法在其他裝置上登入。
 
+sync-oauth-step-up-sign-in-again = 伺服器要求更近期或更強的登入驗證。請重新登入。
+
+sync-oauth-step-up-still-refused = 伺服器仍不接受此登入。請向其管理員詢問所需條件。
+
+sync-oauth-step-up-unmet = 登入服務無法依伺服器的要求讓你登入。請聯絡你的管理員。
+
 sync-sieve-this-server-cant-add-invitations = 這部伺服器無法透過篩選器將邀請加入行事曆。
 
 sync-sieve-only-one-filter-can-add = 只能有一個篩選器將邀請加入行事曆。

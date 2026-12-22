@@ -308,6 +308,9 @@ pub(crate) fn connect_h2(
         .map_err(|e| NoExtendedConnect(format!("{e:#}")))?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        if let Some(e) = step_up(authorization, response.headers()) {
+            return Err(e);
+        }
         return Err(
             anyhow::Error::new(crate::manage::status::AccessFailure::Authentication)
                 .context(t!("sync-websocket-the-jmap-server-no-longer-accepts")),
@@ -360,6 +363,31 @@ fn open(host: &str, port: u16) -> Result<std::net::TcpStream> {
     proxy::connect(Service::Web, host, port, patience).map_err(proxy::ConnectError::into_anyhow)
 }
 
+/// The error for a refusal that wants a more recent or stronger sign-in
+/// than `authorization`'s token (RFC 9470).
+fn step_up(authorization: &str, headers: &reqwest::header::HeaderMap) -> Option<anyhow::Error> {
+    crate::sync::oauth::step_up::refused(authorization.strip_prefix("Bearer ")?, headers)
+}
+
+/// The `WWW-Authenticate` headers of a refused handshake, whose status line
+/// was read; those that arrived, where the connection ends early.
+fn challenges(stream: &mut impl BufRead) -> reqwest::header::HeaderMap {
+    let mut found = reqwest::header::HeaderMap::new();
+    for _ in 0..100 {
+        let mut line = String::new();
+        if stream.take(8192).read_line(&mut line).is_err() || line.trim_end().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("www-authenticate")
+            && let Ok(value) = value.trim().parse()
+        {
+            found.append(reqwest::header::WWW_AUTHENTICATE, value);
+        }
+    }
+    found
+}
+
 /// The opening handshake over `stream`.
 pub(crate) fn handshake<S: Read + Write>(
     stream: S,
@@ -388,6 +416,9 @@ pub(crate) fn handshake<S: Read + Write>(
     stream.by_ref().take(4096).read_line(&mut status)?;
     let code = status.split_whitespace().nth(1).unwrap_or_default();
     if code == "401" || code == "403" {
+        if let Some(e) = step_up(authorization, &challenges(&mut stream)) {
+            return Err(e);
+        }
         return Err(
             anyhow::Error::new(crate::manage::status::AccessFailure::Authentication)
                 .context(t!("sync-websocket-the-jmap-server-no-longer-accepts")),

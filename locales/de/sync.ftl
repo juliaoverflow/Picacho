@@ -2726,6 +2726,12 @@ sync-oauth-device-expired = Der Code ist abgelaufen. Versuchen Sie es erneut.
 
 sync-oauth-device-not-offered = Dieses Konto kann sich nicht auf einem anderen Gerät anmelden.
 
+sync-oauth-step-up-sign-in-again = Der Server verlangt eine neuere oder stärkere Anmeldung. Melden Sie sich erneut an.
+
+sync-oauth-step-up-still-refused = Der Server akzeptiert diese Anmeldung weiterhin nicht. Fragen Sie seinen Administrator, was er verlangt.
+
+sync-oauth-step-up-unmet = Der Anmeldedienst kann Sie nicht so anmelden, wie der Server es verlangt. Fragen Sie Ihren Administrator.
+
 sync-sieve-this-server-cant-add-invitations = Dieser Server kann Einladungen nicht per Filter in den Kalender übernehmen.
 
 sync-sieve-only-one-filter-can-add = Nur ein Filter kann Einladungen in den Kalender übernehmen.
