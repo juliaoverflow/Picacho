@@ -46,7 +46,7 @@ fn data(len: usize) -> Vec<u8> {
 #[test]
 fn a_known_block_is_decoded() {
     let text = "begin 644 cat.txt\n#0V%T\n`\nend\n";
-    let (files, rest) = take_out(text.as_bytes()).unwrap();
+    let (files, rest) = take_out(text.as_bytes(), &|_| true).unwrap();
     assert_eq!(
         (files[0].name.as_str(), &files[0].data[..]),
         ("cat.txt", &b"Cat"[..])
@@ -60,7 +60,7 @@ fn a_known_block_is_decoded() {
     let sixty: Vec<u8> = (0..60).collect();
     let ours = encoded("n", &sixty, ' ');
     assert_eq!(ours, format!("begin 644 n\n{python} \nend\n"));
-    let (files, _) = take_out(ours.as_bytes()).unwrap();
+    let (files, _) = take_out(ours.as_bytes(), &|_| true).unwrap();
     assert_eq!(&files[0].data[..], sixty);
 }
 
@@ -166,14 +166,14 @@ fn prose_quotes_and_partial_blocks_stay() {
         [lines[0], lines[3], lines[1], "`", "end\n"].join("\n"),
     ];
     for text in texts {
-        assert!(take_out(text.as_bytes()).is_none(), "{text}");
+        assert!(take_out(text.as_bytes(), &|_| true).is_none(), "{text}");
         let m = read(&message("", &text), None);
         assert_eq!(m.body.as_deref(), Some(&*text.replace('\n', "\r\n")));
         assert!(!m.has_attachments);
     }
     // A real block after a beginning that isn't one is found.
     let text = format!("begin 644 the work\n{block}");
-    let (files, rest) = take_out(text.as_bytes()).unwrap();
+    let (files, rest) = take_out(text.as_bytes(), &|_| true).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(rest, b"begin 644 the work\n");
 }
@@ -238,7 +238,7 @@ fn lost_spaces_are_zeros() {
         .lines()
         .map(|l| format!("{}\n", l.trim_end()))
         .collect();
-    let (files, _) = take_out(stripped.as_bytes()).unwrap();
+    let (files, _) = take_out(stripped.as_bytes(), &|_| true).unwrap();
     assert_eq!(&files[0].data[..], zeros);
 }
 
@@ -247,9 +247,145 @@ fn lost_spaces_are_zeros() {
 fn hostile_text_is_bounded() {
     let line = "M".to_owned() + &"`".repeat(60) + "\n";
     let endless = format!("begin 644 a\n{}", line.repeat(20)).repeat(5_000);
-    assert!(take_out(endless.as_bytes()).is_none());
+    assert!(take_out(endless.as_bytes(), &|_| true).is_none());
     let many = encoded("a", b"x", '`').repeat(MAX_FILES + 10);
-    let (files, rest) = take_out(many.as_bytes()).unwrap();
+    let (files, rest) = take_out(many.as_bytes(), &|_| true).unwrap();
     assert_eq!(files.len(), MAX_FILES);
     assert!(rest.starts_with(b"begin 644 a\n"));
+}
+
+/// In mail that's only HTML: in `<pre>`, and in lines ended by `<br>`, with
+/// character references for what HTML writes otherwise.
+#[test]
+fn blocks_in_html_only_mail_are_files() {
+    let data = data(200);
+    let block = encoded("a & b.bin", &data, ' ');
+    let escaped = block
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let broken = |br: &str| {
+        let nbsp = escaped.trim_end().replace(' ', "&nbsp;");
+        // The header's own spaces as they are.
+        let nbsp = nbsp.replacen(
+            "begin&nbsp;644&nbsp;a&nbsp;&amp;&nbsp;b.bin",
+            "begin 644 a &amp; b.bin",
+            1,
+        );
+        nbsp.replace('\n', br)
+    };
+    for html in [
+        format!("<html><body><p>Hi</p><PRE wrap>\n{escaped}</PRE><p>Bye</p></body></html>"),
+        format!("<pre>Hi\n\n{escaped}\nBye</pre>"),
+        format!("<p>Hi<br>\n{}</p><p>Bye</p>", broken("<br>\n")),
+        format!("Hi<BR>{}<BR />Bye", broken("<BR />")),
+    ] {
+        let raw = message("Content-Type: text/html; charset=utf-8\r\n", &html);
+        let m = read(&raw, None);
+        assert_eq!(m.attachments().len(), 1, "{html}");
+        let file = &m.attachments()[0];
+        assert_eq!(file.name, "a & b.bin");
+        let bytes = part_bytes(&mailparse::parse_mail(&raw).unwrap(), file.part).unwrap();
+        assert_eq!(bytes, data);
+        let left = m.html.as_deref().unwrap();
+        assert!(left.contains("Hi") && left.contains("Bye"), "{left}");
+        assert!(
+            !left.contains("begin 644") && !left.contains("end"),
+            "{left}"
+        );
+        assert_eq!(
+            m.body
+                .as_deref()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            ["Hi", "Bye"]
+        );
+    }
+}
+
+#[test]
+fn html_that_may_be_something_else_stays() {
+    let block = encoded("cat.txt", b"Cat", '`');
+    let lines = block.replace('\n', "<br>");
+    for html in [
+        // Shown in one line: not a block to who reads it.
+        format!("<p>{block}</p>"),
+        format!("<p>He wrote: {lines}</p>"),
+        format!("<pre>&gt; {}</pre>", block.replace('\n', "\n&gt; ")),
+        format!("<pre>{}</pre>", block.replace("#0V%T", "#0<b>V</b>%T")),
+        format!("<pre>{}</pre>", block.replace("\nend", "")),
+        "<p>begin</p>".into(),
+        "begin".into(),
+    ] {
+        let raw = message("Content-Type: text/html\r\n", &html);
+        let m = read(&raw, None);
+        assert!(m.attachments().is_empty(), "{html}");
+        assert_eq!(m.html.as_deref().unwrap().replace("\r\n", "\n"), html);
+    }
+    // Beside a plain text, whose file it is.
+    let raw = message(
+        "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n",
+        &format!(
+            "--b\nContent-Type: text/plain\n\nHi\n\n{block}\n--b\nContent-Type: text/html\n\n<pre>{block}</pre>\n--b--\n"
+        ),
+    );
+    assert_eq!(read(&raw, None).attachments().len(), 1);
+    // Many beginnings cost no more than they hold.
+    let many = format!("<pre>{}</pre>", "begin 644 a\n".repeat(200_000));
+    assert!(take_out_of_html(many.as_bytes(), &|_| true).is_none());
+}
+
+/// Content-Transfer-Encoding: x-uuencode and its like, which MIME never had.
+#[test]
+fn a_part_sent_in_uuencode_is_decoded() {
+    let data = data(300);
+    let block = encoded("photo.gif", &data, '`');
+    for encoding in ["x-uuencode", "uuencode", "X-UUE"] {
+        let part = |headers: &str, body: &str| {
+            format!("--b\nContent-Transfer-Encoding: {encoding}\n{headers}\n{body}\n")
+        };
+        let body = [
+            "--b\nContent-Type: text/plain\n\nHi\n".to_owned(),
+            part("Content-Type: image/gif; name=\"cat.gif\"\n", &block),
+            part(
+                "Content-Type: image/gif\nContent-ID: <c@x>\n",
+                &format!("\n{block}\n"),
+            ),
+            // Not such a block: as it came.
+            part("Content-Type: image/gif; name=\"bad.gif\"\n", "GIF89a"),
+            part(
+                "Content-Type: text/plain\n",
+                &encoded("t", b"More text", ' '),
+            ),
+            "--b--\n".to_owned(),
+        ]
+        .concat();
+        let raw = message(
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n",
+            &body,
+        );
+        let m = read(&raw, None);
+        let names: Vec<_> = m.attachments().iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["cat.gif", "photo.gif", "bad.gif"]);
+        let parsed = mailparse::parse_mail(&raw).unwrap();
+        let bytes = |i: usize| part_bytes(&parsed, m.attachments()[i].part).unwrap();
+        assert_eq!((bytes(0), m.attachments()[0].size), (data.clone(), 300));
+        assert_eq!(bytes(1), data);
+        assert_eq!(bytes(2), b"GIF89a");
+        assert!(m.body.as_deref().unwrap().contains("More text"));
+        assert!(m.inline.get("cid:c@x").is_some());
+        assert_eq!(
+            crate::sync::transport::decode_part(block.as_bytes(), encoding).unwrap(),
+            data
+        );
+        // Deleted as any attachment is.
+        let when = chrono::Utc::now().fixed_offset();
+        let gone = crate::sync::mime::strip::Removal {
+            part: m.attachments()[0].part,
+            saved_as: None,
+        };
+        let out = crate::sync::mime::strip::strip(&raw, &[gone], &when).unwrap();
+        assert_eq!(read(&out.raw, None).attachments().len(), 2);
+    }
 }

@@ -506,7 +506,6 @@ manage-dav-accounts-this-accounts-address-has-no-domain = L'adresse de ce compte
 
 manage-detach-this-message-has-no-attachments = Ce message n'a pas de pièces jointes.
 manage-detach-inside-a-language-version = Les fichiers à l'intérieur d'une langue du message ne peuvent pas être supprimés.
-manage-detach-inside-another-part = Les fichiers contenus dans une autre partie du message ne peuvent pas être supprimés.
 
 manage-detach-drafts-attachments-are-changed-in-the = Les pièces jointes d'un brouillon se modifient dans le compositeur. Ouvrez le brouillon pour les retirer.
 

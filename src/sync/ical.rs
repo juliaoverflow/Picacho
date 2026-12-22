@@ -20,6 +20,7 @@ pub mod files;
 pub mod imip;
 /// Video meetings to join: `Event::meeting`.
 pub mod meeting;
+mod message;
 mod rscale;
 /// Series of events, tasks and journal entries made ahead of time
 /// (draft-ietf-calext-icalendar-series).
@@ -36,6 +37,7 @@ pub use availability::{
     Availability, WorkWeek, availability_busy, away_from_work, outside, parse_availability,
     working_hours, write_availability,
 };
+pub use message::{from_message, is_calendar_part};
 
 /// How an attendee answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -3129,74 +3131,6 @@ pub fn parse_file(bytes: &[u8]) -> Calendar {
         return parse(&vcal::to_icalendar(bytes, None));
     }
     parse(&crate::sync::carddav::files::decode(bytes))
-}
-
-/// Whether a MIME part, by its type and file name, holds a calendar:
-/// iCalendar (`text/calendar`, `application/ics`, `.ics`) or vCalendar
-/// 1.0 (`text/x-vcalendar`, `.vcs`).
-pub fn is_calendar_part(mime: &str, name: &str) -> bool {
-    let mime = mime
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let name = name.trim().to_ascii_lowercase();
-    matches!(
-        mime.as_str(),
-        "text/calendar"
-            | "application/ics"
-            | "text/x-vcalendar"
-            | "text/vcalendar"
-            | "application/x-vcalendar"
-    ) || name.ends_with(".ics")
-        || name.ends_with(".vcs")
-}
-
-/// The calendar parts of a message: iCalendar and vCalendar 1.0 parts
-/// anywhere in it (`is_calendar_part`).
-pub fn from_message(raw: &[u8]) -> Option<Calendar> {
-    let parsed = mailparse::parse_mail(raw).ok()?;
-    let mut leaves = Vec::new();
-    crate::sync::mime::collect_leaves(&parsed, &mut leaves);
-    for leaf in leaves {
-        let name = leaf
-            .get_content_disposition()
-            .params
-            .get("filename")
-            .or_else(|| leaf.ctype.params.get("name"))
-            .cloned()
-            .unwrap_or_default();
-        if is_calendar_part(&leaf.ctype.mimetype, &name) {
-            let body = leaf.get_body_raw().ok()?;
-            // vCalendar's values name their own character sets; the
-            // part's is for those that don't.
-            let mut cal = if vcal::is_vcal_bytes(&body) {
-                parse(&vcal::to_icalendar(
-                    &body,
-                    leaf.ctype.params.get("charset").map(String::as_str),
-                ))
-            } else {
-                parse(&leaf.get_body().ok()?)
-            };
-            let lines = unfold(&cal.text);
-            imip::read_other_components(&mut cal, &lines);
-            if cal.method.is_empty()
-                && let Some(method) = leaf.ctype.params.get("method")
-            {
-                cal.method = method.trim().to_ascii_uppercase();
-            }
-            if !cal.events.is_empty()
-                || !cal.polls.is_empty()
-                || !cal.tasks.is_empty()
-                || !cal.journals.is_empty()
-                || !cal.free_busy.is_empty()
-            {
-                return Some(cal);
-            }
-        }
-    }
-    None
 }
 
 fn stamp(t: i64) -> String {

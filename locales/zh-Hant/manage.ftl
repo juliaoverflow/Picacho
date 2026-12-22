@@ -507,7 +507,6 @@ manage-dav-accounts-this-accounts-address-has-no-domain = 此帳號的地址沒�
 
 manage-detach-this-message-has-no-attachments = 此郵件沒有附件。
 manage-detach-inside-a-language-version = 郵件某一語言版本中的檔案無法移除。
-manage-detach-inside-another-part = 封裝在郵件其他部分中的檔案無法移除。
 
 manage-detach-drafts-attachments-are-changed-in-the = 草稿的附件要在撰寫視窗中變更。請開啟草稿以移除附件。
 

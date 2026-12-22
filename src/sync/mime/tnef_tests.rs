@@ -14,7 +14,7 @@ impl Tnef {
         t.attribute(1, 0x0008_9006, &0x0001_0000u32.to_le_bytes())
             .attribute(1, 0x0006_9007, &cp)
     }
-    fn attribute(mut self, level: u8, id: u32, data: &[u8]) -> Self {
+    pub(crate) fn attribute(mut self, level: u8, id: u32, data: &[u8]) -> Self {
         self.0.push(level);
         self.0.extend(id.to_le_bytes());
         self.0.extend((data.len() as u32).to_le_bytes());
@@ -23,7 +23,7 @@ impl Tnef {
         self.0.extend(sum.to_le_bytes());
         self
     }
-    fn message(self, props: &[Vec<u8>]) -> Self {
+    pub(crate) fn message(self, props: &[Vec<u8>]) -> Self {
         self.attribute(1, 0x0006_9003, &list(props))
     }
     /// An attachment in attributes alone, as the first versions wrote it.
@@ -34,11 +34,11 @@ impl Tnef {
             .attribute(2, 0x0006_800F, data)
     }
     /// One with its properties in attAttachment.
-    fn file(self, title: &[u8], data: &[u8], props: &[Vec<u8>]) -> Self {
+    pub(crate) fn file(self, title: &[u8], data: &[u8], props: &[Vec<u8>]) -> Self {
         self.plain_file(title, data)
             .attribute(2, 0x0006_9005, &list(props))
     }
-    fn object(self, props: &[Vec<u8>]) -> Self {
+    pub(crate) fn object(self, props: &[Vec<u8>]) -> Self {
         self.rendering().attribute(2, 0x0006_9005, &list(props))
     }
     fn rendering(self) -> Self {
@@ -49,15 +49,31 @@ impl Tnef {
     }
 }
 
+pub(crate) fn text_property(id: u16, value: &str) -> Vec<u8> {
+    unicode(id, value)
+}
+pub(crate) fn rtf(text: &str) -> Vec<u8> {
+    variable(0x0102, 0x1009, &compressed(text))
+}
+/// A named property: `property`, by the number `lid` in `set`.
+pub(crate) fn named(set: [u8; 16], lid: u32, mut property: Vec<u8>) -> Vec<u8> {
+    property[2..4].copy_from_slice(&0x8000u16.to_le_bytes());
+    let mut name = set.to_vec();
+    name.extend([0; 4]);
+    name.extend(lid.to_le_bytes());
+    property.splice(4..4, name);
+    property
+}
+
 fn list(props: &[Vec<u8>]) -> Vec<u8> {
     let mut out = (props.len() as u32).to_le_bytes().to_vec();
     out.extend(props.concat());
     out
 }
-fn tag(kind: u16, id: u16) -> Vec<u8> {
+pub(crate) fn tag(kind: u16, id: u16) -> Vec<u8> {
     [kind.to_le_bytes(), id.to_le_bytes()].concat()
 }
-fn variable(kind: u16, id: u16, value: &[u8]) -> Vec<u8> {
+pub(crate) fn variable(kind: u16, id: u16, value: &[u8]) -> Vec<u8> {
     let mut out = tag(kind, id);
     out.extend(1u32.to_le_bytes());
     out.extend((value.len() as u32).to_le_bytes());
@@ -73,10 +89,10 @@ fn unicode(id: u16, value: &str) -> Vec<u8> {
         .collect();
     variable(0x001F, id, &bytes)
 }
-fn string8(id: u16, value: &[u8]) -> Vec<u8> {
+pub(crate) fn string8(id: u16, value: &[u8]) -> Vec<u8> {
     variable(0x001E, id, &[value, b"\0"].concat())
 }
-fn long(id: u16, value: u32) -> Vec<u8> {
+pub(crate) fn long(id: u16, value: u32) -> Vec<u8> {
     [tag(0x0003, id), value.to_le_bytes().to_vec()].concat()
 }
 /// Properties Outlook writes around those read: named (by number and by
@@ -102,7 +118,7 @@ fn others() -> Vec<Vec<u8>> {
     time.extend([0; 8]);
     vec![by_number, by_string, several, shorts, boolean, time]
 }
-fn embedded(stream: &[u8]) -> Vec<u8> {
+pub(crate) fn embedded(stream: &[u8]) -> Vec<u8> {
     variable(0x000D, 0x3701, &[&IID_MESSAGE, stream].concat())
 }
 /// Compressed RTF of literals alone (MS-OXRTFCP), a control byte before
@@ -116,7 +132,7 @@ fn compressed(rtf: &str) -> Vec<u8> {
     let mut out = ((body.len() + 12) as u32).to_le_bytes().to_vec();
     out.extend((rtf.len() as u32).to_le_bytes());
     out.extend(b"LZFu");
-    out.extend([0; 4]);
+    out.extend(msg::rtf_crc(&body).to_le_bytes());
     out.extend(body);
     out
 }
@@ -467,4 +483,146 @@ fn files_are_read_for_the_index() {
         inner = Tnef::new(1252).plain_file(b"winmail.dat", &inner).build();
     }
     let _ = crate::manage::attachment_text::extract(&carrying(&inner, None, TNEF), None);
+}
+
+/// A wrong checksum hides nothing, but winmail.dat is listed too: unless
+/// it's the message class's (§2.3.3.4), or the writer fills none in.
+#[test]
+fn a_wrong_checksum_lists_the_stream_too() {
+    let stream = Tnef::new(1252)
+        .attribute(1, 0x0007_8008, b"IPM.Microsoft Mail.Note\0")
+        .plain_file(b"a.txt", b"first")
+        .build();
+    let listed = |stream: &[u8]| {
+        let m = read_mail(&carrying(stream, Some("Hi"), TNEF));
+        names(&m).join(" ")
+    };
+    assert_eq!(listed(&stream), "a.txt");
+    let mut damaged = stream.clone();
+    let data = memchr::memmem::find(&stream, b"first").unwrap();
+    damaged[data] = b'F';
+    assert_eq!(listed(&damaged), "a.txt winmail.dat");
+    let mut class = stream.clone();
+    let name = memchr::memmem::find(&stream, b"IPM.").unwrap();
+    class[name + 24] ^= 0xFF;
+    assert_eq!(listed(&class), "a.txt");
+    // None filled in.
+    let mut none = stream[..6].to_vec();
+    let mut c = Cursor(&stream[6..]);
+    while !c.0.is_empty() {
+        let head = c.take(9).unwrap();
+        let len = u32::from_le_bytes(head[5..9].try_into().unwrap()) as usize;
+        none.extend(head);
+        none.extend(c.take(len).unwrap());
+        none.extend([0, 0]);
+        c.take(2).unwrap();
+    }
+    assert_eq!(listed(&none), "a.txt");
+}
+
+/// MS-OXRTFCP §2.2.3.2: text whose CRC is wrong is damaged. It's shown
+/// where there's no other, and the stream with it.
+#[test]
+fn damaged_rtf_is_second_to_any_other_text() {
+    let mut damaged = compressed(r"{\rtf1\ansi Rich text}");
+    assert!(msg::rtf_is_whole(&damaged));
+    damaged[12] ^= 1;
+    assert!(!msg::rtf_is_whole(&damaged));
+    let rtf = variable(0x0102, 0x1009, &damaged);
+    let stream = Tnef::new(1252).message(std::slice::from_ref(&rtf)).build();
+    let m = read_mail(&carrying(&stream, None, TNEF));
+    assert_eq!(m.body.as_deref(), Some("Rich text"));
+    assert_eq!(names(&m), ["winmail.dat"]);
+    let stream = Tnef::new(1252)
+        .message(&[rtf, unicode(0x1000, "Plain text")])
+        .build();
+    let m = read_mail(&carrying(&stream, None, TNEF));
+    assert_eq!(m.body.as_deref().map(str::trim), Some("Plain text"));
+    assert!(m.html.is_none());
+}
+
+/// MS-OXRTFCP §3.3.1's example: the CRC of "{\\rtf1 " and so on compressed.
+#[test]
+fn the_rtf_crc_is_the_specs() {
+    let input = [
+        0x03, 0x00, 0x0a, 0x00, 0x72, 0x63, 0x70, 0x67, 0x31, 0x32, 0x35, 0x42, 0x32, 0x0a, 0xf3,
+        0x20, 0x68, 0x65, 0x6c, 0x09, 0x00, 0x20, 0x62, 0x77, 0x05, 0xb0, 0x6c, 0x64, 0x7d, 0x0a,
+        0x80, 0x0f, 0xa0,
+    ];
+    assert_eq!(msg::rtf_crc(&input), 0xa7c7_c5f1);
+}
+
+/// §2.1.3.3.15 and MS-OXCMSG §2.2.2.20: a file from a Mac, by either sign.
+#[test]
+fn macbinary_attachments_give_their_data_fork() {
+    let mac = crate::sync::mime::macbinary::encode(b"Report", b"PDF ", b"%PDF-1.4", b"icons");
+    let mut rendering = [0; 14];
+    (rendering[0], rendering[10]) = (1, 1);
+    let stream = Tnef::new(1252)
+        .attribute(2, 0x0006_9002, &rendering)
+        .attribute(2, 0x0006_800F, &mac)
+        .file(b"sales.pdf", &mac, &[variable(0x0102, 0x3702, &MAC_BINARY)])
+        .file(
+            b"not.pdf",
+            b"%PDF-1.7",
+            &[variable(0x0102, 0x3702, &MAC_BINARY)],
+        )
+        .plain_file(b"plain.bin", &mac)
+        .build();
+    let raw = carrying(&stream, Some("Hi"), TNEF);
+    let m = read_mail(&raw);
+    assert_eq!(names(&m), ["Report", "sales.pdf", "not.pdf", "plain.bin"]);
+    assert_eq!(bytes_of(&raw, &m, "Report"), b"%PDF-1.4");
+    assert_eq!(m.attachments()[0].mime, "application/pdf");
+    assert_eq!(bytes_of(&raw, &m, "sales.pdf"), b"%PDF-1.4");
+    assert_eq!(bytes_of(&raw, &m, "not.pdf"), b"%PDF-1.7");
+    assert_eq!(bytes_of(&raw, &m, "plain.bin"), mac);
+}
+
+/// A file kept on the web is a link in the message; one on a server or a
+/// disk is no link, and nothing asks for it.
+#[test]
+fn files_kept_elsewhere_are_links_only_on_the_web() {
+    let by_reference = |method: u32, path: &str| {
+        Tnef::new(1252)
+            .object(&[
+                long(0x3705, method),
+                unicode(0x3707, "Q3 <plan>.docx"),
+                unicode(0x370D, path),
+            ])
+            .build()
+    };
+    let web = by_reference(7, "https://example.org/d/1?a=1&b=\"2");
+    let m = read_mail(&carrying(&web, Some("See this."), TNEF));
+    assert!(m.attachments().is_empty());
+    let body = m.body.as_deref().unwrap();
+    assert!(body.starts_with("See this."), "{body}");
+    assert!(
+        body.ends_with("Q3 <plan>.docx: https://example.org/d/1?a=1&b=%222"),
+        "{body}"
+    );
+    let html = carrying(&web, Some("x"), TNEF);
+    let html = String::from_utf8(html)
+        .unwrap()
+        .replace("text/plain", "text/html");
+    let m = read_mail(html.as_bytes());
+    assert!(
+        m.html.as_deref().unwrap().ends_with(
+            "<p><a href=\"https://example.org/d/1?a=1&amp;b=%222\">Q3 &lt;plan&gt;.docx</a></p>"
+        ),
+        "{:?}",
+        m.html
+    );
+    for (method, path) in [
+        (2, r"\\\\server\\share\\q3.docx"),
+        (4, r"C:\\q3.docx"),
+        (7, "file://server/share/q3.docx"),
+        (7, "javascript:alert(1)"),
+        (7, "https://bank.example@evil.example/"),
+        (1, "https://example.org/d/1"),
+    ] {
+        let m = read_mail(&carrying(&by_reference(method, path), Some("Hi"), TNEF));
+        assert_eq!(names(&m), ["winmail.dat"], "{path}");
+        assert_eq!(m.body.as_deref().map(str::trim), Some("Hi"));
+    }
 }

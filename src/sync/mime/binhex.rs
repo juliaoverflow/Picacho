@@ -23,7 +23,7 @@ const VALUES: [u8; 256] = {
 };
 
 /// CRC-16 with CCITT's polynomial, from zero, as BinHex sums each section.
-fn crc(mut sum: u16, byte: u8) -> u16 {
+pub(super) fn crc(mut sum: u16, byte: u8) -> u16 {
     sum ^= u16::from(byte) << 8;
     for _ in 0..8 {
         sum = if sum & 0x8000 == 0 {
@@ -51,6 +51,13 @@ fn body(text: &[u8]) -> Option<&[u8]> {
     let text = &text[start + 1..];
     // One cut off before its closing colon may still hold the data fork.
     Some(&text[..memchr::memchr(b':', text).unwrap_or(text.len())])
+}
+
+/// Whether `text` has a BinHex file's comment near its start, or starts
+/// with a body, blank lines aside.
+pub(super) fn starts(text: &[u8]) -> bool {
+    let head = &text[..text.len().min(8 * 1024)];
+    memchr::memmem::find(head, COMMENT).is_some() || head.trim_ascii_start().starts_with(b":")
 }
 
 /// The file's bytes, as they come out of the text: six bits a character,

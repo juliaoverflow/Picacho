@@ -28,6 +28,9 @@
 //! and taking them out would mean storing it decrypted. Signed mail is
 //! unwrapped to what it signed (see `strip`), since a signature can't
 //! survive a change to what it covers.
+//!
+//! A file packed in winmail.dat or uuencoded in the text is taken out of
+//! there (`sync::mime::repack`).
 use super::*;
 use crate::sync::mime::strip::{self, Removal};
 use std::path::PathBuf;
@@ -792,18 +795,10 @@ fn sealed(a: &Account, raw: &[u8]) -> bool {
 
 /// The attachments to remove: `listed`, or where none are, all of `m`'s.
 pub(super) fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
-    use crate::sync::mime::is_nested;
     // A file inside one language of a multilingual message (RFC 8255) is
-    // inside a message of its own there, and one packed inside a part
-    // (winmail.dat) inside another format: neither is rewritten.
-    let inside = |x: &Attachment| is_nested(x.part);
-    let refused = || {
-        if m.languages().is_empty() {
-            t!("manage-detach-inside-another-part")
-        } else {
-            t!("manage-detach-inside-a-language-version")
-        }
-    };
+    // inside a message of its own there, which isn't rewritten.
+    let inside = |x: &Attachment| crate::sync::mime::is_nested(x.part) && !m.languages().is_empty();
+    let refused = || t!("manage-detach-inside-a-language-version");
     if listed.iter().any(inside) {
         bail!(refused());
     }
@@ -854,7 +849,9 @@ pub(super) fn same_parts(raw: &[u8], plain: &[u8], parts: &[Removal]) -> Result<
     crate::sync::mime::collect_leaves(&raw, &mut in_raw);
     crate::sync::mime::collect_leaves(&plain, &mut in_plain);
     for removal in parts {
-        let same = match (in_raw.get(removal.part), in_plain.get(removal.part)) {
+        // A file packed in a part is the same where that is.
+        let part = crate::sync::mime::outer_part(removal.part);
+        let same = match (in_raw.get(part), in_plain.get(part)) {
             (Some(r), Some(p)) => {
                 r.ctype.mimetype.eq_ignore_ascii_case(&p.ctype.mimetype)
                     && r.raw_bytes.len().abs_diff(p.raw_bytes.len()) <= r.raw_bytes.len() / 2 + 64

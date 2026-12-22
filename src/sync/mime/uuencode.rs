@@ -4,7 +4,11 @@
 //!
 //! Only a whole, exact block counts: words that happen to start a line with
 //! "begin", quoted blocks and one part of a file split over several
-//! messages stay text.
+//! messages stay text. In HTML it must be in one `<pre>`, or in lines each
+//! ended by `<br>` (`html_block`).
+//!
+//! Some old mail apps sent attachments with uuencode for their
+//! Content-Transfer-Encoding, which MIME doesn't have: `decoded_part`.
 use super::inside::{MAX_FILES, Packed, PackedFile};
 use base64::Engine as _;
 use mailparse::body::Body;
@@ -23,11 +27,18 @@ fn may_hold(part: &ParsedMail<'_>) -> bool {
             (at == 0 || raw[at - 1] == b'\n') && matches!(raw.get(at + 5), Some(b' ' | b'-'))
         })
     };
-    if !part.ctype.mimetype.eq_ignore_ascii_case("text/plain")
+    if !(part.ctype.mimetype.eq_ignore_ascii_case("text/plain") || is_html(part))
         || part.ctype.params.contains_key("name")
     {
         return false;
     }
+    let begins = |raw: &[u8]| {
+        if is_html(part) {
+            memchr::memmem::find(raw, b"begin").is_some()
+        } else {
+            begins(raw)
+        }
+    };
     let disposition = part.get_content_disposition();
     disposition.disposition != DispositionType::Attachment
         && !disposition.params.contains_key("filename")
@@ -45,7 +56,7 @@ pub(super) fn unpack(part: &ParsedMail<'_>) -> Option<Packed<'static>> {
         return None;
     }
     let text = part.get_body_raw().ok()?;
-    let (files, rest) = take_out(&text)?;
+    let (files, rest) = take_from(part, &text, &|_| true)?;
     let content_type = part
         .headers
         .get_first_header("Content-Type")
@@ -53,12 +64,34 @@ pub(super) fn unpack(part: &ParsedMail<'_>) -> Option<Packed<'static>> {
     Some(Packed {
         files,
         texts: vec![(content_type.to_vec(), rest)],
-        incomplete: false,
+        ..Packed::default()
     })
 }
 
-/// The files in `text`, and what is left of it; `None` where there are none.
-fn take_out(text: &[u8]) -> Option<(Vec<PackedFile<'static>>, Vec<u8>)> {
+/// `text`, `part`'s decoded, without the files `unpack` lists at the places
+/// `files`.
+pub(super) fn without(part: &ParsedMail<'_>, text: &[u8], files: &[usize]) -> Option<Vec<u8>> {
+    take_from(part, text, &|i| files.contains(&i)).map(|(_, rest)| rest)
+}
+
+fn is_html(part: &ParsedMail<'_>) -> bool {
+    part.ctype.mimetype.eq_ignore_ascii_case("text/html")
+}
+
+/// Files, and the text around them.
+type Taken = (Vec<PackedFile<'static>>, Vec<u8>);
+
+fn take_from(part: &ParsedMail<'_>, text: &[u8], gone: &dyn Fn(usize) -> bool) -> Option<Taken> {
+    if is_html(part) {
+        take_out_of_html(text, gone)
+    } else {
+        take_out(text, gone)
+    }
+}
+
+/// The files in `text`, and what is left of it without those `gone` says,
+/// by their place; `None` where there are none.
+fn take_out(text: &[u8], gone: &dyn Fn(usize) -> bool) -> Option<Taken> {
     let mut files = Vec::new();
     let mut rest = Vec::new();
     let mut lines = Lines(text);
@@ -66,9 +99,14 @@ fn take_out(text: &[u8]) -> Option<(Vec<PackedFile<'static>>, Vec<u8>)> {
         let here = lines.0;
         let Some(line) = lines.next() else { break };
         if files.len() < MAX_FILES
-            && let Some((file, mut after)) = block(line, Lines(lines.0))
+            && let Some((file, mut after)) = text_block(line, Lines(lines.0))
         {
             files.push(file);
+            if !gone(files.len() - 1) {
+                rest.extend_from_slice(&here[..here.len() - after.0.len()]);
+                lines = after;
+                continue;
+            }
             // One of the blank lines around it goes with it.
             let blank_before =
                 rest.is_empty() || rest.ends_with(b"\n\n") || rest.ends_with(b"\n\r\n");
@@ -82,6 +120,193 @@ fn take_out(text: &[u8]) -> Option<(Vec<PackedFile<'static>>, Vec<u8>)> {
         rest.extend_from_slice(&here[..here.len() - lines.0.len()]);
     }
     (!files.is_empty()).then_some((files, rest))
+}
+
+/// `take_out` for HTML.
+fn take_out_of_html(html: &[u8], gone: &dyn Fn(usize) -> bool) -> Option<Taken> {
+    let mut files = Vec::new();
+    let mut rest = Vec::new();
+    let mut from = 0;
+    let mut at = 0;
+    // Each beginning is read up to the end of its block at most, and one
+    // that isn't a block's as far as its lines are data.
+    while let Some(found) = memchr::memmem::find(&html[at..], b"begin") {
+        let start = at + found;
+        at = start + 5;
+        if files.len() >= MAX_FILES {
+            break;
+        }
+        let Some((file, end)) = html_block(html, start) else {
+            continue;
+        };
+        files.push(file);
+        if gone(files.len() - 1) {
+            rest.extend_from_slice(&html[from..start]);
+            from = end;
+        }
+        at = end;
+    }
+    rest.extend_from_slice(&html[from..]);
+    (!files.is_empty()).then_some((files, rest))
+}
+
+/// The file whose block begins at `start` in `html`, and where it ends.
+/// The block must begin a line and end one, with nothing in it but text,
+/// `<br>` and character references: any other tag, and it stays as it is.
+/// Its lines are those of the text itself in `<pre>`, else those `<br>`
+/// ends.
+fn html_block(html: &[u8], start: usize) -> Option<(PackedFile<'static>, usize)> {
+    let before = html[..start].trim_ascii_end();
+    let begins_line = before.is_empty() || before.ends_with(b">");
+    // The `<pre>` it's in. (Bounded: a block's own tag is near.)
+    let near = html[start.saturating_sub(NEAR)..start].to_ascii_lowercase();
+    let open = memchr::memmem::rfind(&near, b"<pre");
+    let pre = open.is_some() && open > memchr::memmem::rfind(&near, b"</pre");
+    if !begins_line && !(pre && html[..start].ends_with(b"\n")) {
+        return None;
+    }
+    let mut lines = HtmlLines {
+        html,
+        at: start,
+        pre,
+        ended: false,
+    };
+    let first = lines.next()?;
+    let file = block(&first, &mut || lines.next().map(Cow::Owned))?;
+    Some((file, lines.at))
+}
+
+/// How far before a block its `<pre>` is looked for.
+const NEAR: usize = 64 * 1024;
+/// The longest line read in HTML: a block's first may have a long name.
+const HTML_LINE: usize = 1024;
+
+/// The lines of text from `at` on, up to a tag other than `<br>`.
+struct HtmlLines<'a> {
+    html: &'a [u8],
+    at: usize,
+    pre: bool,
+    ended: bool,
+}
+impl Iterator for HtmlLines<'_> {
+    type Item = Vec<u8>;
+    fn next(&mut self) -> Option<Vec<u8>> {
+        if self.ended {
+            return None;
+        }
+        let html = self.html;
+        let mut line = Vec::new();
+        while line.len() <= HTML_LINE {
+            let Some(&here) = html.get(self.at) else {
+                self.ended = true;
+                return Some(line);
+            };
+            let near = |most: usize, end: u8| {
+                let window = &html[self.at..html.len().min(self.at + most)];
+                memchr::memchr(end, window).map(|n| self.at + n)
+            };
+            match here {
+                b'<' => {
+                    let is_break = near(64, b'>').filter(|&close| {
+                        let tag = html[self.at + 1..close].trim_ascii_end();
+                        let tag = tag.strip_suffix(b"/").unwrap_or(tag);
+                        tag.trim_ascii_end().eq_ignore_ascii_case(b"br")
+                    });
+                    let Some(close) = is_break else {
+                        self.ended = true;
+                        return Some(line);
+                    };
+                    self.at = close + 1;
+                    // The break in the source after it is no other line.
+                    if !self.pre {
+                        let after = &html[self.at..];
+                        let breaks = after.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
+                        self.at += breaks.count();
+                    }
+                    return Some(line);
+                }
+                b'\r' if html.get(self.at + 1) == Some(&b'\n') => self.at += 1,
+                b'\n' if self.pre => {
+                    self.at += 1;
+                    return Some(line);
+                }
+                // Without a tag it's only a space: not a line of data.
+                b'\r' | b'\n' => return None,
+                b'&' => {
+                    let close = near(12, b';')?;
+                    let reference = std::str::from_utf8(&html[self.at..=close]).ok()?;
+                    match super::decode_entities(reference).as_str() {
+                        // The space not to break a line at stands for one.
+                        "\u{a0}" => line.push(b' '),
+                        c if c.len() == 1 => line.extend_from_slice(c.as_bytes()),
+                        _ => return None,
+                    }
+                    self.at = close + 1;
+                }
+                // The same as the character itself, in UTF-8.
+                0xC2 if html.get(self.at + 1) == Some(&0xA0) => {
+                    line.push(b' ');
+                    self.at += 2;
+                }
+                _ => {
+                    line.push(here);
+                    self.at += 1;
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The part `part` would be had it been sent in an encoding MIME has: one
+/// in uuencode (`uuencode`, `x-uuencode`, `x-uue`), holding a block and
+/// nothing else. `None` for any other, which is read as it came.
+pub(super) fn decoded_part(part: &ParsedMail<'_>) -> Option<Vec<u8>> {
+    let encoding = part.headers.get_first_value("Content-Transfer-Encoding")?;
+    if !is_encoding(&encoding) {
+        return None;
+    }
+    let file = whole(&part.get_body_raw().ok()?)?;
+    let mut out = super::repack::fields(part, &|name| name != "content-transfer-encoding")?;
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.extend_from_slice(b"\r\n");
+    }
+    // Text without a name is the message's own.
+    let named = part.ctype.params.contains_key("name")
+        || part
+            .get_content_disposition()
+            .params
+            .contains_key("filename")
+        || part.ctype.mimetype.starts_with("text/");
+    let has_disposition = part
+        .headers
+        .get_first_header("Content-Disposition")
+        .is_some();
+    if !named && !has_disposition {
+        out.extend_from_slice(&super::mac::disposition(Some(&file.name)));
+    }
+    out.extend_from_slice(b"Content-Transfer-Encoding: binary\r\n\r\n");
+    out.extend_from_slice(&file.data);
+    Some(out)
+}
+
+/// Whether `name` is what mail apps called uuencode as a transfer encoding.
+pub(crate) fn is_encoding(name: &str) -> bool {
+    ["x-uuencode", "uuencode", "x-uue", "x-uuencoded"]
+        .iter()
+        .any(|n| name.trim().eq_ignore_ascii_case(n))
+}
+
+/// The bytes uuencoded in `body`, which holds nothing else.
+pub(crate) fn whole_body(body: &[u8]) -> Option<Vec<u8>> {
+    whole(body).map(|file| file.data.into_owned())
+}
+
+fn whole(body: &[u8]) -> Option<PackedFile<'static>> {
+    let mut lines = Lines(body);
+    let first = lines.by_ref().find(|l| !l.trim_ascii().is_empty())?;
+    let (file, mut after) = text_block(first, Lines(lines.0))?;
+    after.all(|l| l.trim_ascii().is_empty()).then_some(file)
 }
 
 /// The lines left, each given without its line break.
@@ -101,8 +326,17 @@ impl<'a> Iterator for Lines<'a> {
     }
 }
 
-/// The file whose block `first` begins, and the lines after it.
-fn block<'a>(first: &[u8], mut lines: Lines<'a>) -> Option<(PackedFile<'static>, Lines<'a>)> {
+/// `block` in text: with the lines after it.
+fn text_block<'a>(first: &[u8], mut lines: Lines<'a>) -> Option<(PackedFile<'static>, Lines<'a>)> {
+    let file = block(first, &mut || lines.next().map(Cow::Borrowed))?;
+    Some((file, lines))
+}
+
+/// The next line, where there's one.
+type Next<'n, 'a> = &'n mut dyn FnMut() -> Option<Cow<'a, [u8]>>;
+
+/// The file whose block `first` begins, `next` giving the lines after it.
+fn block(first: &[u8], next: Next<'_, '_>) -> Option<PackedFile<'static>> {
     let (base64, header) = match first.strip_prefix(b"begin ") {
         Some(header) => (false, header),
         None => (true, first.strip_prefix(b"begin-base64 ")?),
@@ -121,30 +355,29 @@ fn block<'a>(first: &[u8], mut lines: Lines<'a>) -> Option<(PackedFile<'static>,
         return None;
     }
     let data = if base64 {
-        base64_data(&mut lines)?
+        base64_data(next)?
     } else {
-        uu_data(&mut lines)?
+        uu_data(next)?
     };
-    let file = PackedFile {
+    Some(PackedFile {
         name,
         mime: String::new(),
         content_id: String::new(),
         data: Cow::Owned(data),
-    };
-    Some((file, lines))
+    })
 }
 
 /// The historical algorithm's lines, up to `end`: as many bytes in each,
 /// save fewer in the last, then a line of none.
-fn uu_data(lines: &mut Lines<'_>) -> Option<Vec<u8>> {
+fn uu_data(next: Next<'_, '_>) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut full = None;
     let mut last = false;
     let mut count = 0;
     let mut lost = false;
     loop {
-        let line = lines.next()?;
-        if matches!(line, b"" | b" " | b"`") {
+        let line = next()?;
+        if matches!(&*line, b"" | b" " | b"`") {
             break;
         }
         let (&length, data) = line.split_first()?;
@@ -178,8 +411,7 @@ fn uu_data(lines: &mut Lines<'_>) -> Option<Vec<u8>> {
         }
         out.truncate(start + length);
     }
-    (!out.is_empty() && !(lost && count == 1) && lines.next()?.trim_ascii_end() == b"end")
-        .then_some(out)
+    (!out.is_empty() && !(lost && count == 1) && next()?.trim_ascii_end() == b"end").then_some(out)
 }
 
 /// The six bits a character stands for.
@@ -188,11 +420,12 @@ fn value(c: u8) -> Option<u8> {
 }
 
 /// Lines of Base64, up to `====`.
-fn base64_data(lines: &mut Lines<'_>) -> Option<Vec<u8>> {
+fn base64_data(next: Next<'_, '_>) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut padded = false;
     loop {
-        let line = lines.next()?.trim_ascii_end();
+        let line = next()?;
+        let line = line.trim_ascii_end();
         if line == b"====" {
             break;
         }

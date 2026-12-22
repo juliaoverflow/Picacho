@@ -1414,6 +1414,12 @@ impl Backend {
         next.partial = true;
         Ok(next)
     }
+    /// The text of a message read apart from its attachments.
+    pub(super) fn jmap_text(&self, a: &Account, m: &Mail) -> Result<String> {
+        let id =
+            jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
+        Ok(self.with_jmap(a, |s| s.parts(id))?.text)
+    }
     /// A JMAP message's header block alone, for one too large to keep
     /// (where the server reads parts of blobs).
     pub fn jmap_header_block(&self, a: &Account, m: &Mail) -> Result<Option<Vec<u8>>> {
@@ -2447,6 +2453,7 @@ impl Backend {
             .with_context(|| t!("manage-jmap-attachment-not-found"))?;
         if a.provider == Provider::Jmap
             && !attachment.section.is_empty()
+            && !crate::sync::mime::is_nested(part)
             && self.store.raw(&m.id)?.is_none()
         {
             let lock = self.account_lock(&a.id);

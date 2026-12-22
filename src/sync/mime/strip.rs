@@ -15,10 +15,13 @@
 //! (multipart/signed) would leave a signature that no longer verifies, so
 //! that entity is unwrapped to the content it signed: the message reads
 //! as unsigned rather than as forged.
-use super::collect_leaves;
+//!
+//! A file packed inside a part (winmail.dat, uuencoded text) is taken out
+//! of it, and its note put after what's left of the part (`repack`).
+use super::{NESTED, collect_leaves, is_nested, multilingual, repack, tnef};
 use anyhow::{Context as _, Result, bail, ensure};
 use mailparse::{MailHeaderMap as _, ParsedMail};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 /// The type of a removed attachment's note (Thunderbird's).
@@ -35,7 +38,8 @@ const MAX_NAME: usize = 200;
 const MAX_PATH: usize = 1024;
 
 /// One attachment to take out: its part (as `collect_leaves` numbers the
-/// message's leaves, and `Attachment::part` names them), and where it was
+/// message's leaves, and `Attachment::part` names them, `nested_part`'s for
+/// a file packed in one), and where it was
 /// saved first when it was detached rather than deleted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Removal {
@@ -280,6 +284,8 @@ struct Plan<'a, 'b> {
     root: &'b [u8],
     /// The removed leaves, by address, with what each removal says.
     removed: HashMap<usize, Removed<'b>>,
+    /// What stands in place of leaves some of whose files are removed.
+    replaced: HashMap<usize, Vec<u8>>,
     parts: std::marker::PhantomData<&'b ParsedMail<'a>>,
     when: &'b chrono::DateTime<chrono::FixedOffset>,
     eol: &'static str,
@@ -290,9 +296,16 @@ impl<'a> Plan<'a, '_> {
     fn removal(&self, part: &ParsedMail<'a>) -> Option<&Removed<'_>> {
         self.removed.get(&(part as *const ParsedMail<'a> as usize))
     }
-    /// Whether `part` is, or holds, a removed leaf.
+    fn replacement(&self, part: &ParsedMail<'a>) -> Option<&[u8]> {
+        self.replaced
+            .get(&(part as *const ParsedMail<'a> as usize))
+            .map(Vec::as_slice)
+    }
+    /// Whether `part` is, or holds, a removed or replaced leaf.
     fn touches(&self, part: &ParsedMail<'a>) -> bool {
-        self.removal(part).is_some() || part.subparts.iter().any(|p| self.touches(p))
+        self.removal(part).is_some()
+            || self.replacement(part).is_some()
+            || part.subparts.iter().any(|p| self.touches(p))
     }
     /// `part` as it becomes: as it was where nothing in it is removed; a
     /// note where it is removed; its first child, rendered, where it is a
@@ -303,6 +316,10 @@ impl<'a> Plan<'a, '_> {
             .with_context(|| t!("sync-mime-the-message-couldnt-be-rewritten"))?;
         if !self.touches(part) {
             out.extend_from_slice(&self.root[range]);
+            return Ok(());
+        }
+        if let Some(replacement) = self.replacement(part) {
+            out.extend_from_slice(replacement);
             return Ok(());
         }
         if let Some(removal) = self.removal(part) {
@@ -332,6 +349,41 @@ impl<'a> Plan<'a, '_> {
     }
 }
 
+/// A leaf's address, only ever compared.
+fn address(leaf: &ParsedMail<'_>) -> usize {
+    std::ptr::from_ref(leaf) as usize
+}
+
+/// Whether a text is in the message's own: its letters and digits, in
+/// their order, in one of its text parts.
+fn own_text(leaves: &[&ParsedMail<'_>]) -> impl Fn(&str) -> bool + use<> {
+    let bare = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let own: Vec<String> = leaves
+        .iter()
+        .filter(|l| l.ctype.mimetype.starts_with("text/") && !is_attachment(l))
+        .filter_map(|l| {
+            let text = l.get_body().ok()?;
+            Some(bare(&match l.ctype.mimetype.as_str() {
+                "text/html" => super::html_to_text(&text),
+                _ => text,
+            }))
+        })
+        .collect();
+    move |text| {
+        let text = if text.trim_start().starts_with('<') {
+            bare(&super::html_to_text(text))
+        } else {
+            bare(text)
+        };
+        own.iter().any(|o| o.contains(&text))
+    }
+}
+
 /// `raw` with the attachments `removals` name taken out, each replaced by
 /// a note saying what it was, that it went at `when`, and where it was
 /// saved if it was. Refused, changing nothing, where a part isn't one of
@@ -351,8 +403,27 @@ pub(crate) fn strip(
     let forks = super::mac::Forks::of(&parsed);
     let mut seen = HashSet::new();
     let mut chosen: Vec<(&ParsedMail<'_>, Removed<'_>)> = Vec::new();
+    // Those packed in a leaf, by it.
+    let mut packed: BTreeMap<usize, Vec<(usize, Removed<'_>)>> = BTreeMap::new();
     for removal in removals {
         if !seen.insert(removal.part) {
+            continue;
+        }
+        if is_nested(removal.part) {
+            let outer = super::outer_part(removal.part);
+            let within_message = leaves
+                .get(outer)
+                .is_some_and(|leaf| multilingual::is_message(leaf));
+            let removed = super::with_part(&parsed, removal.part, |shown| {
+                is_attachment(shown).then(|| Removed::of(shown, removal))
+            });
+            let Some(removed) = removed.flatten().filter(|_| !within_message) else {
+                bail!(t!("sync-mime-the-attachment-is-no-longer-in"));
+            };
+            packed
+                .entry(outer)
+                .or_default()
+                .push((removal.part % NESTED, removed));
             continue;
         }
         let Some(leaf) = leaves.get(removal.part).copied() else {
@@ -366,8 +437,50 @@ pub(crate) fn strip(
         };
         chosen.push((leaf, removed));
     }
+    let eol = line_ending(raw);
+    let own_text = own_text(&leaves);
+    let mut names: Vec<(usize, String)> = chosen
+        .iter()
+        .map(|(leaf, r)| (leaf.raw_bytes.as_ptr() as usize, r.name.clone()))
+        .collect();
+    let mut replaced = HashMap::new();
+    let mut notes = 0;
+    for (outer, mut files) in packed {
+        let leaf = leaves[outer];
+        // The part itself goes too: nothing to write again.
+        if chosen.iter().any(|(l, _)| std::ptr::eq(*l, leaf)) {
+            continue;
+        }
+        files.sort_by_key(|(inner, _)| *inner);
+        let places: Vec<usize> = files.iter().map(|(inner, _)| *inner).collect();
+        let root = std::ptr::eq(leaf, &parsed);
+        let rest = repack::without(leaf, &places, root, eol, &own_text)
+            .with_context(|| t!("sync-mime-the-message-couldnt-be-rewritten"))?;
+        let mut parts = match rest {
+            repack::Rest::Part(part) => vec![part],
+            repack::Rest::Nothing => Vec::new(),
+        };
+        for (_, removed) in &files {
+            names.push((leaf.raw_bytes.as_ptr() as usize, removed.name.clone()));
+            parts.push(note(removed, when, eol));
+            notes += 1;
+        }
+        replaced.insert(address(leaf), repack::mixed(parts, eol));
+    }
+    // winmail.dat itself removed: a text only it has stays, as the message's.
+    for (leaf, removed) in &chosen {
+        if !tnef::is_tnef(leaf) {
+            continue;
+        }
+        let mut parts = repack::own_texts(leaf, eol, &own_text);
+        if !parts.is_empty() {
+            parts.push(note(removed, when, eol));
+            replaced.insert(address(leaf), repack::mixed(parts, eol));
+        }
+    }
+    names.sort_by_key(|(at, _)| *at);
+    let names = names.into_iter().map(|(_, name)| name).collect();
     chosen.sort_by_key(|(leaf, _)| leaf.raw_bytes.as_ptr() as usize);
-    let names = chosen.iter().map(|(_, r)| r.name.clone()).collect();
     // An AppleDouble's resource fork goes with its file.
     for i in 0..chosen.len() {
         if let Some(header) = forks.header_of(chosen[i].0, &leaves) {
@@ -379,17 +492,19 @@ pub(crate) fn strip(
         root: raw,
         removed: chosen
             .iter()
-            .map(|(l, r)| (*l as *const ParsedMail<'_> as usize, r.clone()))
+            .map(|(l, r)| (address(l), r.clone()))
             .collect(),
+        replaced,
         parts: std::marker::PhantomData,
         when,
-        eol: line_ending(raw),
+        eol,
         unsigned: false,
     };
     let mut out = Vec::with_capacity(raw.len().min(1 << 20));
     // The root itself replaced (the message is one attachment, or is
     // signed as a whole): its own fields kept, the new entity's after.
     let root_replaced = plan.removal(&parsed).is_some()
+        || plan.replacement(&parsed).is_some()
         || (parsed
             .ctype
             .mimetype
@@ -403,7 +518,9 @@ pub(crate) fn strip(
             out.extend_from_slice(format!("MIME-Version: 1.0{}", plan.eol).as_bytes());
         }
         let mut entity = Vec::new();
-        if let Some(removal) = plan.removal(&parsed) {
+        if let Some(replacement) = plan.replacement(&parsed) {
+            entity.extend_from_slice(replacement);
+        } else if let Some(removal) = plan.removal(&parsed) {
             entity = note(removal, when, plan.eol);
         } else if let Some(first) = parsed.subparts.first() {
             plan.unsigned = true;
@@ -439,7 +556,7 @@ pub(crate) fn strip(
         .filter(|l| is_removed(&l.ctype.mimetype))
         .count();
     ensure!(
-        removed_after >= removed_before + plan.removed.len(),
+        removed_after >= removed_before + plan.removed.len() + notes,
         t!("sync-mime-the-message-couldnt-be-rewritten")
     );
     Ok(Stripped {

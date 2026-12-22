@@ -1,5 +1,5 @@
 //! Files sent from a Mac in a wrapping of their own: AppleDouble and
-//! AppleSingle (RFC 1740) and BinHex (RFC 1741). A message's reader sees
+//! AppleSingle (RFC 1740), BinHex (RFC 1741) and MacBinary. A message's reader sees
 //! each as one file, its data fork, under its own name; the resource fork,
 //! of use to classic Mac apps alone, isn't listed.
 //!
@@ -7,7 +7,10 @@
 //! that stands in for one: a MIME part made here, so what reads a part
 //! (`mime::with_part`, the listing, the search index) needn't know. Leaves
 //! keep their numbers. What can't be decoded is listed as it came.
-use super::{applefile::AppleFile, binhex, decoded_size, strip};
+//!
+//! A part sent in uuencode (`uuencode::decoded_part`) has one in its place
+//! the same way.
+use super::{applefile::AppleFile, binhex, decoded_size, macbinary, strip, uuencode};
 use mailparse::{MailHeaderMap as _, ParsedMail};
 use std::collections::HashMap;
 
@@ -59,10 +62,37 @@ fn is_applefile(mime: &str) -> bool {
         .any(|m| mime.trim().eq_ignore_ascii_case(m))
 }
 
+fn is_macbinary(mime: &str) -> bool {
+    ["application/macbinary", "application/x-macbinary"]
+        .iter()
+        .any(|m| mime.trim().eq_ignore_ascii_case(m))
+}
+
 /// Whether a part listed as `mime` and `name` may be a Mac's wrapping, so
 /// that what it holds is only known once it's read.
 pub(crate) fn wrapped(mime: &str, name: &str) -> bool {
-    is_applefile(mime) || is_binhex(mime, name)
+    is_applefile(mime) || is_macbinary(mime) || is_binhex(mime, name)
+}
+
+/// The type of the wrapping `bytes` are in, told by what they start with.
+pub(super) fn wrapping_of(bytes: &[u8]) -> Option<&'static str> {
+    if AppleFile::read(bytes).is_some() {
+        Some("application/applefile")
+    } else if macbinary::read(bytes).is_some() {
+        Some("application/x-macbinary")
+    } else if binhex::starts(bytes) {
+        Some("application/mac-binhex40")
+    } else {
+        None
+    }
+}
+
+/// The name in an AppleDouble header (`Some(None)`: it gives none); `None`
+/// where `bytes` aren't one.
+pub(crate) fn header_name(bytes: &[u8]) -> Option<Option<String>> {
+    AppleFile::read(bytes)
+        .filter(AppleFile::is_header)
+        .map(|header| header.name())
 }
 
 fn name_of(part: &ParsedMail<'_>) -> Option<String> {
@@ -166,6 +196,11 @@ impl Forks {
     }
     /// The source of the part that stands in for `leaf`, where one does.
     pub(crate) fn stand_in(&self, leaf: &ParsedMail<'_>) -> Option<Vec<u8>> {
+        if let Some(decoded) = uuencode::decoded_part(leaf) {
+            let part = mailparse::parse_mail(&decoded).ok()?;
+            let unwrapped = unwrapped_part(&part);
+            return unwrapped.or(Some(decoded));
+        }
         if let Some(Fork::Data(name)) = self.doubles.get(&address(leaf)) {
             let mut out = disposition(name.as_deref());
             out.extend_from_slice(leaf.raw_bytes);
@@ -174,24 +209,7 @@ impl Forks {
         if self.hides(leaf) {
             return None;
         }
-        let file = unwrapped(leaf)?;
-        let name = Some(file.name.trim())
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .or_else(|| name_of(leaf).map(|n| without_hqx(&n)));
-        let mime = mime_of(name.as_deref().unwrap_or_default(), file.kind);
-        let mut out = disposition(name.as_deref());
-        out.extend_from_slice(format!("Content-Type: {mime}\r\n").as_bytes());
-        // What the HTML shows it by.
-        for header in ["Content-ID", "Content-Location"] {
-            if let Some(value) = leaf.headers.get_first_value(header) {
-                let value: String = value.chars().filter(|c| !c.is_control()).collect();
-                out.extend_from_slice(format!("{header}: {value}\r\n").as_bytes());
-            }
-        }
-        out.extend_from_slice(b"Content-Transfer-Encoding: binary\r\n\r\n");
-        out.extend_from_slice(&file.data);
-        Some(out)
+        unwrapped_part(leaf)
     }
     /// Calls `f` with `leaf`, or the part that stands in for it.
     pub(crate) fn with<R>(&self, leaf: &ParsedMail<'_>, f: impl FnOnce(&ParsedMail<'_>) -> R) -> R {
@@ -204,17 +222,48 @@ impl Forks {
     }
 }
 
-/// The file a leaf holds in BinHex or AppleSingle.
+/// The part for the file `leaf` holds in a Mac's wrapping.
+fn unwrapped_part(leaf: &ParsedMail<'_>) -> Option<Vec<u8>> {
+    let file = unwrapped(leaf)?;
+    let name = Some(file.name.trim())
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .or_else(|| name_of(leaf).map(|n| without_hqx(&n)));
+    let mime = mime_of(name.as_deref().unwrap_or_default(), file.kind);
+    let mut out = disposition(name.as_deref());
+    out.extend_from_slice(format!("Content-Type: {mime}\r\n").as_bytes());
+    // What the HTML shows it by.
+    for header in ["Content-ID", "Content-Location"] {
+        if let Some(value) = leaf.headers.get_first_value(header) {
+            let value: String = value.chars().filter(|c| !c.is_control()).collect();
+            out.extend_from_slice(format!("{header}: {value}\r\n").as_bytes());
+        }
+    }
+    out.extend_from_slice(b"Content-Transfer-Encoding: binary\r\n\r\n");
+    out.extend_from_slice(&file.data);
+    Some(out)
+}
+
+/// The file a leaf holds in BinHex, AppleSingle or MacBinary.
 fn unwrapped(leaf: &ParsedMail<'_>) -> Option<File> {
     let mime = &leaf.ctype.mimetype;
     if is_applefile(mime) {
         return AppleFile::read(&leaf.get_body_raw().ok()?)?.file();
     }
+    if is_macbinary(mime) {
+        let bytes = leaf.get_body_raw().ok()?;
+        let file = macbinary::read(&bytes).filter(|f| f.data.len() <= MAX_DATA)?;
+        return Some(File {
+            name: file.name,
+            kind: Some(file.kind),
+            data: file.data.to_vec(),
+        });
+    }
     is_binhex(mime, &name_of(leaf).unwrap_or_default())
         .then(|| binhex::decode(&leaf.get_body_raw().ok()?))?
 }
 
-fn without_hqx(name: &str) -> String {
+pub(crate) fn without_hqx(name: &str) -> String {
     match name.rsplit_once('.') {
         Some((stem, ext)) if ext.eq_ignore_ascii_case("hqx") && !stem.is_empty() => stem,
         _ => name,
@@ -224,7 +273,7 @@ fn without_hqx(name: &str) -> String {
 
 /// A Content-Disposition naming a file, percent-encoded (RFC 2231) so that
 /// nothing in the name can end the line, and it's read back as it was.
-fn disposition(name: Option<&str>) -> Vec<u8> {
+pub(super) fn disposition(name: Option<&str>) -> Vec<u8> {
     let mut out = b"Content-Disposition: attachment".to_vec();
     if let Some(name) = name {
         out.extend_from_slice(b"; filename*=UTF-8''");
@@ -240,7 +289,7 @@ fn disposition(name: Option<&str>) -> Vec<u8> {
 
 /// A file's type by its name, else by the Finder's code for it: Mac files
 /// often had no extension.
-fn mime_of(name: &str, kind: Option<[u8; 4]>) -> String {
+pub(super) fn mime_of(name: &str, kind: Option<[u8; 4]>) -> String {
     if let Some(guess) = new_mime_guess::from_path(name).first() {
         return guess.essence_str().to_owned();
     }
@@ -265,4 +314,4 @@ fn mime_of(name: &str, kind: Option<[u8; 4]>) -> String {
 
 #[cfg(test)]
 #[path = "mac_tests.rs"]
-mod tests;
+pub(crate) mod tests;

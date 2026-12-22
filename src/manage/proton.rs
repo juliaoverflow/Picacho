@@ -845,20 +845,24 @@ impl Backend {
         let (text, attachments) = self.with_proton(a, |s| s.text_only(id))?;
         let mut next = parse_message(&text, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
         next.set_attachments(
-            attachments
+            packed_parts::text_files(&next)
                 .into_iter()
-                .enumerate()
-                // Notes left where attachments were removed aren't ones.
-                .filter(|(_, (_, _, _, mime))| !crate::sync::mime::strip::is_removed(mime))
-                .map(|(i, (id, name, size, mime))| Attachment {
-                    name,
-                    size,
-                    mime,
-                    // Past the text's own parts.
-                    part: 10_000 + i,
-                    section: id,
-                    encoding: String::new(),
-                })
+                .chain(
+                    attachments
+                        .into_iter()
+                        .enumerate()
+                        // Notes left where attachments were removed aren't ones.
+                        .filter(|(_, (_, _, _, mime))| !crate::sync::mime::strip::is_removed(mime))
+                        .map(|(i, (id, name, size, mime))| Attachment {
+                            name,
+                            size,
+                            mime,
+                            // Past the text's own parts.
+                            part: 10_000 + i,
+                            section: id,
+                            encoding: String::new(),
+                        }),
+                )
                 .collect(),
         );
         next.has_attachments = !next.attachments().is_empty();
@@ -868,6 +872,12 @@ impl Backend {
         next.size = m.size;
         next.set_shared_labels(m.labels());
         Ok(next)
+    }
+    /// `m`'s text without its attachments, as MIME.
+    pub(super) fn proton_text(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        let id =
+            proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
+        Ok(self.with_proton(a, |s| s.text_only(id))?.0)
     }
     /// One attachment of a message too large to download whole.
     pub(super) fn proton_attachment(

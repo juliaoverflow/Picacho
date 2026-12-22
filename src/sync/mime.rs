@@ -8,13 +8,16 @@ mod downgrade;
 pub(crate) mod inside;
 /// AppleDouble, AppleSingle and BinHex files, read as the file they hold.
 pub(crate) mod mac;
+mod macbinary;
 pub(crate) mod multilingual;
 pub(crate) mod parameters;
 pub(crate) mod reaction;
+mod repack;
 pub(crate) mod sender_fields;
 pub(crate) mod strip;
 pub(crate) mod tnef;
-mod uuencode;
+pub(crate) mod tnef_items;
+pub(crate) mod uuencode;
 pub use downgrade::delivered_address;
 
 /// A file sent with a reply to a password-protected message (Proton's or
@@ -382,10 +385,14 @@ fn nested_part(outer: usize, inner: usize) -> Option<usize> {
     (outer < MAX_LEAVES && inner < MAX_LEAVES).then(|| NESTED * (outer + 1) + inner)
 }
 
-/// Whether `part` is a file inside another part (`nested_part`), which can
-/// be read but not taken out of the message.
+/// Whether `part` is a file inside another part (`nested_part`).
 pub(crate) fn is_nested(part: usize) -> bool {
     part >= NESTED
+}
+
+/// The leaf `part` is, or is inside.
+pub(crate) fn outer_part(part: usize) -> usize {
+    (part / NESTED).checked_sub(1).unwrap_or(part)
 }
 
 /// Calls `f` with the leaf `part` numbers in `parsed`: one of its own
@@ -461,6 +468,10 @@ fn read_content(
     let mut merged = false;
     // A text packed beside files (winmail.dat's), for a message without any.
     let mut spare = None;
+    let mut links = Vec::new();
+    let html_only = !leaves
+        .iter()
+        .any(|(l, _)| l.ctype.mimetype == "text/plain" && !strip::is_attachment(l));
     let forks = mac::Forks::of(p);
     for (index, &(part, alternative)) in leaves.iter().enumerate() {
         // A note left where an attachment was removed (Delete or Detach
@@ -486,12 +497,14 @@ fn read_content(
             continue;
         }
         if let Some(outer) = number(part, index).filter(|&n| !is_nested(n))
+            // HTML beside a plain text says the same: its files are there.
+            && (part.ctype.mimetype != "text/html" || html_only)
             && let Some(opened) = {
                 let wanted = out.body.trim().is_empty() && out.html.is_none() && spare.is_none();
                 inside::open(part, wanted)
             }
         {
-            let is_text = part.ctype.mimetype == "text/plain";
+            let is_text = matches!(part.ctype.mimetype.as_str(), "text/plain" | "text/html");
             // What winmail.dat carries is decoded already: a chosen encoding
             // isn't for it.
             let read = ReadAs {
@@ -499,7 +512,10 @@ fn read_content(
                 ..read
             };
             let (text, html) = inside::read(&opened, outer, with_inline, read, out);
-            if is_text {
+            links.extend(opened.links);
+            if part.ctype.mimetype == "text/html" {
+                out.html = out.html.take().or(html);
+            } else if is_text {
                 // The message's text, its uuencoded files taken out.
                 if out.body.is_empty() {
                     out.body = text;
@@ -619,6 +635,7 @@ fn read_content(
         out.body = text;
         out.html = html;
     }
+    inside::add_links(&links, out);
 }
 
 /// Whether the receiving server's `Authentication-Results` (RFC 8601; the
