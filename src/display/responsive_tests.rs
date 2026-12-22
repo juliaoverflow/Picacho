@@ -429,6 +429,62 @@ fn setup_offers_an_organizations_single_sign_on(cx: &mut TestAppContext) {
     });
 }
 
+/// An issuer the address's domain names (RFC 7033) is offered, turned off,
+/// where nothing better is known, and never for another address.
+#[gpui::test]
+fn setup_offers_the_issuer_the_domain_names(cx: &mut TestAppContext) {
+    let (view, cx) = open(store(), cx);
+    let found = crate::sync::discover::Settings {
+        incoming_host: "imap.example.edu".into(),
+        smtp_host: "smtp.example.edu".into(),
+        ..Default::default()
+    };
+    const ANA: &str = "ana@example.edu";
+    const ISSUER: &str = "https://login.example.edu/realms/mail";
+    let issuer = |this: &MailApp, cx: &App| MailApp::value(&this.form[SSO_ISSUER], cx);
+    act(&view, Action::Start, cx);
+    act(&view, Action::ChooseService(Service::Other), cx);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.form[EMAIL], ANA, w, cx);
+        this.apply_settings(&found, w, cx);
+        // Back at the address by the time the answer came.
+        this.offer_issuer(ANA.into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), "");
+        this.step = Step::Credentials;
+        this.offer_issuer("bo@example.edu".into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), "");
+        this.offer_issuer(ANA.into(), ISSUER.into(), w, cx);
+    });
+    frame(cx);
+    // The password is still what's asked for, until the switch is on.
+    assert!(cx.debug_bounds("form-1").is_some());
+    let a = view.read_with(cx, |this, cx| this.setup_account(cx));
+    assert!(!a.oauth && a.sso.is_none());
+    act(&view, Action::ToggleSetupSso, cx);
+    frame(cx);
+    assert!(cx.debug_bounds("form-1").is_none());
+    let a = view.read_with(cx, |this, cx| this.setup_account(cx));
+    assert!(a.oauth);
+    assert_eq!(a.sso.as_ref().unwrap().issuer, ISSUER);
+    // What the domain's mail configuration says stands.
+    let theirs = crate::sync::discover::Settings {
+        sso: Some(crate::manage::model::Sso {
+            issuer: "https://sso.example.edu".into(),
+            scope: String::new(),
+        }),
+        ..found.clone()
+    };
+    view.update_in(cx, |this, w, cx| {
+        this.apply_settings(&theirs, w, cx);
+        assert_eq!(this.setup_issuer_for, None);
+        this.offer_issuer(ANA.into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), "https://sso.example.edu");
+        // Another address starts over.
+        this.apply_settings(&found, w, cx);
+        assert_eq!(issuer(this, cx), "");
+    });
+}
+
 /// An organization's policy names the single sign-on for its domains: the
 /// setup form takes it over what the domain's configuration found.
 #[gpui::test]

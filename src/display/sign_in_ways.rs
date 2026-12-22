@@ -230,6 +230,23 @@ impl MailApp {
     pub(super) fn stage_doh_custom(&mut self) {
         self.network.stage_doh_custom();
     }
+    /// The dev driver's `issuer`: account setup once the address's domain
+    /// named its sign-in service.
+    pub(super) fn stage_found_issuer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let email = "ana@harbor.example";
+        if !self.onboarding {
+            self.modal = Some(Modal::Connect);
+        }
+        self.begin_setup(Step::Credentials, w, cx);
+        Self::set(&self.form[EMAIL], email, w, cx);
+        self.apply_settings(&Default::default(), w, cx);
+        self.offer_issuer(
+            email.into(),
+            "https://login.harbor.example/realms/staff".into(),
+            w,
+            cx,
+        );
+    }
 }
 
 /// A key file's text, if it's one a sign-in can use.

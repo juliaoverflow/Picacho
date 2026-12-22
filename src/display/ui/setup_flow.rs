@@ -32,6 +32,7 @@ impl MailApp {
         self.setup_api = false;
         self.setup_sso = false;
         self.sso_scope.clear();
+        self.setup_issuer_for = None;
         self.status.clear();
         self.anim += 1;
         if step == Step::Email {
@@ -117,6 +118,7 @@ impl MailApp {
         self.incoming_starttls = settings.incoming_starttls;
         // The domain says its servers take its single sign-on.
         self.setup_sso = settings.sso.is_some();
+        self.setup_issuer_for = None;
         let (issuer, scope) = settings
             .sso
             .as_ref()
@@ -206,10 +208,63 @@ impl MailApp {
                 this.step = Step::Credentials;
                 this.anim += 1;
                 this.form[PASSWORD].update(cx, |s, cx| s.focus(w, cx));
+                this.find_issuer(email, w, cx);
                 cx.notify();
             });
         })
         .detach();
+        cx.notify();
+    }
+    /// Asks `email`'s domain which sign-in service is its organization's
+    /// (WebFinger), while the form is already there to be filled in.
+    fn find_issuer(&self, email: String, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.takes_issuer(&email, cx) {
+            return;
+        }
+        let generation = self.setup_generation;
+        cx.spawn_in(w, async move |this, cx| {
+            let asked = email.clone();
+            let found = cx
+                .background_executor()
+                .spawn(async move { crate::sync::webfinger::issuer(&asked) })
+                .await;
+            let Some(issuer) = found else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, w, cx| {
+                if generation == this.setup_generation {
+                    this.offer_issuer(email, issuer, w, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    /// Whether the form for `email` has room for an issuer its domain
+    /// names: none from its mail configuration, the organization's policy
+    /// or the person.
+    fn takes_issuer(&self, email: &str, cx: &App) -> bool {
+        self.step == Step::Credentials
+            && self.service == Service::Other
+            && matches!(self.provider, Provider::Imap | Provider::Pop3)
+            && !self.setup_sso
+            && !self.connecting
+            && Self::value(&self.form[EMAIL], cx).trim() == email
+            && Self::value(&self.form[SSO_ISSUER], cx).trim().is_empty()
+    }
+    /// Offers `issuer` for `email`, turned off: many organizations' mail
+    /// servers still want a password.
+    pub(super) fn offer_issuer(
+        &mut self,
+        email: String,
+        issuer: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.takes_issuer(&email, cx) {
+            return;
+        }
+        Self::set(&self.form[SSO_ISSUER], issuer, w, cx);
+        self.setup_issuer_for = Some(email);
         cx.notify();
     }
     pub(super) fn set_protocol(&mut self, p: Provider, w: &mut Window, cx: &mut Context<Self>) {

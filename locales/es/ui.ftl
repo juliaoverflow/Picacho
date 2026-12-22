@@ -660,6 +660,8 @@ ui-sign-in-with-your-organization = Iniciar sesión con tu organización
 
 ui-single-sign-on-in-the-browser = Inicio de sesión único en el navegador (OpenID Connect u OAuth 2.0), para organizaciones que usan Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS y similares, también donde inician sesión con SAML. Los servidores de correo aceptan sus tokens en lugar de una contraseña.
 
+ui-uses-your-organizations-sign-in-service = En el navegador, con { $issuer }, si tu servidor de correo lo acepta en lugar de una contraseña.
+
 ui-sign-in-service-issuer-url = Servicio de inicio de sesión (URL del emisor)
 
 ui-exchange-hybrid-sign-in = Para Exchange Server con autenticación moderna híbrida: Microsoft Entra inicia tu sesión en el navegador, y el servidor acepta su token en lugar de una contraseña. El servicio de inicio de sesión es https://login.microsoftonline.com/ seguido del inquilino de tu organización y /v2.0. Introduce también el servidor Exchange.

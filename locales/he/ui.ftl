@@ -393,6 +393,8 @@ ui-on-for-servers-that-encrypt-from = פועל עבור שרתים שמצפינ�
 ui-sign-in-name-if-not-the = שם כניסה, אם הוא שונה מכתובת הדואר האלקטרוני
 ui-sign-in-with-your-organization = כניסה עם הארגון שלכם
 ui-single-sign-on-in-the-browser = כניסה יחידה בדפדפן (OpenID Connect או OAuth 2.0), לארגונים שמשתמשים ב-Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS וכדומה, גם כשהם מכניסים אנשים באמצעות SAML. שרתי הדואר מקבלים את האסימונים שלו במקום סיסמה.
+
+ui-uses-your-organizations-sign-in-service = בדפדפן, עם { $issuer }, אם שרת הדואר שלכם מקבל זאת במקום סיסמה.
 ui-sign-in-service-issuer-url = שירות כניסה (כתובת issuer)
 ui-exchange-hybrid-sign-in = עבור Exchange Server עם אימות מודרני היברידי: Microsoft Entra מכניס אתכם בדפדפן, והשרת מקבל את האסימון שלו במקום סיסמה. שירות הכניסה הוא https://login.microsoftonline.com/ ואחריו ה-tenant של הארגון שלכם ו-‎/v2.0. הזינו גם את שרת Exchange.
 ui-client-id-if-your-administrator-gave = מזהה לקוח, אם המנהל שלכם נתן לכם אחד

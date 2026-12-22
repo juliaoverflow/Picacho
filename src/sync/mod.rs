@@ -217,6 +217,8 @@ pub mod trust;
 /// Tuta Mail through Tuta's own API.
 pub(crate) mod tuta;
 pub(crate) mod tzdist;
+/// An organization's OpenID Connect issuer, asked of an address's domain.
+pub(crate) mod webfinger;
 pub(crate) mod webpush;
 pub(crate) mod websocket;
 pub(crate) mod wire;

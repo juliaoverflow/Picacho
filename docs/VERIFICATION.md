@@ -776,3 +776,24 @@ Both Dovecot comparisons pass with Dovecot 2.4.1 (Debian's 2.4.1+dfsg1-6+deb13u7
 A stopped wait on Windows: `sync/wire.rs`'s tests pass under Wine, built alone for `x86_64-pc-windows-gnu`, and `cargo check -q` of the whole app passes for it.
 
 Not verified here: a real server with `[UIDNOTSTICKY]` or `[ALERT]`s, Windows itself, an alert's notification on a desktop or phone, and an alert in a greeting, which no test sends.
+
+## Certificates without revocation, complaint addresses and WebFinger: RFC 9608, RFC 9477, RFC 7033 (December 22, 2026)
+
+Tests cover, for certificates with noRevAvail (`smime/no_rev_avail_tests.rs`): each extension RFC 9608 §3 forbids beside it, a value that isn't NULL, ocsp-nocheck;
+no list or responder asked, lists added or carried left alone, and the usual checks for a certificate without it;
+an invalid signer's signature, an intermediate authority carrying the extension alone and beside a valid one, and Check sender and a recipient rule's check with the issuer absent.
+
+For CFBL-Address (`sync/cfbl_tests.rs`, `abuse_reports_tests.rs`): RFC 9477's §3.1 examples and what falls short of each, a field added above the signed one, real Ed25519 signatures checked by `auth::verify`, several addresses each sent its report through a loopback SMTP server, ARF and XARF with only the identifying fields, and the dialog's least-by-default choice.
+The JSON a test expects of XARF was checked once with Python's `jsonschema` against the version 3 Spam schema at commit cc1a6e6: valid, and invalid without `SourceIp`.
+
+For WebFinger (`sync/webfinger.rs`, `responsive_tests.rs`): §3.1's query and answer, encoding, a hosted service's redirect, subjects and issuers refused, answers too long, endless redirects, and the offer never replacing an issuer from elsewhere.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,336 passed and 16 failed.
+Fourteen need `models/otp/otp-v2.bin`, which isn't in Git, and `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it` was noted above as failing on this computer; all 15 fail without these changes too.
+`the_background_waits_for_the_command_line_to_finish` failed while other builds ran, and passes alone.
+With `--features sample-data`, `display::` has 1,159 passed and 5 failed, all among those.
+
+The Report Abuse dialog with a complaint address (`abuse feedback`) and account setup with an offered sign-in service (`issuer`) looked at on the headless desktop in light and dark.
+
+Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a real domain's WebFinger answer and a sign-in through it, the phone layout, and the translations read by native speakers.

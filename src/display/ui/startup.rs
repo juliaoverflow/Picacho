@@ -1187,6 +1187,7 @@ impl MailApp {
             setup_api: false,
             setup_sso: false,
             sso_scope: String::new(),
+            setup_issuer_for: None,
             setup_generation: 0,
             notice_generation: 0,
             drafts: vec![],

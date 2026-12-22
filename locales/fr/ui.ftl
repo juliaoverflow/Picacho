@@ -685,6 +685,8 @@ ui-sign-in-with-your-organization = Se connecter avec votre organisation
 
 ui-single-sign-on-in-the-browser = Authentification unique dans le navigateur (OpenID Connect ou OAuth 2.0), pour les organisations utilisant Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS et autres, y compris lorsqu'elles connectent les gens avec SAML. Les serveurs de messagerie acceptent ses jetons à la place d'un mot de passe.
 
+ui-uses-your-organizations-sign-in-service = Dans le navigateur, avec { $issuer }, si votre serveur de messagerie l'accepte à la place d'un mot de passe.
+
 ui-sign-in-service-issuer-url = Service de connexion (URL de l'émetteur)
 
 ui-exchange-hybrid-sign-in = Pour Exchange Server avec authentification moderne hybride : Microsoft Entra vous connecte dans le navigateur, et le serveur accepte son jeton à la place d'un mot de passe. Le service de connexion est https://login.microsoftonline.com/ suivi du locataire de votre organisation et de /v2.0. Saisissez aussi le serveur Exchange.

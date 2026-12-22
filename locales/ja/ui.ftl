@@ -626,6 +626,8 @@ ui-sign-in-with-your-organization = 組織でサインイン
 
 ui-single-sign-on-in-the-browser = ブラウザーでのシングルサインオン（OpenID Connect または OAuth 2.0）です。Okta、Microsoft Entra ID、Keycloak、Authentik、ADFS などを使っている組織向けで、SAML でサインインする組織にも対応します。メールサーバーはパスワードの代わりにそのトークンを受け付けます。
 
+ui-uses-your-organizations-sign-in-service = メールサーバーがパスワードの代わりに受け付ける場合、ブラウザーで { $issuer } を使います。
+
 ui-sign-in-service-issuer-url = サインインサービス（発行者の URL）
 
 ui-exchange-hybrid-sign-in = ハイブリッドモダン認証を使う Exchange Server 用です。Microsoft Entra がブラウザーでサインインし、サーバーはパスワードの代わりにそのトークンを受け付けます。サインインサービスは、https://login.microsoftonline.com/ の後に組織のテナントと /v2.0 を続けたものです。Exchange サーバーも入力してください。

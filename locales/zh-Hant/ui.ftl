@@ -333,6 +333,8 @@ ui-on-for-servers-that-encrypt-from = 適用於從第一個位元組就加密的
 ui-sign-in-name-if-not-the = 登入名稱（若不是電子郵件地址）
 ui-sign-in-with-your-organization = 使用你的組織登入
 ui-single-sign-on-in-the-browser = 在瀏覽器中單一登入（OpenID Connect 或 OAuth 2.0），適用於使用 Okta、Microsoft Entra ID、Keycloak、Authentik、ADFS 等的組織，即使他們以 SAML 登入也適用。郵件伺服器會接受其權杖，而不是密碼。
+
+ui-uses-your-organizations-sign-in-service = 如果你的郵件伺服器接受以此代替密碼，則在瀏覽器中透過 { $issuer } 登入。
 ui-sign-in-service-issuer-url = 登入服務（簽發者網址）
 ui-exchange-hybrid-sign-in = 適用於採用混合式新式驗證的 Exchange Server：Microsoft Entra 會在瀏覽器中讓你登入，伺服器則接受其權杖，而不是密碼。登入服務為 https://login.microsoftonline.com/ 加上你組織的租用戶，再加上 /v2.0。同時也請輸入 Exchange 伺服器。
 ui-client-id-if-your-administrator-gave = 用戶端 ID（若管理員有提供）

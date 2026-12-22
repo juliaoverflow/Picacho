@@ -641,6 +641,8 @@ ui-sign-in-with-your-organization = Войти через вашу органи�
 
 ui-single-sign-on-in-the-browser = Единый вход в браузере (OpenID Connect или OAuth 2.0) для организаций, использующих Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS и подобное, в том числе там, где входят через SAML. Почтовые серверы принимают его токены вместо пароля.
 
+ui-uses-your-organizations-sign-in-service = В браузере, через { $issuer }, если ваш почтовый сервер принимает это вместо пароля.
+
 ui-sign-in-service-issuer-url = Служба входа (URL издателя)
 
 ui-exchange-hybrid-sign-in = Для Exchange Server с гибридной современной проверкой подлинности: Microsoft Entra выполняет вход в браузере, а сервер принимает её токен вместо пароля. Служба входа — https://login.microsoftonline.com/ с идентификатором арендатора вашей организации и /v2.0. Введите также сервер Exchange.

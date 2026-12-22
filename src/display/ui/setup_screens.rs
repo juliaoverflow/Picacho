@@ -408,6 +408,27 @@ impl MailApp {
                 cx,
             ));
         }
+        let offered = !self.manual
+            && imap_or_pop
+            && self.service == Service::Other
+            && self
+                .setup_issuer_for
+                .as_ref()
+                .is_some_and(|email| *email == Self::value(&self.form[EMAIL], cx).trim());
+        if offered {
+            let issuer = Self::value(&self.form[SSO_ISSUER], cx);
+            content = content.child(self.switch_setting(
+                t!("ui-sign-in-with-your-organization"),
+                &t!(
+                    "ui-uses-your-organizations-sign-in-service",
+                    issuer = issuer
+                ),
+                "setup-sso".into(),
+                self.setup_sso,
+                Action::ToggleSetupSso,
+                cx,
+            ));
+        }
         let sso = (self.setup_sso && imap_or_pop && self.service == Service::Other) || ews_sso;
         if sso && !self.manual && !ews_sso {
             // Found from the domain: say so, with the service it uses.

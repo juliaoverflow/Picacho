@@ -7,7 +7,8 @@
 //! `rscroll <y|end>`, `sscroll <y|end>` (Settings), `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
 //! `eml <path>` (opens a message file at the top of the list), `invite <path>`
 //! (a message or calendar file's calendar as the open message's card),
-//! `abuse [free|nobody|long]` (Report Abuse for a made-up message) and
+//! `abuse [free|nobody|long|feedback]` (Report Abuse for a made-up message),
+//! `issuer` (account setup offered its organization's sign-in) and
 //! `travelevent <minutes>` (an event today at 14:00 with that travel time,
 //! kept in this profile's calendar). End a line with
 //! ` &` to run the next one without waiting. Capturing its own window needs no
@@ -313,6 +314,9 @@ fn run(
         Some("devicecode") => this.stage_device_code(),
         Some("codemail") => this.stage_device_code_mail(),
         Some("dohcustom") => this.stage_doh_custom(),
+        // Account setup where the address's domain named its sign-in
+        // service.
+        Some("issuer") => this.stage_found_issuer(w, cx),
         // `feedback dkim`: a DKIM failure's report rather than spam's.
         Some("feedback") => this.stage_feedback_report(words.get(1) == Some(&"dkim")),
         // The first account's Settings page with server filters, in memory
@@ -409,7 +413,15 @@ fn run(
             let m = Mail::default();
             let plan =
                 crate::manage::backend::abuse_reports::plan(&a, &m, &raw, &details, |_| true);
+            let sender = plan
+                .recipients
+                .iter()
+                .position(|r| r.reason == crate::manage::backend::abuse_reports::Reason::Feedback);
             this.show_abuse_plan(m, plan);
+            if let Some(i) = sender {
+                use super::report_cards::abuse_report::AbuseAction;
+                this.handle(Action::AbuseReport(AbuseAction::To(i)), w, cx);
+            }
         }
         Some("eml") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {

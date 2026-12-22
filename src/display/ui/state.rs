@@ -281,6 +281,9 @@ pub struct MailApp {
     /// asks for.
     pub(super) setup_sso: bool,
     pub(super) sso_scope: String,
+    /// The address whose domain named the issuer in the setup form
+    /// (`sync::webfinger`), for the form to offer it.
+    pub(super) setup_issuer_for: Option<String>,
     pub(super) setup_generation: u64,
     pub(super) notice_generation: u64,
     pub(super) drafts: Vec<Draft>,

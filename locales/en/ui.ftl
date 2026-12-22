@@ -673,6 +673,9 @@ ui-sign-in-with-your-organization = Sign in with your organization
 
 ui-single-sign-on-in-the-browser = Single sign-on in the browser (OpenID Connect or OAuth 2.0), for organizations using Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS and the like, also where they sign people in with SAML. The mail servers take its tokens instead of a password.
 
+# Under the "Sign in with your organization" switch. $issuer: the sign-in service's address, such as https://login.example.com
+ui-uses-your-organizations-sign-in-service = In the browser, with { $issuer }, if your mail server takes that instead of a password.
+
 ui-sign-in-service-issuer-url = Sign-in service (issuer URL)
 
 ui-exchange-hybrid-sign-in = For Exchange Server with hybrid modern authentication: Microsoft Entra signs you in in the browser, and the server takes its token instead of a password. The sign-in service is https://login.microsoftonline.com/ followed by your organization's tenant and /v2.0. Enter the Exchange server too.

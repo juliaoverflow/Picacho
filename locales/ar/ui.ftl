@@ -407,6 +407,8 @@ ui-on-for-servers-that-encrypt-from = فعّله للخوادم التي تشف�
 ui-sign-in-name-if-not-the = اسم تسجيل الدخول، إن لم يكن عنوان البريد الإلكتروني
 ui-sign-in-with-your-organization = تسجيل الدخول عبر مؤسستك
 ui-single-sign-on-in-the-browser = تسجيل دخول موحّد في المتصفح (OpenID Connect أو OAuth 2.0)، للمؤسسات التي تستخدم Okta أو Microsoft Entra ID أو Keycloak أو Authentik أو ADFS وما شابهها، حتى حيث تسجّل دخول الأشخاص عبر SAML. تأخذ خوادم البريد رموزه بدلًا من كلمة مرور.
+
+ui-uses-your-organizations-sign-in-service = في المتصفح، عبر { $issuer }، إذا كان خادم بريدك يقبل ذلك بدلًا من كلمة مرور.
 ui-sign-in-service-issuer-url = خدمة تسجيل الدخول (عنوان المُصدِر)
 ui-exchange-hybrid-sign-in = لـ Exchange Server مع المصادقة الحديثة الهجينة: يسجّل Microsoft Entra دخولك في المتصفح، ويأخذ الخادم رمزه بدلًا من كلمة مرور. وخدمة تسجيل الدخول هي https://login.microsoftonline.com/ يتبعها مستأجر مؤسستك و/v2.0. أدخل خادم Exchange أيضًا.
 ui-client-id-if-your-administrator-gave = معرّف العميل، إن أعطاك مسؤولك واحدًا

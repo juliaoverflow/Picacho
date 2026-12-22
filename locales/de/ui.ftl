@@ -663,6 +663,8 @@ ui-sign-in-with-your-organization = Mit Ihrer Organisation anmelden
 
 ui-single-sign-on-in-the-browser = Single Sign-On im Browser (OpenID Connect oder OAuth 2.0), für Organisationen mit Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS und ähnlichen, auch wo sie Personen mit SAML anmelden. Die Mailserver akzeptieren ihre Tokens statt eines Passworts.
 
+ui-uses-your-organizations-sign-in-service = Im Browser, mit { $issuer }, falls Ihr Mailserver das statt eines Passworts annimmt.
+
 ui-sign-in-service-issuer-url = Anmeldedienst (Issuer-URL)
 
 ui-exchange-hybrid-sign-in = Für Exchange Server mit hybrider moderner Authentifizierung: Microsoft Entra meldet Sie im Browser an, und der Server akzeptiert dessen Token statt eines Passworts. Der Anmeldedienst ist https://login.microsoftonline.com/ gefolgt vom Mandanten Ihrer Organisation und /v2.0. Geben Sie auch den Exchange-Server ein.
