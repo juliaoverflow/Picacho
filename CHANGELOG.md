@@ -3159,6 +3159,11 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Mail from people who use GnuPG opens again.** If your key was made with
+  GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
+  OCB), which Picacho couldn't open. Now it does.
+- **A signature Picacho can't read isn't called a bad one.** Mail signed with
+  GnuPG's version 5 keys now says the signer's key isn't known.
 - **Renaming a folder never removes mail from it.** On IMAP servers without
   UNSELECT, renaming the open folder permanently removed messages another app
   had marked deleted.

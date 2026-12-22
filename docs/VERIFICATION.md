@@ -793,3 +793,23 @@ Read once, not added here: 27 samples from the test suites of Apache POI and ver
 The files named in the lists that come with 15 of them are all shown, and streams with nothing in them stay winmail.dat.
 
 Not verified here: mail from a current Outlook or Exchange server.
+
+## LibrePGP, GnuPG's OpenPGP (December 22, 2026)
+
+`manage/openpgp/librepgp.rs` tests with keys and messages GnuPG 2.4.9 made for it (`--compliance=gnupg`, in a keyring of their own), against draft-koch-librepgp-04.
+
+| Feature | Before | Now | Tested with |
+| --- | --- | --- | --- |
+| OCB packet (tag 20) to a version 4 key | Not opened | Opens, signature checked | GnuPG 2.4.9: PGP/MIME and inline, one chunk and many, compressed and not |
+| The same, damaged | Not opened | Not opened | Chunks removed, swapped, the last cut, bytes changed |
+| Signature by a version 5 key | "Bad signature" | Unknown key; the mail opens | GnuPG 2.4.9: inside an OCB message, and detached |
+| Version 5 keys, public and secret | Not imported | Not imported | GnuPG 2.4.9 |
+| Mail encrypted to a version 5 key | Not opened | Not opened | GnuPG 2.4.9 |
+| Version 4 key with a Kyber subkey | Imported without the subkey | The same | GnuPG's own samples 1 and 2, read once, not added here |
+| Mail encrypted to a Kyber subkey | Not opened | Not opened | GnuPG's samples 1 to 5: the algorithm (8) isn't known to pgp |
+| Mail sent to a key asking for OCB | OpenPGP (SEIPD v1) | The same | Its packets read back |
+
+Version 5 keys and signatures and Kyber need support in the `pgp` crate (0.22.1): it refuses version 5 key packets, keeps version 5 signatures unread, and drops a Kyber subkey, which is always a version 5 one.
+OCB with Camellia, which GnuPG uses only when told to, isn't in pgp either.
+
+Not verified here: GnuPG 2.5, which isn't installed; a hardware key opening OCB mail (it goes the same way once the key gives the session key); and GnuPG samples 3 to 5's keys, refused for their Brainpool signatures.
