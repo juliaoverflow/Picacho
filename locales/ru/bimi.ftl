@@ -21,6 +21,8 @@ bimi-the-certificate-carries-no-logo = В сертификате знака не
 
 bimi-the-certificate-was-revoked = Сертификат знака отозван
 
+bimi-the-certificate-isnt-valid = Сертификат знака недействителен
+
 bimi-the-logo-is-too-large = Логотип слишком большой
 
 bimi-the-logo-cant-be-drawn = Логотип не удаётся отобразить

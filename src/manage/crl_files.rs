@@ -134,6 +134,7 @@ impl Backend {
         id: &str,
         fetcher: &dyn crate::manage::smime::revocation::RevocationFetcher,
     ) -> Option<(String, bool)> {
+        use crate::manage::smime::no_rev_avail::skips_revocation;
         use crate::manage::smime::revocation::{CrlCache, Status, status};
         let verdict = self.smime_verdict(id)?;
         if verdict.checked.is_empty() {
@@ -150,6 +151,7 @@ impl Backend {
         };
         let now = chrono::Utc::now().timestamp();
         let (mut revoked, mut unknown) = (Vec::new(), Vec::new());
+        let mut unpublished = Vec::new();
         for der in &verdict.checked {
             let Ok(cert) = openssl::x509::X509::from_der(der) else {
                 continue;
@@ -160,6 +162,10 @@ impl Backend {
                 .unwrap_or_default();
             let issuer = issuer_of(&cert, &known, &carried);
             let Some(issuer) = issuer else {
+                if skips_revocation(&cert) {
+                    unpublished.push(who);
+                    continue;
+                }
                 unknown.push(t!(
                     "manage-crl-files-its-issuers-certificate-isnt-here",
                     who = who
@@ -168,6 +174,7 @@ impl Backend {
             };
             match status(&cert, issuer, &cache, Some(fetcher), now) {
                 Status::Good => {}
+                Status::NotPublished => unpublished.push(who.clone()),
                 Status::Revoked => {
                     revoked.push(who);
                     continue;
@@ -208,6 +215,15 @@ impl Backend {
                     reasons = unknown.join("; ")
                 ),
                 false,
+            ));
+        }
+        if !unpublished.is_empty() {
+            return Some((
+                t!(
+                    "manage-crl-files-no-revocation-published",
+                    who = unpublished.join(", ")
+                ),
+                true,
             ));
         }
         Some((
@@ -303,6 +319,10 @@ impl Backend {
             let Some(cert) = certs.encryption_certificate(email) else {
                 continue;
             };
+            if crate::manage::smime::no_rev_avail::skips_revocation(&cert) {
+                out.push((email.clone(), Status::NotPublished));
+                continue;
+            }
             let Some(issuer) = issuer_of(&cert, &known, authorities) else {
                 out.push((
                     email.clone(),
@@ -614,6 +634,39 @@ mod tests {
         let fetcher = FakeFetcher::default();
         let (line, good) = b.check_revocation("m", &fetcher).unwrap();
         assert!(good, "{line}");
+        assert!(fetcher.asked.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    /// RFC 9608 §4: a certificate whose issuer publishes no revocation is
+    /// said to be one, asks nothing, and passes a rule that wants
+    /// revocation checked, with its issuer here or not.
+    #[test]
+    fn certificates_without_revocation_ask_nothing() {
+        use crate::manage::smime::revocation::{FakeFetcher, Status};
+        let (b, path) = backend();
+        let own = crate::manage::smime::no_rev_avail_tests::identity("ana@example.org");
+        let signed = crate::manage::smime::protect_with(
+            &own,
+            b"From: ana@example.org\r\nTo: bo@example.se\r\nSubject: Hi\r\n\r\nHi.\r\n",
+            "ana@example.org",
+            &[],
+            true,
+            false,
+        )
+        .unwrap();
+        b.open_smime(Some("m"), &signed).unwrap();
+        let fetcher = FakeFetcher::default();
+        let (line, good) = b.check_revocation("m", &fetcher).unwrap();
+        assert!(good && line.contains("ana@example.org"), "{line}");
+        let mut theirs = crate::manage::smime::Certificates::default();
+        theirs.import_certificate(own.own[0].0.as_bytes()).unwrap();
+        b.set_certificates(theirs).unwrap();
+        let to = "ana@example.org".to_owned();
+        assert_eq!(
+            b.smime_revocation_by(std::slice::from_ref(&to), &[], Some(&fetcher)),
+            [(to, Status::NotPublished)]
+        );
         assert!(fetcher.asked.lock().unwrap().is_empty());
         std::fs::remove_dir_all(path).unwrap();
     }

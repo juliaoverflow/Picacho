@@ -543,6 +543,9 @@ manage-crl-files-revocation-couldnt-be-checked = Revocation couldn't be checked 
 
 manage-crl-files-not-revoked-checked-with-the-certificates = Not revoked: checked with the certificate's issuer.
 
+# $who: the signers' email addresses, separated by commas. The certificate itself says so (RFC 9608).
+manage-crl-files-no-revocation-published = Revocation isn't checked for { $who }: the certificate says its issuer doesn't publish it.
+
 # src/manage/crypto.rs
 
 manage-crypto-these-key-settings-are-not-allowed = These key settings aren't allowed.

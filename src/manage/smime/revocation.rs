@@ -141,6 +141,9 @@ pub enum Status {
     /// name it (RFC 5280 §5, §6.3.3), or its OCSP responder says good
     /// (RFC 6960 §2.2).
     Good,
+    /// Its issuer publishes no revocation information for it, and says so
+    /// in it (RFC 9608): there is nothing to check.
+    NotPublished,
     /// Its issuer revoked it.
     Revoked,
     /// Nothing current could be had: no list or responder named, none
@@ -630,7 +633,8 @@ pub fn ocsp_status(
 /// RFC 5280 §6.3 and RFC 6960, together: OCSP first where the certificate
 /// names a responder (an answer about it alone, and current), else, or
 /// when OCSP can't say, its issuer's CRL. Both need `fetcher`; without one
-/// only a kept, current CRL is used.
+/// only a kept, current CRL is used. A certificate that says there is
+/// nothing to ask isn't asked about (RFC 9608 §4).
 pub fn status(
     cert: &openssl::x509::X509Ref,
     issuer: &openssl::x509::X509Ref,
@@ -638,6 +642,9 @@ pub fn status(
     fetcher: Option<&dyn RevocationFetcher>,
     now: i64,
 ) -> Status {
+    if super::no_rev_avail::skips_revocation(cert) {
+        return Status::NotPublished;
+    }
     let mut ocsp = None;
     if let Some(fetcher) = fetcher {
         for url in ocsp_urls(cert) {

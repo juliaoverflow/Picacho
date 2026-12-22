@@ -21,6 +21,8 @@ bimi-the-certificate-carries-no-logo = マーク証明書にロゴが含まれ�
 
 bimi-the-certificate-was-revoked = マーク証明書は失効しています
 
+bimi-the-certificate-isnt-valid = マーク証明書は無効です
+
 bimi-the-logo-is-too-large = ロゴが大きすぎます
 
 bimi-the-logo-cant-be-drawn = ロゴを描画できません

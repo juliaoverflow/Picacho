@@ -486,6 +486,8 @@ manage-crl-files-revocation-couldnt-be-checked = No se pudo comprobar la revocac
 
 manage-crl-files-not-revoked-checked-with-the-certificates = No revocado: comprobado con el emisor del certificado.
 
+manage-crl-files-no-revocation-published = La revocación no se comprueba para { $who }: el certificado indica que su emisor no la publica.
+
 # src/manage/crypto.rs
 
 manage-crypto-these-key-settings-are-not-allowed = Estos ajustes de clave no están permitidos.

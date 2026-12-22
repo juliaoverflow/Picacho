@@ -261,6 +261,8 @@ manage-crl-files-revoked-s-certificate-has-been-revoked = נשללה: התעוד
 manage-crl-files-revocation-couldnt-be-checked = לא ניתן היה לבדוק שלילה ({ $reasons }).
 manage-crl-files-not-revoked-checked-with-the-certificates = לא נשללה: נבדקה מול המנפיק של התעודה.
 
+manage-crl-files-no-revocation-published = השלילה לא נבדקת עבור { $who }: לפי התעודה, המנפיק שלה לא מפרסם אותה.
+
 manage-crypto-these-key-settings-are-not-allowed = הגדרות המפתח האלה אינן מותרות.
 manage-crypto-the-password-slot-has-no-key = למשבצת הסיסמה אין הגדרות מפתח.
 manage-crypto-bad-salt = מלח (salt) לא תקין.

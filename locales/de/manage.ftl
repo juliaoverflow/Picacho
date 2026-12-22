@@ -465,6 +465,8 @@ manage-crl-files-revocation-couldnt-be-checked = Der Widerruf konnte nicht gepr�
 
 manage-crl-files-not-revoked-checked-with-the-certificates = Nicht widerrufen: beim Aussteller des Zertifikats geprüft.
 
+manage-crl-files-no-revocation-published = Der Widerruf wird für { $who } nicht geprüft: Laut Zertifikat veröffentlicht der Aussteller ihn nicht.
+
 manage-crypto-these-key-settings-are-not-allowed = Diese Schlüsseleinstellungen sind nicht erlaubt.
 
 manage-crypto-the-password-slot-has-no-key = Der Passwortplatz hat keine Schlüsseleinstellungen.

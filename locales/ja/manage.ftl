@@ -416,6 +416,8 @@ manage-crl-files-revocation-couldnt-be-checked = 失効を確認できません�
 
 manage-crl-files-not-revoked-checked-with-the-certificates = 失効していません: 証明書の発行者で確認済みです。
 
+manage-crl-files-no-revocation-published = { $who } の失効は確認しません: 発行者が失効情報を公開しないと証明書に記載されています。
+
 manage-crypto-these-key-settings-are-not-allowed = これらの鍵の設定は許可されていません。
 
 manage-crypto-the-password-slot-has-no-key = パスワードスロットに鍵の設定がありません。

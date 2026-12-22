@@ -441,6 +441,8 @@ manage-crl-files-revocation-couldnt-be-checked = 无法检查撤销状态（{ $r
 
 manage-crl-files-not-revoked-checked-with-the-certificates = 未撤销：已向凭证的签发者查验。
 
+manage-crl-files-no-revocation-published = 未检查 { $who } 的撤销状态：凭证注明其签发者不公布撤销信息。
+
 ## src/manage/crypto.rs
 
 manage-crypto-these-key-settings-are-not-allowed = 不允许这些密钥设置。

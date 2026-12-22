@@ -257,6 +257,8 @@ manage-crl-files-its-issuers-certificate-isnt-here = { $who }: شهادة جهة
 manage-crl-files-revoked-s-certificate-has-been-revoked = مُبطَلة: أُبطلت شهادة { $who }.
 manage-crl-files-revocation-couldnt-be-checked = تعذّر التحقق من الإبطال ({ $reasons }).
 manage-crl-files-not-revoked-checked-with-the-certificates = غير مُبطَلة: جرى التحقق مع جهة إصدار الشهادة.
+
+manage-crl-files-no-revocation-published = لا يجري التحقق من الإبطال لـ { $who }: تذكر الشهادة أن جهة إصدارها لا تنشره.
 manage-crypto-these-key-settings-are-not-allowed = إعدادات المفتاح هذه غير مسموح بها.
 manage-crypto-the-password-slot-has-no-key = ليس في خانة كلمة المرور إعدادات مفتاح.
 manage-crypto-bad-salt = ملح (salt) غير صالح.

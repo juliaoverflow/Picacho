@@ -33,6 +33,8 @@ Keys, certificates, signing, encrypting, reading protected mail.
     The message itself is always encrypted with AES-256: in its newer GCM mode when everyone it goes to is known to prefer that, from their signed mail or from what their certificate lists, and in CBC mode, which older apps read too, otherwise.
     A message is only as safe from a future quantum computer as its weakest recipient: one to an ML-KEM and an RSA certificate at once can be opened by breaking the RSA one.
     A revocation list a signed message carries, from the signer's authority, is checked as the message is read, and kept so that **Check sender** uses it without fetching.
+    Some certificates, usually short-lived ones, say that their authority publishes no revocation (RFC 9608): nothing is looked up for those, **Check sender** says so, and they pass a rule that wants revocation checked.
+    One that says so and still names a place to check, or belongs to an authority, isn't valid: it neither signs nor encrypts.
   - Reading: PGP/MIME (`multipart/encrypted`, `multipart/signed`) and S/MIME (`application/pkcs7-mime` enveloped or signed data, `multipart/signed` with `pkcs7-signature`) mail is decrypted with your keys, its readable content held in memory only, as Pinal Mail's is.
     Inline PGP (a plain-text body that is cleartext-signed or an armored message) is read too;
     its attachments are kept beside the text, and encrypted ones (`.pgp`, `.gpg`, armored `.asc`) are decrypted and shown under their own names.

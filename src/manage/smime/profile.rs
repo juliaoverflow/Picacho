@@ -6,7 +6,7 @@ use openssl::x509::{X509, X509Ref};
 
 /// The parsed certificate's key usage and extended key usage, where it
 /// says: `None` for one it doesn't list, `Err` where unreadable or listed
-/// twice.
+/// twice. A certificate RFC 9608 §3 makes invalid has none.
 type Usage = (Result<Option<KeyUsage>, ()>, Result<Option<bool>, ()>);
 
 #[derive(Clone, Copy)]
@@ -19,6 +19,9 @@ struct KeyUsage {
 fn usage(cert: &X509Ref) -> Option<Usage> {
     let der = cert.to_der().ok()?;
     let (_, parsed) = x509_parser::parse_x509_certificate(&der).ok()?;
+    if super::no_rev_avail::contradicts_itself(&parsed) {
+        return None;
+    }
     // From the certificate's own extensions (DER): OpenSSL's printed text
     // put the subject's fields first, where a name written to look like
     // those lines was taken for them.

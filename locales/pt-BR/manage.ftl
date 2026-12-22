@@ -441,6 +441,8 @@ manage-crl-files-revocation-couldnt-be-checked = Não foi possível verificar a 
 
 manage-crl-files-not-revoked-checked-with-the-certificates = Não revogado: verificado com o emissor do certificado.
 
+manage-crl-files-no-revocation-published = A revogação não é verificada para { $who }: o certificado informa que o emissor não a publica.
+
 manage-crypto-these-key-settings-are-not-allowed = Estes ajustes de chave não são permitidos.
 
 manage-crypto-the-password-slot-has-no-key = O compartimento de senha não tem ajustes de chave.

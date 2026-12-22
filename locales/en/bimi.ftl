@@ -21,6 +21,8 @@ bimi-the-certificate-carries-no-logo = The mark certificate carries no logo
 
 bimi-the-certificate-was-revoked = The mark certificate was revoked
 
+bimi-the-certificate-isnt-valid = The mark certificate isn't valid
+
 bimi-the-logo-is-too-large = The logo is too large
 
 bimi-the-logo-cant-be-drawn = The logo can't be drawn

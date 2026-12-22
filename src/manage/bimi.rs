@@ -214,6 +214,15 @@ impl Backend {
         }
         let pem = bimi::fetch_certificate(&record.authority).map_err(invalid)?;
         let mark = bimi::verify(&pem, &[domain, at.as_str()], now).map_err(invalid)?;
+        // RFC 9608 §3.
+        if [&mark.leaf, &mark.issuer]
+            .iter()
+            .any(|c| crate::manage::smime::no_rev_avail::invalid(c))
+        {
+            return Err(Missing::Invalid(
+                t!("bimi-the-certificate-isnt-valid").into(),
+            ));
+        }
         // RFC 5280 §6.3, RFC 6960: a revoked certificate vouches for
         // nothing. One whose status can't be had is used, as browsers do.
         if let Ok(fetcher) = crate::manage::smime::revocation::HttpFetcher::new() {

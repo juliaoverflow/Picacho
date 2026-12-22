@@ -13,6 +13,11 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **S/MIME certificates that can't be revoked say so.** Some short-lived
+  certificates state that their issuer publishes no revocation (RFC 9608).
+  Picacho no longer looks for any: Check sender tells you, and a rule that
+  wants revocation checked lets them through. One that contradicts itself
+  isn't accepted.
 - **Security labels.** Mail an organization marks for its sensitivity (RFC
   7444), such as SECRET, shows the marking in its own colors across the top
   of the message, in the list and on paper. It's the sender's claim, and

@@ -12,6 +12,8 @@ bimi-the-certificate-isnt-for-bimi = الشهادة ليست شهادة علام
 bimi-the-certificate-is-for-another-domain = شهادة العلامة لنطاق آخر
 bimi-the-certificate-carries-no-logo = لا تحمل شهادة العلامة شعارًا
 bimi-the-certificate-was-revoked = أُبطلت شهادة العلامة
+
+bimi-the-certificate-isnt-valid = شهادة العلامة غير صالحة
 bimi-the-logo-is-too-large = الشعار كبير جدًا
 bimi-the-logo-cant-be-drawn = يتعذّر رسم الشعار
 bimi-the-logo-isnt-svg-tiny-ps = يمتد الشعار إلى خارج نفسه، وهو ما لا يجوز في شعارات العلامات التجارية

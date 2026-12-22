@@ -10,6 +10,8 @@ bimi-the-certificate-isnt-for-bimi = התעודה אינה תעודת סימן
 bimi-the-certificate-is-for-another-domain = תעודת הסימן מיועדת לדומיין אחר
 bimi-the-certificate-carries-no-logo = תעודת הסימן אינה נושאת לוגו
 bimi-the-certificate-was-revoked = תעודת הסימן נשללה
+
+bimi-the-certificate-isnt-valid = תעודת הסימן אינה תקפה
 bimi-the-logo-is-too-large = הלוגו גדול מדי
 bimi-the-logo-cant-be-drawn = לא ניתן לצייר את הלוגו
 bimi-the-logo-isnt-svg-tiny-ps = הלוגו מגיע אל מחוץ לעצמו, וזה אסור ללוגואים של מותגים

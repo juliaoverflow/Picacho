@@ -74,6 +74,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - Passwords as SCRAM hashes them: `sync/precis.rs` (OpaqueString, RFC 8265, on RFC 8264's FreeformClass; and SASLprep), tried in turn by `sasl::signing_in`.
 - OpenPGP key discovery (WKD, keys.openpgp.org, Autocrypt) is `sync/keys.rs`; S/MIME is `manage/smime.rs`, on the OpenSSL already linked for TLS. Both are read in `Backend::plaintext_of` and written in `smtp::protected`; sealed drafts are `Backend::draft_upload` and `draft_from`.
   S/MIME certificate handling (RFC 8550, RFC 9598): addresses and comparing them in `smime/address.rs`, key usage and weak keys in `smime/profile.rs`, signingCertificate attributes in `smime/ess.rs`, CRLs carried in mail in `smime/revocation.rs` (kept by `Backend::keep_carried_crls`).
+  Certificates without revocation information (noRevAvail, RFC 9608), and what makes one invalid, are `smime/no_rev_avail.rs`: every revocation check asks `skips_revocation` first.
   Name constraints over SmtpUTF8Mailbox, which OpenSSL misreads, are checked in `smime/constraints.rs` (through a libcrypto verify callback); keeping correspondents' certificates, with SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3), is `smime/learning.rs`.
   What their mail or their certificate (RFC 4262) says they can decrypt, and the cipher chosen from it, is `smime/capabilities.rs`.
 - [S/MIME with Ed25519, X25519, ML-DSA and ML-KEM](architecture/smime-algorithms.md): `smime/keys.rs`, `smime/signatures.rs`, `smime/x25519.rs`

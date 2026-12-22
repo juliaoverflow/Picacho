@@ -12,6 +12,8 @@ bimi-the-certificate-isnt-for-bimi = 此憑證不是標章憑證
 bimi-the-certificate-is-for-another-domain = 此標章憑證屬於其他網域
 bimi-the-certificate-carries-no-logo = 此標章憑證不含標誌
 bimi-the-certificate-was-revoked = 此標章憑證已遭撤銷
+
+bimi-the-certificate-isnt-valid = 此標章憑證無效
 bimi-the-logo-is-too-large = 標誌過大
 bimi-the-logo-cant-be-drawn = 無法繪製標誌
 bimi-the-logo-isnt-svg-tiny-ps = 此標誌參照了自身以外的內容，品牌標誌不允許這麼做

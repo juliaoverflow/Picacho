@@ -22,6 +22,8 @@ bimi-the-certificate-carries-no-logo = O certificado da marca não contém logot
 
 bimi-the-certificate-was-revoked = O certificado da marca foi revogado
 
+bimi-the-certificate-isnt-valid = O certificado da marca não é válido
+
 bimi-the-logo-is-too-large = O logotipo é grande demais
 
 bimi-the-logo-cant-be-drawn = O logotipo não pode ser desenhado

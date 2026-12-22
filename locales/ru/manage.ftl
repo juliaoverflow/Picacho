@@ -425,6 +425,8 @@ manage-crl-files-revocation-couldnt-be-checked = Не удалось прове�
 
 manage-crl-files-not-revoked-checked-with-the-certificates = Не отозван: проверено по издателю сертификата.
 
+manage-crl-files-no-revocation-published = Отзыв для { $who } не проверяется: в сертификате указано, что издатель его не публикует.
+
 manage-crypto-these-key-settings-are-not-allowed = Эти параметры ключа не допускаются.
 
 manage-crypto-the-password-slot-has-no-key = В парольном слоте нет параметров ключа.

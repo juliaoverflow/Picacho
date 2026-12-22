@@ -150,7 +150,12 @@ pub(super) fn verified_chain(
     if matches!(purpose, Purpose::Encrypt) && !super::profile::for_encrypting(cert) {
         return None;
     }
-    let chain = verify_with(store, cert, untrusted, Some(purpose), |c| {
+    let untrusted: Vec<X509> = untrusted
+        .iter()
+        .filter(|c| !super::no_rev_avail::invalid(c))
+        .cloned()
+        .collect();
+    let chain = verify_with(store, cert, &untrusted, Some(purpose), |c| {
         let ok = c.verify_cert()?;
         Ok(ok.then(|| {
             c.chain()

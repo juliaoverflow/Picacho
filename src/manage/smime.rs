@@ -20,6 +20,9 @@ mod keys;
 mod learning;
 #[cfg(test)]
 mod modern_tests;
+pub(crate) mod no_rev_avail;
+#[cfg(test)]
+pub(crate) mod no_rev_avail_tests;
 /// PIV cards reached over the smart card service, without a module.
 pub mod piv;
 mod profile;
@@ -1597,10 +1600,11 @@ fn revoked(cert: &X509, untrusted: &[X509], crls: &X509StoreRef) -> bool {
     let Some((leaf, chain)) = check(cert) else {
         return false;
     };
-    leaf || chain
-        .iter()
-        .skip(1)
-        .any(|authority| check(authority).is_some_and(|(revoked, _)| revoked))
+    (leaf && !no_rev_avail::skips_revocation(cert))
+        || chain
+            .iter()
+            .skip(1)
+            .any(|authority| check(authority).is_some_and(|(revoked, _)| revoked))
 }
 
 /// An opened message: what shows, what was found, and the signer's
@@ -2064,6 +2068,7 @@ fn check_signers(
                     });
                     let now = chrono::Utc::now().timestamp();
                     let revoked_carried = !carried.is_empty()
+                        && !no_rev_avail::skips_revocation(cert)
                         && revocation::issuer_in(cert, pool).is_some_and(|issuer| {
                             revocation::carried_revokes(cert, issuer, &carried, now)
                         });
@@ -2137,6 +2142,9 @@ fn check_one(
     let Ok(signed) = der::SignedData::parse(single) else {
         return SignerResult::Bad;
     };
+    if no_rev_avail::invalid(cert) {
+        return SignerResult::Bad;
+    }
     match signatures::matches(&signed, detached, cert) {
         Some(true) => return signatures::trusted(cert, store, untrusted),
         Some(false) => return SignerResult::Bad,
@@ -2162,7 +2170,16 @@ fn check_one(
             .is_ok()
     };
     if attempt(CMSOptions::BINARY) {
-        return SignerResult::Good;
+        // OpenSSL may have built the chain through an authority RFC 9608
+        // says is invalid: one without it has to vouch instead.
+        let vouched = !untrusted.iter().any(|c| no_rev_avail::invalid(c))
+            || constraints::verified_chain(store, cert, untrusted, constraints::Purpose::Sign)
+                .is_some();
+        return if vouched {
+            SignerResult::Good
+        } else {
+            SignerResult::Untrusted
+        };
     }
     // Checked without its chain (NOVERIFY), so the certificate itself is
     // checked here: in its dates (OpenSSL checks them with the chain, for
