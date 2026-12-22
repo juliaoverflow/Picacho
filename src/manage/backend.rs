@@ -1,6 +1,7 @@
 //! Account operations serialize protocol work and commit results to the local cache.
 use crate::manage::status::{AccessFailure, SignInStep};
 use crate::manage::{
+    keywords,
     model::*,
     store::{self, Prefetch, Store},
 };
@@ -29,6 +30,11 @@ pub mod outbox;
 #[path = "snooze.rs"]
 pub(crate) mod snooze;
 pub use snooze::Snoozed;
+#[path = "changes.rs"]
+mod changes;
+#[path = "memos.rs"]
+mod memos;
+pub use changes::{Change, Mark};
 #[path = "follow_up.rs"]
 pub mod follow_up;
 #[path = "headless_drafts.rs"]
@@ -60,6 +66,8 @@ pub mod retention;
 #[path = "server_thread.rs"]
 pub mod server_thread;
 pub use remote_search::ServerResults;
+#[path = "abuse_reports.rs"]
+pub mod abuse_reports;
 #[path = "android_bridge.rs"]
 pub mod android_bridge;
 #[path = "archive.rs"]
@@ -94,8 +102,11 @@ pub mod local_folders;
 /// Meeting polls answered by mail, and the invitation sent once settled.
 #[path = "meeting_polls.rs"]
 pub mod meeting_polls;
+#[path = "message_reports.rs"]
+mod message_reports;
 #[path = "oauth_sign_in.rs"]
 mod oauth_sign_in;
+pub use message_reports::MessageReports;
 /// Company pages and keep-in-touch reminders.
 #[path = "relationships.rs"]
 pub mod relationships;
@@ -118,6 +129,8 @@ mod rule_ops;
 #[path = "rules_enforcement.rs"]
 mod rules_enforcement;
 pub(crate) use rule_ops::own_addresses;
+#[path = "full_sync.rs"]
+mod full_sync;
 #[path = "google_pim.rs"]
 mod google_pim;
 #[path = "importers/mod.rs"]
@@ -128,6 +141,8 @@ mod large;
 pub mod mail_files;
 #[path = "mail_move.rs"]
 pub mod mail_move;
+#[path = "multilingual.rs"]
+mod multilingual;
 #[path = "opened.rs"]
 pub mod opened;
 #[path = "pim_sharing.rs"]
@@ -264,12 +279,15 @@ pub(crate) fn prefetch_for(a: &Account) -> Prefetch {
 /// whole when opened, with what only the listing says kept. Its signature
 /// isn't listed as an attachment: it is checked once the message is opened.
 /// None for encrypted mail (OpenPGP ciphertext for text, or encryption's
-/// own parts), whose text is inside and which is read whole instead.
+/// own parts), whose text is inside, and multilingual mail, whose text
+/// is in its languages: both are read whole instead.
 pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
-    if next
-        .body
-        .as_deref()
-        .is_some_and(|b| b.contains("-----BEGIN PGP MESSAGE-----"))
+    // Multilingual mail is read whole, in the person's language.
+    if !next.languages().is_empty()
+        || next
+            .body
+            .as_deref()
+            .is_some_and(|b| b.contains("-----BEGIN PGP MESSAGE-----"))
         || next
             .attachments()
             .iter()
@@ -292,6 +310,7 @@ pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
     next.unread = listed.unread;
     next.starred = listed.starred;
     next.set_pinned(listed.pinned());
+    next.set_keywords(listed.keywords());
     next.size = listed.size;
     next.set_shared_labels(listed.labels());
     next.answered = listed.answered;
@@ -360,6 +379,9 @@ mod jmap_tests;
 #[path = "kerberos_tests.rs"]
 mod kerberos_tests;
 #[cfg(test)]
+#[path = "keyword_tests.rs"]
+mod keyword_tests;
+#[cfg(test)]
 #[path = "ldap_tests.rs"]
 mod ldap_tests;
 #[cfg(test)]
@@ -386,105 +408,6 @@ mod sso_tests;
 #[cfg(test)]
 #[path = "zero_access_tests.rs"]
 mod zero_access_tests;
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum Change {
-    Read(bool),
-    Star(bool),
-    Move(Folder),
-    /// Moves mail into one of the account's own server folders, by name.
-    MoveTo(String),
-    /// Adds (true) or removes a label: a Gmail label or an IMAP keyword.
-    Label(String, bool),
-    /// Marks what was done with it, for this and other mail apps.
-    Mark(Mark),
-    /// Pins it to the top of its folder (true) or unpins it, apart from
-    /// its star: `$Pinned` over IMAP, `$pinned` over JMAP, Exchange's own
-    /// pin over Graph and EWS. Sent by `Backend::set_pinned`, which keeps
-    /// pins on this computer for servers that can't.
-    Pin(bool),
-}
-/// What was done with a message, kept as flags on the server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Mark {
-    /// Replied to: \\Answered.
-    Answered,
-    /// Forwarded: $Forwarded (RFC 5550).
-    Forwarded,
-    /// A read receipt was sent, or declined: $MDNSent (RFC 3503).
-    ReceiptHandled,
-}
-impl Mark {
-    /// The flag on the server, and whether it is a keyword (which servers
-    /// keep only where PERMANENTFLAGS allows new ones).
-    fn flag(self) -> (&'static str, bool) {
-        match self {
-            Self::Answered => ("\\Answered", false),
-            Self::Forwarded => ("$Forwarded", true),
-            Self::ReceiptHandled => ("$MDNSent", true),
-        }
-    }
-}
-impl Change {
-    /// Whether this moves mail to another mailbox.
-    pub fn moves(&self) -> bool {
-        matches!(self, Self::Move(_) | Self::MoveTo(_))
-    }
-    /// Whether `m` is already in the mailbox this change moves mail to.
-    pub fn moved_already(&self, m: &Mail) -> bool {
-        match self {
-            Self::Move(folder) => m.folder == *folder,
-            Self::MoveTo(name) => m.folder == Folder::Other && m.remote_folder == name,
-            _ => false,
-        }
-    }
-    /// Applies the change to a copy of a message. A pin belongs to the
-    /// folder it was made in: moved mail isn't pinned where it goes.
-    pub fn apply(&self, m: &mut Mail) {
-        match self {
-            Self::Read(read) => m.unread = !read,
-            Self::Star(star) => m.starred = *star,
-            Self::Pin(pin) => m.set_pinned(*pin),
-            Self::Move(folder) => {
-                m.folder = *folder;
-                m.set_pinned(false);
-            }
-            Self::MoveTo(name) => {
-                m.folder = Folder::Other;
-                m.remote_folder = name.as_str().into();
-                m.set_pinned(false);
-            }
-            Self::Label(label, add) => {
-                let mut labels: Vec<String> = m
-                    .labels()
-                    .iter()
-                    .filter(|l| *l != label)
-                    .map(|l| l.to_string())
-                    .collect();
-                if *add {
-                    labels.push(label.clone());
-                    labels.sort();
-                }
-                m.set_labels(labels);
-            }
-            Self::Mark(Mark::Answered) => m.answered = true,
-            Self::Mark(Mark::Forwarded) => m.forwarded = true,
-            Self::Mark(Mark::ReceiptHandled) => m.mdn_sent = true,
-        }
-    }
-    /// Whether `m` already shows this change (so it needn't be sent again).
-    pub fn shown_by(&self, m: &Mail) -> bool {
-        match self {
-            Self::Read(read) => m.unread != *read,
-            Self::Star(star) => m.starred == *star,
-            Self::Pin(pin) => m.pinned() == *pin,
-            Self::Label(label, add) => m.has_label(label) == *add,
-            Self::Mark(Mark::Answered) => m.answered,
-            Self::Mark(Mark::Forwarded) => m.forwarded,
-            Self::Mark(Mark::ReceiptHandled) => m.mdn_sent,
-            Self::Move(_) | Self::MoveTo(_) => self.moved_already(m),
-        }
-    }
-}
 /// How much of a mailbox has been listed on this computer.
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
@@ -635,20 +558,6 @@ impl<V: Clone> Recent<V> {
 
 /// The saved text of the calendar's events, and the events read from it.
 type CalendarCache = calendar::EventCache;
-
-/// The reports a message carries (see `Backend::reports`).
-#[derive(Clone, Debug, Default)]
-pub struct MessageReports {
-    pub delivery: Option<crate::sync::dsn::DeliveryReport>,
-    pub tls: Option<crate::sync::tls_rpt::TlsReport>,
-    pub dmarc: Option<crate::sync::dmarc_report::DmarcReport>,
-}
-
-/// The preference prefix keeping, per domain, the DKIM selectors DMARC
-/// reports saw it sign with (comma-separated).
-const DKIM_SELECTORS: &str = "dkim_selectors:";
-/// The newest Sent messages whose headers are read for selectors.
-const SELECTOR_MESSAGES: usize = 10;
 
 pub struct Backend {
     pub store: Arc<Store>,
@@ -2221,24 +2130,15 @@ impl Backend {
                 })
                 .map(|v| crate::sync::mime::receipt_address(&v))
                 .unwrap_or_default();
-            let learned = crate::manage::smime::learn(&mut next, signer, &verdict.signature, &from)
-                .unwrap_or(false);
-            // Its issuer, as the message carried it, for revocation checks
-            // before writing to them (`smime_revocation`).
-            let learned = (next
-                .encryption_certificate(&from)
-                .is_some_and(|c| c.to_der().ok() == signer.to_der().ok())
-                && next.learn_issuer(signer, &verdict.carried))
-                || learned;
-            // RFC 8551 §2.7.1: and what they can decrypt, for writing back.
-            if crate::manage::smime::learn_capabilities(&mut next, &verdict) || learned {
+            // Their certificates, the issuer, and what they can decrypt.
+            if crate::manage::smime::learn_from_message(&mut next, signer, &verdict, &from) {
                 let _ = self.set_certificates(next);
             }
         }
-        let protection = if verdict.decrypted {
-            crate::manage::crypto::Protection::Pinal
-        } else {
-            crate::manage::crypto::Protection::None
+        self.keep_carried_crls(&verdict);
+        let protection = match verdict.decrypted {
+            true => crate::manage::crypto::Protection::Pinal,
+            false => crate::manage::crypto::Protection::None,
         };
         if let Some(id) = id {
             self.smime_verdicts
@@ -2869,7 +2769,7 @@ impl Backend {
         let flags: Vec<store::FlagUpdate> = rows
             .iter()
             .filter(|r| r.flags.is_some())
-            .map(|r| flag_update(r, gmail))
+            .map(|r| flag_update(r, gmail, selected.keywords))
             .collect();
         let before = (a.sync.days > 0)
             .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
@@ -3320,155 +3220,6 @@ impl Backend {
             ..Default::default()
         })
     }
-    /// Searches the whole mailbox (within the sync window), lists the newest
-    /// `limit` messages that are not cached, refreshes the flags of the cached
-    /// ones among them, and reconciles removals: the first synchronization of
-    /// a mailbox, and the fallback when changes cannot be read incrementally.
-    #[allow(clippy::too_many_arguments)]
-    fn full_sync(
-        &self,
-        c: &mut Connection,
-        a: &Account,
-        mailbox: &Mailbox,
-        remote: &str,
-        selected: &crate::sync::transport::Selected,
-        starred_only: bool,
-        limit: usize,
-    ) -> Result<Vec<Mail>> {
-        let folder = mailbox.folder();
-        let validity = selected.validity;
-        let all = search(c, a, starred_only)?;
-        let mut all_ids: Vec<_> = all
-            .iter()
-            .map(|uid| format!("{}:{remote}:{validity}:{uid}", a.id))
-            .collect();
-        let newest = &all[all.len().saturating_sub(limit)..];
-        // Only the newest rows are refreshed; do not load a whole cataloged
-        // mailbox to find them.
-        let mut cached: HashMap<u32, Mail> = HashMap::new();
-        for uid in newest {
-            if let Some(m) = self
-                .store
-                .message(&format!("{}:{remote}:{validity}:{uid}", a.id))?
-            {
-                cached.insert(*uid, m);
-            }
-        }
-        let (known, unknown): (Vec<u32>, Vec<u32>) =
-            newest.iter().partition(|uid| cached.contains_key(uid));
-        let mut result = self.list_uids(c, a, folder, remote, validity, &unknown)?;
-        let gmail = c.extensions()?.gmail;
-        for chunk in known.chunks(c.batch(500, false)) {
-            for row in c.fetch_rows(&uid_ranges(chunk), flag_items(gmail))? {
-                // Unsolicited updates for other messages are not part of this.
-                if !chunk.contains(&row.uid) || row.flags.is_none() {
-                    continue;
-                }
-                let Some(old) = cached.get(&row.uid) else {
-                    continue;
-                };
-                ensure!(
-                    !result.iter().any(|m: &Mail| m.uid == row.uid),
-                    t!("manage-backend-duplicate-imap-flags-response")
-                );
-                let mut m = old.clone();
-                m.unread = !row.seen();
-                m.starred = row.flagged();
-                m.set_pinned(row.pinned());
-                m.answered = row.answered();
-                m.forwarded = row.forwarded();
-                // Kept once handled here; see `Store::apply_changes`.
-                m.mdn_sent |= row.mdn_sent();
-                if let Some(labels) = row.labels(gmail) {
-                    m.set_labels(labels);
-                }
-                result.push(m);
-            }
-        }
-        if result.len() != newest.len() {
-            // An expunge can race SEARCH/FETCH. Confirm vanished UIDs before
-            // removing them; an incomplete successful FETCH is not a snapshot.
-            let current: std::collections::HashSet<u32> =
-                search(c, a, starred_only)?.into_iter().collect();
-            let fetched: std::collections::HashSet<u32> = result.iter().map(|m| m.uid).collect();
-            ensure!(
-                newest
-                    .iter()
-                    .all(|uid| !current.contains(uid) || fetched.contains(uid)),
-                t!("manage-backend-the-server-omitted-requested-headers-cached")
-            );
-            all_ids.retain(|id| {
-                id.rsplit(':')
-                    .next()
-                    .and_then(|n| n.parse().ok())
-                    .is_some_and(|uid| current.contains(&uid))
-            });
-            result.retain(|m| current.contains(&m.uid));
-        }
-        self.store.apply_snapshot(
-            &store::MailboxSnapshot {
-                account: &a.id,
-                mailbox,
-                remote,
-                validity,
-                ids: &all_ids,
-                starred_only,
-            },
-            &result,
-        )?;
-        if !starred_only {
-            let state = selected.uid_next.map(|uid_next| store::MailboxState {
-                validity,
-                uid_next,
-                exists: selected.exists,
-                modseq: selected.modseq,
-                days: a.sync.days,
-                mailbox_id: selected.mailbox_id.clone(),
-            });
-            self.store
-                .save_mailbox_state(&a.id, remote, state.as_ref())?;
-            let uids = all_ids
-                .iter()
-                .filter_map(|id| id.rsplit(':').next()?.parse().ok())
-                .collect();
-            self.set_layout(a, mailbox, remote, validity, uids);
-            let _ = self.thread_mailbox(c, a, remote, validity);
-        }
-        let keep: std::collections::HashSet<_> = all_ids.iter().collect();
-        let prefix = format!("{}:{remote}:{validity}:", a.id);
-        self.readable.lock().unwrap().retain(|id, m| {
-            m.account != a.id
-                || m.remote_folder != remote
-                || (id.starts_with(&prefix) && (starred_only || keep.contains(id)))
-        });
-        result.sort_by(Mail::newest_first);
-        Ok(result)
-    }
-    /// Lists messages by UID, 100 per request (fewer where the server
-    /// limits how many one command names: MESSAGELIMIT, RFC 9738).
-    fn list_uids(
-        &self,
-        c: &mut Connection,
-        a: &Account,
-        folder: Folder,
-        remote: &str,
-        validity: u32,
-        uids: &[u32],
-    ) -> Result<Vec<Mail>> {
-        let mut result = Vec::new();
-        for chunk in uids.chunks(c.batch(100, false)) {
-            result.extend(self.list_messages(
-                c,
-                a,
-                folder,
-                remote,
-                validity,
-                &uid_ranges(chunk),
-                |uid| chunk.contains(&uid),
-            )?);
-        }
-        Ok(result)
-    }
     /// Headers (only the fields the list shows), flags, size and arrival date
     /// for the messages in `set` that `wanted` accepts. On Gmail this also
     /// reads each message's permanent id, which is shared across labels.
@@ -3536,6 +3287,7 @@ impl Backend {
             m.answered = row.answered();
             m.forwarded = row.forwarded();
             m.mdn_sent = row.mdn_sent();
+            keywords::read_row(&mut m, &row);
             m.set_thread_id(row.thread.clone().unwrap_or_default());
             m.set_saved(row.save_date.unwrap_or_default());
             if let Some(preview) = row.preview.as_deref().filter(|p| !p.is_empty()) {
@@ -3975,42 +3727,13 @@ impl Backend {
         ) else {
             return self.store.save_raw(&m.id, raw);
         };
-        {
-            let mut next = m.clone();
-            next.has_attachments = !parsed.attachments().is_empty();
-            next.set_attachments(parsed.take_attachments());
-            if next.snippet.is_empty() {
-                next.snippet = std::mem::take(&mut parsed.snippet);
-            }
-            if next.message_id.is_empty() {
-                next.message_id = std::mem::take(&mut parsed.message_id);
-            }
-            if next.references().is_empty() {
-                next.set_references(parsed.references());
-            }
-            if parsed.automatic() {
-                next.set_automatic(true);
-            }
-            if next.priority().is_normal() {
-                next.set_priority(parsed.priority());
-            }
-            if next.receipt_to().is_empty() {
-                next.set_receipt_to(parsed.receipt_to());
-            }
-            if next.list_unsubscribe.is_empty() {
-                next.list_unsubscribe = std::mem::take(&mut parsed.list_unsubscribe);
-                next.one_click = parsed.one_click;
-            }
-            if next.list_id().is_empty() {
-                next.set_list_id(parsed.list_id());
-            }
-            if next.list_links().is_empty() {
-                next.set_list_links(parsed.list_links().to_vec());
-            }
-            // The source and the row, one transaction.
-            self.store.save_raw_with(&m.id, raw, Some(&next))?;
+        let mut next = m.clone();
+        if next.message_id.is_empty() {
+            next.message_id = std::mem::take(&mut parsed.message_id);
         }
-        Ok(())
+        next.take_source_headers(&mut parsed);
+        // The source and the row, one transaction.
+        self.store.save_raw_with(&m.id, raw, Some(&next))
     }
     /// Downloads Proton messages known only by their headers, for
     /// `download_for_parcels`: several asked for at once, rather than one
@@ -4178,112 +3901,6 @@ impl Backend {
         self.store
             .raw(&m.id)?
             .with_context(|| t!("manage-backend-the-original-message-is-not-available"))
-    }
-    /// What a delivery report (DSN, RFC 3464) says of each recipient:
-    /// `None` until `m`'s source is downloaded, then `Some(None)` where it
-    /// isn't a report. For the reader to show each recipient's outcome.
-    #[cfg(test)]
-    pub fn delivery_report(&self, m: &Mail) -> Option<Option<crate::sync::dsn::DeliveryReport>> {
-        let raw = self.store.raw(&m.id).ok()??;
-        Some(crate::sync::dsn::parse(&raw))
-    }
-    /// The reports `m` carries, read from its source in one parse: a
-    /// delivery report (RFC 3464), an SMTP TLS report (TLS-RPT, RFC 8460)
-    /// and a DMARC aggregate report (RFC 7489). `None` until its source is
-    /// downloaded. The DKIM selectors a DMARC report saw signing for one
-    /// of your accounts' domains are noted for its domain health check.
-    pub fn reports(&self, m: &Mail) -> Option<MessageReports> {
-        let raw = self.store.raw(&m.id).ok()??;
-        let Ok(mail) = mailparse::parse_mail(&raw) else {
-            return Some(MessageReports::default());
-        };
-        let delivery = crate::sync::dsn::from_mail(&mail);
-        // A message is one kind of report at most; the others aren't
-        // looked for once one is found.
-        let tls = delivery
-            .is_none()
-            .then(|| crate::sync::tls_rpt::from_mail(&mail))
-            .flatten();
-        let dmarc = (delivery.is_none() && tls.is_none())
-            .then(|| crate::sync::dmarc_report::from_mail(&mail))
-            .flatten();
-        if let Some(report) = &dmarc {
-            self.note_dkim_selectors(report);
-        }
-        Some(MessageReports {
-            delivery,
-            tls,
-            dmarc,
-        })
-    }
-    /// Keeps the selectors `report` saw signing for its domain, where it
-    /// is one of your accounts' (`DKIM_SELECTORS`), the newest first.
-    fn note_dkim_selectors(&self, report: &crate::sync::dmarc_report::DmarcReport) {
-        let domain = &report.published.domain;
-        if domain.is_empty() {
-            return;
-        }
-        let own = self.store.accounts().is_ok_and(|accounts| {
-            accounts.iter().any(|a| {
-                crate::manage::diagnostics::checks::email_domain(&a.email).as_deref()
-                    == Some(domain.as_str())
-            })
-        });
-        if !own {
-            return;
-        }
-        let seen = &report.dkim_selectors;
-        if seen.is_empty() {
-            return;
-        }
-        let key = format!("{DKIM_SELECTORS}{domain}");
-        let kept = self.store.preference(&key).unwrap_or_default();
-        let mut list: Vec<&str> = seen.iter().map(String::as_str).collect();
-        for s in kept.split(',').filter(|s| !s.is_empty()) {
-            if !list.contains(&s) {
-                list.push(s);
-            }
-        }
-        list.truncate(crate::sync::domain_audit::MOST_SELECTORS / 2);
-        let value = list.join(",");
-        if value != kept {
-            let _ = self.store.set_preference(&key, &value);
-        }
-    }
-    /// The DKIM selectors to look `domain`'s keys up under: those DMARC
-    /// reports saw it sign with, those of the account's own downloaded
-    /// Sent mail (`DKIM-Signature: d=<domain>; s=…`, read from the newest
-    /// few messages' headers alone), then common ones.
-    pub fn dkim_selectors(&self, a: &Account, domain: &str) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .store
-            .preference(&format!("{DKIM_SELECTORS}{domain}"))
-            .unwrap_or_default()
-            .split(',')
-            .filter(|s| crate::sync::dmarc_report::is_selector(s))
-            .map(str::to_owned)
-            .collect();
-        for m in self
-            .store
-            .newest(&a.id, Folder::Sent, SELECTOR_MESSAGES)
-            .unwrap_or_default()
-        {
-            let Ok(Some(head)) = self.store.raw_head(&m.id, 64 * 1024) else {
-                continue;
-            };
-            for s in crate::sync::domain_audit::signature_selectors(&head, domain) {
-                if !out.contains(&s) {
-                    out.push(s);
-                }
-            }
-        }
-        for s in crate::sync::domain_audit::COMMON_SELECTORS {
-            if !out.iter().any(|o| o == s) {
-                out.push((*s).to_owned());
-            }
-        }
-        out.truncate(crate::sync::domain_audit::MOST_SELECTORS);
-        out
     }
     pub fn read(&self, a: &Account, m: &Mail) -> Result<Mail> {
         let _route = crate::sync::proxy::scope(&a.id);
@@ -4531,19 +4148,12 @@ impl Backend {
                 }
             }
         }
-        // In the text encoding chosen in the reader, where one was.
-        let mut next = match self.chosen_charset(m) {
-            Some(charset) => crate::sync::mime::parse_message_in(
-                &plain,
-                a,
-                &m.id,
-                m.folder,
-                &m.remote_folder,
-                m.uid,
-                charset,
-            )?,
-            None => parse_message(&plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?,
-        };
+        // In the text encoding and language chosen in the reader, where
+        // they were.
+        let read = self.read_as(m);
+        let (folder, remote) = (m.folder, &m.remote_folder);
+        let mut next =
+            crate::sync::mime::parse_message_as(&plain, a, &m.id, folder, remote, m.uid, read)?;
         next.unread = m.unread;
         next.starred = m.starred;
         next.size = m.size;
@@ -4563,6 +4173,7 @@ impl Backend {
             kept.html = crate::manage::model::OptText::NONE;
             kept.snippet.clear();
             kept.set_attachments(Vec::new());
+            kept.set_reaction(None);
             // The headers the encryption protected (a hidden subject) as
             // the envelope has them, which the server sees anyway: the
             // decrypted ones were kept on disk, and snoozing sent the
@@ -5810,11 +5421,12 @@ impl Backend {
             return Ok(());
         }
         let gmail = c.extensions()?.gmail;
+        let keeps = c.current().is_some_and(|s| s.keywords);
         let flags: Vec<store::FlagUpdate> = c
             .fetch_rows(&uid_ranges(&theirs), flag_items(gmail))?
             .iter()
             .filter(|r| r.flags.is_some() && theirs.contains(&r.uid))
-            .map(|r| flag_update(r, gmail))
+            .map(|r| flag_update(r, gmail, keeps))
             .collect();
         let prefix = format!("{}:{}:{validity}:", a.id, first.remote_folder);
         self.store.apply_changes(
@@ -6058,9 +5670,15 @@ impl Backend {
                         let sign = if read { '+' } else { '-' };
                         store(c, format!("{sign}FLAGS.SILENT (\\Seen)"), false)?;
                     }
-                    Change::Star(star) => {
-                        let sign = if star { '+' } else { '-' };
-                        store(c, format!("{sign}FLAGS.SILENT (\\Flagged)"), false)?;
+                    Change::Star(true) => store(c, "+FLAGS.SILENT (\\Flagged)".into(), false)?,
+                    // RFC 9979 §3.2: its flag's color goes with it.
+                    Change::Star(false) => store(c, keywords::unflag(keywords::kept_by(a)), false)?,
+                    // Gmail makes keywords labels: they stay here.
+                    Change::Keywords { .. } if !keywords::kept_by(a) => {}
+                    Change::Keywords { add, remove } => {
+                        for item in keywords::stores(add, remove, selected.keywords) {
+                            store(c, item, true)?;
+                        }
                     }
                     // Kept on this computer once committed, below.
                     Change::Pin(_) if pin_here => {}
@@ -7836,7 +7454,7 @@ impl Backend {
             .unwrap_or_default();
         let ring = self.keyring();
         if d.smime || !ring.has_own() {
-            return Ok(self.certificates().has_own(&me).then_some((me, true)));
+            return Ok(self.certificates().can_seal_to(&me).then_some((me, true)));
         }
         Ok(ring.own_public(&me).is_some().then_some((me, false)))
     }
@@ -8326,6 +7944,7 @@ impl Backend {
             d.rules = crate::sync::smtp::read_draft_rules(&options);
             d.read_receipt = read;
             d.delivery_receipt = delivery;
+            d.expires_at = Some(m.expires()).filter(|at| *at > 0);
             // Written from a plus address of the account's, or of one of
             // its other addresses: it goes from there again.
             let from = crate::sync::smtp::recipients(&header("From"))
@@ -8371,7 +7990,11 @@ impl Backend {
             // Names already given, lowercase as case-insensitive disks see them.
             let mut used = std::collections::HashSet::new();
             let mut save = |part: usize, name: String, d: &mut Draft| -> Result<()> {
-                let leaf = leaves[part];
+                // A message's own leaf, or a file of the language it's in.
+                let (bytes, cid) = crate::sync::mime::with_part(&parsed, part, |leaf| {
+                    (leaf.get_body_raw(), wanted(leaf))
+                })
+                .with_context(|| t!("manage-backend-attachment-not-found"))?;
                 // Named by the message (a server's draft, written anywhere):
                 // never a path out of the draft's folder, a Windows stream
                 // or device name.
@@ -8381,15 +8004,16 @@ impl Backend {
                 let path = dir.join(&name);
                 // Sealed while the database is encrypted: a draft sealed
                 // with your key is decrypted here (`sealed_files`).
-                crate::manage::sealed_files::write(&path, &leaf.get_body_raw()?)?;
+                crate::manage::sealed_files::write(&path, &bytes?)?;
                 d.attachments.push(path);
-                if let Some(cid) = wanted(leaf) {
+                if let Some(cid) = cid {
                     pictures.push((cid, name));
                 }
                 Ok(())
             };
             for (i, attachment) in m.attachments().iter().enumerate() {
-                if attachment.part >= leaves.len() {
+                if attachment.part >= leaves.len() && !crate::sync::mime::is_nested(attachment.part)
+                {
                     continue;
                 }
                 let name = opened::safe_file_name(&attachment.name);
@@ -8450,14 +8074,7 @@ impl Backend {
             });
         }
         let raw = self.cached_readable_source(a, m)?;
-        let parsed = mailparse::parse_mail(&raw)?;
-        let mut leaves = Vec::new();
-        collect_leaves(&parsed, &mut leaves);
-        leaves
-            .get(part)
-            .with_context(|| t!("manage-backend-attachment-not-found"))?
-            .get_body_raw()
-            .map_err(Into::into)
+        crate::sync::mime::part_bytes(&mailparse::parse_mail(&raw)?, part)
     }
     /// `attachment` of a message downloaded whole, written to `out` as it
     /// is decoded rather than held decoded: the source alone is in memory.
@@ -8470,12 +8087,8 @@ impl Backend {
     ) -> Result<u64> {
         let raw = self.cached_readable_source(a, m)?;
         let parsed = mailparse::parse_mail(&raw)?;
-        let mut leaves = Vec::new();
-        collect_leaves(&parsed, &mut leaves);
-        let leaf = leaves
-            .get(part)
-            .with_context(|| t!("manage-backend-attachment-not-found"))?;
-        large::write_body(leaf, out)
+        crate::sync::mime::with_part(&parsed, part, |leaf| large::write_body(leaf, out))
+            .with_context(|| t!("manage-backend-attachment-not-found"))?
     }
     /// Message `m`'s downloaded source, decrypted where it must be: one
     /// copy of it, not the cached one and the readable one both.
@@ -8771,7 +8384,7 @@ fn flag_items(gmail: bool) -> &'static str {
     }
 }
 /// A flag update from a FETCH row, for the cache.
-fn flag_update(r: &crate::sync::transport::Row, gmail: bool) -> store::FlagUpdate {
+fn flag_update(r: &crate::sync::transport::Row, gmail: bool, keeps: bool) -> store::FlagUpdate {
     store::FlagUpdate {
         uid: r.uid,
         unread: !r.seen(),
@@ -8781,6 +8394,8 @@ fn flag_update(r: &crate::sync::transport::Row, gmail: bool) -> store::FlagUpdat
         forwarded: r.forwarded(),
         mdn_sent: r.mdn_sent(),
         pinned: r.pinned(),
+        keywords: r.keywords(),
+        keeps_keywords: keeps,
     }
 }
 /// UIDs of the selected mailbox's messages within the account's sync

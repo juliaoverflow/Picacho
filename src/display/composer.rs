@@ -19,6 +19,8 @@ mod autocrypt;
 mod available_times;
 #[path = "composer/dictation.rs"]
 mod dictation;
+#[path = "composer/expiry.rs"]
+mod expiry;
 #[path = "composer/markup.rs"]
 mod markup;
 #[path = "composer/message_options.rs"]
@@ -240,6 +242,9 @@ pub(super) struct Composer {
     /// Send Later's date and time picker, while its menu is open.
     later_picker: Option<Entity<DateTimePicker>>,
     later_subscription: Option<Subscription>,
+    /// The picker open is the expiry date's (`composer/expiry.rs`), not
+    /// Send Later's.
+    picking_expiry: bool,
     /// Reads a time typed into Send Later (Local AI), when it is on.
     pub(super) when: Option<Rc<crate::manage::local_ai::when::Parser>>,
     accounts: Vec<Account>,
@@ -582,6 +587,7 @@ impl Composer {
             plain_spelling: Default::default(),
             later_picker: None,
             later_subscription: None,
+            picking_expiry: false,
             when: None,
             accounts,
             aliases,
@@ -1886,9 +1892,25 @@ impl Composer {
 
     /// Opens Send Later's picker, at the time already chosen if any.
     fn open_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let presets = crate::manage::composing::later_choices(chrono::Local::now());
+        self.open_picker(false, window, cx);
+    }
+    /// Opens the date and time picker: Send Later's, or (`expiry`) when
+    /// the message expires.
+    fn open_picker(&mut self, expiry: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = chrono::Local::now();
+        let (key, confirm, presets, at) = if expiry {
+            let presets = crate::manage::expiry::choices(now);
+            (
+                "expiry",
+                t!("composer-set-expiry"),
+                presets,
+                self.draft.expires_at,
+            )
+        } else {
+            let presets = crate::manage::composing::later_choices(now);
+            ("later", t!("composer-send"), presets, self.draft.send_at)
+        };
         let colors = self.colors;
-        let at = self.draft.send_at;
         let parser = self.when.clone();
         let mobile = self.mobile;
         // On a phone the page covers the fields: let go of the one being
@@ -1897,29 +1919,32 @@ impl Composer {
             self.focus.focus(window, cx);
         }
         let picker = cx.new(|cx| {
-            let picker =
-                DateTimePicker::new("later", t!("composer-send"), presets, colors).phone(mobile);
+            let picker = DateTimePicker::new(key, confirm, presets, colors).phone(mobile);
             let picker = match at {
                 Some(at) => picker.at(at),
                 None => picker,
             };
             picker.typed(parser, window, cx)
         });
-        self.later_subscription =
-            Some(
-                cx.subscribe_in(&picker, window, |this, _, e, w, cx| match e {
-                    PickerEvent::Picked(at) => this.request_send_at(Some(*at), w, cx),
-                    PickerEvent::Cancel => {
-                        this.close_later();
-                        cx.notify();
-                    }
-                }),
-            );
+        self.later_subscription = Some(cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, e, w, cx| match e {
+                PickerEvent::Picked(at) if this.picking_expiry => this.set_expiry_at(Some(*at), cx),
+                PickerEvent::Picked(at) => this.request_send_at(Some(*at), w, cx),
+                PickerEvent::Cancel => {
+                    this.close_later();
+                    cx.notify();
+                }
+            },
+        ));
         self.later_picker = Some(picker);
         self.later_open = true;
+        self.picking_expiry = expiry;
     }
     fn close_later(&mut self) {
         self.later_open = false;
+        self.picking_expiry = false;
         self.later_picker = None;
         self.later_subscription = None;
     }
@@ -2078,7 +2103,11 @@ impl Composer {
                         div()
                             .text_size(px(20.))
                             .font_weight(FontWeight::BOLD)
-                            .child(t!("composer-send-later")),
+                            .child(if self.picking_expiry {
+                                t!("composer-expiry-date")
+                            } else {
+                                t!("composer-send-later")
+                            }),
                     ),
             )
             // The picker scrolls its middle and keeps its buttons in view.
@@ -2123,7 +2152,11 @@ impl Composer {
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.muted))
-                    .child(t!("composer-send-later-2")),
+                    .child(if self.picking_expiry {
+                        t!("composer-expiry-date-2")
+                    } else {
+                        t!("composer-send-later-2")
+                    }),
             )
             .children(self.later_picker.clone())
     }
@@ -4506,13 +4539,13 @@ impl Composer {
                         "send-later",
                         "clock",
                         t!("composer-send-later-3"),
-                        self.later_open,
+                        self.later_open && !self.picking_expiry,
                         cx,
                         |t, w, cx| {
                             if t.sending {
                                 return;
                             }
-                            if t.later_open {
+                            if t.later_open && !t.picking_expiry {
                                 t.close_later();
                             } else {
                                 t.open_later(w, cx);
@@ -4865,6 +4898,7 @@ impl Render for Composer {
         self.reapply_rules_if_changed(window, cx);
         self.refresh_rules_readiness(cx);
         root = root.children(self.schedule_banner(cx));
+        root = root.children(self.expiry_banner(cx));
         root = root.children(self.follow_up_banner(cx));
         root = root.children(self.sender_row(cx));
         root = root.child(self.recipient_row(TO, cx));

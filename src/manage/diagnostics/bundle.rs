@@ -275,6 +275,19 @@ fn checks_json(c: &Checks, r: &Redactor) -> Value {
                 }),
                 Err(e) => json!({ "error": r.text(e) }),
             },
+            "blocklists": match &d.blocklists {
+                Ok(b) => json!({
+                    "checked": b.subjects.len(),
+                    "usable": b.usable,
+                    "unusable": b.unusable,
+                    "listed": b.listings.iter().map(|l| json!({
+                        "list": l.list,
+                        "subject": r.text(&l.subject.label()),
+                        "codes": l.codes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                }),
+                Err(e) => json!({ "error": r.text(e) }),
+            },
         })
     });
     json!({

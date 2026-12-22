@@ -168,6 +168,9 @@ manage-backend-open-this-message-first = Open this message first
 
 manage-backend-attachment-not-found = Attachment not found
 
+# An emoji reaction to a message must be one emoji.
+manage-reactions-not-an-emoji = A reaction must be one emoji
+
 manage-attachments-couldnt-read = Couldn't read this attachment's text
 
 manage-backend-the-folder-no-longer-exists-on = The folder “{ $name }” no longer exists on the server.
@@ -360,6 +363,7 @@ manage-calendar-the-answer-was-sent-but-the = The answer was sent, but the calen
 manage-imip-no-task = This message has no task.
 manage-imip-task-cancelled = This task was cancelled.
 manage-imip-task-not-in-list = This task isn't in your task list.
+manage-imip-task-not-yours = You don't organize this task.
 manage-imip-answer-sent-task-not-changed = The answer was sent, but the task list wasn't changed: { $error }
 manage-imip-no-note = This message has no note.
 manage-imip-note-cancelled = This note was withdrawn.
@@ -420,6 +424,17 @@ manage-composing-tomorrow-morning = Tomorrow morning
 manage-composing-tomorrow-afternoon = Tomorrow afternoon
 
 manage-composing-monday-morning = Monday morning
+
+# Quick choices for when a message expires (RFC 10080), in the composer
+manage-expiry-end-of-today = End of today
+
+manage-expiry-end-of-tomorrow = End of tomorrow
+
+manage-expiry-end-of-the-week = End of the week
+
+manage-expiry-in-a-week = In a week
+
+manage-expiry-in-a-month = In a month
 
 manage-composing-this-evening = This evening
 
@@ -564,6 +579,8 @@ manage-dav-accounts-this-accounts-address-has-no-domain = This account's address
 # src/manage/detach.rs: Delete and Detach Attachment
 
 manage-detach-this-message-has-no-attachments = This message has no attachments.
+
+manage-detach-inside-a-language-version = Files inside one language of a message can't be removed.
 
 manage-detach-drafts-attachments-are-changed-in-the = A draft's attachments are changed in the composer. Open the draft to remove them.
 
@@ -1092,6 +1109,12 @@ manage-smime-not-signed = Not signed
 manage-smime-signed-by-s-mime = Signed by { $who } (S/MIME)
 
 manage-smime-signed-by-s-mime-with-a = Signed by { $who } (S/MIME), with a certificate no trusted authority vouches for
+
+manage-smime-signed-by-s-mime-weak-key = Signed by { $who } (S/MIME), with a key too short to trust
+
+manage-smime-signed-by-s-mime-on-behalf = Signed by { $who } (S/MIME), who sent it for the sender shown
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = Signed by { $who } (S/MIME), who sent it for the sender shown, with a certificate no trusted authority vouches for
 
 manage-smime-signed-by-s-mime-who-isnt = Signed by { $who } (S/MIME), who isn't the sender shown
 
@@ -1955,3 +1978,5 @@ manage-calendar-this-calendar-isnt-there-anymore = This calendar isn't there any
 # $who is the person who shared it, $name the calendar.
 manage-calendar-dav-shared-with-you = { $who } shared “{ $name }” with you. Accept it in Settings → Calendar.
 manage-calendar-this-calendar-keeps-no-default-reminders = This calendar's server keeps no default reminders.
+
+manage-memos-the-server-didnt-keep-the-note = The server didn't keep the note.

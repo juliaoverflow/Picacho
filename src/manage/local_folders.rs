@@ -1572,13 +1572,7 @@ impl Backend {
     ) -> Result<Vec<u8>> {
         let raw = self.local_source(folder, unique)?;
         let raw = self.plaintext_or_raw(&reader_account(), raw);
-        let parsed = mailparse::parse_mail(&raw)?;
-        let mut leaves = Vec::new();
-        crate::sync::mime::collect_leaves(&parsed, &mut leaves);
-        Ok(leaves
-            .get(part)
-            .with_context(|| t!("manage-backend-attachment-not-found"))?
-            .get_body_raw()?)
+        crate::sync::mime::part_bytes(&mailparse::parse_mail(&raw)?, part)
     }
 
     /// Deletes `attachments` (some of a local message's, as its preview

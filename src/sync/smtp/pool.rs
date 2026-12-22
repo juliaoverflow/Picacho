@@ -142,7 +142,7 @@ impl Lease {
         tls: &native_tls::TlsConnector,
     ) -> Result<()> {
         let _ = self.session.command("QUIT");
-        let (session, limits) = open(endpoint, secret, tls)?;
+        let (session, limits) = crate::sync::sasl::signing_in(|| open(endpoint, secret, tls))?;
         self.session = session;
         self.limits = limits;
         self.opened = Instant::now();
@@ -269,7 +269,7 @@ pub(super) fn take(
             }
         }
     }
-    let (session, limits) = open(endpoint, secret, tls)?;
+    let (session, limits) = crate::sync::sasl::signing_in(|| open(endpoint, secret, tls))?;
     Ok(Lease::new(key, session, limits))
 }
 

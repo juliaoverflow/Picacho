@@ -676,7 +676,7 @@ impl Backend {
             bearer: true,
             ..Default::default()
         };
-        let tokens = crate::sync::oauth::dav::sign_in(
+        let tokens = self.dav_sign_in(
             &server.url,
             "caldav",
             self.calendar_tls(&server)?,
@@ -5661,7 +5661,7 @@ fn imip_message(
             PartStat::Tentative => "tentatively accepted",
             PartStat::Declined => "declined",
             PartStat::Delegated => "delegated",
-            PartStat::NeedsAction | PartStat::Completed | PartStat::InProcess => "answered",
+            _ => "answered",
         },
         event.summary
     );

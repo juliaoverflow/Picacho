@@ -1182,7 +1182,7 @@ pub(crate) mod tests {
                 secret: String::new(),
                 host: "localhost".into(),
                 port: 993,
-                binding: binding.clone(),
+                binding: crate::sync::sasl::Binding::for_tests(&[], &binding),
                 service: "imap",
             },
         );

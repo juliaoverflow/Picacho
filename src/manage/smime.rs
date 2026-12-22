@@ -9,15 +9,35 @@
 //! Certificates (`sync::trust`); one that checks out, but by a certificate
 //! they don't vouch for, is shown as such rather than as good.
 use crate::manage::store;
+/// RFC 8550 §3 and RFC 9598: a certificate's addresses, and comparing them.
+mod address;
 mod capabilities;
+mod constraints;
 mod der;
+mod ess;
+/// Which algorithm a key is for, and what it can do.
+mod keys;
+mod learning;
+#[cfg(test)]
+mod modern_tests;
 /// PIV cards reached over the smart card service, without a module.
 pub mod piv;
+mod profile;
 pub mod revocation;
+#[cfg(test)]
+pub(crate) mod rfc8550_tests;
+/// Ed25519 (RFC 8419) and ML-DSA (RFC 9882) signatures.
+mod signatures;
 /// Identities whose keys are on PKCS#11 tokens (security keys).
 pub mod token;
+/// X25519 key agreement (RFC 8418), which OpenSSL's CMS doesn't do.
+mod x25519;
+pub(crate) use address::key as address_key;
 use anyhow::{Context, Result, bail, ensure};
 pub use capabilities::learn_capabilities;
+#[cfg(test)]
+use learning::learn;
+pub use learning::learn_from_message;
 use openssl::cms::{CMSOptions, CmsContentInfo};
 use openssl::pkey::{PKey, Private};
 use openssl::stack::Stack;
@@ -83,6 +103,9 @@ pub struct CertInfo {
     pub own: bool,
     /// Its key is on this token (its label), not here.
     pub token: Option<String>,
+    /// Its key's algorithm ("RSA 2048", "ML-KEM-768"); empty if unknown.
+    pub key: String,
+    pub post_quantum: bool,
 }
 
 /// What S/MIME found when a message was read.
@@ -110,6 +133,13 @@ pub struct Verdict {
     /// for, and where (RFC 5280 §4.2.1.13), when the user asks.
     pub checked: Vec<Vec<u8>>,
     pub carried: Vec<Vec<u8>>,
+    /// The CRLs the message carried (DER), kept for later checks where
+    /// they are their issuer's and current (RFC 8550 §2.1).
+    pub crls: Vec<Vec<u8>>,
+    /// For a signer whose signature matched, by its certificate (DER), the
+    /// certificate they want mail encrypted to where it isn't theirs (RFC
+    /// 8551 §2.5.3), for `learn_from_message`.
+    pub encryption: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Verdict {
@@ -131,8 +161,9 @@ impl Verdict {
 /// One SignerInfo's result (RFC 5652 §5.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signer {
-    /// The address in the signer's certificate, or "an unknown signer"
-    /// when the message doesn't carry it.
+    /// The address in the signer's certificate (its subject's name where
+    /// it has none, `holder`), or "an unknown signer" when the message
+    /// doesn't carry it.
     pub address: String,
     pub result: SignerResult,
 }
@@ -143,6 +174,9 @@ pub enum SignerResult {
     Good,
     /// The signature matches; no trusted authority vouches for it.
     Untrusted,
+    /// The signature matches, but its certificate's key, or the key of an
+    /// authority above it, is RSA or DSA under 2048 bits (RFC 8550 §6).
+    Weak,
     /// The message doesn't carry the signer's certificate, so the
     /// signature couldn't be checked.
     Unverified,
@@ -162,9 +196,16 @@ pub enum Signature {
     Good(String),
     /// The signature matches, but no trusted authority vouches for the certificate.
     Untrusted(String),
+    /// The signature matches, but a key in its certificate's chain is too
+    /// short to trust (RFC 8550 §6: the user is warned).
+    Weak(String),
     /// The signature matches, but the certificate isn't for the address the
     /// message says it is from: someone else signed it.
     OtherSender(String),
+    /// The signature matches with a certificate for the Sender, not the
+    /// From: `who` sent it for the person shown (RFC 8550 §3). `vouched`
+    /// where a trusted authority vouches for the certificate.
+    OnBehalf { who: String, vouched: bool },
     /// Signed, but the message doesn't carry the certificate of anyone who
     /// signed it, so no signature could be checked.
     Unverified,
@@ -183,6 +224,19 @@ impl Signature {
             Self::Untrusted(who) => {
                 t!("manage-smime-signed-by-s-mime-with-a", who = who)
             }
+            Self::Weak(who) => t!("manage-smime-signed-by-s-mime-weak-key", who = who),
+            Self::OnBehalf { who, vouched: true } => {
+                t!("manage-smime-signed-by-s-mime-on-behalf", who = who)
+            }
+            Self::OnBehalf {
+                who,
+                vouched: false,
+            } => {
+                t!(
+                    "manage-smime-signed-by-s-mime-on-behalf-untrusted",
+                    who = who
+                )
+            }
             Self::OtherSender(who) => {
                 t!("manage-smime-signed-by-s-mime-who-isnt", who = who)
             }
@@ -198,30 +252,29 @@ impl Signature {
     }
 }
 
-/// A certificate's email addresses: its subject's emailAddress and its
-/// subjectAltName rfc822Name entries.
+/// A certificate's email addresses (`address::of`), in the form they are
+/// compared in (`address_key`).
 pub(crate) fn emails(cert: &X509) -> Vec<String> {
-    let mut out: Vec<String> = cert
-        .subject_alt_names()
-        .map(|names| {
-            names
-                .iter()
-                .filter_map(|n| n.email().map(str::to_lowercase))
-                .collect()
+    address::of(cert)
+}
+
+/// Who a certificate is for, as a signature names them: its first address,
+/// or, for one with none (RFC 8550 §3 accepts those), its subject's name.
+fn holder(cert: &X509) -> String {
+    use openssl::nid::Nid;
+    emails(cert)
+        .into_iter()
+        .next()
+        .or_else(|| {
+            [Nid::COMMONNAME, Nid::ORGANIZATIONNAME]
+                .into_iter()
+                .find_map(|nid| {
+                    let entry = cert.subject_name().entries_by_nid(nid).next()?;
+                    let text = entry.data().to_string().ok()?;
+                    (!text.trim().is_empty()).then_some(text)
+                })
         })
-        .unwrap_or_default();
-    for entry in cert
-        .subject_name()
-        .entries_by_nid(openssl::nid::Nid::PKCS9_EMAILADDRESS)
-    {
-        if let Ok(e) = entry.data().to_string() {
-            let e = e.to_lowercase();
-            if !out.contains(&e) {
-                out.push(e);
-            }
-        }
-    }
-    out
+        .unwrap_or_else(|| t!("manage-smime-an-unknown-signer").into())
 }
 
 pub(crate) fn name(n: &openssl::x509::X509NameRef) -> String {
@@ -238,45 +291,16 @@ pub(crate) fn fingerprint(cert: &X509) -> String {
 }
 
 pub(crate) fn expires(cert: &X509) -> i64 {
-    let epoch = openssl::asn1::Asn1Time::from_unix(0).ok();
-    epoch
-        .and_then(|e| e.diff(cert.not_after()).ok())
-        .map(|d| d.days as i64 * 86_400 + d.secs as i64)
-        .unwrap_or(0)
+    unix(cert.not_after())
 }
 
-/// Whether `cert` may sign mail now: within its dates, and, where it lists
-/// what its key is for, for signing (digitalSignature or nonRepudiation)
-/// and for email (emailProtection). One that lists nothing may sign.
-fn usable_for_mail(cert: &X509) -> bool {
-    let Ok(now) = openssl::asn1::Asn1Time::days_from_now(0) else {
-        return false;
-    };
-    if cert.not_before() > now || cert.not_after() < now {
-        return false;
-    }
-    // Key Usage and Extended Key Usage from the certificate's own
-    // extensions (DER): OpenSSL's printed text put the subject's fields
-    // first, where a name written to look like those lines was taken for
-    // them.
-    let Ok(der) = cert.to_der() else {
-        return false;
-    };
-    let Ok((_, parsed)) = x509_parser::parse_x509_certificate(&der) else {
-        return false;
-    };
-    let signs = match parsed.key_usage() {
-        Ok(Some(usage)) => usage.value.digital_signature() || usage.value.non_repudiation(),
-        Ok(None) => true,
-        // Listed twice, or unreadable: not for signing.
-        Err(_) => false,
-    };
-    let mail = match parsed.extended_key_usage() {
-        Ok(Some(eku)) => eku.value.email_protection || eku.value.any,
-        Ok(None) => true,
-        Err(_) => false,
-    };
-    signs && mail
+/// A certificate's time as Unix seconds; 0 if unreadable.
+fn unix(time: &openssl::asn1::Asn1TimeRef) -> i64 {
+    let epoch = openssl::asn1::Asn1Time::from_unix(0).ok();
+    epoch
+        .and_then(|e| e.diff(time).ok())
+        .map(|d| d.days as i64 * 86_400 + d.secs as i64)
+        .unwrap_or(0)
 }
 
 fn expired(cert: &X509) -> bool {
@@ -294,6 +318,8 @@ fn info(cert: &X509, own: bool) -> CertInfo {
         expires: expires(cert),
         own,
         token: None,
+        key: keys::description(cert),
+        post_quantum: keys::Algorithm::of(cert).post_quantum(),
     }
 }
 
@@ -425,11 +451,15 @@ impl Certificates {
         if self.others().iter().any(|c| fingerprint(c) == fp) {
             return Ok(false);
         }
-        // A newer certificate for the same addresses replaces the older one.
+        // A newer certificate for the same addresses and use (signing
+        // only, encrypting, or encrypting to ML-KEM) replaces the older one.
         let addresses = emails(cert);
+        let purpose = profile::purpose(cert);
         self.others.retain(|pem| {
             X509::from_pem(pem.as_bytes()).map_or(true, |c| {
-                !(emails(&c) == addresses && c.not_after() < cert.not_after())
+                !(emails(&c) == addresses
+                    && profile::purpose(&c) == purpose
+                    && c.not_after() < cert.not_after())
             })
         });
         self.others.push(String::from_utf8(cert.to_pem()?)?);
@@ -500,32 +530,98 @@ impl Certificates {
             self.issuers.drain(..extra);
         }
     }
-    /// Your identity on a token for `email`, when there is none here.
-    pub(crate) fn token_for(&self, email: &str) -> Option<&TokenIdentity> {
-        let email = email.trim().to_lowercase();
-        self.tokens.iter().find(|t| {
-            t.certificate()
-                .is_some_and(|c| emails(&c).contains(&email) && !expired(&c))
-        })
+    /// The certificates of your identities on tokens whose keys `token`
+    /// can use.
+    fn token_certificates(&self) -> impl Iterator<Item = X509> {
+        self.tokens
+            .iter()
+            .filter_map(TokenIdentity::certificate)
+            .filter(|c| keys::Algorithm::of(c).on_tokens())
     }
+    /// Your identity on a token for `email`: one whose certificate may
+    /// sign (RFC 8550 §4.4.2) if there is one, else any.
+    pub(crate) fn token_for(&self, email: &str) -> Option<&TokenIdentity> {
+        let email = address_key(email);
+        let mut found = self.tokens.iter().filter(|t| {
+            t.certificate().is_some_and(|c| {
+                emails(&c).contains(&email) && !expired(&c) && keys::Algorithm::of(&c).on_tokens()
+            })
+        });
+        let first = found.clone().next();
+        found
+            .find(|t| t.certificate().is_some_and(|c| profile::signs(&c)))
+            .or(first)
+    }
+    /// Your identity here for `email` to sign with: one whose certificate
+    /// may sign if there is one, else any whose key can (an X25519 or
+    /// ML-KEM one can't). Of several, the one most correspondents can
+    /// check: RSA or EC, then Ed25519, then ML-DSA.
     fn own_for(&self, email: &str) -> Option<(X509, Vec<X509>, PKey<Private>)> {
-        let email = email.trim().to_lowercase();
+        use keys::Algorithm;
+        let email = address_key(email);
         self.identities()
             .into_iter()
-            .find(|(c, _, _)| emails(c).contains(&email) && !expired(c))
+            .filter(|(c, _, _)| {
+                emails(c).contains(&email) && !expired(c) && Algorithm::of(c).signs()
+            })
+            .min_by_key(|(c, _, _)| {
+                let algorithm = Algorithm::of(c);
+                let reach = if algorithm.ml_dsa() {
+                    2
+                } else {
+                    u8::from(algorithm == Algorithm::Ed25519)
+                };
+                (!profile::signs(c), reach)
+            })
     }
+    /// Your own certificates for `email` whose keys may take a message key
+    /// (RFC 8550 §4.4.2), here or on a token: one of a kind (ML-KEM, then
+    /// any other), the first the one mail to you should be encrypted to.
+    fn own_encryption_certificates(&self, email: &str) -> Vec<X509> {
+        let email = address_key(email);
+        let usable: Vec<X509> = self
+            .identities()
+            .into_iter()
+            .map(|(c, _, _)| c)
+            .chain(self.token_certificates())
+            .filter(|c| emails(c).contains(&email) && !expired(c) && profile::encrypts(c))
+            .collect();
+        [
+            profile::Purpose::EncryptingPostQuantum,
+            profile::Purpose::Encrypting,
+        ]
+        .iter()
+        .filter_map(|p| usable.iter().find(|c| profile::purpose(c) == *p).cloned())
+        .collect()
+    }
+    /// Your own certificate for `email` that mail to yourself is encrypted
+    /// to, else `fallback`, the one signing, where its key can take a
+    /// message key at all, so the copy you sent stays readable.
+    fn own_encryption(&self, email: &str, fallback: Option<X509>) -> Option<X509> {
+        self.own_encryption_certificates(email)
+            .into_iter()
+            .next()
+            .or(fallback.filter(|c| keys::Algorithm::of(c).takes_message_keys()))
+    }
+    /// The certificate mail to `email` is encrypted with, of those for the
+    /// address whose keys may encrypt (RFC 8550 §4.4.2, §4.4.4): an ML-KEM
+    /// one before any other, as its holder has the key and mail kept now
+    /// can't be read by a quantum computer later; then the latest-ending.
     fn cert_for(&self, email: &str) -> Option<X509> {
-        let email = email.trim().to_lowercase();
+        let email = address_key(email);
         self.identities()
             .into_iter()
             .map(|(c, _, _)| c)
-            .chain(self.tokens.iter().filter_map(TokenIdentity::certificate))
+            .chain(self.token_certificates())
             .chain(self.others())
-            .filter(|c| emails(c).contains(&email) && !expired(c))
+            .filter(|c| emails(c).contains(&email) && !expired(c) && profile::encrypts(c))
             .max_by(|a, b| {
-                a.not_after()
-                    .partial_cmp(b.not_after())
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                let post_quantum = |c: &X509| keys::Algorithm::of(c).post_quantum();
+                post_quantum(a).cmp(&post_quantum(b)).then(
+                    a.not_after()
+                        .partial_cmp(b.not_after())
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
             })
     }
     /// Every certificate kept, yours and others': a signature whose
@@ -540,8 +636,13 @@ impl Certificates {
     pub fn has_any_own(&self) -> bool {
         !self.own.is_empty() || !self.tokens.is_empty()
     }
-    pub fn has_own(&self, email: &str) -> bool {
-        self.own_for(email).is_some() || self.token_for(email).is_some()
+    /// Whether mail (a draft) can be encrypted to yourself at `email`.
+    pub fn can_seal_to(&self, email: &str) -> bool {
+        let signing = self
+            .own_for(email)
+            .map(|(c, _, _)| c)
+            .or_else(|| self.token_for(email)?.certificate());
+        self.own_encryption(email, signing).is_some()
     }
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn has_cert(&self, email: &str) -> bool {
@@ -561,13 +662,13 @@ impl Certificates {
                 expires: Some(expires(&c)),
             };
         }
-        let wanted = email.trim().to_lowercase();
+        let wanted = address_key(email);
         self.identities()
             .into_iter()
             .map(|(c, _, _)| c)
-            .chain(self.tokens.iter().filter_map(TokenIdentity::certificate))
+            .chain(self.token_certificates())
             .chain(self.others())
-            .filter(|c| emails(c).contains(&wanted))
+            .filter(|c| emails(c).contains(&wanted) && profile::encrypts(c))
             .map(|c| expires(&c))
             .max()
             .map_or(KeyState::Missing, |at| KeyState::Expired { at: Some(at) })
@@ -617,6 +718,10 @@ mod oids {
     pub const MESSAGE_DIGEST: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
     pub const SIGNING_TIME: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x05];
     pub const SMIME_CAPABILITIES: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x0f];
+    /// RFC 8551 §2.5.3: id-aa-encrypKeyPref, 1.2.840.113549.1.9.16.2.11.
+    pub const ENCRYPTION_KEY_PREFERENCE: &[u8] = &[
+        0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x02, 0x0b,
+    ];
     /// RFC 5754 §2.2: id-sha256.
     pub const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
     /// RFC 3370 §3.2: rsaEncryption, as today's PKCS#7 signatures name
@@ -629,26 +734,6 @@ mod oids {
     pub const AES128_GCM: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x06];
     pub const AES256_CBC: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2a];
     pub const AES128_CBC: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x02];
-}
-
-/// RFC 8551 §2.5.2: the ciphers we can read, most preferred first. AES-GCM
-/// leads (RFC 8551 §2.7: MUST support AES-128 GCM and AES-256 GCM), as
-/// decryption of AuthEnvelopedData is proven by
-/// `aes_gcm_auth_enveloped_mail_decrypts_and_is_authenticated`. Each has no
-/// parameters, which §2.5.2 then requires be omitted. RC2 and DES are
-/// never listed, so no reply is encrypted with them.
-fn smime_capabilities() -> Vec<u8> {
-    let capabilities: Vec<Vec<u8>> = [
-        oids::AES256_GCM,
-        oids::AES128_GCM,
-        oids::AES256_CBC,
-        oids::AES128_CBC,
-    ]
-    .iter()
-    .map(|cipher| der::encode(der::SEQUENCE, &[&der::oid(cipher)]))
-    .collect();
-    let refs: Vec<&[u8]> = capabilities.iter().map(Vec::as_slice).collect();
-    der::encode(der::SEQUENCE, &refs)
 }
 
 /// RFC 5652 §5.3 Attribute: its type and one value.
@@ -680,6 +765,7 @@ fn signing_time(now: chrono::DateTime<chrono::Utc>) -> Vec<u8> {
 /// SHA-256 and PKCS#1 v1.5, as `Pkcs7::sign` wrote it before. Written here
 /// rather than by OpenSSL so its SMIMECapabilities lists only what we read
 /// (OpenSSL's own lists triple DES, DES and RC2).
+#[cfg(test)]
 fn sign_rsa(
     cert: &X509,
     chain: &[X509],
@@ -697,8 +783,10 @@ fn sign_rsa(
 
 /// A detached SignedData over `content` as `sign_rsa` writes it, the
 /// signature over the signed attributes made by `sign`: PKCS#1 v1.5 for
-/// an RSA certificate, ECDSA (a DER ECDSA-Sig-Value) for an EC one. A
-/// token's key signs this way (`token.rs`).
+/// an RSA certificate, ECDSA (a DER ECDSA-Sig-Value) for an EC one, and as
+/// `signatures::scheme` says for the others. A token's key signs this way
+/// (`token.rs`).
+#[cfg(test)]
 fn signed_data(
     cert: &X509,
     chain: &[X509],
@@ -706,22 +794,52 @@ fn signed_data(
     now: chrono::DateTime<chrono::Utc>,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
-    let sha256 = der::encode(
-        der::SEQUENCE,
-        &[&der::oid(oids::SHA256), &der::encode(der::NULL, &[])],
-    );
-    let digest = openssl::hash::hash(openssl::hash::MessageDigest::sha256(), content)?;
+    signed_data_preferring(cert, chain, None, content, now, sign)
+}
+
+/// `signed_data`, and where mail to you should be encrypted to another
+/// certificate than the one signing (`preferred`), RFC 8551 §2.5.3's
+/// SMIMEEncryptionKeyPreference naming it, and the certificate carried.
+fn signed_data_preferring(
+    cert: &X509,
+    chain: &[X509],
+    preferred: Option<&X509>,
+    content: &[u8],
+    now: chrono::DateTime<chrono::Utc>,
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    let scheme = signatures::scheme(cert)?;
+    let digest = openssl::hash::hash(scheme.digest, content)?;
+    let carried: Vec<&X509> = std::iter::once(cert)
+        .chain(preferred)
+        .chain(chain)
+        .collect();
     // RFC 5652 §5.3, §11: contentType, signingTime and messageDigest,
     // and RFC 8551 §2.5.2's SMIMECapabilities.
-    let attributes = [
+    let mut attributes = vec![
         attribute(oids::CONTENT_TYPE, &der::oid(oids::DATA)),
         attribute(oids::SIGNING_TIME, &signing_time(now)),
         attribute(
             oids::MESSAGE_DIGEST,
             &der::encode(der::OCTET_STRING, &[&digest]),
         ),
-        attribute(oids::SMIME_CAPABILITIES, &smime_capabilities()),
+        attribute(
+            oids::SMIME_CAPABILITIES,
+            &capabilities::announcement(&carried),
+        ),
     ];
+    if let Some(protection) = &scheme.protection {
+        attributes.push(attribute(signatures::ALGORITHM_PROTECTION, protection));
+    }
+    if let Some(preferred) = preferred {
+        // [0] IMPLICIT IssuerAndSerialNumber.
+        let issuer = preferred.issuer_name().to_der()?;
+        let serial = der::unsigned_integer(&preferred.serial_number().to_bn()?.to_vec());
+        attributes.push(attribute(
+            oids::ENCRYPTION_KEY_PREFERENCE,
+            &der::encode(der::CONTEXT_0, &[&issuer, &serial]),
+        ));
+    }
     // RFC 5652 §5.4: the signature is over the attributes' DER as a SET
     // OF (sorted, X.690 §11.6), which goes in the message as [0] IMPLICIT.
     let signed_attributes = der::set_of(&attributes);
@@ -733,33 +851,20 @@ fn signed_data(
     // RFC 5652 §5.3: version 1, with issuerAndSerialNumber.
     let issuer = cert.issuer_name().to_der()?;
     let serial = der::unsigned_integer(&cert.serial_number().to_bn()?.to_vec());
-    // RFC 3370 §3.2: rsaEncryption with NULL; RFC 5758 §3.2:
-    // ecdsa-with-SHA256 with its parameters absent.
-    let rsa = if cert.public_key()?.rsa().is_ok() {
-        der::encode(
-            der::SEQUENCE,
-            &[
-                &der::oid(oids::RSA_ENCRYPTION),
-                &der::encode(der::NULL, &[]),
-            ],
-        )
-    } else {
-        der::encode(der::SEQUENCE, &[&der::oid(oids::ECDSA_SHA256)])
-    };
     let version = der::unsigned_integer(&[1]);
     let signer_info = der::encode(
         der::SEQUENCE,
         &[
             &version,
             &der::encode(der::SEQUENCE, &[&issuer, &serial]),
-            &sha256,
+            &scheme.digest_algorithm,
             &implicit,
-            &rsa,
+            &scheme.signature_algorithm,
             &der::encode(der::OCTET_STRING, &[&signature]),
         ],
     );
-    let certificates: Vec<Vec<u8>> = std::iter::once(cert)
-        .chain(chain)
+    let certificates: Vec<Vec<u8>> = carried
+        .iter()
         .map(|c| c.to_der())
         .collect::<Result<_, _>>()?;
     let certificates: Vec<&[u8]> = certificates.iter().map(Vec::as_slice).collect();
@@ -768,7 +873,7 @@ fn signed_data(
         der::SEQUENCE,
         &[
             &version,
-            &der::encode(der::SET, &[&sha256]),
+            &der::encode(der::SET, &[&scheme.digest_algorithm]),
             &der::encode(der::SEQUENCE, &[&der::oid(oids::DATA)]),
             &der::encode(der::CONTEXT_0, &certificates),
             &der::encode(der::SET, &[&signer_info]),
@@ -784,8 +889,9 @@ fn signed_data(
 }
 
 /// RFC 8551 §3.5.3: `content` and its detached signature as
-/// multipart/signed, the signature base64 in lines of 64.
-fn multipart_signed(content: &[u8], signature: &[u8]) -> Vec<u8> {
+/// multipart/signed, the signature base64 in lines of 64. `micalg` names
+/// its digest (`signatures::Scheme`).
+fn multipart_signed(content: &[u8], signature: &[u8], micalg: &str) -> Vec<u8> {
     use base64::Engine as _;
     let boundary = format!(
         "----{}",
@@ -793,7 +899,7 @@ fn multipart_signed(content: &[u8], signature: &[u8]) -> Vec<u8> {
     );
     let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
     let mut out = format!(
-        "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=\"{boundary}\"\r\n\r\n\
+        "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg={micalg}; boundary=\"{boundary}\"\r\n\r\n\
          This is an S/MIME signed message\r\n\r\n--{boundary}\r\n"
     )
     .into_bytes();
@@ -813,12 +919,48 @@ fn multipart_signed(content: &[u8], signature: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Signs `content` (a MIME part, CRLF line ends) as multipart/signed: RSA
-/// keys with `sign_rsa`, others (EC) with OpenSSL's CMS_sign.
+/// Signs `content` (a MIME part, CRLF line ends) as multipart/signed: RSA,
+/// Ed25519 and ML-DSA keys through `signed_data_preferring`, others (EC)
+/// with OpenSSL's CMS_sign.
+#[cfg(test)]
 fn sign_part(cert: &X509, chain: &[X509], key: &PKey<Private>, content: &[u8]) -> Result<Vec<u8>> {
-    if key.rsa().is_ok() {
-        let signature = sign_rsa(cert, chain, key, content, chrono::Utc::now())?;
-        return Ok(multipart_signed(content, &signature));
+    sign_part_preferring(cert, chain, None, key, content)
+}
+
+/// `sign_part`, naming `preferred` as the certificate mail to you is
+/// encrypted to (RFC 8551 §2.5.3). OpenSSL's CMS_sign can't add that
+/// attribute, so an EC key signs through `signed_data_preferring` then.
+fn sign_part_preferring(
+    cert: &X509,
+    chain: &[X509],
+    preferred: Option<&X509>,
+    key: &PKey<Private>,
+    content: &[u8],
+) -> Result<Vec<u8>> {
+    let micalg = signatures::scheme(cert)?.micalg;
+    let pure = keys::Algorithm::of(cert).signs_purely();
+    if pure || key.rsa().is_ok() || (preferred.is_some() && key.ec_key().is_ok()) {
+        let rsa = key.rsa().is_ok();
+        let signature = signed_data_preferring(
+            cert,
+            chain,
+            preferred,
+            content,
+            chrono::Utc::now(),
+            |attributes| {
+                if pure {
+                    return signatures::sign_pure(key, attributes);
+                }
+                let mut signer =
+                    openssl::sign::Signer::new(openssl::hash::MessageDigest::sha256(), key)?;
+                if rsa {
+                    signer.set_rsa_padding(openssl::rsa::Padding::PKCS1)?;
+                }
+                signer.update(attributes)?;
+                Ok(signer.sign_to_vec()?)
+            },
+        )?;
+        return Ok(multipart_signed(content, &signature, micalg));
     }
     let mut extra = Stack::new()?;
     for c in chain {
@@ -829,7 +971,7 @@ fn sign_part(cert: &X509, chain: &[X509], key: &PKey<Private>, content: &[u8]) -
     // what the recipient knows of us (RFC 8551 §2.7.1).
     let flags = CMSOptions::DETACHED | CMSOptions::BINARY | CMSOptions::NOSMIMECAP;
     let signed = CmsContentInfo::sign(Some(cert), Some(key), Some(&extra), Some(content), flags)?;
-    Ok(multipart_signed(content, &signed.to_der()?))
+    Ok(multipart_signed(content, &signed.to_der()?, micalg))
 }
 
 /// RFC 9788 §1.1.2 (RFC 9787's user-facing fields): the header fields
@@ -1076,23 +1218,43 @@ pub fn protect_with_options(
     } else {
         outer
     };
+    let signing = match &own {
+        Some((cert, _, _)) => Some(cert.clone()),
+        None => token.and_then(TokenIdentity::certificate),
+    };
+    // RFC 8551 §2.5.3: with your own certificate for encrypting apart from
+    // the one signing, the signature names it, so replies are encrypted
+    // to it. With an ML-KEM one, which few can encrypt to yet, your other
+    // one goes in the message too, for those who can't.
+    let mut apart = certs.own_encryption_certificates(from);
+    apart.retain(|c| {
+        signing
+            .as_ref()
+            .is_some_and(|s| fingerprint(s) != fingerprint(c))
+    });
+    let preferred = (!apart.is_empty()).then(|| apart.remove(0));
     if sign {
         content = match (&own, token) {
-            (Some((cert, chain, key)), _) => sign_part(cert, chain, key, &content)?,
+            (Some((cert, chain, key)), _) => {
+                apart.extend(chain.iter().cloned());
+                sign_part_preferring(cert, &apart, preferred.as_ref(), key, &content)?
+            }
             // The token signs; the SignedData is written here.
             (None, Some(identity)) => {
                 let key = token::TokenKey::open(identity)?;
                 let cert = identity
                     .certificate()
                     .context("the token's certificate can't be read")?;
-                let signature = signed_data(
+                apart.extend(identity.others());
+                let signature = signed_data_preferring(
                     &cert,
-                    &identity.others(),
+                    &apart,
+                    preferred.as_ref(),
                     &content,
                     chrono::Utc::now(),
                     |attributes| token::PrivateOps::sign(&key, attributes),
                 )?;
-                multipart_signed(&content, &signature)
+                multipart_signed(&content, &signature, signatures::scheme(&cert)?.micalg)
             }
             (None, None) => bail!(t!(
                 "manage-smime-theres-no-s-mime-certificate-of",
@@ -1120,11 +1282,17 @@ pub fn protect_with_options(
                 addresses = missing.join(", ")
             )
         );
-        if let Some((cert, _, _)) = &own {
-            recipients.push(cert.clone())?;
-        } else if let Some(cert) = token.and_then(TokenIdentity::certificate) {
+        if let Some(cert) = certs.own_encryption(from, signing.clone()) {
             recipients.push(cert)?;
         }
+        // A draft, with no certificate of yours to encrypt to.
+        ensure!(
+            !recipients.is_empty(),
+            t!(
+                "manage-smime-theres-no-s-mime-certificate-for",
+                addresses = from
+            )
+        );
         let cipher = capabilities::content_cipher(certs, &theirs);
         content = encrypt_part(&recipients, &content, cipher)?;
     }
@@ -1148,8 +1316,10 @@ enum ContentCipher {
 
 /// Encrypts `content` (a MIME part, CRLF line ends) to `recipients` as an
 /// application/pkcs7-mime part (RFC 8551 §3.3, §3.4). CMS_encrypt gives
-/// each RSA certificate a KeyTransRecipientInfo (RFC 5652 §6.2.1) and each
-/// EC one a KeyAgreeRecipientInfo, ECDH as RFC 5753 §3.1 describes; an
+/// each RSA certificate a KeyTransRecipientInfo (RFC 5652 §6.2.1), each EC
+/// one a KeyAgreeRecipientInfo, ECDH as RFC 5753 §3.1 describes, and each
+/// ML-KEM one a KEMRecipientInfo (RFC 9629), with HKDF-SHA256 and AES-256
+/// key wrap (RFC 9936 §2.1); `x25519` adds those of X25519 ones. An
 /// AEAD cipher (AES-GCM) makes the result AuthEnvelopedData (RFC 5083),
 /// which OpenSSL does from 3.0 on. Pkcs7::encrypt, used before, could only
 /// encrypt to RSA certificates.
@@ -1163,12 +1333,9 @@ fn encrypt_part(
         ContentCipher::Aes256Cbc => (Cipher::aes_256_cbc(), "enveloped-data"),
         ContentCipher::Aes256Gcm => (Cipher::aes_256_gcm(), "authEnveloped-data"),
     };
-    // BINARY: the content is already canonical (RFC 8551 §3.1.1), so its
-    // line ends aren't translated again.
-    let enveloped =
-        CmsContentInfo::encrypt(recipients, content, openssl_cipher, CMSOptions::BINARY)
-            .with_context(|| t!("manage-smime-the-message-couldnt-be-encrypted-with"))?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(enveloped.to_der()?);
+    let enveloped = x25519::encrypt(recipients, content, openssl_cipher)
+        .with_context(|| t!("manage-smime-the-message-couldnt-be-encrypted-with"))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(enveloped);
     // RFC 8551 §3.2.1, §3.2.2: the smime-type names the CMS type, and the
     // name and filename end in .p7m.
     let mut out = format!(
@@ -1406,27 +1573,18 @@ const CERT_REVOKED: i32 = 23;
 /// the first certificate it can't find a list for, and would otherwise
 /// never reach those above one.
 fn revoked(cert: &X509, untrusted: &[X509], crls: &X509StoreRef) -> bool {
-    let Ok(mut stack) = Stack::new() else {
-        return false;
-    };
-    for c in untrusted {
-        if stack.push(c.clone()).is_err() {
-            return false;
-        }
-    }
-    // Whether `subject` is revoked, and the chain built for it.
+    // Whether `subject` is revoked, and the chain built for it. OpenSSL's
+    // misreading of an internationalized address's name constraints
+    // (`constraints`) doesn't stop it before the revocation check.
     let check = |subject: &X509| -> Option<(bool, Vec<X509>)> {
-        let mut context = openssl::x509::X509StoreContext::new().ok()?;
-        context
-            .init(crls, subject, &stack, |c| {
-                c.verify_cert()?;
-                let chain = c
-                    .chain()
-                    .map(|s| s.iter().map(|x| x.to_owned()).collect())
-                    .unwrap_or_default();
-                Ok((c.error().as_raw() == CERT_REVOKED, chain))
-            })
-            .ok()
+        constraints::verify_with(crls, subject, untrusted, None, |c| {
+            c.verify_cert()?;
+            let chain = c
+                .chain()
+                .map(|s| s.iter().map(|x| x.to_owned()).collect())
+                .unwrap_or_default();
+            Ok((c.error().as_raw() == CERT_REVOKED, chain))
+        })
     };
     let Some((leaf, chain)) = check(cert) else {
         return false;
@@ -1540,7 +1698,7 @@ fn open_checked(
                 verdict
                     .capabilities
                     .extend(capabilities::of_signers(&der, &signers));
-                note_certificates(&mut verdict, &der, &signers);
+                note_certificates(&mut verdict, &der, &signers, store, &known);
                 (content, Some(signers))
             } else if oid == der::COMPRESSED_DATA {
                 // RFC 3274: one level, at most, so a small message can't
@@ -1568,7 +1726,7 @@ fn open_checked(
             verdict
                 .capabilities
                 .extend(capabilities::of_signers(&der, &signers));
-            note_certificates(&mut verdict, &der, &signers);
+            note_certificates(&mut verdict, &der, &signers, store, &known);
             (content, Some(signers))
         } else {
             break;
@@ -1596,11 +1754,11 @@ fn open_checked(
     // self-signed one (Untrusted) for any address, and add its signature
     // beside a good one to vouch for a From of their choosing.
     verdict.from_mismatch = crate::manage::openpgp::from_mismatch(&outer, &current, |address| {
-        let address = address.to_lowercase();
+        let address = address_key(address);
         verdict
             .signers
             .iter()
-            .any(|s| s.result == SignerResult::Good && s.address.to_lowercase() == address)
+            .any(|s| s.result == SignerResult::Good && address_key(&s.address) == address)
     });
     let mut readable = take_protected_headers(outer, &mut current);
     readable.extend_from_slice(b"MIME-Version: 1.0\r\n");
@@ -1629,10 +1787,15 @@ fn open_checked(
 
 /// Decrypts a DER EnvelopedData (RFC 5652 §6) or AuthEnvelopedData (RFC
 /// 5083) with whichever of your keys it was encrypted to. CMS_decrypt
-/// handles RSA (PKCS#1 v1.5 and OAEP, RFC 3560) and ECDH (RFC 5753)
-/// recipients, and AES-GCM (RFC 5084), whose tag it checks before giving
-/// back any content. With the certificate given, only the recipient info
-/// naming it is tried (OpenSSL's guard against Bleichenbacher's attack).
+/// handles RSA (PKCS#1 v1.5 and OAEP, RFC 3560), ECDH (RFC 5753) and ML-KEM
+/// (RFC 9936) recipients, and AES-GCM (RFC 5084), whose tag it checks before
+/// giving back any content. With the certificate given, only the recipient
+/// info naming it is tried (OpenSSL's guard against Bleichenbacher's
+/// attack). X25519 and X448 ones are read by `token::decrypt`, as a token's.
+///
+/// Why it failed is never said: a wrong key, a changed ML-KEM ciphertext
+/// (which gives another secret, not an error: FIPS 203's implicit
+/// rejection), a key that doesn't unwrap and bad padding all answer `None`.
 ///
 /// Then your tokens' identities, each whose PIN is kept: the token
 /// unwraps the content key (`token::decrypt`). A locked token is passed
@@ -1642,7 +1805,16 @@ fn decrypt(der: &[u8], certs: &Certificates) -> Option<Vec<u8>> {
     certs
         .identities()
         .into_iter()
-        .find_map(|(cert, _, key)| cms.decrypt(&key, &cert).ok())
+        .find_map(|(cert, _, key)| {
+            let algorithm = keys::Algorithm::of(&cert);
+            if algorithm.montgomery() {
+                token::decrypt(der, &cert, &x25519::AgreementKey(&key)).ok()
+            } else if algorithm.takes_message_keys() {
+                cms.decrypt(&key, &cert).ok()
+            } else {
+                None
+            }
+        })
         .or_else(|| {
             certs.tokens.iter().find_map(|identity| {
                 let cert = identity.certificate()?;
@@ -1681,16 +1853,19 @@ fn inflate(packed: &[u8], limit: usize) -> Option<Vec<u8>> {
 /// signer's, preferring one for the address the message is from.
 /// How much a verdict warns, for combining a message's layers: the one
 /// that warns most stands (a bad signature over a revoked one, over another
-/// sender's, over one no authority vouches for, over a good one).
+/// sender's, over a weak key's, over one no authority vouches for, over a
+/// good one).
 fn severity(signature: &Signature) -> u8 {
     match signature {
         Signature::None => 0,
         Signature::Good(_) => 1,
-        Signature::Unverified => 2,
-        Signature::Untrusted(_) => 3,
-        Signature::OtherSender(_) => 4,
-        Signature::Revoked(_) => 5,
-        Signature::Bad => 6,
+        Signature::OnBehalf { vouched: true, .. } => 2,
+        Signature::Unverified => 3,
+        Signature::Untrusted(_) | Signature::OnBehalf { vouched: false, .. } => 4,
+        Signature::Weak(_) => 5,
+        Signature::OtherSender(_) => 6,
+        Signature::Revoked(_) => 7,
+        Signature::Bad => 8,
     }
 }
 
@@ -1710,34 +1885,67 @@ fn overall(signers: &[(Signer, Option<X509>)], raw: &[u8]) -> (Signature, Option
     {
         return (Signature::Revoked(signer.address.clone()), cert.clone());
     }
-    let from = {
+    let header = |name: &str| {
         use mailparse::MailHeaderMap as _;
         mailparse::parse_headers(raw)
             .ok()
-            .and_then(|(h, _)| h.get_first_value("From"))
-            .map(|v| crate::sync::mime::receipt_address(&v).to_lowercase())
+            .and_then(|(h, _)| h.get_first_value(name))
+            .map(|v| crate::sync::mime::receipt_address(&v))
+            .filter(|a| !a.trim().is_empty())
+            .map(|a| address_key(&a))
             .unwrap_or_default()
     };
-    for best in [SignerResult::Good, SignerResult::Untrusted] {
+    let (from, sender) = (header("From"), header("Sender"));
+    let names = |c: &Option<X509>, address: &String| {
+        !address.is_empty() && c.as_ref().is_some_and(|c| emails(c).contains(address))
+    };
+    for best in [
+        SignerResult::Good,
+        SignerResult::Untrusted,
+        SignerResult::Weak,
+    ] {
         let mut candidates = signers.iter().filter(|(s, _)| s.result == best);
         let first = candidates.clone().next();
         let chosen = candidates
-            .find(|(_, c)| c.as_ref().is_some_and(|c| emails(c).contains(&from)))
+            .clone()
+            .find(|(_, c)| names(c, &from))
+            .or_else(|| candidates.find(|(_, c)| names(c, &sender)))
             .or(first);
         let Some((signer, cert)) = chosen else {
             continue;
         };
-        let who = signer.address.clone();
         // A signature is the sender's only with a certificate for the
         // address the message is from: a message signed by one person can
         // be sent on, re-encrypted, as from another.
         // Nor is it with no From to compare (none, or an empty group):
         // the shown sender would then be whatever the inside says.
-        let other = from.is_empty() || cert.as_ref().is_none_or(|c| !emails(c).contains(&from));
-        let signature = match (other, best) {
-            (true, _) => Signature::OtherSender(who),
-            (false, SignerResult::Good) => Signature::Good(who),
-            (false, _) => Signature::Untrusted(who),
+        // RFC 8550 §3: the address is checked where the certificate has
+        // one; one with none is accepted, and named by its subject.
+        let for_from = !from.is_empty()
+            && cert
+                .as_ref()
+                .is_some_and(|c| emails(c).is_empty() || emails(c).contains(&from));
+        // RFC 8550 §3: or the Sender's, who sent it for the From (a
+        // secretary, a list): said as such, and not shown as the From's.
+        let for_sender = !for_from && names(cert, &sender);
+        // Named by the address it matched, where the certificate has it
+        // among others.
+        let who = if names(cert, &from) {
+            from.clone()
+        } else if for_sender {
+            sender.clone()
+        } else {
+            signer.address.clone()
+        };
+        let signature = match (for_from, for_sender, best) {
+            (false, false, _) => Signature::OtherSender(who),
+            (_, _, SignerResult::Weak) => Signature::Weak(who),
+            (true, _, SignerResult::Good) => Signature::Good(who),
+            (true, _, _) => Signature::Untrusted(who),
+            (false, true, best) => Signature::OnBehalf {
+                who,
+                vouched: best == SignerResult::Good,
+            },
         };
         return (signature, cert.clone());
     }
@@ -1745,12 +1953,14 @@ fn overall(signers: &[(Signer, Option<X509>)], raw: &[u8]) -> (Signature, Option
 }
 
 /// The certificate a SignerInfo names (RFC 5652 §5.3 SignerIdentifier),
-/// from the message's own or those already known.
+/// from the message's own or those already known; where its signed
+/// attributes name one by its hash (RFC 8550 §4.2), only that one.
 fn signer_certificate(
     signer_info: &der::Tlv<'_>,
     candidates: &[(&X509, Option<Vec<u8>>)],
 ) -> Option<X509> {
     let id = der::signer_id(signer_info).ok()?;
+    let named = ess::named(signer_info);
     candidates.iter().find_map(|(cert, encoded)| {
         let matches = match id {
             der::SignerId::SubjectKeyId(key_id) => cert
@@ -1760,7 +1970,7 @@ fn signer_certificate(
                 der::issuer_and_serial(encoded.as_deref()?).ok() == Some((issuer, serial))
             }
         };
-        matches.then(|| (*cert).clone())
+        (matches && named.allows(cert)).then(|| (*cert).clone())
     })
 }
 
@@ -1772,10 +1982,25 @@ fn signer_certificate(
 const MAX_SIGNERS: usize = 16;
 const MAX_CERTIFICATES: usize = 64;
 
+/// The most CRLs read from one message (RFC 8550 §2.1).
+const MAX_CRLS: usize = 16;
+
+/// The CRLs a DER SignedData carries, up to `MAX_CRLS`.
+fn carried_crls(der: &[u8]) -> Vec<openssl::x509::X509Crl> {
+    der::SignedData::parse(der)
+        .and_then(|signed| signed.crls())
+        .unwrap_or_default()
+        .into_iter()
+        .take(MAX_CRLS)
+        .filter_map(|c| openssl::x509::X509Crl::from_der(c).ok())
+        .collect()
+}
+
 /// Checks each signature of a DER SignedData on its own, the content
 /// (`detached`, or the one inside) and certificates kept, and with `crls`
-/// each matching signature's certificate against revocation lists. Returns
-/// the content and each signer's result with its certificate.
+/// each matching signature's certificate against revocation lists, as
+/// against those the message carries (RFC 8550 §2.1). Returns the content
+/// and each signer's result with its certificate.
 fn check_signers(
     der: &[u8],
     detached: Option<&[u8]>,
@@ -1801,28 +2026,50 @@ fn check_signers(
         .chain(known)
         .map(|c| (c, c.to_der().ok()))
         .collect();
+    let carried = carried_crls(der);
+    // Where issuers are looked for, by their key: the message's
+    // certificates, those kept and the trusted authorities. Gathered once,
+    // and only once a signature matches.
+    let mut pool: Option<Vec<X509>> = None;
     let mut out = Vec::new();
     for signer_info in signed.signer_infos.iter().take(MAX_SIGNERS) {
         let cert = signer_certificate(signer_info, &candidates);
         let address = cert
             .as_ref()
-            .and_then(|c| emails(c).into_iter().next())
+            .map(holder)
             .unwrap_or_else(|| t!("manage-smime-an-unknown-signer").into());
         let result = match &cert {
             None => SignerResult::Unverified,
-            Some(cert) => match check_one(
-                &signed.with_signers(&[signer_info.raw]),
-                detached,
-                cert,
-                store,
-            ) {
-                SignerResult::Good | SignerResult::Untrusted
-                    if crls.is_some_and(|crls| revoked(cert, &message, crls)) =>
-                {
-                    SignerResult::Revoked
+            Some(cert) => {
+                let result = check_one(
+                    &signed.with_signers(&[signer_info.raw]),
+                    detached,
+                    cert,
+                    store,
+                    &message,
+                );
+                if matches!(result, SignerResult::Good | SignerResult::Untrusted) {
+                    let pool = pool.get_or_insert_with(|| {
+                        let mut all: Vec<X509> = message.iter().chain(known).cloned().collect();
+                        all.extend(store.all_certificates());
+                        all
+                    });
+                    let now = chrono::Utc::now().timestamp();
+                    let revoked_carried = !carried.is_empty()
+                        && revocation::issuer_in(cert, pool).is_some_and(|issuer| {
+                            revocation::carried_revokes(cert, issuer, &carried, now)
+                        });
+                    if revoked_carried || crls.is_some_and(|crls| revoked(cert, &message, crls)) {
+                        SignerResult::Revoked
+                    } else if profile::weak_chain(cert, pool) {
+                        SignerResult::Weak
+                    } else {
+                        result
+                    }
+                } else {
+                    result
                 }
-                result => result,
-            },
+            }
         };
         out.push((Signer { address, result }, cert));
     }
@@ -1832,10 +2079,19 @@ fn check_signers(
 /// Keeps, for a revocation check the user may ask for, the certificates of
 /// `signers` whose signatures matched, and those `der` (a SignedData)
 /// carried, which hold their issuers.
-fn note_certificates(verdict: &mut Verdict, der: &[u8], signers: &[(Signer, Option<X509>)]) {
+fn note_certificates(
+    verdict: &mut Verdict,
+    der: &[u8],
+    signers: &[(Signer, Option<X509>)],
+    store: &X509StoreRef,
+    known: &[X509],
+) {
+    learning::note_encryption(verdict, der, signers, store, known);
     for (signer, cert) in signers {
-        if matches!(signer.result, SignerResult::Good | SignerResult::Untrusted)
-            && let Some(der) = cert.as_ref().and_then(|c| c.to_der().ok())
+        if matches!(
+            signer.result,
+            SignerResult::Good | SignerResult::Untrusted | SignerResult::Weak
+        ) && let Some(der) = cert.as_ref().and_then(|c| c.to_der().ok())
             && !verdict.checked.contains(&der)
         {
             verdict.checked.push(der);
@@ -1850,6 +2106,14 @@ fn note_certificates(verdict: &mut Verdict, der: &[u8], signers: &[(Signer, Opti
             }
         }
     }
+    for crl in carried_crls(der) {
+        if let Ok(crl) = crl.to_der()
+            && !verdict.crls.contains(&crl)
+            && verdict.crls.len() < MAX_CRLS
+        {
+            verdict.crls.push(crl);
+        }
+    }
 }
 
 /// One signer's SignedData, checked first against trusted authorities, then
@@ -1860,11 +2124,20 @@ fn check_one(
     detached: Option<&[u8]>,
     cert: &X509,
     store: &X509StoreRef,
+    untrusted: &[X509],
 ) -> SignerResult {
+    let Ok(signed) = der::SignedData::parse(single) else {
+        return SignerResult::Bad;
+    };
+    match signatures::matches(&signed, detached, cert) {
+        Some(true) => return signatures::trusted(cert, store, untrusted),
+        Some(false) => return SignerResult::Bad,
+        None => {}
+    }
     // MD5 and SHA-1 digests can be made to collide: a signature over one
     // vouches for another message with the same digest (as OpenPGP's
     // `acceptable_signature` refuses them). OpenSSL checks them all the same.
-    if weak_digest(single) {
+    if weak_digest(&signed) {
         return SignerResult::Bad;
     }
     let attempt = |flags: CMSOptions| -> bool {
@@ -1886,7 +2159,16 @@ fn check_one(
     // Checked without its chain (NOVERIFY), so the certificate itself is
     // checked here: in its dates (OpenSSL checks them with the chain, for
     // Good), and meant for signing mail where it says what it's for.
-    if attempt(CMSOptions::BINARY | CMSOptions::NOVERIFY) && usable_for_mail(cert) {
+    if attempt(CMSOptions::BINARY | CMSOptions::NOVERIFY) && profile::signs_mail(cert) {
+        // RFC 9598 §6: where OpenSSL refused an internationalized address
+        // under an authority's name constraints, the chain is verified
+        // again with those checked as the RFC says.
+        if address::has_mailbox(cert)
+            && constraints::verified_chain(store, cert, untrusted, constraints::Purpose::Sign)
+                .is_some()
+        {
+            return SignerResult::Good;
+        }
         return SignerResult::Untrusted;
     }
     SignerResult::Bad
@@ -1894,83 +2176,16 @@ fn check_one(
 
 /// Whether a SignedData (one signer, `check_one`'s) has a signer whose
 /// digest is MD5 or SHA-1, or that can't be read.
-fn weak_digest(single: &[u8]) -> bool {
+fn weak_digest(signed: &der::SignedData<'_>) -> bool {
     /// 1.2.840.113549.2.5 (MD5) and 1.3.14.3.2.26 (SHA-1).
     const WEAK: [&[u8]; 2] = [
         &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05],
         &[0x2b, 0x0e, 0x03, 0x02, 0x1a],
     ];
-    let Ok(signed) = der::SignedData::parse(single) else {
-        return true;
-    };
     signed
         .signer_infos
         .iter()
         .any(|info| der::signer_digest(info).map_or(true, |oid| WEAK.contains(&oid)))
-}
-
-/// Keeps the signer's certificate from a signed message, so you can write
-/// back to them encrypted. Returns whether it was new.
-///
-/// Only a certificate for the address the message is from (`from`) is
-/// kept: anyone can sign with a certificate naming someone else's address,
-/// and mail encrypted to that person would then be readable only by them.
-/// One no trusted authority vouches for is kept only while there is no
-/// certificate yet for its addresses, so a stranger's can never replace
-/// one already kept; one an authority vouches for replaces what was kept.
-pub fn learn(
-    certs: &mut Certificates,
-    signer: &X509,
-    verdict: &Signature,
-    from: &str,
-) -> Result<bool> {
-    if matches!(
-        verdict,
-        Signature::Bad | Signature::None | Signature::Unverified | Signature::Revoked(_)
-    ) {
-        return Ok(false);
-    }
-    let addresses = emails(signer);
-    if addresses.is_empty() {
-        bail!(t!("manage-smime-the-signers-certificate-names-no-address"));
-    }
-    let from = from.trim().to_lowercase();
-    if from.is_empty() || !addresses.contains(&from) {
-        return Ok(false);
-    }
-    match verdict {
-        Signature::Good(_) => {
-            let fp = fingerprint(signer);
-            if certs.others().iter().any(|c| fingerprint(c) == fp) {
-                return Ok(false);
-            }
-            // Vouched for: it takes the place of any kept for its addresses.
-            certs.others.retain(|pem| {
-                X509::from_pem(pem.as_bytes())
-                    .map_or(true, |c| !emails(&c).iter().any(|e| addresses.contains(e)))
-            });
-            certs.others.push(String::from_utf8(signer.to_pem()?)?);
-            Ok(true)
-        }
-        _ => {
-            // Unvouched, it speaks only for the address that sent it: one
-            // also naming another address (victim@ beside attacker@) would
-            // have mail to that other person encrypted to the sender.
-            if addresses.iter().any(|a| *a != from) {
-                return Ok(false);
-            }
-            let known = certs
-                .identities()
-                .into_iter()
-                .map(|(c, _, _)| c)
-                .chain(certs.others())
-                .any(|c| emails(&c).iter().any(|e| addresses.contains(e)));
-            if known {
-                return Ok(false);
-            }
-            certs.add_other(signer)
-        }
-    }
 }
 
 /// A self-signed certificate and key for `email`, as a PKCS#12 file. For tests.
@@ -2135,11 +2350,11 @@ pub(crate) mod tests {
         mail.email_protection();
         let mut web = ExtendedKeyUsage::new();
         web.server_auth();
-        assert!(usable_for_mail(&make(Some(mail), 0, 30)));
-        assert!(usable_for_mail(&make(None, 0, 30)));
-        assert!(!usable_for_mail(&make(Some(web), 0, 30)));
-        assert!(!usable_for_mail(&make(None, -60, -30)), "expired");
-        assert!(!usable_for_mail(&make(None, 10, 30)), "not yet valid");
+        assert!(profile::signs_mail(&make(Some(mail), 0, 30)));
+        assert!(profile::signs_mail(&make(None, 0, 30)));
+        assert!(!profile::signs_mail(&make(Some(web), 0, 30)));
+        assert!(!profile::signs_mail(&make(None, -60, -30)), "expired");
+        assert!(!profile::signs_mail(&make(None, 10, 30)), "not yet valid");
         // A subject written to look like OpenSSL's printed extensions
         // doesn't stand for them: a web server's certificate stays one.
         let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
@@ -2174,7 +2389,7 @@ pub(crate) mod tests {
         web.server_auth();
         b.append_extension(web.build().unwrap()).unwrap();
         b.sign(&key, MessageDigest::sha256()).unwrap();
-        assert!(!usable_for_mail(&b.build()));
+        assert!(!profile::signs_mail(&b.build()));
     }
 
     /// Text in a charset other than UTF-8 comes out byte for byte.
@@ -3408,7 +3623,11 @@ pub(crate) mod tests {
             fingerprint(&X509::from_pem(&fixture("ana.pem")).unwrap())
         );
         assert_eq!(
-            announced.algorithms,
+            announced
+                .algorithms
+                .iter()
+                .filter(|a| a.starts_with("2.16.840.1.101.3.4.1."))
+                .collect::<Vec<_>>(),
             [
                 "2.16.840.1.101.3.4.1.46",
                 "2.16.840.1.101.3.4.1.6",

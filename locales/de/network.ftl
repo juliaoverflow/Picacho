@@ -216,8 +216,6 @@ network-set-by-organization = Ihre Organisation legt fest, wie sich Picacho verb
 
 network-organization-default = Ihre Organisation schlägt diese Einstellungen vor; wenn Sie Ihre eigenen speichern, ersetzen diese sie.
 
-network-doh = DNS über HTTPS
-
 network-doh-explained = Servernamen über einen verschlüsselten Dienst nachschlagen, damit Ihr Netzwerk nicht sieht, mit welchen Servern sich Picacho verbindet.
 
 network-doh-service = Dienst
@@ -231,3 +229,13 @@ network-doh-address = Adresse
 network-doh-address-caption = Die https-Adresse des Dienstes, etwa https://dns.example/dns-query.
 
 network-doh-tor = Mit Tor schlägt Tor die Namen selbst nach.
+
+network-encrypted-dns = Verschlüsseltes DNS
+
+network-dns-protocol = Protokoll
+
+network-dns-over-https = DNS über HTTPS
+
+network-dns-over-tls = DNS über TLS
+
+network-dot-address-caption = Der Name des Dienstes, mit Port, wenn er nicht 853 ist, etwa dns.example oder dns.example:853.

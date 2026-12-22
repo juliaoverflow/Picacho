@@ -213,6 +213,31 @@ filters-remove-part = Remove “{ $part }”
 
 filters-one-folder-per-filter = A filter can move mail into one folder only
 
+# Sieve's processcalendar (RFC 9671): the server reads invitations in mail
+# and changes the person's calendar itself.
+filters-add-to-calendar = Add to calendar
+
+# What a filter does, in the list of filters
+filters-act-calendar = add invitations to the calendar
+
+# $options: the switches that are on, from the filters-act-calendar-* messages below
+filters-act-calendar-with = add invitations to the calendar ({ $options })
+
+filters-act-calendar-updates-only = only events already there
+
+filters-act-calendar-public-events = events without invitations too
+
+filters-act-calendar-delete-cancelled = cancelled events removed
+
+# Switches under Add to calendar
+filters-calendar-updates-only = Only update events already there
+
+filters-calendar-public-events = Events without invitations too
+
+filters-calendar-delete-cancelled = Remove cancelled events
+
+filters-calendar-caption = Only for senders you trust: the server changes your calendar without asking.
+
 filters-two-folders = moving mail into two folders
 
 filters-two-redirects = sending mail on to two addresses

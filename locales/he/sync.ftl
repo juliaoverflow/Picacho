@@ -208,6 +208,7 @@ sync-ical-invitation = הזמנה
 sync-ical-delegated = הואצל
 sync-ical-completed = הושלם
 sync-ical-in-progress = בתהליך
+sync-ical-failed = נכשלה
 sync-ical-join = הצטרפות
 sync-ical-join-meeting = הצטרפות לפגישה
 sync-ical-join-service = הצטרפות ל־{ $service }
@@ -1806,11 +1807,20 @@ sync-dns-address-invalid = זו לא כתובת של DNS דרך HTTPS.
 
 sync-dns-address-not-https = הכתובת חייבת להתחיל ב-https://.
 
-sync-dns-service-unavailable = אי אפשר להשתמש בשירות ה-DNS דרך HTTPS.
-
-sync-dns-timed-out = שירות ה-DNS דרך HTTPS לא ענה בזמן.
-
 sync-dns-not-found = השם לא נמצא.
+
+sync-dns-address-not-tls = יש לתת את שם השירות, כמו dns.example, או כתובת tls://.
+
+sync-dns-tls-address-invalid = זו לא כתובת DNS על גבי TLS.
+
+sync-dns-encrypted-unavailable = אי אפשר להשתמש בשירות ה-DNS המוצפן.
+
+sync-dns-encrypted-timed-out = שירות ה-DNS המוצפן לא ענה בזמן.
+sync-dns-service-records-unavailable = שירות ה-DNS המוצפן לא הצליח לברר איך להגיע אל { $host }.
+
+sync-oauth-signed-request-needs-key = הכניסה הזו מקבלת רק בקשות חתומות. יש לתת את המפתח הפרטי של האפליקציה במקום סוד הלקוח.
+
+sync-oauth-exchange-not-an-access-token = שרת הכניסה לא נתן אסימון גישה לשרת הזה.
 
 sync-oauth-key-unsupported = Picacho מקבל מפתחות RSA של 2048 סיביות ומעלה, או מפתחות P-256.
 
@@ -1829,3 +1839,9 @@ sync-oauth-device-unreadable = שירות הכניסה שלח קוד ש-Picacho 
 sync-oauth-device-expired = תוקף הקוד פג. נסה שוב.
 
 sync-oauth-device-not-offered = החשבון הזה לא יכול להיכנס במכשיר אחר.
+
+sync-sieve-this-server-cant-add-invitations = השרת הזה אינו יכול להוסיף הזמנות ללוח השנה ממסנן.
+
+sync-sieve-only-one-filter-can-add = רק מסנן אחד יכול להוסיף הזמנות ללוח השנה.
+
+sync-sieve-a-filter-that-refuses-mail = מסננים אינם יכולים לדחות דואר ולהוסיף הזמנות ללוח השנה בו־זמנית.

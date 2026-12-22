@@ -112,6 +112,14 @@ tasks-status = Status
 tasks-status-not-started = Not started
 tasks-status-in-progress = In progress
 tasks-status-waiting = Waiting
+# A task that wasn't done and won't be as things stand
+tasks-status-failed = Failed
+# How long a task should take, short, beside its due date
+tasks-estimate-minutes = ~{ $minutes } min
+tasks-estimate-hours = ~{ $hours } h
+tasks-estimate-hours-minutes = ~{ $hours } h { $minutes } min
+tasks-estimate = Estimate
+tasks-estimate-none = None
 tasks-layout = Show tasks as
 tasks-layout-list = List
 tasks-layout-board = Board

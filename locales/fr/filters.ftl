@@ -297,3 +297,23 @@ filters-vacation-formatted = Version mise en forme
 filters-vacation-formatted-caption = Envoyée à la place du texte par les applications de messagerie qui affichent la mise en forme. Modifiez le texte seul et elle est recréée à partir de lui ; videz-la pour n’envoyer que le texte.
 
 filters-vacation-html-placeholder = <p>Je suis absent jusqu’à lundi.</p>
+
+filters-add-to-calendar = Ajouter au calendrier
+
+filters-act-calendar = ajouter les invitations au calendrier
+
+filters-act-calendar-with = ajouter les invitations au calendrier ({ $options })
+
+filters-act-calendar-updates-only = seulement les événements déjà présents
+
+filters-act-calendar-public-events = aussi les événements sans invitation
+
+filters-act-calendar-delete-cancelled = événements annulés supprimés
+
+filters-calendar-updates-only = Mettre à jour seulement les événements déjà présents
+
+filters-calendar-public-events = Aussi les événements sans invitation
+
+filters-calendar-delete-cancelled = Supprimer les événements annulés
+
+filters-calendar-caption = Seulement pour les expéditeurs de confiance : le serveur modifie votre calendrier sans demander.

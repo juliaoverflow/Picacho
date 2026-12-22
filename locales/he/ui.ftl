@@ -114,6 +114,12 @@ ui-delete-permanently = מחיקת { $n } לצמיתות…
 ui-select-all = בחירת הכול
 ui-clear-selection = ניקוי הבחירה
 ui-open-in-new-window = פתיחה בחלון חדש
+ui-menu-forward = העברה והפניה
+ui-menu-move = העברה למקום אחר
+ui-menu-conversation = שיחה
+ui-menu-sender = שולח
+ui-menu-add-to = הוספה אל
+ui-menu-more = עוד
 ui-reply = תשובה
 ui-reply-all = תשובה לכולם
 ui-reply-list = תשובה לרשימה
@@ -544,6 +550,7 @@ ui-certificate-password-if-any = הסיסמה של קובץ התעודה, אם �
 ui-remote-content-loads-for = תוכן מרוחק יטען עבור { $sender } מעתה
 ui-thats-not-an-address-or-domain = זו אינה כתובת או דומיין.
 ui-text-encoding = קידוד טקסט…
+ui-message-language = שפה…
 
 ui-open-your-tuta-account = פתיחת חשבון Tuta שלך
 

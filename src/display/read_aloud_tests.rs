@@ -203,7 +203,7 @@ fn the_reader_toolbar_and_the_menu_offer_reading_aloud(cx: &mut TestAppContext) 
     // Not on the toolbar unless put there; always in the message's menu.
     assert!(cx.debug_bounds("read-aloud").is_none());
     view.read_with(cx, |this, _| {
-        let offered = this.mail_entries(&id).into_iter().any(|e| {
+        let offered = this.mail_entries_all(&id).into_iter().any(|e| {
             matches!(e, Entry::Item { action: Action::ReadAloud(ReadAloudAction::Message(ref m)), .. } if *m == id)
         });
         assert!(offered);

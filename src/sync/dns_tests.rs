@@ -1,6 +1,19 @@
 use super::*;
 use std::prelude::v1::test;
 
+fn https(service: Doh) -> Choice {
+    Choice {
+        service,
+        over: Over::Https,
+    }
+}
+fn tls(service: Doh) -> Choice {
+    Choice {
+        service,
+        over: Over::Tls,
+    }
+}
+
 #[test]
 fn service_addresses_are_checked() {
     let endpoint = Doh::endpoint("https://dns.example/dns-query{?dns}").unwrap();
@@ -29,30 +42,83 @@ fn service_addresses_are_checked() {
         assert!(Doh::endpoint(bad).is_err(), "{bad}");
     }
     assert!(
-        Doh::Custom {
+        https(Doh::Custom {
             url: "https://dns.example/dns-query".into()
-        }
+        })
         .check()
         .is_ok()
     );
-    assert!(Doh::Quad9.check().is_ok());
+    assert!(https(Doh::Quad9).check().is_ok());
+}
+
+#[test]
+fn tls_services_are_named_with_their_port() {
+    let endpoint = Doh::tls_endpoint("dns.example").unwrap();
+    assert_eq!(
+        (endpoint.host.as_str(), endpoint.port),
+        ("dns.example", 853)
+    );
+    let endpoint = Doh::tls_endpoint(" TLS://DNS.Example:8853 ").unwrap();
+    assert_eq!(
+        (endpoint.host.as_str(), endpoint.port),
+        ("dns.example", 8853)
+    );
+    assert_eq!(Doh::tls_endpoint("9.9.9.9").unwrap().host, "9.9.9.9");
+    assert_eq!(
+        Doh::tls_endpoint("[2620:fe::fe]:853").unwrap().host,
+        "2620:fe::fe"
+    );
+    assert_eq!(
+        Doh::tls_endpoint("https://dns.example/dns-query"),
+        Err(Problem::NotTls)
+    );
+    for bad in [
+        "",
+        "dns",
+        "dns.example/q",
+        "user@dns.example",
+        "dns.example:x",
+    ] {
+        assert!(Doh::tls_endpoint(bad).is_err(), "{bad}");
+    }
+    // Each protocol's address is checked as that protocol's.
+    let custom = |url: &str| Doh::Custom { url: url.into() };
+    assert!(tls(custom("dns.example")).check().is_ok());
+    assert!(https(custom("dns.example")).check().is_err());
+    assert!(
+        tls(custom("https://dns.example/dns-query"))
+            .check()
+            .is_err()
+    );
 }
 
 #[test]
 fn the_choice_is_read_back_and_anything_else_is_off() {
     for choice in [
-        Doh::Cloudflare,
-        Doh::Google,
-        Doh::Quad9,
-        Doh::Custom {
+        https(Doh::Cloudflare),
+        https(Doh::Google),
+        tls(Doh::Quad9),
+        https(Doh::Custom {
             url: "https://dns.example/dns-query".into(),
-        },
+        }),
+        tls(Doh::Custom {
+            url: "dns.example:853".into(),
+        }),
     ] {
         let json = serde_json::to_string(&choice).unwrap();
-        assert_eq!(Doh::parse(&json), choice);
+        assert_eq!(Choice::parse(&json), choice);
     }
-    assert_eq!(Doh::parse(""), Doh::Off);
-    assert_eq!(Doh::parse("{\"service\":\"nope\"}"), Doh::Off);
+    // Saved before DNS over TLS: over HTTPS.
+    assert_eq!(
+        serde_json::to_string(&https(Doh::Google)).unwrap(),
+        r#"{"service":"google"}"#
+    );
+    assert_eq!(
+        Choice::parse(r#"{"service":"quad9","over":"tls"}"#),
+        tls(Doh::Quad9)
+    );
+    assert_eq!(Choice::parse(""), Choice::default());
+    assert_eq!(Choice::parse("{\"service\":\"nope\"}"), Choice::default());
 }
 
 #[test]
@@ -62,7 +128,7 @@ fn presets_are_asked_over_https_at_their_own_addresses() {
         (Doh::Google, "dns.google"),
         (Doh::Quad9, "dns.quad9.net"),
     ] {
-        let found = servers(&choice).unwrap();
+        let found = servers(&https(choice)).unwrap();
         assert!(!found.is_empty());
         for server in found {
             assert_eq!(server.connections.len(), 1);
@@ -76,14 +142,47 @@ fn presets_are_asked_over_https_at_their_own_addresses() {
         }
     }
     // A service given by its address needs no lookup to be reached.
-    let custom = servers(&Doh::Custom {
+    let custom = servers(&https(Doh::Custom {
         url: "https://9.9.9.9:5443/q".into(),
-    })
+    }))
     .unwrap();
     assert_eq!(custom.len(), 1);
     assert_eq!(custom[0].ip, "9.9.9.9".parse::<IpAddr>().unwrap());
     assert_eq!(custom[0].connections[0].port, 5443);
-    assert!(servers(&Doh::Off).unwrap().is_empty());
+    assert!(servers(&https(Doh::Off)).unwrap().is_empty());
+}
+
+/// RFC 7858 §3.1: port 853, the certificate checked against the
+/// service's name (RFC 8310 §8.1).
+#[test]
+fn tls_services_are_asked_on_853_by_name() {
+    use hickory_resolver::config::ProtocolConfig;
+    for (service, name) in [
+        (Doh::Cloudflare, "cloudflare-dns.com"),
+        (Doh::Google, "dns.google"),
+        (Doh::Quad9, "dns.quad9.net"),
+    ] {
+        let found = servers(&tls(service)).unwrap();
+        assert!(!found.is_empty());
+        for server in found {
+            let connection = &server.connections[0];
+            assert_eq!(connection.port, 853);
+            match &connection.protocol {
+                ProtocolConfig::Tls { server_name } => assert_eq!(&**server_name, name),
+                other => panic!("not over TLS: {other:?}"),
+            }
+        }
+    }
+    let custom = servers(&tls(Doh::Custom {
+        url: "9.9.9.9:8853".into(),
+    }))
+    .unwrap();
+    assert_eq!(custom.len(), 1);
+    assert_eq!(custom[0].connections[0].port, 8853);
+    assert!(matches!(
+        &custom[0].connections[0].protocol,
+        ProtocolConfig::Tls { server_name } if &**server_name == "9.9.9.9"
+    ));
 }
 
 #[test]
@@ -114,4 +213,26 @@ fn addresses_need_no_lookup() {
         lookup("[2001:db8::1]", 443).unwrap(),
         vec!["[2001:db8::1]:443".parse().unwrap()]
     );
+}
+
+/// Changes the choice for the whole process, so run it alone.
+#[test]
+#[ignore = "asks Cloudflare over the network"]
+fn an_encrypted_service_answers_each_family_by_itself() {
+    apply(&serde_json::to_string(&https(Doh::Cloudflare)).unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::sync::shared_runtime().unwrap().spawn(async move {
+        lookup_each("one.one.one.one", 443, move |answer| {
+            let _ = tx.send(answer);
+        });
+    });
+    let answers: Vec<Answer> = rx.iter().collect();
+    assert_eq!(answers.len(), 2);
+    for answer in answers {
+        match answer {
+            Answer::Ipv6(a) => assert!(!a.is_empty() && a.iter().all(SocketAddr::is_ipv6)),
+            Answer::Ipv4(a) => assert!(!a.is_empty() && a.iter().all(SocketAddr::is_ipv4)),
+            Answer::Both(_) => panic!("asked for both at once"),
+        }
+    }
 }

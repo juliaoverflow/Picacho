@@ -173,3 +173,49 @@ fn the_formatted_away_reply_is_edited_beside_the_text(cx: &mut TestAppContext) {
     });
     assert_eq!(save(&view, cx).html, None);
 }
+
+/// RFC 9671: a filter may add invitations to the calendar, with its
+/// switches; only one filter can.
+#[gpui::test]
+fn one_filter_adds_invitations_to_the_calendar(cx: &mut TestAppContext) {
+    use crate::sync::sieve::{Act, CalendarOptions, Field, State};
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    view.update(cx, |this, _| {
+        let ui = this.filters.entry(id.clone()).or_default();
+        ui.state = Some(State {
+            extensions: vec!["processcalendar".into()],
+            scripted: true,
+            ..Default::default()
+        });
+    });
+    let calendar = Act::Calendar(CalendarOptions {
+        updates_only: true,
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        view.update(cx, |this, _| {
+            this.filters.get_mut(&id).unwrap().new_field = Field::Attachment;
+        });
+        act(
+            &view,
+            Action::Filters(filters::FilterAction::NewAct(id.clone(), calendar.clone())),
+            cx,
+        );
+        act(
+            &view,
+            Action::Filters(filters::FilterAction::Add(id.clone())),
+            cx,
+        );
+    }
+    view.read_with(cx, |this, _| {
+        let ui = &this.filters[&id];
+        assert_eq!(ui.draft.rules.len(), 1);
+        assert_eq!(ui.draft.rules[0].act, calendar);
+        assert!(!ui.draft.rules[0].stop, "mail is still kept");
+        assert_eq!(
+            ui.error.as_deref(),
+            Some("Only one filter can add invitations to the calendar.")
+        );
+    });
+}

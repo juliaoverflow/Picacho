@@ -143,6 +143,16 @@ pub fn charset_key(account: &str, message: &str) -> String {
     )
 }
 
+/// The preference holding which of a multilingual message's languages
+/// (RFC 8255) it's read in, where one was chosen: its place in
+/// `Mail::languages`.
+pub fn language_key(account: &str, message: &str) -> String {
+    format!(
+        "language:{}",
+        serde_json::to_string(&(account, message)).unwrap()
+    )
+}
+
 /// What an encoding offered in the reader's Text Encoding menu is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharsetScript {

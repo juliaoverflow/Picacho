@@ -177,3 +177,23 @@ filters-vacation-formatted = 含格式的版本
 filters-vacation-formatted-caption = 會顯示格式的郵件應用程式收到的是這個版本，而不是文字。只變更文字時，會根據文字重新產生此版本；清空它則只寄出文字。
 
 filters-vacation-html-placeholder = <p>我週一前不在。</p>
+
+filters-add-to-calendar = 加入行事曆
+
+filters-act-calendar = 將邀請加入行事曆
+
+filters-act-calendar-with = 將邀請加入行事曆（{ $options }）
+
+filters-act-calendar-updates-only = 僅限已有的活動
+
+filters-act-calendar-public-events = 也包括沒有邀請的活動
+
+filters-act-calendar-delete-cancelled = 移除已取消的活動
+
+filters-calendar-updates-only = 僅更新已有的活動
+
+filters-calendar-public-events = 也包括沒有邀請的活動
+
+filters-calendar-delete-cancelled = 移除已取消的活動
+
+filters-calendar-caption = 僅用於你信任的寄件者：伺服器會直接變更你的行事曆，不會詢問。

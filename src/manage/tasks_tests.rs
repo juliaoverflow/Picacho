@@ -978,6 +978,7 @@ fn the_board_groups_tasks_into_columns() {
                 vec![s("outline", 0), s("review", 0)]
             ),
             (BoardColumn::Status(TaskStatus::Waiting), vec![s("call", 0)]),
+            (BoardColumn::Status(TaskStatus::Failed), vec![]),
             (
                 BoardColumn::Status(TaskStatus::Completed),
                 vec![s("filed", 0), s("paid", 0)]

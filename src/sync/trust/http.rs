@@ -25,6 +25,11 @@
 //!
 //! Without exceptions, clients keep the usual connector; the layer then
 //! only notes certificate problems for Settings.
+//!
+//! The layer makes each connection through `ech::connect`, which hides the
+//! server's name where its records say how; the second handshake is then
+//! made the same way (`Attempt`), so it doesn't show what the first hid.
+use super::ech::Attempt;
 use super::{Active, Tls, TlsError, Upgrade, cert, current, normalize_host, note_rejection};
 use std::collections::HashMap;
 use std::future::Future;
@@ -77,7 +82,7 @@ fn build(
 ) -> reqwest::blocking::ClientBuilder {
     let route = tls.route();
     let client_certificate = tls.presents();
-    let base = crate::sync::proxy::http_client_for(route.clone())
+    let base = crate::sync::proxy::bare_http_client_for(route.clone())
         // Each connection's certificate, version and cipher suite, for the
         // layer's checks and notes.
         .tls_info(true);
@@ -109,7 +114,8 @@ fn build(
                             })),
                             refusal: None,
                             notes: noted.then_some(Notes { client_certificate }),
-                            dane: exceptions.then(|| route.clone()),
+                            dane: exceptions,
+                            route,
                         })
                 }
                 // Never quietly without it: every connection fails instead.
@@ -130,7 +136,8 @@ fn build(
                     })),
                     refusal: None,
                     notes: noted.then_some(Notes { client_certificate }),
-                    dane: exceptions.then(|| route.clone()),
+                    dane: exceptions,
+                    route,
                 });
         }
     }
@@ -139,7 +146,8 @@ fn build(
             verifier: None,
             refusal: None,
             notes: noted.then_some(Notes { client_certificate }),
-            dane: exceptions.then_some(route),
+            dane: exceptions,
+            route,
         })
 }
 
@@ -152,7 +160,8 @@ fn refusing(
         verifier: None,
         refusal: Some(Arc::from(error)),
         notes: None,
-        dane: None,
+        dane: false,
+        route: crate::sync::proxy::Route::default(),
     })
 }
 
@@ -264,6 +273,7 @@ impl Verifier {
         host: String,
         port: u16,
         found: [u8; 32],
+        hidden: Option<Arc<Attempt>>,
     ) -> Result<(), BoxError> {
         let active = self.source.get();
         let normalized = normalize_host(&host);
@@ -297,8 +307,9 @@ impl Verifier {
         for _ in 0..VERIFY_TRIES {
             let verifier = self.clone();
             let blocking_host = host.clone();
+            let hidden = hidden.clone();
             let shown = tokio::task::spawn_blocking(move || {
-                verifier.usual_certificate(&blocking_host, port)
+                verifier.usual_certificate(&blocking_host, port, hidden)
             })
             .await
             .map_err(|e| BoxError::from(e.to_string()))??;
@@ -317,25 +328,46 @@ impl Verifier {
     }
 
     /// The certificate `host`:`port` shows to a connection that verifies
-    /// it as usual. Blocks.
-    fn usual_certificate(&self, host: &str, port: u16) -> Result<[u8; 32], BoxError> {
-        let wire = match crate::sync::imap::tcp_for(
-            &self.route,
-            crate::sync::proxy::Service::Web,
-            host,
-            port,
-        ) {
-            Ok(wire) => wire,
+    /// it as usual; made as the one checked where that hid the server's name
+    /// (`hidden`). Blocks.
+    #[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
+    fn usual_certificate(
+        &self,
+        host: &str,
+        port: u16,
+        hidden: Option<Arc<Attempt>>,
+    ) -> Result<[u8; 32], BoxError> {
+        let name = host.trim_matches(['[', ']']);
+        if let Some(hidden) = hidden {
+            let stream = hidden.open(port).map_err(|e| e.to_string())?;
+            return self.shown(
+                name,
+                port,
+                hidden.scope(|| self.usual.connect(name, stream)),
+            );
+        }
+        match crate::sync::imap::tcp_for(&self.route, crate::sync::proxy::Service::Web, host, port)
+        {
+            Ok(wire) => self.shown(name, port, self.usual.connect(name, wire)),
             // No tunnel of Picacho's own (an HTTPS proxy): through the web
             // client's, which takes every kind.
-            Err(e) => {
-                return self
-                    .usual_certificate_over_web(host, port)
-                    .map_err(|_| BoxError::from(format!("{e:#}")));
-            }
-        };
-        let name = host.trim_matches(['[', ']']);
-        let secured = self.usual.connect(name, wire).map_err(|e| {
+            Err(e) => self
+                .usual_certificate_over_web(host, port)
+                .map_err(|_| BoxError::from(format!("{e:#}"))),
+        }
+    }
+
+    /// The certificate a verifying handshake with `name` showed.
+    fn shown<T>(
+        &self,
+        name: &str,
+        port: u16,
+        secured: Result<native_tls::TlsStream<T>, native_tls::HandshakeError<T>>,
+    ) -> Result<[u8; 32], BoxError>
+    where
+        T: std::io::Read + std::io::Write + std::fmt::Debug + 'static,
+    {
+        let secured = secured.map_err(|e| {
             let error = e.to_string();
             let certificate = super::about_certificate(&error);
             if certificate {
@@ -358,7 +390,7 @@ impl Verifier {
     /// the proxy settings web clients follow: a `HEAD /` whose answer
     /// doesn't matter, only the certificate of the connection it took.
     fn usual_certificate_over_web(&self, host: &str, port: u16) -> Result<[u8; 32], BoxError> {
-        let client = crate::sync::proxy::http_client_for(self.route.clone())
+        let client = crate::sync::proxy::bare_http_client_for(self.route.clone())
             .use_preconfigured_tls(self.usual.clone())
             .tls_info(true)
             .redirect(reqwest::redirect::Policy::none())
@@ -382,7 +414,7 @@ impl Verifier {
 
 /// Where a connection request goes: scheme, host and port. reqwest's
 /// request type is sealed; its debug form is the destination's URI.
-fn destination<R: std::fmt::Debug>(request: &R) -> Option<(String, String, u16)> {
+pub(super) fn destination<R: std::fmt::Debug>(request: &R) -> Option<(String, String, u16)> {
     let text = format!("{request:?}");
     let start = text.find('(')? + 1;
     let end = text.rfind(')')?;
@@ -396,7 +428,7 @@ fn destination<R: std::fmt::Debug>(request: &R) -> Option<(String, String, u16)>
 }
 
 /// The text of `error` and what caused it.
-fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
+pub(super) fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     let mut depth = 0;
@@ -429,9 +461,10 @@ struct TrustLayer {
     /// aren't.
     notes: Option<Notes>,
     /// Its connections are held to their servers' DANE records (the
-    /// account's own servers), looked up by this route; `None`: they
-    /// aren't (servers others name).
-    dane: Option<crate::sync::proxy::Route>,
+    /// account's own servers, not those others name).
+    dane: bool,
+    /// The client's route, for what is looked up for its connections.
+    route: crate::sync::proxy::Route,
 }
 
 impl<S> tower_layer::Layer<S> for TrustLayer {
@@ -442,7 +475,8 @@ impl<S> tower_layer::Layer<S> for TrustLayer {
             verifier: self.verifier.clone(),
             refusal: self.refusal.clone(),
             notes: self.notes,
-            dane: self.dane.clone(),
+            dane: self.dane,
+            route: self.route.clone(),
         }
     }
 }
@@ -453,7 +487,8 @@ struct TrustService<S> {
     verifier: Option<Arc<Verifier>>,
     refusal: Option<Arc<str>>,
     notes: Option<Notes>,
-    dane: Option<crate::sync::proxy::Route>,
+    dane: bool,
+    route: crate::sync::proxy::Route,
 }
 
 /// What `host`:`port`'s DANE records ask of a web connection, looked up
@@ -475,16 +510,32 @@ async fn dane_policy(
 /// The certificates `host`:`port` shows a connection made for them (its
 /// own first), for the authorities a web connection's DANE records name;
 /// empty where none can be made (an HTTPS proxy, which only reqwest
-/// tunnels through). Nothing is sent on it. Blocks.
-fn shown_chain(route: &crate::sync::proxy::Route, host: &str, port: u16) -> Vec<Vec<u8>> {
+/// tunnels through). Nothing is sent on it. `hidden` as in
+/// `Verifier::usual_certificate`. Blocks.
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
+fn shown_chain(
+    route: &crate::sync::proxy::Route,
+    host: &str,
+    port: u16,
+    hidden: Option<Arc<Attempt>>,
+) -> Vec<Vec<u8>> {
+    let Ok(lenient) = super::unverified() else {
+        return Vec::new();
+    };
+    let name = host.trim_matches(['[', ']']);
+    if let Some(hidden) = hidden {
+        return hidden
+            .open(port)
+            .ok()
+            .and_then(|stream| hidden.scope(|| lenient.connect(name, stream)).ok())
+            .map(|secured| super::peer_chain(&secured))
+            .unwrap_or_default();
+    }
     let Ok(wire) = crate::sync::imap::tcp_for(route, crate::sync::proxy::Service::Web, host, port)
     else {
         return Vec::new();
     };
-    let Ok(lenient) = super::unverified() else {
-        return Vec::new();
-    };
-    match lenient.connect(host.trim_matches(['[', ']']), wire) {
+    match lenient.connect(name, wire) {
         Ok(secured) => super::peer_chain(&secured),
         Err(_) => Vec::new(),
     }
@@ -524,10 +575,10 @@ fn version_name(version: reqwest::tls::Version) -> Option<&'static str> {
 
 impl<S, R> tower_service::Service<R> for TrustService<S>
 where
-    S: tower_service::Service<R, Error = BoxError>,
+    S: tower_service::Service<R, Error = BoxError> + Clone + Send + 'static,
     S::Future: Send + 'static,
     S::Response: hyper_util::client::legacy::connect::Connection + Send + 'static,
-    R: std::fmt::Debug,
+    R: Clone + std::fmt::Debug + Send + Sync + 'static,
 {
     type Response = S::Response;
     type Error = BoxError;
@@ -546,14 +597,20 @@ where
             return Box::pin(async move { Err(error) });
         }
         let target = destination(&request);
-        let connecting = self.inner.call(request);
+        // The one polled ready makes the connection; a clone waits its turn.
+        let ready = self.inner.clone();
+        let inner = std::mem::replace(&mut self.inner, ready);
         let verifier = self.verifier.clone();
         let notes = self.notes;
-        let dane = self.dane.clone();
+        let (dane, route) = (self.dane, self.route.clone());
         let started = Instant::now();
         Box::pin(async move {
-            let conn = match connecting.await {
-                Ok(conn) => conn,
+            // With exceptions the connector verifies nothing, or takes their
+            // certificates too: only the usual one's word counts for ECH.
+            let authority = verifier.as_ref().map(|v| &v.usual);
+            let connecting = super::ech::connect(inner, request, &route, authority);
+            let (conn, hidden) = match connecting.await {
+                Ok(made) => made,
                 Err(e) => {
                     if let Some((_, host, port)) = &target {
                         let text = chain_text(&*e);
@@ -586,8 +643,8 @@ where
             };
             // The server's DANE records, where they count: its chain must
             // match one before anything is sent (RFC 6698 §4.1).
-            let policy = match (&dane, &target) {
-                (Some(route), Some((_, host, port))) if https => {
+            let policy = match &target {
+                Some((_, host, port)) if https && dane => {
                     dane_policy(route.clone(), host, *port).await
                 }
                 _ => crate::sync::dane::Policy::Usual,
@@ -604,19 +661,18 @@ where
             // signatures are checked up to the record's authority from
             // this connection's certificate, so wherever they came from,
             // only a chain that really leads there matches.
-            if let (
-                crate::sync::dane::Policy::Match { answer, .. },
-                Some(route),
-                Some((_, host, port)),
-            ) = (&policy, &dane, &target)
+            if let (crate::sync::dane::Policy::Match { answer, .. }, Some((_, host, port))) =
+                (&policy, &target)
                 && answer.names_authority()
                 && !chain.is_empty()
                 && !dane_matches(&policy, &chain, true)
             {
                 let (route, host, port) = (route.clone(), host.clone(), *port);
-                let shown = tokio::task::spawn_blocking(move || shown_chain(&route, &host, port))
-                    .await
-                    .unwrap_or_default();
+                let hidden = hidden.clone();
+                let shown =
+                    tokio::task::spawn_blocking(move || shown_chain(&route, &host, port, hidden))
+                        .await
+                        .unwrap_or_default();
                 chain.extend(shown.into_iter().skip(1));
             }
             // DANE-EE and DANE-TA authenticate the server on their own
@@ -659,7 +715,7 @@ where
                             let settings = verifier.source.get();
                             verifier
                                 .clone()
-                                .check(host.clone(), *port, found)
+                                .check(host.clone(), *port, found, hidden.clone())
                                 .await
                                 .map(|()| {
                                     // An exception let it through where the

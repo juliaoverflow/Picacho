@@ -116,8 +116,6 @@ network-set-by-organization = הארגון שלכם קובע איך Picacho מת
 
 network-organization-default = הארגון שלכם מציע את ההגדרות האלה; שמירת הגדרות משלכם מחליפה אותן.
 
-network-doh = DNS דרך HTTPS
-
 network-doh-explained = חיפוש שמות שרתים דרך שירות מוצפן, כך שהרשת שלך לא תראה לאילו שרתים Picacho מתחבר.
 
 network-doh-service = שירות
@@ -131,3 +129,13 @@ network-doh-address = כתובת
 network-doh-address-caption = כתובת ה-https של השירות, למשל https://dns.example/dns-query.
 
 network-doh-tor = כש-Tor פועל, Tor מחפש את השמות במקום.
+
+network-encrypted-dns = DNS מוצפן
+
+network-dns-protocol = פרוטוקול
+
+network-dns-over-https = DNS על גבי HTTPS
+
+network-dns-over-tls = DNS על גבי TLS
+
+network-dot-address-caption = שם השירות, עם הפורט אם הוא לא 853, כמו dns.example או dns.example:853.

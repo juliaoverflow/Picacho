@@ -581,8 +581,11 @@ calendar-imip-task-cancelled = タスクは取り消されました
 calendar-imip-task-done-by = { $name }（完了）
 
 calendar-imip-task-under-way-by = { $name }（進行中）
+calendar-imip-task-failed-by = { $name }（できなかった）
+calendar-imip-task-couldnt = できなかった
 
 calendar-imip-due = 期限
+calendar-imip-estimate = 見積もり時間
 
 calendar-imip-priority = 優先度
 

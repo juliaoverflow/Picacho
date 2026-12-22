@@ -5,7 +5,7 @@
 //! (Script), for what rules can't say.
 use super::*;
 use crate::manage::backend::ServerNotes;
-use crate::sync::sieve::{Act, Field, Filters, State, Test};
+use crate::sync::sieve::{Act, CalendarOptions, Field, Filters, State, Test};
 
 /// One account's filters as shown in Settings.
 #[derive(Default)]
@@ -674,6 +674,20 @@ impl MailApp {
         {
             return Err(t!("filters-one-folder-per-filter"));
         }
+        // RFC 9671 §4.9: once a run, and never beside a refusal.
+        let others = || {
+            ui.new_acts
+                .iter()
+                .chain(ui.draft.rules.iter().flat_map(|r| r.acts()))
+        };
+        if matches!(act, Act::Calendar(_)) && others().any(|a| matches!(a, Act::Calendar(_))) {
+            return Err(t!("sync-sieve-only-one-filter-can-add"));
+        }
+        let calendar = |a: &Act| matches!(a, Act::Calendar(_));
+        let refuse = |a: &Act| matches!(a, Act::Reject(_));
+        if (calendar(&act) && others().any(refuse)) || (refuse(&act) && others().any(calendar)) {
+            return Err(t!("sync-sieve-a-filter-that-refuses-mail"));
+        }
         if !ui.new_acts.contains(&act) {
             ui.new_acts.push(act);
         }
@@ -1006,6 +1020,7 @@ impl MailApp {
             Act::Redirect(to) => t!("filters-send-on-to", to = to),
             Act::Reject(_) => t!("filters-act-refuse").to_owned(),
             Act::Label(l) => t!("filters-label", l = l),
+            Act::Calendar(o) => describe_calendar(o),
         };
         let describe_test = |t: &Test| {
             let negate = if t.negate { "yes" } else { "no" };
@@ -1237,6 +1252,17 @@ impl MailApp {
                 matches!(ui.new_act, Act::Reject(_)),
             ));
         }
+        // RFC 9671: invitations onto the calendar the server keeps.
+        if state.has("processcalendar") {
+            acts.push((
+                t!("filters-add-to-calendar").into(),
+                act(FilterAction::NewAct(
+                    id.clone(),
+                    Act::Calendar(Default::default()),
+                )),
+                matches!(ui.new_act, Act::Calendar(_)),
+            ));
+        }
         if state.has("fileinto") {
             acts.insert(
                 0,
@@ -1366,6 +1392,7 @@ impl MailApp {
                             Act::Discard => t!("filters-act-delete").to_owned(),
                             Act::Reject(_) => t!("filters-act-refuse").to_owned(),
                             Act::Inbox => t!("filters-keep-in-the-inbox").to_owned(),
+                            Act::Calendar(o) => describe_calendar(o),
                         };
                         self.filter_chip(
                             format!("filter-new-act-{id}-{i}"),
@@ -1387,6 +1414,9 @@ impl MailApp {
                 c,
                 false,
             )));
+        }
+        if let Act::Calendar(options) = ui.new_act {
+            form = form.child(self.calendar_options(&id, options, cx));
         }
         if let Act::Folder(chosen) = &ui.new_act {
             if folders.is_empty() {
@@ -1857,6 +1887,74 @@ impl MailApp {
     }
 
     /// A test or action added to the new filter, with a button removing it.
+    /// What `Act::Calendar` does, as switches, and who it is safe for.
+    fn calendar_options(&self, id: &str, options: CalendarOptions, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let choices: [(&str, &str, bool, CalendarOptions); 3] = [
+            (
+                "updates",
+                t!("filters-calendar-updates-only"),
+                options.updates_only,
+                CalendarOptions {
+                    updates_only: !options.updates_only,
+                    ..options
+                },
+            ),
+            (
+                "public",
+                t!("filters-calendar-public-events"),
+                options.allow_public,
+                CalendarOptions {
+                    allow_public: !options.allow_public,
+                    ..options
+                },
+            ),
+            (
+                "delete",
+                t!("filters-calendar-delete-cancelled"),
+                options.delete_cancelled,
+                CalendarOptions {
+                    delete_cancelled: !options.delete_cancelled,
+                    ..options
+                },
+            ),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(choices.into_iter().map(|(key, label, on, next)| {
+                        self.button(
+                            format!("filter-calendar-{key}-{id}"),
+                            label,
+                            if on { "check" } else { "plus" },
+                            Action::Filters(FilterAction::NewAct(
+                                id.to_owned(),
+                                Act::Calendar(next),
+                            )),
+                            false,
+                            cx,
+                        )
+                        .role(Role::CheckBox)
+                        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                        .h(px(26.))
+                        .border_1()
+                        .border_color(rgb(if on { c.accent } else { c.border }))
+                        .when(on, |d| d.bg(rgb(c.soft)))
+                    })),
+            )
+            .child(
+                div()
+                    .text_size(c.ts(11.))
+                    .text_color(rgb(c.muted))
+                    .child(t!("filters-calendar-caption")),
+            )
+    }
     fn filter_chip(
         &self,
         id: String,
@@ -1896,5 +1994,25 @@ impl MailApp {
                         cx.listener(move |this, _, w, cx| this.handle(remove.clone(), w, cx)),
                     ),
             )
+    }
+}
+
+/// `Act::Calendar` in a filter's description, with its switches that are on.
+fn describe_calendar(o: &CalendarOptions) -> String {
+    let on: Vec<&str> = [
+        (o.updates_only, t!("filters-act-calendar-updates-only")),
+        (o.allow_public, t!("filters-act-calendar-public-events")),
+        (
+            o.delete_cancelled,
+            t!("filters-act-calendar-delete-cancelled"),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(on, label)| on.then_some(label))
+    .collect();
+    if on.is_empty() {
+        t!("filters-act-calendar").to_owned()
+    } else {
+        t!("filters-act-calendar-with", options = on.join(", "))
     }
 }

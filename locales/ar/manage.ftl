@@ -273,6 +273,7 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-calendars = لا يتي�
 manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = لا يتيح مزوّد هذا الحساب جهات الاتصال للتطبيقات الأخرى.
 manage-dav-accounts-this-accounts-address-has-no-domain = ليس لعنوان هذا الحساب نطاق يُعثر على خادم به.
 manage-detach-this-message-has-no-attachments = ليست لهذه الرسالة مرفقات.
+manage-detach-inside-a-language-version = لا يمكن إزالة الملفات الموجودة داخل إحدى لغات الرسالة.
 manage-detach-drafts-attachments-are-changed-in-the = تُغيَّر مرفقات المسودة في المحرر. افتح المسودة لإزالتها.
 manage-detach-this-message-is-too-large-to = هذه الرسالة أكبر من أن يعيد Picacho كتابتها دون مرفقاتها (أكثر من 200 ميغابايت).
 manage-detach-attachments-cant-be-removed-from-encrypted = لا يمكن إزالة المرفقات من رسالة مشفّرة: فهي مختومة داخل تشفيرها، وإخراجها يعني إبقاء الرسالة مفكوكة التشفير.
@@ -516,6 +517,12 @@ manage-smime-the-signers-certificate-names-no-address = لا تذكر شهادة
 manage-smime-not-signed = غير موقّعة
 manage-smime-signed-by-s-mime = وقّعها { $who } (S/MIME)
 manage-smime-signed-by-s-mime-with-a = وقّعها { $who } (S/MIME)، بشهادة لا تزكّيها أي جهة موثوقة
+
+manage-smime-signed-by-s-mime-weak-key = وقّعها { $who } (S/MIME)، بمفتاح أقصر من أن يُوثق به
+
+manage-smime-signed-by-s-mime-on-behalf = وقّعها { $who } (S/MIME)، وأرسلها نيابةً عن المرسل الظاهر
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = وقّعها { $who } (S/MIME)، وأرسلها نيابةً عن المرسل الظاهر، بشهادة لا تزكّيها أي جهة موثوقة
 manage-smime-signed-by-s-mime-who-isnt = وقّعها { $who } (S/MIME)، وهو ليس المرسل المعروض
 manage-smime-signed-by-s-mime-whose-certificate = وقّعها { $who } (S/MIME)، وقد أُبطلت شهادته
 manage-smime-signed-with-s-mime-by-a = موقّعة بـ S/MIME، بشهادة لا تتضمنها الرسالة: تعذّر التحقق منها
@@ -1034,6 +1041,7 @@ manage-imip-no-task = لا تحتوي هذه الرسالة على مهمة.
 manage-imip-task-cancelled = أُلغيت هذه المهمة.
 
 manage-imip-task-not-in-list = هذه المهمة ليست في قائمة مهامك.
+manage-imip-task-not-yours = لست منظِّم هذه المهمة.
 
 manage-imip-answer-sent-task-not-changed = أُرسل الرد، لكن قائمة المهام لم تتغير: { $error }
 
@@ -1173,3 +1181,16 @@ manage-calendar-this-calendar-isnt-there-anymore = لم يعد هذا التقو
 manage-calendar-dav-shared-with-you = شارك { $who } «{ $name }» معك. اقبله في الإعدادات ← التقويم.
 
 manage-calendar-this-calendar-keeps-no-default-reminders = لا يحتفظ خادم هذا التقويم بتذكيرات افتراضية.
+
+manage-memos-the-server-didnt-keep-the-note = لم يحتفظ الخادم بالملاحظة.
+
+manage-expiry-end-of-today = نهاية اليوم
+
+manage-expiry-end-of-tomorrow = نهاية الغد
+
+manage-expiry-end-of-the-week = نهاية الأسبوع
+
+manage-expiry-in-a-week = بعد أسبوع
+
+manage-expiry-in-a-month = بعد شهر
+manage-reactions-not-an-emoji = يجب أن يكون التفاعل رمزًا تعبيريًا واحدًا

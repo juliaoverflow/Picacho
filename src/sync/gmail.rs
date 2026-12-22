@@ -57,6 +57,8 @@ const LIST_HEADERS: &[&str] = &[
     "Priority",
     "X-MSMail-Priority",
     "MT-Priority",
+    // When it loses its validity (RFC 10080).
+    "Expires",
     "Content-Type",
     // Gmail's verdict on the sender (`mime::sender_authenticated`).
     "Authentication-Results",
@@ -858,6 +860,12 @@ fn full_parts(payload: &Value) -> (Parts, Vec<External>) {
             break;
         }
         let mime = text(&part["mimeType"]).to_ascii_lowercase();
+        // A multilingual message (RFC 8255) is read whole, to be shown in
+        // the person's language: its languages aren't files.
+        if mime == "multipart/multilingual" {
+            parts.complete = false;
+            break;
+        }
         let children = part["parts"].as_array().filter(|p| !p.is_empty());
         if mime.starts_with("multipart/") || (mime.is_empty() && children.is_some()) {
             // In order: the stack takes the last first.

@@ -490,6 +490,27 @@ composer-ask-for-read-receipt = Ask for a read receipt
 
 composer-ask-for-delivery-receipt = Ask for delivery reports
 
+# RFC 10080's Expires header: when the message loses its validity. Recipients'
+# apps may show it as expired after that; nothing is deleted.
+composer-set-expiry-date = Set expiry date…
+
+composer-change-expiry-date = Change expiry date…
+
+# Heading of the date picker (a page on phones)
+composer-expiry-date = Expiry Date
+
+composer-expiry-date-2 = EXPIRY DATE
+
+# The picker's button that confirms the date
+composer-set-expiry = Set
+
+# $when: a day and time, such as "Tomorrow at 5:00 PM"
+composer-expires-on = Expires { $when }
+
+composer-change-expiry = Change
+
+composer-remove-expiry = Remove
+
 composer-custom-headers = Custom headers
 
 composer-custom-headers-add = Add custom headers…

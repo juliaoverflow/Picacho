@@ -2,7 +2,8 @@
 //! server until a chosen time, then comes back to the inbox, unread. The
 //! folder is inside a "Picacho" folder (made if missing, kept if there),
 //! on every provider. (Proton refuses a top-level folder named "Snoozed":
-//! the name is its own snooze's.)
+//! the name is its own snooze's.) An IMAP server that marks a mailbox
+//! `\Snoozed` (RFC 9979 §8.1) has snoozed mail wait there instead.
 //!
 //! The times are kept on this computer and on the server, so Picacho on
 //! another computer shows and wakes them too (`shared`): as a private
@@ -266,6 +267,13 @@ impl Backend {
         Ok(Some(name))
     }
     fn snooze_folder(&self, c: &mut Connection, a: &Account) -> Result<String> {
+        // The server's own, where it marks one (RFC 9979 §8.1), so other
+        // mail apps find snoozed mail where they look for it.
+        if let Some(found) =
+            marked_folder(c.names(true)?, crate::manage::keywords::attributes::SNOOZED)
+        {
+            return Ok(found);
+        }
         // Picacho's folder: the one there, or a new one.
         let parent = self
             .picacho_folder(c, a, true)?

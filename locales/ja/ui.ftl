@@ -226,6 +226,12 @@ ui-select-all = すべて選択
 ui-clear-selection = 選択を解除
 
 ui-open-in-new-window = 新しいウィンドウで開く
+ui-menu-forward = 転送とリダイレクト
+ui-menu-move = 移動
+ui-menu-conversation = スレッド
+ui-menu-sender = 差出人
+ui-menu-add-to = 追加先
+ui-menu-more = その他
 
 ui-reply = 返信
 
@@ -929,6 +935,7 @@ ui-remote-content-loads-for = 今後、{ $sender } からのリモートコン�
 ui-thats-not-an-address-or-domain = アドレスでもドメインでもありません。
 
 ui-text-encoding = テキストエンコーディング…
+ui-message-language = 言語…
 
 ui-open-your-tuta-account = Tuta アカウントを開く
 

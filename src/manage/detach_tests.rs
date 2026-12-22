@@ -397,3 +397,33 @@ fn tuta_mail_is_rewritten_through_tuta() -> Result<()> {
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+/// Files inside one language of a multilingual message (RFC 8255) are
+/// inside a message of their own there: "all" leaves them out, and asking
+/// for one says why.
+#[test]
+fn files_inside_a_language_version_are_left_out() {
+    use super::detach::chosen;
+    let file = |name: &str, part: usize| Attachment {
+        name: name.into(),
+        size: 1,
+        mime: "application/octet-stream".into(),
+        part,
+        section: String::new(),
+        encoding: String::new(),
+    };
+    let nested = file("es.pdf", 1 << 20);
+    assert!(crate::sync::mime::is_nested(nested.part));
+    let mut m = Mail::default();
+    m.set_attachments(vec![file("all.csv", 3), nested.clone()]);
+    let all = chosen(&m, &[]).unwrap();
+    let names: Vec<_> = all.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["all.csv"]);
+    let refused = chosen(&m, std::slice::from_ref(&nested)).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        t!("manage-detach-inside-a-language-version")
+    );
+    m.set_attachments(vec![nested]);
+    assert!(chosen(&m, &[]).is_err());
+}

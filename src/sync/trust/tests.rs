@@ -19,15 +19,15 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
-struct Made {
-    cert: X509,
-    key: PKey<Private>,
+pub(in crate::sync) struct Made {
+    pub(in crate::sync) cert: X509,
+    pub(in crate::sync) key: PKey<Private>,
 }
 impl Made {
-    fn der(&self) -> Vec<u8> {
+    pub(in crate::sync) fn der(&self) -> Vec<u8> {
         self.cert.to_der().unwrap()
     }
-    fn pem(&self) -> Vec<u8> {
+    pub(in crate::sync) fn pem(&self) -> Vec<u8> {
         self.cert.to_pem().unwrap()
     }
     fn sha256(&self) -> [u8; 32] {
@@ -38,7 +38,14 @@ impl Made {
 /// A certificate: an authority (`ca`) or a server's for `names` (DNS
 /// names, or IP addresses), signed by `issuer` or itself, valid from
 /// `from` until `until` days from now.
-fn make(cn: &str, names: &[&str], ca: bool, issuer: Option<&Made>, from: i64, until: i64) -> Made {
+pub(in crate::sync) fn make(
+    cn: &str,
+    names: &[&str],
+    ca: bool,
+    issuer: Option<&Made>,
+    from: i64,
+    until: i64,
+) -> Made {
     let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
     let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
     let mut name = X509NameBuilder::new().unwrap();
@@ -228,7 +235,7 @@ impl Drop for Server {
     }
 }
 
-fn active(settings: Settings) -> Arc<Active> {
+pub(super) fn active(settings: Settings) -> Arc<Active> {
     Arc::new(Active::new(settings))
 }
 
@@ -278,13 +285,19 @@ fn certificates_are_described_and_matched_to_names() {
     assert!(!info.matches_host("other.example.com"));
     let root = CertInfo::parse(&ca.der()).unwrap();
     assert!(root.ca && root.self_issued);
-    // Without DNS names, the common name stands for one.
+    // RFC 9525: the common name never stands for a DNS name.
     let bare = make("legacy.example.net", &[], false, None, -1, 30);
     assert!(
-        CertInfo::parse(&bare.der())
+        !CertInfo::parse(&bare.der())
             .unwrap()
             .matches_host("legacy.example.net")
     );
+    // Nor a DNS name for an address, nor a partial wildcard for a name.
+    let odd = make("odd", &["w*.example.com"], false, None, -1, 30);
+    let mut odd = CertInfo::parse(&odd.der()).unwrap();
+    assert!(!odd.matches_host("www.example.com"));
+    odd.dns_names.push("192.0.2.9".into());
+    assert!(!odd.matches_host("192.0.2.9"));
     assert!(CertInfo::parse(b"not a certificate").is_err());
     let mut trailing = leaf.der();
     trailing.push(0);
@@ -640,6 +653,26 @@ fn authorities_vouch_for_their_servers() {
         )
         .is_err()
     );
+    // RFC 9525: a common name alone doesn't name the server, though
+    // OpenSSL's own check would take it.
+    let named_by_cn = make("localhost", &[], false, Some(&root), -1, 30);
+    let legacy = Server::start(acceptor(&named_by_cn, &[]), Speaks::Hello);
+    let refused = connect_with(
+        &trusted,
+        &connector_for(&trusted, false).unwrap(),
+        "localhost",
+        legacy.port,
+        Upgrade::None,
+        tcp(legacy.port),
+        true,
+    );
+    assert!(matches!(
+        refused,
+        Err(TlsError::Handshake {
+            certificate: true,
+            ..
+        })
+    ));
 }
 
 /// An organization's authorities (its policy's) are checked as Settings

@@ -1,6 +1,7 @@
 // A Windows app rather than a console one: launching it opens no console
 // window. Debug builds keep the console for their output.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 /// mimalloc, which in a PAC file's own process (see below)
 /// is held to a memory limit; elsewhere it only passes calls on.

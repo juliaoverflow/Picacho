@@ -4,10 +4,10 @@
 //! go through it too. The profile's settings, or one account's own instead
 //! (a personal account through Tor beside a work account that goes
 //! straight to its servers), chosen at the top. Then how names are looked
-//! up (`sync::dns`: the system's resolver, or DNS over HTTPS), and the
+//! up (`sync::dns`: the system's resolver, or DNS over HTTPS or TLS), and the
 //! certificates trusted beyond the system's (`certificates`).
 use super::*;
-use crate::sync::dns::Doh;
+use crate::sync::dns::{Choice as DnsChoice, Doh, Over};
 use crate::sync::proxy::{self, Kind, Mode, PasswordChange, Settings as ProxySettings};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
@@ -28,13 +28,15 @@ pub(super) enum NetworkAction {
     Inherit,
     Save,
     Test,
-    /// DNS over HTTPS: the service chosen, saved at once but for a custom
+    /// Encrypted DNS: the service chosen, saved at once but for a custom
     /// one, which `SaveDoh` saves with its address.
     Doh(DohChoice),
+    /// Encrypted DNS over HTTPS or TLS, saved at once as `Doh` is.
+    DnsOver(Over),
     SaveDoh,
 }
 
-/// Settings → Network → DNS over HTTPS's choices.
+/// Settings → Network → Encrypted DNS's services.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DohChoice {
     Off,
@@ -95,11 +97,13 @@ pub(super) struct NetworkUi {
     status: Option<(bool, String)>,
     /// The system's proxies for web requests and for mail, as last read.
     system: (Option<String>, Option<String>),
-    /// A DNS over HTTPS service's address.
+    /// A custom encrypted DNS service's address.
     doh_url: Entity<InputState>,
-    /// DNS over HTTPS as saved, the choice shown, and what saving said.
-    doh: Doh,
+    /// Encrypted DNS as saved, the service and protocol shown, and what
+    /// saving said.
+    doh: DnsChoice,
     doh_choice: DohChoice,
+    doh_over: Over,
     doh_saving: bool,
     doh_status: Option<(bool, String)>,
 }
@@ -107,7 +111,7 @@ pub(super) struct NetworkUi {
 impl NetworkUi {
     pub(super) fn new(store: &Store, window: &mut Window, cx: &mut App) -> Self {
         let saved = proxy::saved(store);
-        let doh = Doh::parse(
+        let doh = DnsChoice::parse(
             &store
                 .preference(crate::sync::dns::PREFERENCE)
                 .unwrap_or_default(),
@@ -183,7 +187,7 @@ impl NetworkUi {
             system: proxy::system_proxies(),
             doh_url: field(
                 "https://dns.example/dns-query",
-                match &doh {
+                match &doh.service {
                     Doh::Custom { url } => url.clone(),
                     _ => String::new(),
                 },
@@ -191,7 +195,8 @@ impl NetworkUi {
                 window,
                 cx,
             ),
-            doh_choice: DohChoice::of(&doh),
+            doh_choice: DohChoice::of(&doh.service),
+            doh_over: doh.over,
             doh,
             doh_saving: false,
             doh_status: None,
@@ -498,6 +503,13 @@ impl MailApp {
                     self.save_doh(cx);
                 }
             }
+            NetworkAction::DnsOver(over) => {
+                self.network.doh_over = over;
+                self.network.doh_status = None;
+                if !matches!(self.network.doh_choice, DohChoice::Custom | DohChoice::Off) {
+                    self.save_doh(cx);
+                }
+            }
             NetworkAction::SaveDoh => self.save_doh(cx),
             NetworkAction::Test => {
                 if self.network.testing {
@@ -530,12 +542,12 @@ impl MailApp {
         cx.notify();
     }
 
-    /// Saves the DNS over HTTPS choice shown, with the custom address typed.
+    /// Saves the encrypted DNS choice shown, with the custom address typed.
     fn save_doh(&mut self, cx: &mut Context<Self>) {
         if self.network.doh_saving {
             return;
         }
-        let choice = match self.network.doh_choice {
+        let service = match self.network.doh_choice {
             DohChoice::Off => Doh::Off,
             DohChoice::Cloudflare => Doh::Cloudflare,
             DohChoice::Google => Doh::Google,
@@ -543,6 +555,14 @@ impl MailApp {
             DohChoice::Custom => Doh::Custom {
                 url: Self::value(&self.network.doh_url, cx).trim().to_owned(),
             },
+        };
+        let choice = DnsChoice {
+            over: if service.is_on() {
+                self.network.doh_over
+            } else {
+                Over::Https
+            },
+            service,
         };
         if let Err(problem) = choice.check() {
             self.network.doh_status = Some((false, problem.message().to_owned()));
@@ -561,7 +581,8 @@ impl MailApp {
                 this.network.doh_saving = false;
                 match result {
                     Ok(choice) => {
-                        this.network.doh_choice = DohChoice::of(&choice);
+                        this.network.doh_choice = DohChoice::of(&choice.service);
+                        this.network.doh_over = choice.over;
                         this.network.doh = choice;
                         this.network.doh_status = Some((true, t!("network-saved").into()));
                         this.notice(t!("network-saved"), false, cx);
@@ -575,7 +596,8 @@ impl MailApp {
         cx.notify();
     }
 
-    /// Settings → Network → DNS over HTTPS.
+    /// Settings → Network → Encrypted DNS: the service, and whether it's
+    /// asked over HTTPS or TLS.
     fn doh_group(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let ui = &self.network;
@@ -608,6 +630,34 @@ impl MailApp {
                 "",
                 self.dropdown("network-doh", choices, cx),
             ));
+        let protocols = [
+            (Over::Https, t!("network-dns-over-https")),
+            (Over::Tls, t!("network-dns-over-tls")),
+        ]
+        .into_iter()
+        .map(|(over, name)| {
+            (
+                name.to_owned(),
+                Action::Network(NetworkAction::DnsOver(over)),
+                ui.doh_over == over,
+            )
+        })
+        .collect();
+        rows = self.shown_with(
+            rows,
+            ui.doh_choice != DohChoice::Off,
+            t!("network-doh-service"),
+            |rows| {
+                rows.row(
+                    self.setting(
+                        t!("network-dns-protocol"),
+                        "",
+                        self.segmented("network-dns-over", protocols, cx)
+                            .max_w(px(360.)),
+                    ),
+                )
+            },
+        );
         rows = self.shown_with(
             rows,
             ui.doh_choice == DohChoice::Custom,
@@ -616,7 +666,10 @@ impl MailApp {
                 rows.row(
                     self.setting(
                         t!("network-doh-address"),
-                        t!("network-doh-address-caption"),
+                        match ui.doh_over {
+                            Over::Https => t!("network-doh-address-caption"),
+                            Over::Tls => t!("network-dot-address-caption"),
+                        },
                         div()
                             .flex()
                             .flex_wrap()
@@ -656,7 +709,7 @@ impl MailApp {
                     .child(said.clone()),
             );
         }
-        self.settings_group(t!("network-doh"), rows)
+        self.settings_group(t!("network-encrypted-dns"), rows)
             .into_any_element()
     }
 
@@ -1127,8 +1180,9 @@ mod tests {
         assert_eq!(store.preference(proxy::PREFERENCE), None);
     }
 
-    /// DNS over HTTPS: a custom service's address is asked for, and one
-    /// that isn't https is refused before anything is saved.
+    /// Encrypted DNS: a custom service's address is asked for, and one
+    /// that isn't https (over HTTPS) or a name (over TLS) is refused
+    /// before anything is saved.
     #[gpui::test]
     fn dns_over_https_takes_only_https_services(cx: &mut gpui::TestAppContext) {
         let (view, cx, store) = two_accounts(cx);
@@ -1156,6 +1210,26 @@ mod tests {
             assert!(!ok);
             assert_eq!(said, crate::sync::dns::Problem::NotHttps.message());
         });
+        // Over TLS, the service is named, not given an https address.
+        frame(cx);
+        assert!(cx.debug_bounds("network-dns-over-1").is_some());
+        act(
+            &view,
+            Action::Network(NetworkAction::DnsOver(Over::Tls)),
+            cx,
+        );
+        view.update_in(cx, |this, w, cx| {
+            this.network.doh_url.update(cx, |i, cx| {
+                i.set_text("https://dns.example/dns-query", w, cx)
+            });
+        });
+        act(&view, Action::Network(NetworkAction::SaveDoh), cx);
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            let (ok, said) = this.network.doh_status.clone().expect("a status");
+            assert!(!ok);
+            assert_eq!(said, crate::sync::dns::Problem::NotTls.message());
+        });
         assert_eq!(store.preference(crate::sync::dns::PREFERENCE), None);
         // Off: the system's resolver, as other tests running alongside use.
         act(
@@ -1165,7 +1239,7 @@ mod tests {
         );
         cx.run_until_parked();
         assert_eq!(store.preference(crate::sync::dns::PREFERENCE), None);
-        assert_eq!(crate::sync::dns::choice(), Doh::Off);
+        assert_eq!(crate::sync::dns::choice(), DnsChoice::default());
     }
 
     /// Every mode's form draws; a bad server name is refused before

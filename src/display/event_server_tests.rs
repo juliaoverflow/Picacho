@@ -249,7 +249,7 @@ fn a_conversation_is_shown_whole_from_its_server(cx: &mut TestAppContext) {
     kept.set_thread_id("oid:T64b478a75b7ea9");
     store.save_messages(&[kept]).unwrap();
     let offered = view.read_with(cx, |this, _| {
-        this.mail_entries(&id).iter().find_map(|e| match e {
+        this.mail_entries_all(&id).iter().find_map(|e| match e {
             Entry::Item { label, action, .. } if label.as_ref() == "Show Whole Conversation" => {
                 Some(action.clone())
             }
@@ -277,7 +277,7 @@ fn a_conversation_is_shown_whole_from_its_server(cx: &mut TestAppContext) {
         }
     });
     view.read_with(cx, |this, _| {
-        assert!(!this.mail_entries(&id).iter().any(|e| matches!(
+        assert!(!this.mail_entries_all(&id).iter().any(|e| matches!(
             e,
             Entry::Item {
                 action: Action::SearchConversation(_),

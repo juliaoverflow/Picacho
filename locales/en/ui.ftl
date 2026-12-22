@@ -228,6 +228,14 @@ ui-clear-selection = Clear Selection
 
 ui-open-in-new-window = Open in New Window
 
+# A message's right-click menu: entries that open a submenu of more actions
+ui-menu-forward = Forward & Redirect
+ui-menu-move = Move
+ui-menu-conversation = Conversation
+ui-menu-sender = Sender
+ui-menu-add-to = Add To
+ui-menu-more = More
+
 ui-reply = Reply
 
 ui-reply-all = Reply All
@@ -979,5 +987,8 @@ ui-remote-content-loads-for = Remote content loads for { $sender } from now on
 ui-thats-not-an-address-or-domain = That's not an address or a domain.
 
 ui-text-encoding = Text Encoding…
+
+# Opens the languages a message comes in, to read it in another.
+ui-message-language = Language…
 
 ui-open-your-tuta-account = Open your Tuta account

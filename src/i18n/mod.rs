@@ -283,6 +283,33 @@ pub fn language() -> &'static str {
     current().language
 }
 
+/// The languages the person reads, most preferred first, as BCP 47 tags:
+/// the system's list, with the interface's language first where Settings
+/// chose one other than the system's. For picking among the languages a
+/// message comes in (RFC 8255), which needn't be ones Picacho is
+/// translated into.
+pub fn reading_languages() -> Vec<String> {
+    let shown = language();
+    let system: Vec<String> = if cfg!(test) {
+        Vec::new()
+    } else {
+        sys_locale::get_locales()
+            .filter_map(|l| {
+                let tag = l.split(['.', '@']).next()?.trim().replace('_', "-");
+                (!tag.is_empty() && tag.len() <= MAX_TAG && tag != "C" && tag != "POSIX")
+                    .then_some(tag)
+            })
+            .collect()
+    };
+    let mut out = Vec::with_capacity(system.len() + 1);
+    if shown != system_language() {
+        out.push(shown.to_owned());
+    }
+    out.extend(system);
+    out.push(shown.to_owned());
+    out
+}
+
 /// The languages Picacho can show: code and name (in that language).
 #[allow(dead_code)]
 pub fn languages() -> &'static [(&'static str, &'static str)] {

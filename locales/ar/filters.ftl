@@ -187,3 +187,23 @@ filters-vacation-formatted = النسخة المنسّقة
 filters-vacation-formatted-caption = تُرسل بدل النص في تطبيقات البريد التي تعرض التنسيق. إن غيّرت النص وحده، تُنشأ هذه النسخة منه من جديد؛ أفرغها لإرسال النص وحده.
 
 filters-vacation-html-placeholder = <p>أنا غائب حتى يوم الاثنين.</p>
+
+filters-add-to-calendar = إضافة إلى التقويم
+
+filters-act-calendar = إضافة الدعوات إلى التقويم
+
+filters-act-calendar-with = إضافة الدعوات إلى التقويم ({ $options })
+
+filters-act-calendar-updates-only = الأحداث الموجودة فقط
+
+filters-act-calendar-public-events = والأحداث بلا دعوة أيضًا
+
+filters-act-calendar-delete-cancelled = إزالة الأحداث الملغاة
+
+filters-calendar-updates-only = تحديث الأحداث الموجودة فقط
+
+filters-calendar-public-events = والأحداث بلا دعوة أيضًا
+
+filters-calendar-delete-cancelled = إزالة الأحداث الملغاة
+
+filters-calendar-caption = للمرسلين الموثوقين فقط: يغيّر الخادم تقويمك دون أن يسأل.

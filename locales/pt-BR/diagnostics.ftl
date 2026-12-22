@@ -121,6 +121,9 @@ diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } bits
 diagnostics-health-dmarc-none = Sem política DMARC: os receptores decidem sozinhos o que fazer com e-mails que falham
 diagnostics-health-dmarc-invalid = O registro DMARC não indica uma política válida (p=)
 diagnostics-health-dmarc-policy = Política “{ $policy }” para { $percent }% dos e-mails que falham, publicada em { $at }
+diagnostics-health-dmarc-policy-at = Política “{ $policy }”, publicada em { $at }
+diagnostics-health-dmarc-testing = Em modo de teste (t=y): os destinatários aplicam uma política um nível mais branda
+diagnostics-health-dmarc-pct = pct={ $percent } não faz mais parte do DMARC: use t=y para testar uma política
 diagnostics-health-dmarc-monitor = “p=none” apenas monitora: mude para quarantine ou reject quando os relatórios estiverem corretos
 diagnostics-health-dmarc-no-reports = Não pede relatórios agregados (rua)
 diagnostics-health-dmarc-reports = Os relatórios agregados vão para { $to }
@@ -138,6 +141,11 @@ diagnostics-health-wkd-direct = método direto
 diagnostics-health-wkd-key = Fornece a chave { $fingerprint } para { $email } ({ $method })
 diagnostics-health-wkd-no-key = Há um diretório de chaves na web ({ $method }), mas ele não fornece chave utilizável para { $email }
 diagnostics-health-wkd-none = Sem diretório de chaves na web: seus contatos não encontram sua chave OpenPGP pelo seu domínio
+diagnostics-health-dnsbl-listed = { $subject } está na { $list }: servidores que a usam recusam os e-mails ou os marcam como spam
+diagnostics-health-dnsbl-clear = Não está em { $lists }
+diagnostics-health-dnsbl-checked = Verificado: { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } não respondeu corretamente pelo seu servidor DNS, então não foi verificada
+diagnostics-health-dnsbl-nothing = Nenhum endereço público para verificar
 diagnostics-tab = Diagnóstico de sincronização
 diagnostics-record = Registrar diagnóstico de sincronização
 diagnostics-record-caption-off = Desativado: nada sobre seus servidores, conexões ou sincronizações é registrado. Ative para ver o que seus servidores sabem fazer, como as conexões foram protegidas e como vão as sincronizações daqui em diante, e para exportar um pacote para um relatório de bug.

@@ -116,6 +116,12 @@ ui-delete-permanently = 永久刪除 { $n }…
 ui-select-all = 全選
 ui-clear-selection = 清除選取
 ui-open-in-new-window = 在新視窗中開啟
+ui-menu-forward = 轉寄與改寄
+ui-menu-move = 移動
+ui-menu-conversation = 對話
+ui-menu-sender = 寄件者
+ui-menu-add-to = 新增至
+ui-menu-more = 更多
 ui-reply = 回覆
 ui-reply-all = 全部回覆
 ui-reply-list = 回覆給郵寄清單
@@ -482,6 +488,7 @@ ui-certificate-password-if-any = 憑證檔案的密碼（如果有）
 ui-remote-content-loads-for = 之後會載入 { $sender } 的遠端內容
 ui-thats-not-an-address-or-domain = 這不是地址或網域。
 ui-text-encoding = 文字編碼…
+ui-message-language = 語言…
 
 ui-open-your-tuta-account = 開啟你的 Tuta 帳號
 

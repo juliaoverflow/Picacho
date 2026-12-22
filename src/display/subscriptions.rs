@@ -386,7 +386,11 @@ impl MailApp {
             move |m: &Mail| match &change {
                 Change::Read(read) => m.unread == *read,
                 Change::Move(_) | Change::MoveTo(_) => !change.moved_already(m),
-                Change::Star(_) | Change::Pin(_) | Change::Label(..) | Change::Mark(_) => false,
+                Change::Star(_)
+                | Change::Pin(_)
+                | Change::Label(..)
+                | Change::Mark(_)
+                | Change::Keywords { .. } => false,
             }
         };
         // The open subscription's list, and its row, change at once.
@@ -494,7 +498,8 @@ impl MailApp {
                             Change::Star(_)
                             | Change::Pin(_)
                             | Change::Label(..)
-                            | Change::Mark(_) => String::new(),
+                            | Change::Mark(_)
+                            | Change::Keywords { .. } => String::new(),
                         };
                         this.notice(done, false, cx);
                     }
@@ -633,6 +638,7 @@ impl MailApp {
         plan: subs::Plan,
         cx: &mut Context<Self>,
     ) {
+        let marking = account.clone();
         self.task(
             cx,
             move |b| b.unsubscribe(&account, &plan),
@@ -640,6 +646,13 @@ impl MailApp {
                 this.unsubscribing.remove(&key);
                 match result {
                     Ok(outcome) => {
+                        // Other mail apps see it was tried (RFC 9979 §6.2).
+                        let address = sub_address(&key).to_owned();
+                        this.task(
+                            cx,
+                            move |b| b.mark_unsubscribed(&marking, &address),
+                            |_, _, _| {},
+                        );
                         this.unsubscribed.insert(key);
                         this.save_unsubscribed();
                         match outcome {

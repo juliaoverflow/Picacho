@@ -642,3 +642,19 @@ composer-server-files-reading = Dateien des Servers werden gelesen …
 composer-server-files-none = Der Server hat noch keine Dateien.
 
 composer-server-files-attach = { $name } anhängen
+
+composer-set-expiry-date = Ablaufdatum festlegen …
+
+composer-change-expiry-date = Ablaufdatum ändern …
+
+composer-expiry-date = Ablaufdatum
+
+composer-expiry-date-2 = ABLAUFDATUM
+
+composer-set-expiry = Festlegen
+
+composer-expires-on = Läuft ab: { $when }
+
+composer-change-expiry = Ändern
+
+composer-remove-expiry = Entfernen

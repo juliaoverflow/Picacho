@@ -75,6 +75,9 @@ reader-list-on-the-web = { $kind } (web)
 
 reader-list-by-email = { $kind } (email)
 
+# Link to this message's copy in a mailing list's web archive.
+reader-view-in-archive = View in archive
+
 reader-forward = Forward
 
 reader-open-in-new-window = @Open in new window
@@ -127,6 +130,40 @@ reader-unlocking = Unlocking…
 reader-unlock = Unlock
 
 reader-loading-message = Loading message…
+
+# Mail whose sender said it loses its validity then (RFC 10080's Expires).
+# $date: a full date and time
+reader-expired-on = Expired on { $date }
+
+# Said by screen readers for an expired message's row
+reader-expired = Expired
+
+# Under a message: the emoji people reacted to it with. Said by screen readers.
+reader-reactions = Reactions
+
+# A message that is an emoji reaction to another one.
+# $emoji: the emoji it reacted with
+reader-reacted = Reacted with { $emoji }
+
+# One emoji under a message and how many reacted with it, for screen readers.
+# $emoji: the emoji
+reader-reaction-chip = { $count ->
+        [one] { $emoji }, 1 reaction
+       *[other] { $emoji }, { $count } reactions
+    }
+
+# In the list of who reacted with an emoji: the person reading.
+reader-reaction-you = You
+
+reader-reaction-add = Add reaction
+
+# Shows every emoji in the row of emoji to react with.
+reader-reaction-more = More emoji
+
+reader-reaction-fewer = Fewer emoji
+
+# $error: why it wasn't sent
+reader-reaction-failed = Reaction not sent: { $error }
 
 reader-hide-details = Hide details
 
@@ -323,6 +360,10 @@ reader-dmarc-report-from = DMARC report from { $organization } for { $domain }, 
 reader-dmarc-report-totals = { $messages } messages: { $passed } passed DMARC, { $failed } failed ({ $quarantined } quarantined, { $rejected } rejected)
 # $policy: what the domain asks done with failing mail (as reader-report-delivered, -quarantined, -rejected); $percent: to how much of it
 reader-dmarc-report-policy = The domain's policy for mail that fails: { $policy }, for { $percent }% of it
+# $policy: as in reader-dmarc-report-policy. Test mode is DMARC's t=y; np= covers subdomains that don't exist.
+reader-dmarc-report-policy-all = The domain's policy for mail that fails: { $policy }
+reader-dmarc-report-policy-testing = The domain's policy for mail that fails: { $policy }, in test mode
+reader-dmarc-report-nonexistent = Subdomains that don't exist: { $policy }
 
 ## Report tables (TLS and DMARC reports): column headings and cells
 
@@ -348,6 +389,67 @@ reader-report-quarantined = quarantined
 reader-report-rejected = rejected
 # $n: rows a report's table leaves out
 reader-report-more = { $n } more not shown
+
+# A feedback report (ARF, RFC 5965): a mail provider's word that a recipient marked mail as spam, or that it failed a sender check.
+reader-feedback-report = Feedback report
+
+# $kind: the report's kind, from the standard's registry
+reader-feedback-report-kind = { $kind ->
+        [abuse] Spam report
+        [fraud] Fraud report
+        [virus] Virus report
+        [not-spam] Not-spam report
+        [auth-failure] Authentication failure report
+        *[other] Feedback report
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] A recipient marked a message as spam.
+        [fraud] A recipient reported a message as fraud or phishing.
+        [virus] A message was reported as carrying a virus.
+        [not-spam] A recipient marked a message as not spam.
+        [auth-failure] A message failed a sender check (DKIM, SPF or DMARC).
+        *[other] A mail provider sent feedback about a message.
+    }
+
+# Column headings of the report's table
+reader-feedback-detail = Detail
+
+reader-feedback-value = Value
+
+reader-feedback-from = From
+
+reader-feedback-to = To
+
+reader-feedback-subject = Subject
+
+reader-feedback-sent = Sent
+
+reader-feedback-message-id = Message ID
+
+# The sender the sending server gave, which can differ from the From line
+reader-feedback-envelope-from = Envelope sender
+
+reader-feedback-envelope-to = Envelope recipient
+
+reader-feedback-arrived = Arrived
+
+reader-feedback-failed-check = Failed check
+reader-feedback-unaligned = Not aligned
+reader-feedback-dkim-signature = DKIM signature
+reader-feedback-spf-record = SPF record
+reader-feedback-delivery = Delivery
+
+reader-feedback-link = Link
+
+reader-feedback-auth-results = Authentication results
+
+reader-feedback-incidents = Times reported
+
+reader-feedback-reported-by = Reported by
+
+# The software that wrote the report
+reader-feedback-reported-with = Reported with
 
 ## Proton messages in the reader
 

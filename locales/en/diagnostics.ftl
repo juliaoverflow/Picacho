@@ -151,6 +151,9 @@ diagnostics-health-dmarc-none = No DMARC policy: receivers decide alone what to 
 diagnostics-health-dmarc-invalid = The DMARC record names no valid policy (p=)
 # $policy: none, quarantine or reject (as DMARC writes them); $percent: of failing mail; $at: the domain it is published at
 diagnostics-health-dmarc-policy = Policy “{ $policy }” for { $percent }% of failing mail, published at { $at }
+diagnostics-health-dmarc-policy-at = Policy “{ $policy }”, published at { $at }
+diagnostics-health-dmarc-testing = In test mode (t=y): receivers apply a policy one step milder
+diagnostics-health-dmarc-pct = pct={ $percent } is no longer part of DMARC: use t=y to test a policy
 diagnostics-health-dmarc-monitor = “p=none” only monitors: raise it to quarantine or reject once the reports look right
 diagnostics-health-dmarc-no-reports = Asks for no aggregate reports (rua)
 diagnostics-health-dmarc-reports = Aggregate reports go to { $to }
@@ -170,6 +173,14 @@ diagnostics-health-wkd-direct = direct method
 diagnostics-health-wkd-key = Serves the key { $fingerprint } for { $email } ({ $method })
 diagnostics-health-wkd-no-key = A Web Key Directory is set up ({ $method }), but serves no usable key for { $email }
 diagnostics-health-wkd-none = No Web Key Directory: correspondents can't find your OpenPGP key from your domain
+# $subject: a server with its address, or a domain; $list: a blocklist's name
+diagnostics-health-dnsbl-listed = { $subject } is on { $list }: receivers that use it refuse or junk its mail
+# $lists: blocklist names, comma-separated
+diagnostics-health-dnsbl-clear = Not on { $lists }
+# $subjects: servers with their addresses, and the domain, comma-separated
+diagnostics-health-dnsbl-checked = Checked { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } didn't answer correctly through your DNS server, so weren't checked
+diagnostics-health-dnsbl-nothing = No public addresses to check
 
 ## The switch (Settings → Developer → Sync Diagnostics): nothing is
 ## recorded until it is turned on.

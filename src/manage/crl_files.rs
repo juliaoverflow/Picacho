@@ -215,7 +215,46 @@ impl Backend {
             true,
         ))
     }
-    /// Removes the list with this id (see `CrlInfo::id`).
+    /// RFC 8550 §2.1: keeps the lists a message carried (`Verdict::crls`),
+    /// each where it is the issuer's of a signer whose signature matched,
+    /// current, and newer than the one kept for that distribution point:
+    /// checks later (`check_revocation`, `smime_revocation`) use it without
+    /// fetching. The issuer is looked for as `smime_revocation` does, and
+    /// among what the message carried.
+    pub(super) fn keep_carried_crls(&self, verdict: &crate::manage::smime::Verdict) {
+        use crate::manage::smime::revocation::CrlCache;
+        if verdict.crls.is_empty() || verdict.checked.is_empty() {
+            return;
+        }
+        let crls: Vec<X509Crl> = verdict
+            .crls
+            .iter()
+            .filter_map(|d| X509Crl::from_der(d).ok())
+            .collect();
+        let carried: Vec<openssl::x509::X509> = verdict
+            .carried
+            .iter()
+            .filter_map(|d| openssl::x509::X509::from_der(d).ok())
+            .collect();
+        let certs = self.certificates();
+        let mut known = certs.known();
+        known.extend(certs.issuers());
+        known.extend(crate::manage::smime::mail_authorities());
+        let cache = CrlCache {
+            folder: self.store.cache_path.join("crls-fetched"),
+        };
+        let now = chrono::Utc::now().timestamp();
+        for der in &verdict.checked {
+            let Ok(cert) = openssl::x509::X509::from_der(der) else {
+                continue;
+            };
+            if let Some(issuer) = issuer_of(&cert, &known, &carried) {
+                for crl in &crls {
+                    cache.keep_carried(&cert, issuer, crl, now);
+                }
+            }
+        }
+    }
     /// RFC 5280 §6.3, before writing to `emails` with S/MIME: each one's
     /// certificate (the one encrypting would use) checked against its
     /// issuer's revocation lists: those added in Settings, those fetched
@@ -308,6 +347,7 @@ impl Backend {
             .collect()
     }
 
+    /// Removes the list with this id (see `CrlInfo::id`).
     pub fn remove_crl_file(&self, id: &str) -> Result<()> {
         ensure!(
             !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()),
@@ -333,14 +373,8 @@ fn issuer_of<'a>(
     known: &'a [openssl::x509::X509],
     carried: &'a [openssl::x509::X509],
 ) -> Option<&'a openssl::x509::X509> {
-    let der = cert.to_der().ok();
-    known.iter().chain(carried.iter()).find(|i| {
-        i.issued(cert) == openssl::x509::X509VerifyResult::OK
-            && i.to_der().ok() != der
-            && i.public_key()
-                .ok()
-                .is_some_and(|key| cert.verify(&key).unwrap_or(false))
-    })
+    use crate::manage::smime::revocation::issuer_in;
+    issuer_in(cert, known).or_else(|| issuer_in(cert, carried))
 }
 
 #[cfg(test)]
@@ -527,6 +561,60 @@ mod tests {
         b2.add_crl_file(&fixture("crl-empty.pem")).unwrap();
         assert!(b2.smime_revoked_by(&to, &[ca]).is_empty());
         std::fs::remove_dir_all(path2).unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    /// RFC 8550 §2.1: a list a signed message carried, its signer's
+    /// issuer's and covering their certificate, is kept for that
+    /// certificate's distribution point, and Check sender then answers
+    /// from it without fetching.
+    #[test]
+    fn crls_carried_in_signed_mail_are_kept_for_later_checks() {
+        use crate::manage::smime::revocation::{CrlCache, FakeFetcher};
+        let (b, path) = backend();
+        let pem = |name: &str| String::from_utf8(fixture(name)).unwrap();
+        let cara = crate::manage::smime::Certificates {
+            own: vec![(pem("cara.pem") + &pem("ca.pem"), pem("cara.key"))],
+            ..Default::default()
+        };
+        let signed = crate::manage::smime::protect_with(
+            &cara,
+            b"From: cara@example.net\r\nTo: ana@example.org\r\nSubject: Hi\r\n\r\nHi.\r\n",
+            "cara@example.net",
+            &[],
+            true,
+            false,
+        )
+        .unwrap();
+        let der = |name: &str| X509Crl::from_pem(&fixture(name)).unwrap().to_der().unwrap();
+        let raw = crate::manage::smime::rfc8550_tests::carrying_crls(
+            &signed,
+            &[
+                &der("crl-partition-1-empty.pem"),
+                &der("crl-partition-2-empty.pem"),
+            ],
+        );
+        b.open_smime(Some("m"), &raw).unwrap();
+        assert_eq!(b.smime_verdict("m").unwrap().crls.len(), 2);
+        let ca = openssl::x509::X509::from_pem(&fixture("ca.pem")).unwrap();
+        let cache = CrlCache {
+            folder: b.store.cache_path.join("crls-fetched"),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let kept = cache
+            .fresh("http://crl.example.org/partition-1.crl", &ca, now)
+            .unwrap();
+        assert_eq!(kept.to_der().unwrap(), der("crl-partition-1-empty.pem"));
+        assert!(
+            cache
+                .fresh("http://crl.example.org/partition-2.crl", &ca, now)
+                .is_none(),
+            "not Cara's partition"
+        );
+        let fetcher = FakeFetcher::default();
+        let (line, good) = b.check_revocation("m", &fetcher).unwrap();
+        assert!(good, "{line}");
+        assert!(fetcher.asked.lock().unwrap().is_empty());
         std::fs::remove_dir_all(path).unwrap();
     }
 

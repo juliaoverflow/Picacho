@@ -434,3 +434,19 @@ composer-server-files-reading = جارٍ قراءة ملفات الخادم…
 composer-server-files-none = لا يحفظ الخادم أي ملفات بعد.
 
 composer-server-files-attach = إرفاق { $name }
+
+composer-set-expiry-date = تعيين تاريخ الانتهاء…
+
+composer-change-expiry-date = تغيير تاريخ الانتهاء…
+
+composer-expiry-date = تاريخ الانتهاء
+
+composer-expiry-date-2 = تاريخ الانتهاء
+
+composer-set-expiry = تعيين
+
+composer-expires-on = ينتهي { $when }
+
+composer-change-expiry = تغيير
+
+composer-remove-expiry = إزالة

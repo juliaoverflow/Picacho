@@ -1,0 +1,14 @@
+# What a bare `rg` (and pi's search) skips: text an agent rarely needs that
+# costs many tokens per hit. Naming a path searches it anyway
+# (`rg id locales/de`), and `rg -u` ignores this file.
+
+# Translations: an id search would hit all eleven languages.
+/locales/*/
+!/locales/en/
+# Release history (~300 KB). New entries go under `## [Unreleased]` at the top.
+/CHANGELOG.md
+# Data with lines of hundreds of KB.
+/models/*/eval.json
+/models/*/lexicon.json
+/assets/url-sanitize/catalog.json
+/tests/fixtures/za-vectors.json

@@ -183,3 +183,23 @@ filters-vacation-formatted = גרסה מעוצבת
 filters-vacation-formatted-caption = נשלחת במקום הטקסט באפליקציות דואר שמציגות עיצוב. אם תשנו רק את הטקסט, היא תיווצר ממנו מחדש; רוקנו אותה כדי לשלוח רק את הטקסט.
 
 filters-vacation-html-placeholder = <p>אני לא כאן עד יום שני.</p>
+
+filters-add-to-calendar = הוספה ללוח השנה
+
+filters-act-calendar = הוספת הזמנות ללוח השנה
+
+filters-act-calendar-with = הוספת הזמנות ללוח השנה ({ $options })
+
+filters-act-calendar-updates-only = רק אירועים שכבר קיימים
+
+filters-act-calendar-public-events = גם אירועים בלי הזמנה
+
+filters-act-calendar-delete-cancelled = אירועים שבוטלו מוסרים
+
+filters-calendar-updates-only = לעדכן רק אירועים שכבר קיימים
+
+filters-calendar-public-events = גם אירועים בלי הזמנה
+
+filters-calendar-delete-cancelled = הסרת אירועים שבוטלו
+
+filters-calendar-caption = רק לשולחים שסומכים עליהם: השרת משנה את לוח השנה שלך בלי לשאול.

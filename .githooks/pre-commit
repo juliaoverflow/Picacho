@@ -1,0 +1,30 @@
+#!/bin/sh
+# Installed with: git config core.hooksPath .githooks
+# Each check runs only when the commit touches what it covers.
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+has() { printf '%s\n' "$staged" | grep -qE "$1"; }
+
+bad=$(printf '%s\n' "$staged" | grep -E '(^|/)\.env$|^target(/|$)' || true)
+if [ -n "$bad" ]; then
+    echo "Refusing to commit .env (secrets) or target/ (a shared cache): $bad" >&2
+    exit 1
+fi
+status=0
+if has '\.rs$'; then
+    cargo fmt --check >/dev/null 2>&1 || { echo "cargo fmt --check fails: run cargo fmt." >&2; status=1; }
+    sh scripts/check-sizes.sh || status=1
+fi
+if has '^Cargo\.(toml|lock)$'; then
+    sh scripts/check-patches.sh || status=1
+fi
+if has '^locales/en/'; then
+    python3 -I scripts/l10n/copy-lint.py || status=1
+fi
+md=$(printf '%s\n' "$staged" | grep -E '^(README\.md|docs/.*\.md)$' || true)
+if [ -n "$md" ]; then
+    # shellcheck disable=SC2086
+    python3 -I scripts/docs/reflow.py --check $md || status=1
+fi
+exit $status

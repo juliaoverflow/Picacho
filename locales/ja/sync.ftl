@@ -347,6 +347,7 @@ sync-ical-delegated = 委任
 sync-ical-completed = 完了
 
 sync-ical-in-progress = 進行中
+sync-ical-failed = 失敗
 
 sync-ical-join = 参加する
 sync-ical-join-meeting = 会議に参加
@@ -2637,11 +2638,20 @@ sync-dns-address-invalid = DNS over HTTPS のアドレスではありません�
 
 sync-dns-address-not-https = アドレスは https:// で始めてください。
 
-sync-dns-service-unavailable = DNS over HTTPS サービスを使えません。
-
-sync-dns-timed-out = DNS over HTTPS サービスが時間内に応答しませんでした。
-
 sync-dns-not-found = 名前が見つかりませんでした。
+
+sync-dns-address-not-tls = dns.example のようなサービス名か、tls:// アドレスを入力してください。
+
+sync-dns-tls-address-invalid = DNS over TLS のアドレスではありません。
+
+sync-dns-encrypted-unavailable = 暗号化 DNS サービスを使用できません。
+
+sync-dns-encrypted-timed-out = 暗号化 DNS サービスが時間内に応答しませんでした。
+sync-dns-service-records-unavailable = 暗号化 DNS サービスは { $host } への接続方法を調べられませんでした。
+
+sync-oauth-signed-request-needs-key = このサインインは署名付きリクエストのみ受け付けます。クライアントシークレットの代わりにアプリの秘密鍵を入力してください。
+
+sync-oauth-exchange-not-an-access-token = サインインサーバーがこのサーバー用のアクセストークンを発行しませんでした。
 
 sync-oauth-key-unsupported = Picacho が使えるのは 2048 ビット以上の RSA 鍵か P-256 鍵です。
 
@@ -2660,3 +2670,9 @@ sync-oauth-device-unreadable = サインインサービスが Picacho で使え�
 sync-oauth-device-expired = コードの有効期限が切れました。もう一度お試しください。
 
 sync-oauth-device-not-offered = このアカウントは別のデバイスでサインインできません。
+
+sync-sieve-this-server-cant-add-invitations = このサーバーはフィルターで招待をカレンダーに追加できません。
+
+sync-sieve-only-one-filter-can-add = 招待をカレンダーに追加できるフィルターは1つだけです。
+
+sync-sieve-a-filter-that-refuses-mail = フィルターでメールの拒否と招待のカレンダー追加を同時に行うことはできません。

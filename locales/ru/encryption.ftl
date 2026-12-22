@@ -16,6 +16,8 @@ encryption-good = Верно
 
 encryption-untrusted-no-trusted-authority-vouches-for = Не заслуживает доверия: ни один доверенный центр сертификации не ручается за сертификат
 
+encryption-weak-a-key-in-its-chain-is-too-short = Слабая: ключ в цепочке сертификатов слишком короткий, чтобы ему доверять
+
 encryption-unverified-the-message-doesnt-include-the = Не проверено: в сообщении нет сертификата
 
 encryption-revoked-the-certificate-was-withdrawn = Отозван: сертификат был отозван
@@ -231,6 +233,10 @@ encryption-s-mime-certificates = Сертификаты S/MIME
 encryption-standard-v4 = Стандартный (v4)
 
 encryption-modern-v6 = Современный (v6)
+
+encryption-post-quantum-keys-are-readable-by = Постквантовые ключи пока умеют читать немногие почтовые приложения.
+
+encryption-post-quantum = Постквантовый
 
 encryption-key-type = Тип ключа:
 

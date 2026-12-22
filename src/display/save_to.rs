@@ -492,6 +492,10 @@ impl MailApp {
     /// starting in `start`; Android's document picker), then calls `then`
     /// with where to write it. Nothing happens when the person cancels; a
     /// prompt that fails says so.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the desktop picker behind ask_save_file"
+    )]
     pub(super) fn ask_save_file(
         &mut self,
         start: PathBuf,

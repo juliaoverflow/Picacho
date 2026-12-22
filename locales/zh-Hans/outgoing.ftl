@@ -48,6 +48,7 @@ outgoing-task-answer = { $status ->
         [accepted] { $who } 已接受工作“{ $task }”。
         [declined] { $who } 已拒绝工作“{ $task }”。
         [tentative] { $who } 可能会接手工作“{ $task }”。
+        [failed] { $who } 未能完成工作“{ $task }”。
        *[other] { $who } 已回复工作“{ $task }”。
     }
 

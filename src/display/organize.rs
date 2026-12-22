@@ -5,6 +5,7 @@
 use super::*;
 use crate::manage::categories::Category;
 use crate::manage::junk::JunkSet;
+use crate::manage::keywords::Keywords;
 use crate::manage::list_columns::{ColumnKind, ListView};
 use crate::manage::organize::{
     Condition, Density, FolderRef, ReaderLayout, Rule, RuleAction, RuleField, RuleOp, RuleWhen,
@@ -14,6 +15,12 @@ use crate::manage::pins::{FolderFull, LEAST_PER_FOLDER, MOST_PER_FOLDER, server_
 use crate::manage::rule_effects::{commands, extensions};
 use crate::manage::sounds::{Builtin, Sound};
 use crate::manage::threading::{Plan as ThreadPlan, mergeable_of, plan_merge_of, plan_split_of};
+
+/// RFC 9979's keywords: flag colors, muted and followed conversations
+/// carried to the server, and what the reader shows of the rest.
+#[path = "keyword_marks.rs"]
+mod keyword_marks;
+pub(super) use keyword_marks::{color_name, star_color};
 
 /// Messages dragged from the list to a sidebar folder.
 #[derive(Clone)]
@@ -1040,6 +1047,7 @@ impl MailApp {
             .when(self.org.is_muted(m), |d| {
                 d.child(icon_el("bell-off", icon, c.muted))
             })
+            .children(self.expired_mark(m, icon))
             .when(self.org.is_watched(m), |d| {
                 let selector = format!("watch-mark-{}", m.id);
                 d.child(
@@ -1072,22 +1080,21 @@ impl MailApp {
             })
     }
 
-    /// The context menu's entries for organizing one message.
-    pub(super) fn org_entries(&self, m: &Mail) -> Vec<Entry> {
+    pub(super) fn pin_entry(&self, m: &Mail) -> Entry {
+        entry(
+            if self.org.is_pinned(m) {
+                t!("organize-unpin")
+            } else {
+                t!("organize-pin-to-top")
+            },
+            "pin",
+            Action::Organize(OrgAction::TogglePin(m.id.clone())),
+        )
+    }
+
+    /// Muting, watching, merging and splitting `m`'s conversation.
+    pub(super) fn conversation_entries(&self, m: &Mail) -> Vec<Entry> {
         let mut entries = vec![
-            Entry::Separator,
-            entry(
-                if self.org.is_pinned(m) {
-                    t!("organize-unpin")
-                } else {
-                    t!("organize-pin-to-top")
-                },
-                "pin",
-                Action::Organize(OrgAction::TogglePin(m.id.clone())),
-            ),
-        ];
-        entries.extend(self.thread_entries(m));
-        entries.extend([
             entry(
                 if self.org.is_muted(m) {
                     t!("organize-unmute-conversation")
@@ -1106,7 +1113,18 @@ impl MailApp {
                 "bell-ring",
                 Action::Organize(OrgAction::ToggleWatch(m.id.clone())),
             ),
-        ]);
+        ];
+        let threads = self.thread_entries(m);
+        if !threads.is_empty() {
+            entries.push(Entry::Separator);
+            entries.extend(threads);
+        }
+        entries
+    }
+
+    /// Printing `m` and saving it as a PDF, or its conversation.
+    pub(super) fn print_entries(&self, m: &Mail) -> Vec<Entry> {
+        let mut entries = Vec::new();
         // One of several selected: they print and save together.
         let together = self.selection.len() > 1 && self.selection.contains(&m.id);
         let conversation = !together && self.has_conversation(m);
@@ -1147,22 +1165,20 @@ impl MailApp {
                 Action::Tools(super::tools::ToolAction::SaveConversationPdf(m.id.clone())),
             ));
         }
-        if !m.from.is_empty() {
-            entries.push(if self.org.is_blocked(&m.from) {
-                entry(
-                    t!("organize-unblock", from = m.from),
-                    "ban",
-                    Action::Organize(OrgAction::BlockSender(m.id.clone())),
-                )
-            } else {
-                danger(
-                    t!("organize-block", from = m.from),
-                    "ban",
-                    Action::Organize(OrgAction::BlockSender(m.id.clone())),
-                )
-            });
-        }
         entries
+    }
+
+    /// Blocking `m`'s sender, or letting them through again.
+    pub(super) fn block_entry(&self, m: &Mail) -> Option<Entry> {
+        if m.from.is_empty() {
+            return None;
+        }
+        let action = Action::Organize(OrgAction::BlockSender(m.id.clone()));
+        Some(if self.org.is_blocked(&m.from) {
+            entry(t!("organize-unblock", from = m.from), "ban", action)
+        } else {
+            danger(t!("organize-block", from = m.from), "ban", action)
+        })
     }
 
     /// The context menu's entries for splitting `m`'s conversation, merging
@@ -1208,6 +1224,23 @@ impl MailApp {
         entries
     }
 
+    /// Merging the selected messages' conversations, where they're several
+    /// of one account.
+    pub(super) fn merge_entry(&self) -> Option<Entry> {
+        mergeable_of(
+            self.messages.entries(),
+            &self.selection_picks(),
+            self.org.threads(),
+        )
+        .then(|| {
+            entry(
+                t!("threading-merge-conversations"),
+                "merge",
+                Action::Organize(OrgAction::MergeThreads),
+            )
+        })
+    }
+
     /// The messages a merge from `id`'s menu takes: the selection, where
     /// `id` is part of it.
     fn thread_picks(&self, id: &str) -> Vec<usize> {
@@ -1221,7 +1254,12 @@ impl MailApp {
         self.visible
             .iter()
             .copied()
-            .filter(|&i| self.selection.contains(self.messages.id(i)))
+            // `visible` can trail a move by a frame.
+            .filter(|&i| {
+                self.messages
+                    .entry(i)
+                    .is_some_and(|m| self.selection.contains(&*m.id))
+            })
             .collect()
     }
 
@@ -1314,8 +1352,10 @@ impl MailApp {
                 };
                 // Muting stops watching it (`Organizing::toggle_mute`).
                 if !self.org.toggle_mute(&m) {
+                    self.mark_thread(&m, Keywords::NONE, Keywords::MUTED, cx);
                     self.notice(t!("organize-conversation-unmuted"), false, cx);
                 } else {
+                    self.mark_thread(&m, Keywords::MUTED, Keywords::FOLLOWED, cx);
                     // What's there now is read too.
                     let entries = self.messages.entries();
                     let ids: Vec<String> = self
@@ -1342,12 +1382,14 @@ impl MailApp {
                 };
                 // Watching unmutes it (`Organizing::toggle_watch`).
                 if self.org.toggle_watch(&m) {
+                    self.mark_thread(&m, Keywords::FOLLOWED, Keywords::MUTED, cx);
                     self.notice(
                         t!("organize-conversation-watched-new-messages-in-it"),
                         false,
                         cx,
                     );
                 } else {
+                    self.mark_thread(&m, Keywords::NONE, Keywords::FOLLOWED, cx);
                     self.notice(t!("organize-stopped-watching-conversation"), false, cx);
                 }
                 self.save_org(cx);

@@ -202,8 +202,8 @@ fn blocks_dropped_at_a_time_show_there_while_theyre_saved(cx: &mut TestAppContex
         this.handle(
             Action::Calendar(CalAction::Block(
                 vec![
-                    BlockItem::Task("report".into()),
-                    BlockItem::Task("report".into()),
+                    BlockItem::Task("report".into(), sched::TASK_LENGTH),
+                    BlockItem::Task("report".into(), sched::TASK_LENGTH),
                 ],
                 BlockAt::Time(at(day, 14)),
             )),
@@ -232,7 +232,7 @@ fn messages_and_tasks_offer_blocking_out_time(cx: &mut TestAppContext) {
     let id = format!("{}:INBOX:1:1", a.id);
     let (view, cx) = open(store, cx);
     view.read_with(cx, |this, _| {
-        let offered = this.mail_entries(&id).iter().any(|e| {
+        let offered = this.mail_entries_all(&id).iter().any(|e| {
             matches!(e, Entry::Item { action: Action::Calendar(CalAction::Block(items, BlockAt::Next)), .. }
                 if *items == [BlockItem::Mail(id.clone())])
         });

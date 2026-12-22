@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       # The published local AI models the tests check, downloaded once
       # (src/manage/local_ai/mod.rs pins their sizes and digests).
@@ -29,8 +31,27 @@ jobs:
           restore-keys: test-models-
       - name: Crates come from this repository or a published source
         run: sh scripts/check-patches.sh
+      - name: Formatted
+        run: cargo fmt --check
+      # clippy.toml's disallowed-methods hold src/sync's and src/display's rules.
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+
+  # AGENTS.md's rules a script can check: interface copy, file sizes, doc line lengths
+  # (scripts/check-quick.sh; Test runs check-patches.sh itself).
+  rules:
+    name: Rules
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: English copy
+        run: python3 scripts/l10n/copy-lint.py
+      - name: The biggest source files don't grow
+        run: sh scripts/check-sizes.sh
+      - name: Doc lines short enough to grep
+        run: python3 scripts/docs/reflow.py --check README.md docs/*.md docs/*/*.md
 
   # Every language's files in step with English's, the complete ones
   # translated throughout, and how far each community translation has come

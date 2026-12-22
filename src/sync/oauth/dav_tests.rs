@@ -126,6 +126,7 @@ fn a_dav_server_is_signed_in_to_in_the_browser_and_renewed() -> Result<()> {
         tls,
         "",
         "ana",
+        &|_| Vec::new(),
         Arc::new(AtomicBool::new(false)),
     );
     *TEST_BROWSER.lock().unwrap() = None;
@@ -268,6 +269,7 @@ fn a_given_client_id_is_used_where_apps_cant_register() -> Result<()> {
         tls(),
         "",
         "ana",
+        &|_| Vec::new(),
         cancel(),
     );
     let given = sign_in(
@@ -276,6 +278,7 @@ fn a_given_client_id_is_used_where_apps_cant_register() -> Result<()> {
         tls(),
         " dav-client ",
         "ana",
+        &|_| Vec::new(),
         cancel(),
     );
     *TEST_BROWSER.lock().unwrap() = None;

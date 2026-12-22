@@ -1085,7 +1085,8 @@ pub enum PartMissing {
 /// The decoded bytes of attachment `part` of `raw` (a message's saved
 /// source), if it is still `name` of type `mime` as listed. Leaves are
 /// counted as the listing counted them (`sync::mime::collect_leaves`,
-/// bounded by `MAX_LEAVES`).
+/// bounded by `MAX_LEAVES`; a multilingual message's files past them,
+/// `sync::mime::with_part`).
 pub fn saved_part(
     raw: &[u8],
     part: usize,
@@ -1093,21 +1094,19 @@ pub fn saved_part(
     mime: &str,
 ) -> anyhow::Result<Result<Vec<u8>, PartMissing>> {
     let parsed = mailparse::parse_mail(raw)?;
-    let mut leaves = Vec::new();
-    crate::sync::mime::collect_leaves(&parsed, &mut leaves);
-    let Some(leaf) = leaves.get(part) else {
-        return Ok(Err(PartMissing::NoPart));
-    };
-    let disposition = leaf.get_content_disposition();
-    let named = disposition
-        .params
-        .get("filename")
-        .or_else(|| leaf.ctype.params.get("name"))
-        .map_or("attachment", String::as_str);
-    if named != name || !leaf.ctype.mimetype.eq_ignore_ascii_case(mime) {
-        return Ok(Err(PartMissing::Changed));
-    }
-    Ok(Ok(leaf.get_body_raw()?))
+    let found = crate::sync::mime::with_part(&parsed, part, |leaf| {
+        let disposition = leaf.get_content_disposition();
+        let named = disposition
+            .params
+            .get("filename")
+            .or_else(|| leaf.ctype.params.get("name"))
+            .map_or("attachment", String::as_str);
+        if named != name || !leaf.ctype.mimetype.eq_ignore_ascii_case(mime) {
+            return Ok(Err(PartMissing::Changed));
+        }
+        Ok(Ok(leaf.get_body_raw()?))
+    });
+    found.unwrap_or(Ok(Err(PartMissing::NoPart)))
 }
 
 #[cfg(test)]

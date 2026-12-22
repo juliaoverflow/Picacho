@@ -6,12 +6,14 @@
 # from git, pinned (see [patch] in Cargo.toml).
 set -eu
 cd "$(dirname "$0")/.."
+# Report every problem, not just the first.
+status=0
 found=$(grep -nE 'path[[:space:]]*=[[:space:]]*"(\.\./|/|~)' Cargo.toml || true)
 if [ -n "$found" ]; then
     echo "Cargo.toml takes crates from outside the repository:" >&2
     echo "$found" >&2
     echo "Point them at a published git commit instead." >&2
-    exit 1
+    status=1
 fi
 # Every git dependency is pinned to a commit: a branch or a repository's
 # default branch moves under the build.
@@ -20,7 +22,7 @@ if [ -n "$unpinned" ]; then
     echo "Cargo.toml has git dependencies without a pinned rev:" >&2
     echo "$unpinned" >&2
     echo "Use rev = \"<full commit hash>\" instead of a branch." >&2
-    exit 1
+    status=1
 fi
 # And the lockfile names no crate without a source but this one.
 outside=$(awk '
@@ -32,5 +34,28 @@ outside=$(awk '
 if [ -n "$outside" ]; then
     echo "Cargo.lock has crates with no source (local folders):" >&2
     echo "$outside" >&2
-    exit 1
+    status=1
 fi
+# The Flatpak builds with the GNOME SDK's Rust, so rust-version stays at it.
+if ! grep -qx 'rust-version = "1.98"' Cargo.toml; then
+    echo 'Cargo.toml: rust-version must stay "1.98" (the Flatpak builds with the GNOME SDK'"'"'s Rust).' >&2
+    status=1
+fi
+# Our own bridge crates are changed upstream and pinned, never patched
+# (AGENTS.md, "Our own libraries"), and both come from the same commit.
+patched=$(awk '/^\[patch/ { p = 1; next } /^\[/ { p = 0 } p' Cargo.toml |
+    grep -nE '^[[:space:]]*(safe_email_bridge|protected_email_bridge)[[:space:]]*=|Protected-Email-Bridge' || true)
+if [ -n "$patched" ]; then
+    echo "Cargo.toml patches safe_email_bridge/protected_email_bridge:" >&2
+    echo "$patched" >&2
+    echo "Change ../ProtectedEmailBridge, push it, and point both revs at the new commit." >&2
+    status=1
+fi
+revs=$(grep -E '^(safe_email_bridge|protected_email_bridge)[[:space:]]*=' Cargo.toml |
+    sed -nE 's/.*rev[[:space:]]*=[[:space:]]*"([0-9a-f]+)".*/\1/p' | sort -u)
+if [ "$(printf '%s\n' "$revs" | grep -c .)" -ne 1 ]; then
+    echo "safe_email_bridge and protected_email_bridge must share one rev, found:" >&2
+    echo "$revs" >&2
+    status=1
+fi
+exit $status

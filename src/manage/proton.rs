@@ -65,39 +65,13 @@ pub(super) fn with_source_headers(a: &Account, m: &Mail, raw: &[u8]) -> Option<M
         crate::sync::mime::parse_message_summary(raw, a, &m.id, m.folder, &m.remote_folder, m.uid)
             .ok()?;
     let mut next = m.clone();
-    next.has_attachments = !parsed.attachments().is_empty();
-    next.set_attachments(parsed.take_attachments());
-    if next.snippet.is_empty() {
-        next.snippet = std::mem::take(&mut parsed.snippet);
-    }
     if !parsed.message_id.is_empty() {
         next.message_id = std::mem::take(&mut parsed.message_id);
     }
     // What only the source's headers say: Proton's message list doesn't
     // carry them. Without List-Unsubscribe, a sender's mail showed under
     // Subscriptions only once each was opened.
-    if next.references().is_empty() {
-        next.set_references(parsed.references());
-    }
-    if parsed.automatic() {
-        next.set_automatic(true);
-    }
-    if next.priority().is_normal() {
-        next.set_priority(parsed.priority());
-    }
-    if next.receipt_to().is_empty() {
-        next.set_receipt_to(parsed.receipt_to());
-    }
-    if next.list_unsubscribe.is_empty() {
-        next.list_unsubscribe = std::mem::take(&mut parsed.list_unsubscribe);
-        next.one_click = parsed.one_click;
-    }
-    if next.list_id().is_empty() {
-        next.set_list_id(parsed.list_id());
-    }
-    if next.list_links().is_empty() {
-        next.set_list_links(parsed.list_links().to_vec());
-    }
+    next.take_source_headers(&mut parsed);
     Some(next)
 }
 
@@ -1051,8 +1025,9 @@ impl Backend {
             Change::Mark(Mark::Forwarded) => s.mark_forwarded(&ids),
             // Proton marks replies itself when they are sent, and has no
             // flag for read receipts: these stay on this computer. Nor
-            // for pins: `Backend::set_pinned` keeps those here.
-            Change::Mark(_) | Change::Pin(_) => Ok(()),
+            // for pins: `Backend::set_pinned` keeps those here. Nor
+            // keywords (RFC 9979).
+            Change::Mark(_) | Change::Pin(_) | Change::Keywords { .. } => Ok(()),
         })
     }
 

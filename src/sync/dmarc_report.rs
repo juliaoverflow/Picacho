@@ -1,9 +1,14 @@
-//! DMARC aggregate reports (RFC 7489 §7.2 and Appendix C) read from a
-//! received message: a domain's owner publishes where receivers should
-//! report what they saw of mail claiming to be from it (`_dmarc` TXT
-//! `rua=mailto:…`), and those reports arrive as mail with an XML document
-//! attached, gzip-compressed (`….xml.gz`), zipped (`….zip`) or plain
-//! (§7.2.1.1). Read here for the reader to show as a table: per sending
+//! DMARC aggregate reports (RFC 9990, DMARCbis, which replaced RFC 7489's
+//! §7.2) read from a received message: a domain's owner publishes where
+//! receivers should report what they saw of mail claiming to be from it
+//! (`_dmarc` TXT `rua=mailto:…`), and those reports arrive as mail with an
+//! XML document attached, gzip-compressed (`….xml.gz`) or plain (§3.5.2),
+//! or zipped (`….zip`) by reporters still writing RFC 7489's. Both
+//! versions' reports read: RFC 9990's are in a namespace, say
+//! `<version>1.0</version>`, and add `np`, `testing` and
+//! `discovery_method` to the policy, the envelope's domains to a record,
+//! a comment to a reason and the `pass` disposition; RFC 7489's `pct` is
+//! read where an older report has it. Read here for the reader to show as a table: per sending
 //! server, how many messages, whether DKIM and SPF passed aligned with the
 //! From domain (DMARC passes on either), and what the receiver did.
 //!
@@ -60,7 +65,15 @@ pub(crate) struct Published {
     /// `none`, `quarantine` or `reject`.
     pub(crate) policy: String,
     pub(crate) subdomain_policy: String,
+    /// `np` (RFC 9989 §4.7): the policy for subdomains that don't exist.
+    pub(crate) nonexistent_policy: String,
+    /// RFC 7489's `pct`, which RFC 9989 dropped: older reports only.
     pub(crate) percent: Option<u8>,
+    /// `testing` (`t=y`, RFC 9989 §4.7): the policy is being tested, so
+    /// receivers apply one a step milder.
+    pub(crate) testing: bool,
+    /// `discovery_method`: `psl` (RFC 7489's) or `treewalk` (RFC 9989's).
+    pub(crate) discovery: String,
     /// `r` (relaxed) or `s` (strict).
     pub(crate) adkim: String,
     pub(crate) aspf: String,
@@ -81,20 +94,28 @@ pub(crate) struct Record {
     pub(crate) source_ip: String,
     pub(crate) count: u64,
     /// `none`, `quarantine` or `reject`: what the receiver did.
+    /// RFC 9990 adds `pass`: no action, as DMARC passed under a policy
+    /// that enforces.
     pub(crate) disposition: String,
     /// DKIM and SPF as DMARC evaluated them: passing *and* aligned.
     pub(crate) dkim: Outcome,
     pub(crate) spf: Outcome,
     pub(crate) header_from: String,
+    /// The envelope's sender and recipient domains (RFC 9990 §3.1.1.10),
+    /// where given.
+    pub(crate) envelope_from: String,
+    pub(crate) envelope_to: String,
     pub(crate) dkim_results: Vec<AuthResult>,
     pub(crate) spf_results: Vec<AuthResult>,
     /// Why the receiver applied another disposition than the policy's
-    /// (`forwarded`, `mailing_list`, `local_policy`…).
+    /// (`mailing_list`, `local_policy`, `policy_test_mode`…), each with its
+    /// comment after a colon where it has one.
     pub(crate) reasons: Vec<String>,
 }
 
 impl Record {
-    /// DMARC passes where either DKIM or SPF passed aligned (§6.6.2).
+    /// DMARC passes where either DKIM or SPF passed aligned (RFC 9989
+    /// §4.4).
     pub(crate) fn passed(&self) -> bool {
         self.dkim == Outcome::Pass || self.spf == Outcome::Pass
     }
@@ -107,6 +128,8 @@ pub(crate) struct DmarcReport {
     pub(crate) organization: String,
     pub(crate) contact: String,
     pub(crate) report_id: String,
+    /// The software that wrote it (`generator`, RFC 9990 §3.1.1.3).
+    pub(crate) generator: String,
     /// The period it covers (Unix seconds), where given.
     pub(crate) begin: Option<i64>,
     pub(crate) end: Option<i64>,
@@ -170,7 +193,7 @@ pub(crate) fn from_mail(mail: &mailparse::ParsedMail) -> Option<DmarcReport> {
         .get_first_value("Subject")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    // §7.2.1.1: "Report Domain: … Submitter: …"; a report-like file name
+    // RFC 9990 §3.5.2: "Report Domain: … Submitter: …"; a report-like file name
     // (`receiver!domain!begin!end`) does as well.
     let titled = subject.contains("report domain");
     let mut found = None;
@@ -287,7 +310,8 @@ fn clip(text: &str) -> String {
 }
 
 /// The report an XML document is, if it is one (`<feedback>`). Elements
-/// are matched by local name: DMARCbis's reports add a namespace.
+/// are matched by local name: RFC 9990's reports are in a namespace
+/// (`urn:ietf:params:xml:ns:dmarc-2.0`), RFC 7489's in none.
 pub(crate) fn report_from_xml(xml: &[u8]) -> Option<DmarcReport> {
     let xml = xml.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(xml);
     let text = String::from_utf8_lossy(xml);
@@ -313,12 +337,16 @@ pub(crate) fn report_from_xml(xml: &[u8]) -> Option<DmarcReport> {
         organization: text_of(metadata, "org_name"),
         contact: text_of(metadata, "email"),
         report_id: text_of(metadata, "report_id"),
+        generator: text_of(metadata, "generator"),
         begin: time("begin"),
         end: time("end"),
         published: Published {
             domain: text_of(published, "domain").to_ascii_lowercase(),
             policy: text_of(published, "p").to_ascii_lowercase(),
             subdomain_policy: text_of(published, "sp").to_ascii_lowercase(),
+            nonexistent_policy: text_of(published, "np").to_ascii_lowercase(),
+            testing: text_of(published, "testing").eq_ignore_ascii_case("y"),
+            discovery: text_of(published, "discovery_method").to_ascii_lowercase(),
             percent: text_of(published, "pct")
                 .parse::<u8>()
                 .ok()
@@ -346,6 +374,7 @@ pub(crate) fn report_from_xml(xml: &[u8]) -> Option<DmarcReport> {
         let evaluated = row.and_then(|r| child(r, "policy_evaluated"));
         let count = text_of(row, "count").parse::<u64>().unwrap_or(0);
         let ip = text_of(row, "source_ip");
+        let identifiers = child(node, "identifiers");
         let record = Record {
             // An address as such, written as the standard form; anything
             // else is shown as written.
@@ -354,14 +383,22 @@ pub(crate) fn report_from_xml(xml: &[u8]) -> Option<DmarcReport> {
             disposition: text_of(evaluated, "disposition").to_ascii_lowercase(),
             dkim: Outcome::of(&text_of(evaluated, "dkim")),
             spf: Outcome::of(&text_of(evaluated, "spf")),
-            header_from: text_of(child(node, "identifiers"), "header_from").to_ascii_lowercase(),
+            header_from: text_of(identifiers, "header_from").to_ascii_lowercase(),
+            envelope_from: text_of(identifiers, "envelope_from").to_ascii_lowercase(),
+            envelope_to: text_of(identifiers, "envelope_to").to_ascii_lowercase(),
             dkim_results: results(child(node, "auth_results"), "dkim", "selector"),
             spf_results: results(child(node, "auth_results"), "spf", "scope"),
             reasons: evaluated
                 .into_iter()
                 .flat_map(|e| e.children())
                 .filter(|c| c.is_element() && c.tag_name().name() == "reason")
-                .map(|r| text_of(Some(r), "type").to_ascii_lowercase())
+                .map(|r| {
+                    let kind = text_of(Some(r), "type").to_ascii_lowercase();
+                    match text_of(Some(r), "comment") {
+                        comment if comment.is_empty() || kind.is_empty() => kind,
+                        comment => format!("{kind}: {comment}"),
+                    }
+                })
                 .filter(|r| !r.is_empty())
                 .take(MOST_RESULTS)
                 .collect(),
@@ -526,6 +563,56 @@ mod tests {
         assert!(report.records[1].passed());
         assert_eq!(report.records[1].dkim_results[0].detail, "s2024");
         assert_eq!(report.dkim_selectors, ["s2024"]);
+    }
+
+    /// RFC 9990 Appendix B's sample, with a record its test mode let through.
+    #[test]
+    fn dmarcbis_reports_read_their_new_elements() {
+        let xml = r#"<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
+  <version>1.0</version>
+  <report_metadata>
+    <org_name>Sample Reporter</org_name>
+    <email>report_sender@example-reporter.com</email>
+    <extra_contact_info>...</extra_contact_info>
+    <report_id>3v98abbp8ya9n3va8yr8oa3ya</report_id>
+    <date_range><begin>302832000</begin><end>302918399</end></date_range>
+    <generator>Example DMARC Aggregate Reporter v1.2</generator>
+  </report_metadata>
+  <policy_published>
+    <domain>example.com</domain><p>quarantine</p><sp>none</sp><np>reject</np>
+    <testing>y</testing><discovery_method>treewalk</discovery_method>
+  </policy_published>
+  <record>
+    <row><source_ip>192.0.2.123</source_ip><count>123</count>
+      <policy_evaluated><disposition>pass</disposition><dkim>pass</dkim><spf>fail</spf></policy_evaluated></row>
+    <identifiers><envelope_from>example.com</envelope_from><header_from>example.com</header_from></identifiers>
+    <auth_results>
+      <dkim><domain>example.com</domain><result>pass</result><selector>abc123</selector></dkim>
+      <spf><domain>example.com</domain><result>fail</result></spf>
+    </auth_results>
+  </record>
+  <record>
+    <row><source_ip>192.0.2.9</source_ip><count>4</count>
+      <policy_evaluated><disposition>none</disposition><dkim>fail</dkim><spf>fail</spf>
+        <reason><type>policy_test_mode</type><comment>t=y</comment></reason></policy_evaluated></row>
+    <identifiers><header_from>example.com</header_from></identifiers>
+    <auth_results><spf><domain>example.net</domain><result>fail</result></spf></auth_results>
+  </record>
+</feedback>"#;
+        let report = report_from_xml(xml.as_bytes()).expect("a report");
+        assert_eq!(report.generator, "Example DMARC Aggregate Reporter v1.2");
+        let p = &report.published;
+        assert_eq!(
+            (p.policy.as_str(), p.nonexistent_policy.as_str()),
+            ("quarantine", "reject")
+        );
+        assert!(p.testing && p.percent.is_none());
+        assert_eq!(p.discovery, "treewalk");
+        assert_eq!((report.messages, report.passed), (127, 123));
+        assert_eq!(report.records[0].disposition, "pass");
+        assert_eq!(report.records[0].envelope_from, "example.com");
+        assert_eq!(report.records[1].reasons, ["policy_test_mode: t=y"]);
+        assert_eq!(report.dkim_selectors, ["abc123"]);
     }
 
     #[test]

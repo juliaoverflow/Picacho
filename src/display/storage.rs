@@ -12,7 +12,7 @@
 //! Strip takes a message's attachments out (one, or all of them), on its
 //! server too, leaving a short note in each one's place; Detach saves
 //! them to a file first, the note saying where. Both ask first (the
-//! reader's Delete and Detach Attachments, `ui.rs`; Local Folders' own,
+//! reader's Delete and Detach Attachments, `ui/message_tools.rs`; Local Folders' own,
 //! `local_folders.rs`), and the page comes back once asked, measured
 //! again once the message is rewritten.
 //!

@@ -1,0 +1,12 @@
+# Favorites and virtual folders
+
+Favorites and virtual folders: `manage/organize.rs` keeps them in the `organizing` preference, `Organizing::favorites` and `SavedSearch::folders`, each a `FolderRef` (an account or view id and a `Mailbox`), read leniently (`lenient_refs`: a kind of mailbox from a later version costs only that entry) and bounded on load (`bounded`: `MAX_FAVORITES`, `MAX_SAVED_SEARCHES`, `MAX_SCOPE`, `MAX_SEARCH_TEXT`).
+`FolderRef::holds` says whether a listed row is in the folder (its own mailbox, or a Gmail label naming it, as All Mail lists each message once by one copy);
+`follow_renames` and `forget_missing` keep both in step with server folders, called where `edit_remote_folder` and `delete_remote_folder` finish.
+`display/virtual_folders.rs` is the window's side (tests in `virtual_folders_tests.rs`): a virtual folder opens as Search All Mail on This Device's results (`show_local_results` → `open_mailbox_within`: its one account, else All Accounts, with `MailApp::within` set before the list job is built).
+`within` makes `update_scope` draw on its folders' accounts alone (not the workspace's), `list_job` and `account_lists_job` read each chosen folder (`views::listed_within`: summaries per folder, each Message-ID once by its newest copy) instead of All Mail, and `refresh`/`refresh_now` fetch those folders (`view_mailboxes`), whose checks reload the list (`lists_mailbox`);
+`LocalResults::saved` (`SavedOpen`) still narrows `apply_filter`, and tabs keep it (`tabs::LocalPlace`'s `name` and `folders`).
+A `FolderRef` also keeps its account's address (`email`, outside its identity): `Organizing::adopt_accounts`, run at launch, in `sync_tree` and before `save_org`, points references to another device's account ids at this device's account with that address (only if exactly one has it) and is never saved on its own, so devices don't trade ids through Settings Sync.
+The collapsed rail lists favorites too (`favorites_rail`). Unread counts for those that find unread mail or everything (`SavedSearch::counts_unread`) are read in `refresh_counts`' background job (`virtual_folders::count_unread` → `Store::unread_in`: the `unread` index's rows in the folders, each Message-ID once and only where no newer copy is read, as All Mail lists them).
+The Favorites section (`favorites_sidebar`), the saved searches' section, menus and Settings rows, and the editor (`OrgUi::vf`, `VirtualDraft`) live there too;
+the phone's Mailboxes add both sections (`display-mobile/mailboxes.rs`).

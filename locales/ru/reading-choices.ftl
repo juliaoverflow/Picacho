@@ -14,6 +14,11 @@ reading-choices-load-remote-content-from-about = Почта от этих отп
 reading-choices-add = Добавить
 
 reading-choices-as-the-message-says = Как указано в сообщении
+reading-choices-language-yours = Ваш язык
+reading-choices-language-independent = Для всех языков
+reading-choices-language-original = { $language } (оригинал)
+reading-choices-language-human = { $language } (перевод)
+reading-choices-language-automated = { $language } (машинный перевод)
 
 reading-choices-only-mail-from-an-account = Прочитать в другой кодировке можно только почту из учётной записи.
 

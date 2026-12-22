@@ -12,7 +12,7 @@ const LISTED_PERIODS: usize = 12;
 const SHOWN_TEXT: usize = 600;
 
 /// `text` cut to `most` characters, with an ellipsis where it was cut.
-fn shortened(text: &str, most: usize) -> String {
+pub(super) fn shortened(text: &str, most: usize) -> String {
     let text = text.trim();
     match text.char_indices().nth(most) {
         Some((at, _)) => format!("{}…", text[..at].trim_end()),
@@ -180,6 +180,7 @@ impl MailApp {
                     Some(PartStat::Tentative) => t!("calendar-maybe", name = name),
                     Some(PartStat::Completed) => t!("calendar-imip-task-done-by", name = name),
                     Some(PartStat::InProcess) => t!("calendar-imip-task-under-way-by", name = name),
+                    Some(PartStat::Failed) => t!("calendar-imip-task-failed-by", name = name),
                     _ => name,
                 }
             })
@@ -219,6 +220,12 @@ impl MailApp {
                     },
                 ))
             })
+            .when_some(task.estimated_duration(), |d, estimate| {
+                d.child(self.card_row(
+                    t!("calendar-imip-estimate"),
+                    super::tasks::estimate_text(estimate),
+                ))
+            })
             .when(task.priority > 0, |d| {
                 d.child(
                     self.card_row(
@@ -255,7 +262,13 @@ impl MailApp {
                         .flex_wrap()
                         .gap_2()
                         .child(answer(t!("calendar-accept"), "check", PartStat::Accepted))
-                        .child(answer(t!("calendar-decline"), "close", PartStat::Declined)),
+                        .child(answer(t!("calendar-decline"), "close", PartStat::Declined))
+                        // RFC 10051 §9.1: taken on, and not done after all.
+                        .child(answer(
+                            t!("calendar-imip-task-couldnt"),
+                            "circle-x",
+                            PartStat::Failed,
+                        )),
                 )
             })
             .when(
@@ -280,6 +293,16 @@ impl MailApp {
                     t!("calendar-imip-remove-from-tasks"),
                     "trash",
                     Action::RemoveCancelledTask(m.id.clone()),
+                    false,
+                    cx,
+                )))
+            })
+            .when(inv.method == "REPLY" && inv.kept, |d| {
+                d.child(div().mt_2().flex().child(self.button(
+                    "task-apply-reply",
+                    t!("calendar-note-their-answer"),
+                    "check",
+                    Action::ApplyTaskReply(m.id.clone()),
                     false,
                     cx,
                 )))
@@ -512,6 +535,9 @@ impl MailApp {
                         }
                     },
                 );
+            }
+            Action::ApplyTaskReply(id) => {
+                self.on_invitation(&id, cx, |b, a, m| b.apply_task_reply(a, m))
             }
             Action::AddTaskFromMail(id) => self.on_invitation(&id, cx, |b, a, m| {
                 b.add_task_from_mail(a, m)

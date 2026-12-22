@@ -36,8 +36,10 @@
 //! settings (`set_managed`): as the default while none were saved, or, when
 //! locked, in place of the profile's and accounts' own, which Settings then
 //! can't change. Such settings carry no password.
+mod eyeballs;
 mod pac;
 mod tunnel;
+use eyeballs::direct;
 
 /// What's allocated since a limit was set: for measuring memory in tests.
 #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
@@ -904,6 +906,11 @@ impl Route {
             Via::Unscoped | Via::Pinned(_) => None,
         }
     }
+    /// A route by `settings`, whatever the process's are.
+    #[cfg(test)]
+    pub(crate) fn with_settings(settings: Settings) -> Self {
+        Self(Via::Pinned(Arc::new(Active::new(settings, Some(None)))))
+    }
     /// Whether this is some account's.
     pub(crate) fn scoped(&self) -> bool {
         !matches!(self.0, Via::Unscoped)
@@ -1480,7 +1487,7 @@ fn refresh(store: &crate::manage::store::Store, fresh: Option<Fresh>) {
 /// the profile's, accounts' own, and the servers accounts use.
 pub fn load(store: &crate::manage::store::Store) {
     refresh(store, None);
-    // DNS over HTTPS is chosen on the same page, and read when these are.
+    // Encrypted DNS is chosen on the same page, and read when these are.
     crate::sync::dns::load(store);
 }
 
@@ -1776,12 +1783,19 @@ pub(crate) fn http_client() -> reqwest::blocking::ClientBuilder {
 
 /// `http_client` for `route`'s requests.
 pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
-    crate::sync::trust::add_web_roots(
-        reqwest::blocking::Client::builder()
-            .proxy(reqwest_proxy_for(route))
-            .dns_resolver(Arc::new(crate::sync::dns::Resolver))
-            .user_agent(crate::sync::USER_AGENT),
-    )
+    crate::sync::trust::ech::client(bare_http_client_for(route.clone()), route)
+}
+
+/// `http_client_for` without its TLS settings, for `trust::http`'s own.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the client every proxied web client starts from"
+)]
+pub(crate) fn bare_http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .proxy(reqwest_proxy_for(route))
+        .dns_resolver(Arc::new(crate::sync::dns::Resolver))
+        .user_agent(crate::sync::USER_AGENT)
 }
 
 /// Web clients kept for one use (`kept_client`): by trust settings'
@@ -2024,6 +2038,24 @@ pub(crate) fn connect_for(
     connect_with(&active, service, host, port, patience, false).map(|(s, _)| s)
 }
 
+/// Connects straight to the first of `host`'s `addresses` that answers: a web
+/// server's that no proxy is used for, whose way was planned
+/// (`trust::ech`). Blocks.
+pub(crate) fn connect_to(
+    host: &str,
+    addresses: Vec<SocketAddr>,
+    patience: Patience,
+) -> Result<TcpStream, ConnectError> {
+    let port = addresses.first().map_or(0, SocketAddr::port);
+    eyeballs::direct_to(addresses, Instant::now() + patience.total, patience.each).map_err(|kind| {
+        ConnectError {
+            host: host.to_owned(),
+            port,
+            kind,
+        }
+    })
+}
+
 /// `connect` to a server another server named (a stranger's choice): never
 /// to this computer or its network, straight there or through a proxy
 /// that might reach them (see `public_net::proxied_reaches_inside`).
@@ -2098,45 +2130,6 @@ fn connect_with(
         }
     }
     Err(last.unwrap_or_else(|| error(Failure::Unresolved)))
-}
-
-/// A TCP connection to the first of `host`'s addresses that answers;
-/// with `public_only`, to addresses on the internet only.
-fn direct(
-    host: &str,
-    port: u16,
-    deadline: Instant,
-    each: Duration,
-    public_only: bool,
-) -> Result<TcpStream, Failure> {
-    let addrs: Vec<SocketAddr> =
-        crate::sync::dns::lookup(host, port).map_err(|_| Failure::Unresolved)?;
-    if addrs.is_empty() {
-        return Err(Failure::Unresolved);
-    }
-    let allowed: Vec<SocketAddr> = addrs
-        .into_iter()
-        .filter(|a| !public_only || crate::sync::public_net::public_ip(a.ip()))
-        .collect();
-    if allowed.is_empty() {
-        return Err(Failure::Inside);
-    }
-    let mut last = None;
-    for addr in allowed {
-        let Some(remaining) = deadline
-            .checked_duration_since(Instant::now())
-            .filter(|d| !d.is_zero())
-        else {
-            break;
-        };
-        match TcpStream::connect_timeout(&addr, remaining.min(each)) {
-            Ok(s) => return Ok(s),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(Failure::Unreachable(last.unwrap_or_else(|| {
-        io::Error::new(io::ErrorKind::TimedOut, t!("sync-proxy-timed-out"))
-    })))
 }
 
 /// A tunnel to `host`:`port` through `hop`.

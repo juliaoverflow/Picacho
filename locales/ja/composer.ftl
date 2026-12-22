@@ -628,3 +628,19 @@ composer-server-files-reading = サーバーのファイルを読み込み中…
 composer-server-files-none = サーバーにはまだファイルがありません。
 
 composer-server-files-attach = { $name } を添付
+
+composer-set-expiry-date = 有効期限を設定…
+
+composer-change-expiry-date = 有効期限を変更…
+
+composer-expiry-date = 有効期限
+
+composer-expiry-date-2 = 有効期限
+
+composer-set-expiry = 設定
+
+composer-expires-on = 有効期限：{ $when }
+
+composer-change-expiry = 変更
+
+composer-remove-expiry = 削除

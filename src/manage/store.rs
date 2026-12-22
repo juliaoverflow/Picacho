@@ -257,12 +257,17 @@ mod store_replays;
 pub use store_diagnostics::SyncRun;
 #[path = "store_digests.rs"]
 mod store_digests;
+#[path = "store_keywords.rs"]
+mod store_keywords;
 #[path = "store_local.rs"]
 mod store_local;
 #[path = "store_notes.rs"]
 mod store_notes;
 #[path = "store_pins.rs"]
 mod store_pins;
+#[path = "store_reactions.rs"]
+mod store_reactions;
+pub use store_keywords::FlagUpdate;
 pub use store_notes::{JournalRow, JournalState, MOST_JOURNAL_NOTES, journal_revision};
 pub use store_pins::{
     MOST_FOLDER_BYTES, MOST_KEY_BYTES, MOST_LOCAL_PINS, PINS_GUARD, ThreadOverrideRow,
@@ -1193,41 +1198,32 @@ impl Store {
             maildir_on: Default::default(),
             maildir_cursor: Default::default(),
         };
-        if let Err(e) = store.open_maildir() {
-            eprintln!("Picacho: couldn't set up Maildir storage: {e:#}");
-        }
-        if let Err(e) = store.open_junk() {
-            eprintln!("Picacho: couldn't set up the junk filter's tables: {e:#}");
-        }
-        if let Err(e) = store.open_rules() {
-            eprintln!("Picacho: couldn't set up the rules' tables: {e:#}");
-        }
-        if let Err(e) = store.open_notes() {
-            eprintln!("Picacho: couldn't set up the notes' tables: {e:#}");
-        }
-        if let Err(e) = store.open_pins() {
-            eprintln!("Picacho: couldn't set up pins' and conversations' tables: {e:#}");
-        }
-        if let Err(e) = store.open_senders() {
-            eprintln!("Picacho: couldn't set up senders' pictures' table: {e:#}");
-        }
-        if let Err(e) = store.open_local() {
-            eprintln!("Picacho: couldn't set up Local Folders' index: {e:#}");
-        }
-        if let Err(e) = store.open_za() {
-            eprintln!("Picacho: couldn't set up zero-access mail's tables: {e:#}");
-        }
-        if let Err(e) = store.open_diagnostics() {
-            eprintln!("Picacho: couldn't set up the diagnostics' tables: {e:#}");
-        }
-        if let Err(e) = store.open_audit() {
-            eprintln!("Picacho: couldn't set up the log of programs' requests: {e:#}");
-        }
-        if let Err(e) = store.open_undo() {
-            eprintln!("Picacho: couldn't set up the undo of programs' changes: {e:#}");
-        }
-        if let Err(e) = store.open_replays() {
-            eprintln!("Picacho: couldn't set up the answers to programs' idempotency keys: {e:#}");
+        // Each part's tables, indexes and triggers: one that fails leaves
+        // the others, and the store, usable.
+        type Opener = fn(&Store) -> Result<()>;
+        let parts: [(Opener, &str); 14] = [
+            (Store::open_maildir, "Maildir storage"),
+            (Store::open_junk, "the junk filter's tables"),
+            (Store::open_rules, "the rules' tables"),
+            (Store::open_notes, "the notes' tables"),
+            (Store::open_pins, "pins' and conversations' tables"),
+            (Store::open_keywords, "the keywords' index"),
+            (Store::open_reactions, "the reactions' index"),
+            (Store::open_senders, "senders' pictures' table"),
+            (Store::open_local, "Local Folders' index"),
+            (Store::open_za, "zero-access mail's tables"),
+            (Store::open_diagnostics, "the diagnostics' tables"),
+            (Store::open_audit, "the log of programs' requests"),
+            (Store::open_undo, "the undo of programs' changes"),
+            (
+                Store::open_replays,
+                "the answers to programs' idempotency keys",
+            ),
+        ];
+        for (open, what) in parts {
+            if let Err(e) = open(&store) {
+                eprintln!("Picacho: couldn't set up {what}: {e:#}");
+            }
         }
         store.move_preferences_out();
         if let Err(e) = store.split_records() {
@@ -2480,7 +2476,11 @@ impl Store {
         while let Some(row) = rows.next()? {
             let made = make(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?)?;
             let mail: &Mail = made.borrow();
-            if folder != Folder::Starred || mail.starred {
+            // RFC 9979 §5.2: memos show on the messages they annotate.
+            let memo = mail
+                .keywords()
+                .contains(crate::manage::keywords::Keywords::MEMO);
+            if !memo && (folder != Folder::Starred || mail.starred) {
                 // A message in several mailboxes (Gmail's labels) is listed once.
                 if folder.is_virtual()
                     && !seen.insert(if mail.message_id.is_empty() {
@@ -2886,6 +2886,7 @@ impl Store {
         let current: Mail = serde_json::from_str(&current)?;
         let labels = current.labels().to_vec();
         let pinned = current.pinned();
+        let keywords = current.keywords();
         let mut next = Mail {
             unread: current.unread,
             starred: current.starred,
@@ -2895,6 +2896,7 @@ impl Store {
         };
         next.set_shared_labels(&labels);
         next.set_pinned(pinned);
+        next.set_keywords(keywords);
         write_messages(&tx, std::slice::from_ref(&next))?;
         tx.commit()?;
         Ok(Some(next))
@@ -5759,40 +5761,8 @@ impl Store {
         let mut db = self.write();
         let tx = db.transaction()?;
         write_messages(&tx, fresh)?;
-        for FlagUpdate {
-            uid,
-            unread,
-            starred,
-            labels,
-            answered,
-            forwarded,
-            mdn_sent,
-            pinned,
-        } in flags
-        {
-            let id = format!("{prefix}{uid}");
-            change_data(&tx, &id, |mail| {
-                let labels_changed = labels.as_ref().is_some_and(|l| *l != mail.labels());
-                // A receipt handled here stays handled: where the mailbox
-                // can't keep $MDNSent (no \* in PERMANENTFLAGS, RFC 3503
-                // §3.1), the server never shows it, and asking again would
-                // send a second receipt.
-                let marks = (*answered, *forwarded, *mdn_sent || mail.mdn_sent);
-                if (mail.unread, mail.starred, mail.pinned()) == (*unread, *starred, *pinned)
-                    && !labels_changed
-                    && (mail.answered, mail.forwarded, mail.mdn_sent) == marks
-                {
-                    return false;
-                }
-                mail.unread = *unread;
-                mail.starred = *starred;
-                mail.set_pinned(*pinned);
-                (mail.answered, mail.forwarded, mail.mdn_sent) = marks;
-                if let Some(labels) = labels {
-                    mail.set_labels(labels.clone());
-                }
-                true
-            })?;
+        for f in flags {
+            change_data(&tx, &format!("{prefix}{}", f.uid), |mail| f.apply(mail))?;
         }
         // Removed on the server (QRESYNC's VANISHED), within this generation.
         for id in removed.iter().filter(|id| id.starts_with(prefix)) {
@@ -10263,20 +10233,6 @@ mod tests {
     }
 }
 
-/// A cached message's state as the server reports it now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FlagUpdate {
-    pub uid: u32,
-    pub unread: bool,
-    pub starred: bool,
-    /// Its labels, when the server said (`None` leaves them as they were).
-    pub labels: Option<Vec<String>>,
-    pub answered: bool,
-    pub forwarded: bool,
-    pub mdn_sent: bool,
-    /// Pinned to the top of its mailbox (`$Pinned`).
-    pub pinned: bool,
-}
 /// A server mailbox as of its last synchronization: enough to ask only for
 /// what changed since (new UIDs, CONDSTORE flag changes, removals).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

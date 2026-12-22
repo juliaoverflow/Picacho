@@ -37,10 +37,11 @@
 //! own (`set_managed_authorities`): trusted beside the profile's, shown in
 //! Settings, never saved in the database nor removable there.
 mod cert;
+pub(crate) mod ech;
 mod http;
 mod probe;
 #[cfg(test)]
-mod tests;
+pub(in crate::sync) mod tests;
 
 pub use cert::{CertInfo, normalize_host, read_certificates, valid_host};
 pub(crate) use http::{
@@ -585,6 +586,7 @@ pub fn smime_roots() -> Vec<openssl::x509::X509> {
 fn base_builder() -> native_tls::TlsConnectorBuilder {
     let mut builder = native_tls::TlsConnector::builder();
     builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
+    builder.encrypted_hello(ech::hello);
     builder
 }
 
@@ -711,6 +713,9 @@ pub enum TlsError {
         port: u16,
         bogus: bool,
     },
+    /// The server refused Encrypted ClientHello, and nothing it said could
+    /// be acted on (`ech`).
+    EncryptedHello { host: String },
 }
 
 impl std::fmt::Display for TlsError {
@@ -730,6 +735,9 @@ impl std::fmt::Display for TlsError {
                 found = found.as_str()
             )),
             Self::NoCertificate => f.write_str(t!("trust-no-certificate")),
+            Self::EncryptedHello { host } => {
+                f.write_str(&t!("trust-encrypted-hello-refused", host = host.as_str()))
+            }
             Self::Dane { host, port, bogus } => f.write_str(&if *bogus {
                 t!(
                     "trust-dane-records-bogus",
@@ -1042,6 +1050,19 @@ impl Tls {
     {
         connect_as(&self.base, self.client(), host, port, upgrade, stream)
     }
+    /// `connect` to a web server not reached through reqwest (a WebSocket),
+    /// over a connection of its own made as a web client's would be: hiding
+    /// the server's name where its records say how (`ech`). `None` where
+    /// they don't: the caller then connects as to any server. Blocks.
+    pub(crate) fn connect_hidden(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Option<Result<native_tls::TlsStream<std::net::TcpStream>>> {
+        ech::connect_blocking(host, port, &self.base, |stream| {
+            self.connect(host, port, Upgrade::None, stream)
+        })
+    }
 }
 
 impl From<native_tls::TlsConnector> for Tls {
@@ -1152,6 +1173,7 @@ const MAX_DANE_CHAIN: usize = 16;
 /// whose certificate decides. Otherwise the handshake verifies as usual
 /// first. Bogus records refuse the connection before it starts.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
 fn handshake<S>(
     active: &Active,
     tls: &native_tls::TlsConnector,
@@ -1213,6 +1235,31 @@ where
     }
 }
 
+/// RFC 9525's identity check of a verified connection's certificate,
+/// before anything is sent: `host`'s name among its DNS names, or its
+/// address among its IP addresses, and never its common name, which some
+/// systems' verifiers still accept where a certificate names no DNS names.
+/// An exception (§6.6's configured pin) is how to accept one regardless.
+fn for_this_server<S: Read + Write>(
+    stream: &native_tls::TlsStream<S>,
+    host: &str,
+) -> Result<(), TlsError> {
+    let leaf = stream
+        .peer_certificate()
+        .ok()
+        .flatten()
+        .and_then(|c| c.to_der().ok())
+        .ok_or(TlsError::NoCertificate)?;
+    if CertInfo::parse(&leaf).is_ok_and(|info| info.matches_host(host)) {
+        Ok(())
+    } else {
+        Err(TlsError::Handshake {
+            error: t!("trust-problem-name-mismatch").into(),
+            certificate: true,
+        })
+    }
+}
+
 /// The certificates a server showed (DER), its own first; at most
 /// `MAX_DANE_CHAIN`.
 fn peer_chain<S: Read + Write>(stream: &native_tls::TlsStream<S>) -> Vec<Vec<u8>> {
@@ -1228,6 +1275,7 @@ fn peer_chain<S: Read + Write>(stream: &native_tls::TlsStream<S>) -> Vec<Vec<u8>
 /// The handshake without DANE: verified as usual, or by the server's
 /// exception.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
 fn usual_handshake<S>(
     active: &Active,
     tls: &native_tls::TlsConnector,
@@ -1264,10 +1312,14 @@ where
             }
             None => tls,
         };
-        return tls
-            .connect(name, stream)
-            .map(|s| (s, false))
-            .map_err(failed);
+        let secured = tls.connect(name, stream).map_err(failed)?;
+        return for_this_server(&secured, &normalized)
+            .map(|()| (secured, false))
+            .inspect_err(|e| {
+                if record {
+                    note_rejection(&normalized, port, upgrade, &e.to_string());
+                }
+            });
     };
     let secured = match client {
         // Verified against the exception's certificate within the

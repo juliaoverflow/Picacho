@@ -364,6 +364,7 @@ sync-ical-delegated = Délégué
 sync-ical-completed = Terminé
 
 sync-ical-in-progress = En cours
+sync-ical-failed = Échouée
 
 sync-ical-join = Rejoindre
 sync-ical-join-meeting = Rejoindre la réunion
@@ -2721,11 +2722,20 @@ sync-dns-address-invalid = Ce n'est pas une adresse DNS sur HTTPS.
 
 sync-dns-address-not-https = L'adresse doit commencer par https://.
 
-sync-dns-service-unavailable = Le service DNS sur HTTPS est inutilisable.
-
-sync-dns-timed-out = Le service DNS sur HTTPS n'a pas répondu à temps.
-
 sync-dns-not-found = Nom introuvable.
+
+sync-dns-address-not-tls = Indiquez le nom du service, par exemple dns.example, ou une adresse tls://.
+
+sync-dns-tls-address-invalid = Ce n’est pas une adresse DNS sur TLS.
+
+sync-dns-encrypted-unavailable = Le service DNS chiffré ne peut pas être utilisé.
+
+sync-dns-encrypted-timed-out = Le service DNS chiffré n’a pas répondu à temps.
+sync-dns-service-records-unavailable = Le service DNS chiffré n’a pas pu trouver comment joindre { $host }.
+
+sync-oauth-signed-request-needs-key = Cette connexion n’accepte que des requêtes signées. Indiquez la clé privée de l’app à la place de son secret client.
+
+sync-oauth-exchange-not-an-access-token = Le serveur de connexion n’a pas donné de jeton d’accès pour ce serveur.
 
 sync-oauth-key-unsupported = Picacho accepte les clés RSA de 2048 bits ou plus, ou les clés P-256.
 
@@ -2744,3 +2754,9 @@ sync-oauth-device-unreadable = Le service de connexion a envoyé un code inutili
 sync-oauth-device-expired = Le code a expiré. Réessayez.
 
 sync-oauth-device-not-offered = Ce compte ne peut pas se connecter sur un autre appareil.
+
+sync-sieve-this-server-cant-add-invitations = Ce serveur ne peut pas ajouter d’invitations au calendrier depuis un filtre.
+
+sync-sieve-only-one-filter-can-add = Un seul filtre peut ajouter des invitations au calendrier.
+
+sync-sieve-a-filter-that-refuses-mail = Les filtres ne peuvent pas à la fois refuser du courrier et ajouter des invitations au calendrier.

@@ -55,6 +55,13 @@ pub struct DavTokens {
     pub dpop_key: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dpop: bool,
+    /// The account whose access token these were exchanged for (RFC 8693,
+    /// `token_exchange`), and the scope asked for: exchanged again with
+    /// its token where no refresh token renews them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exchanged_from: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
 }
 
 impl std::fmt::Debug for DavTokens {
@@ -304,17 +311,24 @@ fn dav_scopes(found: &DavSignIn) -> String {
 /// Signs in to the DAV server `given` in the browser and returns its
 /// tokens. `client_id`: the client the authorization server knows Picacho
 /// by; empty to register for the sign-in (RFC 7591). `user`: a hint for
-/// the sign-in page, where given.
+/// the sign-in page, where given. `subjects` gives the signed-in accounts'
+/// tokens from an issuer: where the server's authorization server is one
+/// of theirs and exchanges tokens, one of them is exchanged instead
+/// (RFC 8693), and the browser opens only if none is taken.
 pub fn sign_in(
     given: &str,
     service: &str,
     tls: crate::sync::trust::Tls,
     client_id: &str,
     user: &str,
+    subjects: &dyn Fn(&str) -> Vec<token_exchange::Subject>,
     cancel: Arc<AtomicBool>,
 ) -> Result<DavTokens> {
     let found = find_sign_in(given, service, tls)?;
     let metadata = &found.metadata;
+    if let Some(tokens) = exchanged(&found, subjects) {
+        return Ok(tokens);
+    }
     let kept = metadata
         .registration
         .as_deref()
@@ -387,10 +401,77 @@ pub fn sign_in(
         revocation_endpoint: metadata.revocation.clone().unwrap_or_default(),
         client_id,
         resource: found.resource.clone().unwrap_or_default(),
+        ..Default::default()
     };
     check_lengths(&tokens)?;
     tokens.bind();
     Ok(tokens)
+}
+
+/// Tokens for the server `found` describes, exchanged for the first of
+/// `subjects`' its authorization server takes; `None` where it doesn't
+/// exchange tokens or takes none of them.
+pub(super) fn exchanged(
+    found: &DavSignIn,
+    subjects: &dyn Fn(&str) -> Vec<token_exchange::Subject>,
+) -> Option<DavTokens> {
+    let metadata = &found.metadata;
+    let issuer = metadata
+        .issuer
+        .as_deref()
+        .filter(|_| metadata.token_exchange)?;
+    let scope = dav_scopes(found);
+    subjects(issuer).into_iter().find_map(|subject| {
+        let secret = token_exchange::exchange_for(
+            &metadata.token,
+            metadata.client_auth,
+            &subject,
+            found.resource.as_deref(),
+            &scope,
+        )
+        .ok()?;
+        let tokens = DavTokens {
+            access_token: secret.access_token,
+            refresh_token: secret.refresh_token,
+            expires_at: secret.expires_at,
+            token_endpoint: metadata.token.clone(),
+            revocation_endpoint: metadata.revocation.clone().unwrap_or_default(),
+            client_id: subject.client_id,
+            resource: found.resource.clone().unwrap_or_default(),
+            exchanged_from: subject.account,
+            scope: scope.clone(),
+            ..Default::default()
+        };
+        check_lengths(&tokens).ok()?;
+        Some(tokens)
+    })
+}
+
+/// Renews tokens exchanged for an account's (`exchanged`) where they
+/// expire soon and no refresh token renews them: exchanged again for
+/// `subject`'s token, the account's as it is now. Returns whether they
+/// changed.
+pub fn renew_exchanged(tokens: &mut DavTokens, subject: &token_exchange::Subject) -> Result<bool> {
+    if !tokens.expiring(chrono::Utc::now().timestamp()) {
+        return Ok(false);
+    }
+    let secret = token_exchange::exchange_for(
+        &tokens.token_endpoint,
+        ClientAuth::Basic,
+        subject,
+        Some(tokens.resource.as_str()),
+        &tokens.scope,
+    )?;
+    let renewed = DavTokens {
+        access_token: secret.access_token,
+        expires_at: secret.expires_at,
+        refresh_token: secret.refresh_token,
+        dpop: false,
+        ..tokens.clone()
+    };
+    check_lengths(&renewed)?;
+    *tokens = renewed;
+    Ok(true)
 }
 
 /// Tokens far longer than any issued aren't kept (the keychain holds

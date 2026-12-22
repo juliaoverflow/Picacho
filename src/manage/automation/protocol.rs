@@ -2350,7 +2350,7 @@ pub struct TaskInfo {
     /// Where there's more about it: an email's `mid:` link for one made
     /// from mail.
     pub url: String,
-    /// `not_started`, `in_progress`, `waiting` or `completed`.
+    /// `not_started`, `in_progress`, `waiting`, `failed` or `completed`.
     pub status: String,
     /// When it was done (Unix seconds), for one done.
     pub completed_at: Option<i64>,

@@ -5,6 +5,8 @@ encryption-1-year = שנה אחת
 encryption-years = { $n } שנים
 encryption-good = תקין
 encryption-untrusted-no-trusted-authority-vouches-for = לא מהימן: אף רשות מהימנה אינה ערבה לתעודה
+
+encryption-weak-a-key-in-its-chain-is-too-short = חלש: מפתח בשרשרת התעודות שלו קצר מכדי לסמוך עליו
 encryption-unverified-the-message-doesnt-include-the = לא מאומת: ההודעה אינה כוללת את התעודה
 encryption-revoked-the-certificate-was-withdrawn = נשלל: התעודה בוטלה
 encryption-bad-the-signature-doesnt-match = לא תקין: החתימה אינה תואמת
@@ -123,6 +125,10 @@ encryption-issued-by-expires = { $kind } · הונפקה על ידי { $issuer }
 encryption-s-mime-certificates = תעודות S/MIME
 encryption-standard-v4 = רגיל (v4)
 encryption-modern-v6 = מודרני (v6)
+
+encryption-post-quantum-keys-are-readable-by = מעט אפליקציות דואר יכולות לקרוא כבר מפתחות פוסט-קוונטיים.
+
+encryption-post-quantum = פוסט-קוונטי
 encryption-key-type = סוג מפתח:
 encryption-modern-keys-arent-yet-readable-by = אפליקציות דואר רבות עדיין לא יכולות לקרוא מפתחות מודרניים.
 encryption-out-of-date-since-add-a = לא מעודכן מאז { $d }: הוסיפו חדש יותר

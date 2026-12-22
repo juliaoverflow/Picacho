@@ -1,0 +1,25 @@
+# Recipient rules (Settings → Composing → Recipient rules)
+
+Recipient rules (Settings → Composing → Recipient rules) are `manage/compose_rules.rs`, kept in `ComposeOptions::recipient_rules` (read leniently: `deserialize_rules` drops an unreadable entry rather than the preference, `ComposeRule::bounded` keeps names, patterns and signatures to `MAX_*`, and the backend reads only the rules and organization domains with `from_preference`, so another setting a later version wrote can't take them with it).
+A rule applies to listed addresses and domains (`parse_patterns`: addresses with their local part lowercased and unquoted, domains through `send_checks::normalize_domain`, subdomains included), to recipients inside or outside the organization (`send_checks::internal_domains`), or to everyone, optionally only for one sender (an account id or a sending address);
+it chooses a format, a signature (none or its own) and encryption (`Prefer` or `Require`, with OpenPGP, S/MIME or either).
+`Matcher` indexes the patterns by address and domain, so a message's recipients are matched by lookups (each recipient's domain and its parents);
+`resolve` gives an `Outcome`: per recipient the first rule (in order) that says something decides, then plain text wins over formatted, a rule's own signature over the usual one over none, and encryption is required with the kind every requiring rule allows (OpenPGP and S/MIME at once is a `Conflict`).
+Choices written by a later version fail closed (`#[serde(other)]`: an unknown encryption choice is `Require`, an unknown group requires it of everyone).
+`readiness` reports each recipient's `KeyState` both ways (`Keyring::encryption_state`, `Certificates::encryption_state`: usable until when, missing, expired, revoked);
+`blocked` says why a message can't go. Enforcement is `manage/rules_enforcement.rs`: `Backend::enforce_rules` runs at the top of `send_held_unrecorded`, before anything is prepared (so files are never shared as links once encryption is turned on), turning encryption on with the chosen kind, looking up missing OpenPGP keys first (`find_keys`), and refusing otherwise;
+every send path (scheduled, Outbox, server-held, rules' automatic replies and forwards, mail merges) goes through it.
+`rules_method` is the one decision for drafts and raw mail: it refreshes the required recipients' OpenPGP keys (`refresh_keys`: `sync::keys::lookup`, merged by `Keyring::refresh_from` only into keys kept, by fingerprint, after `verify_bindings`;
+rate-limited per address), reads `rules_readiness(recipients, fetch)` (S/MIME certificates through `Backend::smime_revocation` in `crl_files.rs`: hand-added lists, `CrlCache`, and with `fetch` the distribution points through `revocation::HttpFetcher`, CRLs only;
+issuers from `Certificates::known`, `Certificates::issuers` (kept by `learn_issuer` when `open_smime` learns a signer, only a carried certificate whose key verifies the signer's, bounded by `MAX_ISSUERS`) and `smime::mail_authorities`), applies `ComposeRule::check_revocation` (`Readiness::require_revocation_checks`, `Problem::Unchecked`), and looks up missing keys.
+`protect_raw_for_rules` encrypts finished messages sent as they are (`calendar::send_raw`, invitation answers before they're filed, read receipts in `extras.rs`, where JMAP's server-written MDN is skipped when it must be encrypted) with `openpgp::protect` or `smime::protect_with`;
+`check_rules_sendable` checks every guest of an invitation first. Redirects to such recipients (`redirect.rs`, `rule_ops::redirect_source`) go as attachments of a draft sent through `send`, unless `encrypted_already`.
+`Draft::rules` (`compose_rules::DraftRules`) keeps the format and encryption chosen by hand and what a rule changed;
+it travels in the Drafts copy's `X-Picacho-Options` as `rules=…` (`smtp::read_draft_rules`), and `start_rules` applies every rule to a reopened draft (its own `Draft::signature` as the one to swap), taking one without it as formatted by hand.
+`draft_upload` seals (or keeps on the device) a draft a rule protects (`rules_require_encryption`, reading half-written fields with `lenient_addresses`).
+The composer's side is `display/composer/rules.rs`: `schedule_rules` applies the outcome once the recipients settle (400 ms), `choose_sender` applies it at once;
+the format (unless chosen by hand) goes first so the signature is swapped (`composing::swap_signature`, then `swap_signature_lines` for text made from a formatted draft) in the format sent;
+required encryption is turned on and can't be turned off (`toggle_encrypt`, `toggle_protection_kind`), and is given back once no rule asks;
+keys are checked off the window's thread (`refresh_rules_readiness`) and shown in `rules_banner`;
+`rules_allow_send` looks keys up once and refuses with `blocked`'s reason; `rules_doubts` asks about formatting chosen by hand where a rule asks for plain text and about keys that end before a scheduled send.
+A composer moved to another place carries its state (`RulesState::carried`). Settings' list and form are `display/recipient_rules.rs`.

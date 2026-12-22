@@ -116,8 +116,6 @@ sync-proxy-webview-cannot-follow = تريد Proton التحقق من أنك أن
 network-set-by-organization = تحدد مؤسستك كيفية اتصال Picacho، لذا لا يمكن تغيير هذه الإعدادات هنا.
 network-organization-default = تقترح مؤسستك هذه الإعدادات؛ وحفظ إعداداتك يستبدلها.
 
-network-doh = DNS عبر HTTPS
-
 network-doh-explained = ابحث عن أسماء الخوادم عبر خدمة مشفّرة، فلا ترى شبكتك الخوادم التي يتصل بها Picacho.
 
 network-doh-service = الخدمة
@@ -131,3 +129,13 @@ network-doh-address = العنوان
 network-doh-address-caption = عنوان https للخدمة، مثل https://dns.example/dns-query.
 
 network-doh-tor = عند تشغيل Tor، يبحث Tor عن الأسماء بدلًا من ذلك.
+
+network-encrypted-dns = DNS مشفّر
+
+network-dns-protocol = البروتوكول
+
+network-dns-over-https = DNS عبر HTTPS
+
+network-dns-over-tls = DNS عبر TLS
+
+network-dot-address-caption = اسم الخدمة، مع المنفذ إن لم يكن 853، مثل dns.example أو dns.example:853.

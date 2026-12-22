@@ -23,6 +23,7 @@ use crate::sync::health::{self, Handshake, Protocol, Server};
 use crate::sync::trust::Upgrade;
 use std::time::Duration;
 
+mod blocklists;
 pub mod bundle;
 pub mod checks;
 pub mod redact;

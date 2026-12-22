@@ -384,6 +384,76 @@ impl CrlCache {
         std::fs::write(self.path(url), crl.to_pem()?)?;
         Ok(())
     }
+    /// RFC 8550 §2.1: keeps a list a message carried, for later checks of
+    /// `cert`, under each of its distribution points the list covers,
+    /// where it is `issuer`'s, current, and newer than the one kept there:
+    /// §6 warns that a sender can carry an older list, from before a
+    /// revocation. Whether one was kept.
+    pub fn keep_carried(
+        &self,
+        cert: &openssl::x509::X509Ref,
+        issuer: &openssl::x509::X509Ref,
+        crl: &openssl::x509::X509CrlRef,
+        now: i64,
+    ) -> bool {
+        if !current_from(crl, issuer, now) {
+            return false;
+        }
+        let issued = unix(crl.last_update());
+        let mut kept = false;
+        for url in crl_urls(cert) {
+            if matches!(scope(cert, crl, &url), Scope::Unrelated(_)) {
+                continue;
+            }
+            let newer = self
+                .fresh(&url, issuer, now)
+                .is_none_or(|old| unix(old.last_update()) < issued);
+            if newer && self.keep(&url, crl).is_ok() {
+                kept = true;
+            }
+        }
+        kept
+    }
+}
+
+/// RFC 8550 §2.1, §4.2: whether a list a message carried says `cert` was
+/// revoked. Only lists `issuer` signed, current and covering it count,
+/// and of those the newest (§6: an older one may predate a revocation).
+/// Nothing is fetched: what a list leaves out says nothing here.
+pub fn carried_revokes(
+    cert: &openssl::x509::X509Ref,
+    issuer: &openssl::x509::X509Ref,
+    crls: &[openssl::x509::X509Crl],
+    now: i64,
+) -> bool {
+    crls.iter()
+        .filter(|crl| {
+            current_from(crl, issuer, now) && !matches!(scope(cert, crl, ""), Scope::Unrelated(_))
+        })
+        .max_by_key(|crl| unix(crl.last_update()))
+        .is_some_and(|crl| {
+            matches!(
+                crl.get_by_cert(&cert.to_owned()),
+                openssl::x509::CrlStatus::Revoked(_)
+            )
+        })
+}
+
+/// `cert`'s issuer among `pool`: one whose key signed it. Names and key
+/// ids are anyone's to copy, so a list signed by a made-up "issuer" of
+/// the same name speaks for nothing.
+pub fn issuer_in<'a>(
+    cert: &openssl::x509::X509Ref,
+    pool: &'a [openssl::x509::X509],
+) -> Option<&'a openssl::x509::X509> {
+    let der = cert.to_der().ok();
+    pool.iter().find(|i| {
+        i.issued(cert) == openssl::x509::X509VerifyResult::OK
+            && i.to_der().ok() != der
+            && i.public_key()
+                .ok()
+                .is_some_and(|key| cert.verify(&key).unwrap_or(false))
+    })
 }
 
 /// A list as served: DER, as RFC 5280 §4.2.1.13 says it is over HTTP, or

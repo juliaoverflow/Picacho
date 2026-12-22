@@ -24,6 +24,8 @@ mod rscale;
 /// Series of events, tasks and journal entries made ahead of time
 /// (draft-ietf-calext-icalendar-series).
 pub mod series;
+/// Task Extensions (RFC 10051): estimates and status notes.
+pub mod task_ext;
 /// Travel time before an event (Apple's `X-APPLE-TRAVEL-DURATION`).
 pub mod travel;
 /// vCalendar 1.0 (`.vcs`, `text/x-vcalendar`) read as iCalendar.
@@ -44,9 +46,10 @@ pub enum PartStat {
     NeedsAction,
     /// Passed on to someone else (RFC 5545 §3.2.12).
     Delegated,
-    /// For tasks: done, or under way.
+    /// For tasks: done, under way, or not done after all (RFC 10051 §9.1).
     Completed,
     InProcess,
+    Failed,
 }
 
 impl PartStat {
@@ -59,6 +62,7 @@ impl PartStat {
             Self::Delegated => "DELEGATED",
             Self::Completed => "COMPLETED",
             Self::InProcess => "IN-PROCESS",
+            Self::Failed => "FAILED",
         }
     }
     pub fn parse(text: &str) -> Self {
@@ -69,6 +73,7 @@ impl PartStat {
             "DELEGATED" => Self::Delegated,
             "COMPLETED" => Self::Completed,
             "IN-PROCESS" => Self::InProcess,
+            "FAILED" => Self::Failed,
             _ => Self::NeedsAction,
         }
     }
@@ -82,6 +87,7 @@ impl PartStat {
             Self::Delegated => t!("sync-ical-delegated"),
             Self::Completed => t!("sync-ical-completed"),
             Self::InProcess => t!("sync-ical-in-progress"),
+            Self::Failed => t!("sync-ical-failed"),
         }
     }
 }
@@ -276,11 +282,12 @@ pub const WAITING: &str = "WAITING-ON-OTHERS";
 /// The property a waiting VTODO carries (`X-PICACHO-TASK-STATUS:WAITING`).
 const TASK_STATUS: &str = "X-PICACHO-TASK-STATUS";
 
-/// An open task's STATUS lines (RFC 5545 §3.8.1.11): IN-PROCESS kept,
-/// one waiting on others marked as `TASK_STATUS` says, else NEEDS-ACTION.
+/// An open task's STATUS lines (RFC 5545 §3.8.1.11): IN-PROCESS, and RFC
+/// 10051's PENDING and FAILED, kept; one waiting on others marked as
+/// `TASK_STATUS` says, else NEEDS-ACTION.
 fn open_task_status(e: &Event) -> Vec<String> {
     match e.status.as_str() {
-        "IN-PROCESS" => vec!["STATUS:IN-PROCESS".to_owned()],
+        "IN-PROCESS" | "PENDING" | "FAILED" => vec![format!("STATUS:{}", e.status)],
         WAITING => vec![
             "STATUS:NEEDS-ACTION".to_owned(),
             format!("{TASK_STATUS}:WAITING"),
@@ -2054,21 +2061,7 @@ fn parse_task_lines(lines: &[String]) -> Vec<Event> {
             if upper == "END:VTODO" {
                 let todo = inside.take().unwrap_or_default();
                 let source = todo.join("\r\n") + "\r\n";
-                let mut due = None;
-                let mut nested = 0;
-                for l in &todo[1..todo.len() - 1] {
-                    let u = l.to_ascii_uppercase();
-                    if u.starts_with("BEGIN:") {
-                        nested += 1;
-                    } else if u.starts_with("END:") {
-                        nested -= 1;
-                    } else if nested == 0
-                        && let Some((name, params, value)) = split_line(l)
-                        && name == "DUE"
-                    {
-                        due = parse_time(&value, &params);
-                    }
-                }
+                let due = task_ext::task_due(&todo);
                 // Parsed with a stand-in start, so `parse` keeps it.
                 let mut wrapped = vec!["BEGIN:VCALENDAR".to_owned()];
                 wrapped.extend(
@@ -2340,9 +2333,11 @@ pub fn update_task(e: &Event) -> String {
         let parent = name == "RELATED-TO" && names_parent(&params);
         let url = name == "URL" && !url_kept;
         let repeat = unrepeated && matches!(name.as_str(), "RDATE" | "EXDATE" | "EXRULE");
+        // RFC 5545 §3.6.2: DUE and DURATION never together.
+        let duration = name == "DURATION" && e.start != 0;
         if nested == 0
             && upper != "BEGIN:VTODO"
-            && (edited.contains(&name.as_str()) || parent || url || repeat)
+            && (edited.contains(&name.as_str()) || parent || url || repeat || duration)
         {
             continue;
         }
@@ -2405,6 +2400,7 @@ pub fn update_task(e: &Event) -> String {
             }
         }
     }
+    out.extend(task_ext::status_followed(&lines, e));
     out.push("END:VTODO".to_owned());
     out.iter().map(|l| fold(l)).collect()
 }

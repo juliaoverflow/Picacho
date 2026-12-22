@@ -315,6 +315,7 @@ fn action(
         Act::Discard => return Err(unsupported(t!("filters-act-delete"))),
         Act::Redirect(_) => return Err(unsupported(t!("filters-send-on"))),
         Act::Reject(_) => return Err(unsupported(t!("filters-act-refuse"))),
+        Act::Calendar(_) => return Err(unsupported(t!("filters-act-calendar"))),
     })
 }
 

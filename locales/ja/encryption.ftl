@@ -11,6 +11,8 @@ encryption-good = 正常
 
 encryption-untrusted-no-trusted-authority-vouches-for = 信頼されていません: 証明書を保証する信頼された認証局がありません
 
+encryption-weak-a-key-in-its-chain-is-too-short = 弱い: 証明書チェーン内の鍵が短すぎて信頼できません
+
 encryption-unverified-the-message-doesnt-include-the = 未検証: メッセージに証明書が含まれていません
 
 encryption-revoked-the-certificate-was-withdrawn = 失効: 証明書は取り消されています
@@ -201,6 +203,10 @@ encryption-s-mime-certificates = S/MIME 証明書
 encryption-standard-v4 = 標準（v4）
 
 encryption-modern-v6 = モダン（v6）
+
+encryption-post-quantum-keys-are-readable-by = 耐量子鍵を読み取れるメールアプリはまだ少数です。
+
+encryption-post-quantum = 耐量子
 
 encryption-key-type = 鍵の種類:
 

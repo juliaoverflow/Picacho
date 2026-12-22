@@ -35,6 +35,7 @@ reader-list-owner = 拥有者
 reader-list-archive = 归档
 reader-list-on-the-web = { $kind }（网页）
 reader-list-by-email = { $kind }（电子邮件）
+reader-view-in-archive = 在归档中查看
 reader-forward = 转发
 reader-open-in-new-window = @在新窗口中打开
 reader-archive-message = @归档邮件
@@ -165,6 +166,9 @@ reader-dmarc-report = DMARC 报告
 reader-dmarc-report-from = { $organization } 发来的 { $domain } DMARC 报告，{ $start } 至 { $end }
 reader-dmarc-report-totals = { $messages } 封邮件：{ $passed } 封通过 DMARC，{ $failed } 封未通过（{ $quarantined } 封被隔离，{ $rejected } 封被拒收）
 reader-dmarc-report-policy = 域名对未通过邮件的策略：{ $policy }，适用于其中 { $percent }%
+reader-dmarc-report-policy-all = 域名对未通过邮件的策略：{ $policy }
+reader-dmarc-report-policy-testing = 域名对未通过邮件的策略：{ $policy }，处于测试模式
+reader-dmarc-report-nonexistent = 不存在的子域名：{ $policy }
 reader-report-domain = 域名
 reader-report-policy = 策略
 reader-report-successful = 成功
@@ -184,6 +188,62 @@ reader-report-delivered = 已投递
 reader-report-quarantined = 已隔离
 reader-report-rejected = 已拒收
 reader-report-more = 另有 { $n } 项未显示
+
+reader-feedback-report = 反馈报告
+
+reader-feedback-report-kind = { $kind ->
+        [abuse] 垃圾邮件举报
+        [fraud] 欺诈举报
+        [virus] 病毒报告
+        [not-spam] 非垃圾邮件报告
+        [auth-failure] 身份验证失败报告
+        *[other] 反馈报告
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] 有收件人将一封邮件标记为垃圾邮件。
+        [fraud] 有收件人将一封邮件举报为欺诈或网络钓鱼。
+        [virus] 有邮件被报告携带病毒。
+        [not-spam] 有收件人将一封邮件标记为非垃圾邮件。
+        [auth-failure] 一封邮件未通过发件人检查（DKIM、SPF 或 DMARC）。
+        *[other] 邮件服务商发来了关于一封邮件的反馈。
+    }
+
+reader-feedback-detail = 项目
+
+reader-feedback-value = 值
+
+reader-feedback-from = 发件人
+
+reader-feedback-to = 收件人
+
+reader-feedback-subject = 主题
+
+reader-feedback-sent = 发送时间
+
+reader-feedback-message-id = 邮件 ID
+
+reader-feedback-envelope-from = 信封发件人
+
+reader-feedback-envelope-to = 信封收件人
+
+reader-feedback-arrived = 接收时间
+
+reader-feedback-failed-check = 未通过的检查
+reader-feedback-unaligned = 未对齐
+reader-feedback-dkim-signature = DKIM 签名
+reader-feedback-spf-record = SPF 记录
+reader-feedback-delivery = 投递
+
+reader-feedback-link = 链接
+
+reader-feedback-auth-results = 身份验证结果
+
+reader-feedback-incidents = 举报次数
+
+reader-feedback-reported-by = 举报方
+
+reader-feedback-reported-with = 举报软件
 
 reader-keep-on-server = 保存到服务器
 
@@ -255,3 +315,16 @@ tuta-report-asked-title = { $count ->
 tuta-report-asked-body = 这样 Tuta 就能读取这些邮件（且仅限这些邮件），以改进其垃圾邮件过滤器。
 
 tuta-report-asked-report = 举报
+
+reader-expired-on = 已于 { $date } 过期
+
+reader-expired = 已过期
+
+reader-reactions = 回应
+reader-reacted = 回应：{ $emoji }
+reader-reaction-chip = { $emoji }，{ $count } 个回应
+reader-reaction-you = 你
+reader-reaction-add = 添加回应
+reader-reaction-more = 更多表情
+reader-reaction-fewer = 收起表情
+reader-reaction-failed = 回应未发送：{ $error }

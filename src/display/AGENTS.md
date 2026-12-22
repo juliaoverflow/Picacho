@@ -1,6 +1,22 @@
 # src/display (also applies to src/display-mobile)
 
-GPUI views. Shared state and `Action`s are in `ui.rs` (`MailApp`). `display-mobile` is a child module of `ui` and renders the same state, so don't fork logic into it.
+GPUI views. Shared state (`MailApp`) and `Action`s are in `ui/`. `display-mobile` is a child module of `ui` and renders the same state, so don't fork logic into it.
+
+`ui.rs` only declares `ui`'s modules, its imports and the `actions!` key actions. Under `ui/`:
+
+- `state.rs`: the `MailApp` struct and its text inputs; `action.rs`: `Action`; `types.rs`: constants, `Colors`, `Modal`, `Page`, `Entry` and the other small types; `helpers.rs`: free functions (formatting, menus' geometry, spinners, key bindings); `launch.rs`: `run`, `new_backend`, the main window and menus.
+  `ui.rs` re-exports them (`pub use state::*` …), so `ui::MailApp` and `ui::run` keep their paths. Items are a level wider than they look (`pub(super)` is `ui`, `pub(in crate::display)` is `display`), and the globs cap each at its own.
+  A name that `gpui::*` also exports needs a named import in `ui.rs`, as `Action` has.
+
+`MailApp`'s methods are in `ui/<area>.rs`, one `impl MailApp` each, `pub(super)` so the rest of `ui` can call them:
+
+- `startup` (construction), `lifecycle` (activation, closing), `preferences` (language, motion, theme, tray), `render`
+- `list_loading` (filters, search, judging, counts), `list_view`, `selection`, `sidebar`, `mailbox_sync`, `inbox_watch` (new mail, notifications)
+- `dispatch` (`handle` for every `Action`), `mail_actions` (apply, undo, move, label, erase), `folder_menus`, `mail_menus`, `notices` (toasts, background tasks)
+- `setup_flow` and `setup_screens` (adding accounts), `account_settings`, `message_tools` (source, sender checks, attachments), `controls` (buttons, fields, links, top bar), `modals` (popup menus, dialogs)
+- Tests: `ui/tests.rs`.
+
+A new method goes in the matching file, or a new one. The files in `scripts/size-limits.txt` (`ui.rs` among them) may not grow.
 
 - No literal interface text: use `t!("id")` or `t!("id", name = value)`, with messages in `locales/en/<view>.ftl` (see `locales/AGENTS.md`).
 - `render` must be cheap: no SQLite, no copying bodies (use `selected_ref()`, `reading_options`, `loaded_unread`), no repeating animations. Do work on the background executor. See "Frame budget" in `docs/DISPLAY.md`.

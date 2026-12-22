@@ -1127,6 +1127,9 @@ pub(crate) struct Leaf {
     pub(crate) filename: Option<String>,
     pub(crate) attachment: bool,
     pub(crate) content_id: Option<String>,
+    /// A part of a multipart/multilingual (RFC 8255): its preface or one
+    /// of its languages.
+    pub(crate) multilingual: bool,
 }
 /// The leaves of a message's structure, depth first.
 pub(crate) fn structure(session: &mut ImapSession, uid: u32) -> Result<Vec<Leaf>> {
@@ -1340,9 +1343,11 @@ pub(crate) fn encrypted_part(mime: &str, filename: Option<&str>) -> bool {
 /// ahead of time. Encrypted mail is read whole, as its text is inside, and
 /// so is mail the server didn't break into its parts (`is_undescribed`).
 pub(crate) fn carries_files(leaves: &[Leaf]) -> bool {
+    // A multilingual message's languages are parts of their own, not
+    // files: it downloads whole, to be read in the person's language.
     !leaves
         .iter()
-        .any(|l| l.is_encrypted() || l.is_undescribed())
+        .any(|l| l.is_encrypted() || l.is_undescribed() || l.multilingual)
         && leaves.iter().any(|l| !l.is_text() && !l.is_signature())
 }
 fn leaves(bs: &BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>) {
@@ -1354,11 +1359,17 @@ fn leaves(bs: &BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>) {
         }
     };
     match bs {
-        BodyStructure::Multi { bodies, .. } => {
+        BodyStructure::Multi {
+            bodies, subtype, ..
+        } => {
+            let multilingual = text_of(subtype).eq_ignore_ascii_case("multilingual");
             for (i, body) in bodies.as_ref().iter().enumerate() {
                 match body {
                     BodyStructure::Multi { .. } => leaves(body, &section(i), out),
-                    BodyStructure::Single { .. } => out.push(leaf(body, section(i))),
+                    BodyStructure::Single { .. } => out.push(Leaf {
+                        multilingual,
+                        ..leaf(body, section(i))
+                    }),
                 }
             }
         }
@@ -1438,6 +1449,7 @@ fn leaf(bs: &BodyStructure<'_>, section: String) -> Leaf {
         filename,
         attachment,
         content_id: id.0.as_ref().map(text_of),
+        multilingual: false,
     }
 }
 /// A parameter in RFC 2231's forms, from a server's BODYSTRUCTURE:
@@ -1789,6 +1801,16 @@ mod tests {
         );
         assert_eq!(leaves[1].filename.as_deref(), Some("minutes.pdf"));
         assert!(leaves[1].attachment && carries_files(&leaves));
+        assert!(!leaves.iter().any(|l| l.multilingual));
+        // A multilingual message (RFC 8255): its languages are message
+        // parts, not files, so it's read whole.
+        let multilingual = leaves_of_text(
+            r#"(("text" "plain" ("charset" "utf-8") NIL NIL "7bit" 40 1 NIL NIL NIL NIL)("message" "rfc822" NIL NIL NIL "7bit" 60 ("Mon, 1 Jan 2024 00:00:00 +0000" "Hello" NIL NIL NIL NIL NIL NIL NIL NIL) ("text" "plain" ("charset" "us-ascii") NIL NIL "7bit" 5 1 NIL NIL NIL NIL) 3 NIL NIL ("en") NIL) "multilingual" ("boundary" "b") NIL NIL NIL)"#,
+        )
+        .unwrap();
+        assert_eq!(multilingual.len(), 2);
+        assert!(multilingual.iter().all(|l| l.multilingual));
+        assert!(!carries_files(&multilingual));
         // Outlook's multipart described as one part, its size -1: read
         // whole, not taken for an attachment.
         let outlook = leaves_of_text(

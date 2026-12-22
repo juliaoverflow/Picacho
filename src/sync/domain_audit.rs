@@ -1,9 +1,10 @@
 //! The DNS records that say who may send mail as a domain, read for the
 //! domain's own owner to check (Settings → the account → Domain health,
 //! and Diagnostics): SPF (RFC 7208), DKIM keys (RFC 6376, RFC 8463) and
-//! DMARC (RFC 7489), each parsed and judged as receivers would. The
-//! domain's MX, MTA-STS, DANE, TLS-RPT, BIMI and WKD are checked beside
-//! these, in `manage::diagnostics::checks`.
+//! DMARC (RFC 9989, DMARCbis, found by its DNS tree walk, with report
+//! addresses checked as RFC 9990 §4 has it), each parsed and judged as
+//! receivers would. The domain's MX, MTA-STS, DANE, TLS-RPT, BIMI and WKD
+//! are checked beside these, in `manage::diagnostics::checks`.
 //!
 //! Only DNS questions are asked here, several at once on the DNS runtime
 //! (`auth::txt_many`), every answer bounded: a record is kept to
@@ -439,17 +440,36 @@ pub(crate) fn dkim(domain: &str, selectors: &[String]) -> anyhow::Result<Vec<Dki
     }
 }
 
+/// The most labels a DMARC tree walk starts below (RFC 9989 §4.10): a
+/// longer name is cut to this many after its own lookup.
+const TREE_WALK_LABELS: usize = 7;
+
 /// A domain's DMARC policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Dmarc {
     pub(crate) record: String,
-    /// Where it was found: the domain, or its organizational domain.
+    /// Where it was found: the domain, its organizational domain, or the
+    /// public suffix domain above it (`psd=y`).
     pub(crate) at: String,
+    /// The domain's organizational domain, as the tree walk found it
+    /// (RFC 9989 §4.10.2).
+    pub(crate) organization: String,
     /// `none`, `quarantine` or `reject`; empty where it names none
     /// (invalid).
     pub(crate) policy: String,
     pub(crate) subdomain_policy: String,
+    /// `np`: the policy for subdomains that don't exist (RFC 9989 §4.7).
+    pub(crate) nonexistent_policy: String,
+    /// `t=y`: the policy is being tested, and receivers apply one a step
+    /// milder (RFC 9989 §4.7).
+    pub(crate) testing: bool,
+    /// `psd=y` or `psd=n` (RFC 9989 §4.7); `None` for `u`, the default.
+    pub(crate) psd: Option<bool>,
+    /// RFC 7489's `pct`, which RFC 9989 dropped for `t`: receivers still
+    /// following RFC 7489 apply the policy to this share of failing mail.
     pub(crate) percent: u8,
+    /// Whether the record has `pct` at all.
+    pub(crate) has_percent: bool,
     pub(crate) rua: Vec<String>,
     pub(crate) ruf: Vec<String>,
     /// Strict alignment (`s`), else relaxed.
@@ -463,7 +483,9 @@ pub(crate) struct Dmarc {
 impl Dmarc {
     pub(crate) fn grade(&self) -> Grade {
         match self.policy.as_str() {
-            "reject" | "quarantine" if self.percent == 100 && self.unauthorized.is_empty() => {
+            "reject" | "quarantine"
+                if self.percent == 100 && !self.testing && self.unauthorized.is_empty() =>
+            {
                 Grade::Good
             }
             "reject" | "quarantine" | "none" => Grade::Weak,
@@ -500,7 +522,19 @@ pub(crate) fn parse_dmarc(record: &str) -> Option<Dmarc> {
         match k.trim().to_ascii_lowercase().as_str() {
             "p" => out.policy = v.to_ascii_lowercase(),
             "sp" => out.subdomain_policy = v.to_ascii_lowercase(),
-            "pct" => out.percent = v.parse::<u8>().ok().filter(|p| *p <= 100).unwrap_or(100),
+            "np" => out.nonexistent_policy = v.to_ascii_lowercase(),
+            "t" => out.testing = v.eq_ignore_ascii_case("y"),
+            "psd" => {
+                out.psd = match v.to_ascii_lowercase().as_str() {
+                    "y" => Some(true),
+                    "n" => Some(false),
+                    _ => None,
+                }
+            }
+            "pct" => {
+                out.has_percent = true;
+                out.percent = v.parse::<u8>().ok().filter(|p| *p <= 100).unwrap_or(100)
+            }
             "rua" => out.rua = uris(v),
             "ruf" => out.ruf = uris(v),
             "adkim" => out.strict_dkim = v.eq_ignore_ascii_case("s"),
@@ -537,48 +571,121 @@ fn mailto_domain(uri: &str) -> Option<String> {
     crate::sync::mta_sts::is_domain(&domain).then_some(domain)
 }
 
-/// Whether two domains share an organizational domain (so reports may go
-/// from one to the other without the other's say-so).
-fn same_organization(a: &str, b: &str) -> bool {
-    let org = |d: &str| psl::domain_str(d).unwrap_or(d).to_owned();
-    org(a) == org(b)
+/// The names a DMARC tree walk from `domain` looks up (RFC 9989 §4.10):
+/// the domain, then (cut to `TREE_WALK_LABELS` labels where longer) each
+/// parent up to the top-level domain, at most eight in all.
+fn tree_walk(domain: &str) -> Vec<String> {
+    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
+    let mut out = vec![labels.join(".")];
+    let mut from = if labels.len() > TREE_WALK_LABELS + 1 {
+        labels.len() - TREE_WALK_LABELS
+    } else {
+        1
+    };
+    while from < labels.len() {
+        out.push(labels[from..].join("."));
+        from += 1;
+    }
+    out
 }
 
-/// `domain`'s DMARC policy: at `_dmarc.<domain>`, else its organizational
-/// domain's (§6.6.3). `None` where neither publishes one. Report
+/// What a tree walk's records (one per name looked up, `walk[0]` the
+/// domain's own; `None` where a name has none, or several) say: the record
+/// that applies and where it is (RFC 9989 §4.10.1), and the organizational
+/// domain (§4.10.2). `None` where no name has a record.
+fn walk_result(walk: &[(String, Option<Dmarc>)]) -> Option<(String, Dmarc, String)> {
+    // The walk stops at a record saying whether it is a public suffix's.
+    let end = walk
+        .iter()
+        .position(|(_, d)| d.as_ref().is_some_and(|d| d.psd.is_some()))
+        .map_or(walk.len(), |i| i + 1);
+    let walk = &walk[..end];
+    let found: Vec<(usize, &Dmarc)> = walk
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, d))| d.as_ref().map(|d| (i, d)))
+        .collect();
+    let (last, _) = *found.last()?;
+    let organization = match found.iter().find(|(_, d)| d.psd.is_some()) {
+        Some((i, d)) if d.psd == Some(false) => walk[*i].0.clone(),
+        // A public suffix's record: the name one label below it.
+        Some((i, _)) if *i > 0 => {
+            let start: Vec<&str> = walk[0].0.split('.').collect();
+            let below = walk[*i].0.split('.').count() + 1;
+            start[start.len().saturating_sub(below)..].join(".")
+        }
+        Some(_) => walk[0].0.clone(),
+        None => walk[last].0.clone(),
+    };
+    let (at, record) = match &walk[0].1 {
+        Some(own) => (walk[0].0.clone(), own.clone()),
+        None => match walk.iter().find(|(name, _)| *name == organization) {
+            Some((name, Some(d))) => (name.clone(), d.clone()),
+            _ => (walk[last].0.clone(), found.last()?.1.clone()),
+        },
+    };
+    Some((at, record, organization))
+}
+
+/// The tree walk from `domain`, looked up: each name with its record.
+/// A name DNS didn't answer for counts as having none, unless none did.
+fn walked(domain: &str) -> anyhow::Result<Vec<(String, Option<Dmarc>)>> {
+    let names = tree_walk(domain);
+    let queries: Vec<String> = names.iter().map(|d| format!("_dmarc.{d}")).collect();
+    let mut first_error = None;
+    let mut walk = Vec::new();
+    for (name, answer) in names.into_iter().zip(auth::txt_many(&queries)) {
+        let record = match answer {
+            // §4.10 step 2: several records at one name are as none.
+            Ok(txt) => dmarc_record(&txt).ok().flatten(),
+            Err(e) => {
+                first_error.get_or_insert(e);
+                None
+            }
+        };
+        walk.push((name, record));
+    }
+    match first_error {
+        Some(e) if walk.iter().all(|(_, d)| d.is_none()) => Err(e),
+        _ => Ok(walk),
+    }
+}
+
+/// `domain`'s organizational domain (RFC 9989 §4.10.2): itself where no
+/// name up its tree has a record.
+fn organizational_domain(domain: &str) -> anyhow::Result<String> {
+    let walk = walked(domain)?;
+    Ok(walk_result(&walk).map_or_else(|| domain.to_ascii_lowercase(), |(.., org)| org))
+}
+
+/// `domain`'s DMARC policy (RFC 9989 §4.10.1): at `_dmarc.<domain>`, else
+/// at its organizational domain or the public suffix domain above it, as
+/// the DNS tree walk finds them. `None` where none publishes one. Report
 /// addresses at other organizations are checked for their consent.
 pub(crate) fn dmarc(domain: &str) -> anyhow::Result<Option<Dmarc>> {
-    let mut candidates = vec![domain.to_owned()];
-    if let Some(org) = psl::domain_str(domain)
-        && org != domain
-    {
-        candidates.push(org.to_owned());
-    }
-    let names: Vec<String> = candidates.iter().map(|d| format!("_dmarc.{d}")).collect();
-    let mut found = None;
-    for (at, answer) in candidates.iter().zip(auth::txt_many(&names)) {
-        match dmarc_record(&answer?) {
-            Ok(Some(mut d)) => {
-                d.at = at.clone();
-                found = Some(d);
-                break;
-            }
-            Ok(None) => continue,
-            // §6.6.3: several records are as none, and the search stops.
-            Err(()) => return Ok(None),
-        }
-    }
-    let Some(mut found) = found else {
+    let walk = walked(domain)?;
+    let Some((at, mut found, organization)) = walk_result(&walk) else {
         return Ok(None);
     };
-    // §7.1: a report address at another organization must publish
-    // `<domain>._report._dmarc.<its domain>` agreeing to take them.
-    let outside: Vec<(String, String)> = found
+    found.at = at;
+    found.organization = organization;
+    // RFC 9990 §4: a report address whose organizational domain isn't the
+    // policy's must publish `<domain>._report._dmarc.<its host>` agreeing
+    // to take them.
+    let mut outside: Vec<(String, String)> = Vec::new();
+    for (uri, host) in found
         .rua
         .iter()
         .filter_map(|u| mailto_domain(u).map(|d| (u.clone(), d)))
-        .filter(|(_, d)| !same_organization(d, &found.at))
-        .collect();
+    {
+        let same = host == found.organization
+            || host.ends_with(&format!(".{}", found.organization))
+                && organizational_domain(&host).is_ok_and(|org| org == found.organization);
+        if !same {
+            outside.push((uri, host));
+        }
+    }
     if !outside.is_empty() {
         let names: Vec<String> = outside
             .iter()
@@ -792,14 +899,109 @@ mod tests {
     }
 
     #[test]
+    fn dmarcbis_tags_read_and_testing_isnt_enforcing() {
+        let d = parse_dmarc("v=DMARC1; p=reject; np=Reject; t=y; psd=n").unwrap();
+        assert!(d.testing && !d.has_percent);
+        assert_eq!(
+            (d.nonexistent_policy.as_str(), d.psd),
+            ("reject", Some(false))
+        );
+        assert_eq!(d.grade(), Grade::Weak);
+        assert!(
+            parse_dmarc("v=DMARC1; p=reject; pct=100")
+                .unwrap()
+                .has_percent
+        );
+    }
+
+    #[test]
+    fn tree_walks_go_up_at_most_eight_names() {
+        assert_eq!(
+            tree_walk("Mail.Example.com."),
+            ["mail.example.com", "example.com", "com"]
+        );
+        // RFC 9989 §4.10's example: past seven labels, straight to seven.
+        assert_eq!(
+            tree_walk("a.b.c.d.e.f.g.h.i.j.mail.example.com"),
+            [
+                "a.b.c.d.e.f.g.h.i.j.mail.example.com",
+                "g.h.i.j.mail.example.com",
+                "h.i.j.mail.example.com",
+                "i.j.mail.example.com",
+                "j.mail.example.com",
+                "mail.example.com",
+                "example.com",
+                "com",
+            ]
+        );
+        assert_eq!(tree_walk("a.b.c.d.e.f.g.h").len(), 8);
+    }
+
+    #[test]
+    fn tree_walks_settle_the_policy_and_organization() {
+        let rec = |r: &str| parse_dmarc(r);
+        let walk = |names: &[(&str, Option<&str>)]| -> Vec<(String, Option<Dmarc>)> {
+            names
+                .iter()
+                .map(|(n, r)| (n.to_string(), r.and_then(rec)))
+                .collect()
+        };
+        // RFC 9989 B.4.2: the highest record is the organization's, and
+        // its policy applies to a name without its own.
+        let deep = walk(&[
+            ("k.example.com", None),
+            ("example.com", Some("v=DMARC1; p=reject")),
+            ("com", None),
+        ]);
+        let (at, d, org) = walk_result(&deep).unwrap();
+        assert_eq!(
+            (at.as_str(), d.policy.as_str(), org.as_str()),
+            ("example.com", "reject", "example.com")
+        );
+        // A name's own record applies, the organization still the highest.
+        let own = walk(&[
+            ("signing.example.com", Some("v=DMARC1; p=none")),
+            ("example.com", Some("v=DMARC1; p=reject")),
+            ("com", None),
+        ]);
+        let (at, d, org) = walk_result(&own).unwrap();
+        assert_eq!(
+            (at.as_str(), d.policy.as_str(), org.as_str()),
+            ("signing.example.com", "none", "example.com")
+        );
+        // B.4.3: below a public suffix's record (psd=y), the name under it.
+        let psd = walk(&[
+            ("mail.mega.bank.example", None),
+            ("mega.bank.example", None),
+            ("bank.example", Some("v=DMARC1; p=reject; psd=y")),
+            ("example", None),
+        ]);
+        let (at, _, org) = walk_result(&psd).unwrap();
+        assert_eq!(
+            (at.as_str(), org.as_str()),
+            ("bank.example", "mega.bank.example")
+        );
+        // psd=n: that name is the organization, and the walk stops there.
+        let stop = walk(&[
+            ("a.mail.example.com", None),
+            ("mail.example.com", Some("v=DMARC1; p=quarantine; psd=n")),
+            ("example.com", Some("v=DMARC1; p=none")),
+        ]);
+        let (at, d, org) = walk_result(&stop).unwrap();
+        assert_eq!(
+            (at.as_str(), d.policy.as_str(), org.as_str()),
+            ("mail.example.com", "quarantine", "mail.example.com")
+        );
+        assert!(walk_result(&walk(&[("example.org", None), ("org", None)])).is_none());
+    }
+
+    #[test]
     fn report_addresses_name_their_domain() {
         assert_eq!(
             mailto_domain("mailto:d@Rua.Example!10m").as_deref(),
             Some("rua.example")
         );
         assert_eq!(mailto_domain("https://r.example/"), None);
-        assert!(same_organization("mail.example.com", "example.com"));
-        assert!(!same_organization("example.com", "example.net"));
     }
 
     #[test]

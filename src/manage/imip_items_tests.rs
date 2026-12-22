@@ -307,3 +307,175 @@ fn tasks_by_mail_are_added_and_cancelled_by_their_organizer_only() -> Result<()>
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// RFC 10051 §9.1: a task assigned to you that you couldn't do tells its
+/// organizer (PARTSTAT=FAILED), from its card or from the Tasks view.
+#[test]
+fn a_failed_assigned_task_tells_its_organizer() -> Result<()> {
+    use crate::manage::backend::calendar::tasks::TaskStatus;
+    let (port, _server) = crate::sync::dav::test_server(64, move |method, _, _| {
+        match method {
+        "PROPFIND" => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name=\"VTODO\"/></c:supported-calendar-component-set></d:prop></d:propstat></d:response></d:multistatus>".into()),
+        "PUT" => ("201 Created", String::new()),
+        _ => ("404 Not Found", String::new()),
+    }
+    });
+    let (cert, acceptor) = crate::manage::backend::protocol_tests_tls()?;
+    let (mut b, mut a, path) = backend()?;
+    b.test_certificate = Some(cert);
+    a.smtp_host = "localhost".into();
+    a.smtp_tls = Some(true);
+    b.store.set_preference(
+        "calendar_server",
+        &serde_json::to_string(&crate::sync::caldav::Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        })?,
+    )?;
+    let cals = crate::sync::caldav::calendars(
+        &b.calendar_server().unwrap(),
+        "secret",
+        b.tls_connector()?.into(),
+    )?;
+    b.store
+        .set_preference("calendars", &serde_json::to_string(&cals)?)?;
+    let assigned = TASK.replace("METHOD:PUBLISH", "METHOD:REQUEST").replace(
+        "END:VTODO",
+        "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:ana@example.org\r\nEND:VTODO",
+    );
+    let request = mail(&b, &a, "t5", "bo@example.se", &assigned)?;
+    let sent = |b: &Backend, a: &mut Account, act: &dyn Fn(&Backend, &Account)| -> Result<String> {
+        let (port, server) = smtp_sink(acceptor.clone())?;
+        a.smtp_port = port;
+        b.store.save_account(a)?;
+        act(b, a);
+        Ok(server.join().unwrap())
+    };
+    // Accepted from its card: kept, to do.
+    let accepted = sent(&b, &mut a, &|b, a| {
+        b.answer_task(a, &request, ical::PartStat::Accepted)
+            .unwrap();
+    })?;
+    assert!(accepted.contains("RCPT TO:<bo@example.se>"), "{accepted}");
+    assert_ne!(b.calendar_tasks()[0].event.status, "FAILED");
+    // Marked failed on the Board: Bo is told, and Ana's part says so.
+    let failed = sent(&b, &mut a, &|b, _| {
+        assert!(b.set_task_status("report", TaskStatus::Failed).unwrap());
+    })?;
+    assert!(failed.contains("RCPT TO:<bo@example.se>"), "{failed}");
+    assert!(
+        failed.contains("Subject: Failed: Write the report"),
+        "{failed}"
+    );
+    let kept = b.calendar_tasks().remove(0).event;
+    assert_eq!(kept.status, "FAILED");
+    assert!(kept.source.contains("PARTSTAT=FAILED"), "{}", kept.source);
+    assert_eq!(b.invitation_answer("report"), Some(ical::PartStat::Failed));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 10051 §10.4: an assignee's answer to a task you organize is noted
+/// on it, and its TASK-MODE completes or fails it.
+#[test]
+fn answers_to_tasks_you_organize_follow_their_task_mode() -> Result<()> {
+    let (port, _server) = crate::sync::dav::test_server(64, move |method, _, _| {
+        match method {
+        "PROPFIND" => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name=\"VTODO\"/></c:supported-calendar-component-set></d:prop></d:propstat></d:response></d:multistatus>".into()),
+        "PUT" => ("201 Created", String::new()),
+        _ => ("404 Not Found", String::new()),
+    }
+    });
+    let (mut b, a, path) = backend()?;
+    b.test_dmarc_pass = vec!["bo@example.se".into(), "cy@example.se".into()];
+    b.store.save_account(&a)?;
+    b.store.set_preference(
+        "calendar_server",
+        &serde_json::to_string(&crate::sync::caldav::Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        })?,
+    )?;
+    let cals = crate::sync::caldav::calendars(
+        &b.calendar_server().unwrap(),
+        "secret",
+        b.tls_connector()?.into(),
+    )?;
+    b.store
+        .set_preference("calendars", &serde_json::to_string(&cals)?)?;
+    let organized = |uid: &str, mode: &str, due: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:20261201T090000Z\r\n\
+SUMMARY:Move\r\n{due}TASK-MODE:{mode}\r\nORGANIZER:mailto:ana@example.org\r\n\
+ATTENDEE;PARTSTAT=ACCEPTED:mailto:bo@example.se\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:cy@example.se\r\n\
+END:VTODO\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let tasks = [
+        organized("move", "AUTOMATIC", ""),
+        organized("late", "AUTOMATIC-FAILURE", "DUE:20200101T000000Z\r\n"),
+    ]
+    .iter()
+    .flat_map(|t| ical::parse_tasks(t))
+    .collect();
+    b.import_tasks(tasks, None, None)?;
+    let reply = |who: &str, status: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VTODO\r\nUID:move\r\nDTSTAMP:20261202T090000Z\r\n\
+ORGANIZER:mailto:ana@example.org\r\nATTENDEE;PARTSTAT={status}:mailto:{who}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let kept = |b: &Backend, uid: &str| {
+        b.calendar_tasks()
+            .into_iter()
+            .chain(b.completed_tasks())
+            .find(|t| t.event.uid == uid)
+            .unwrap()
+            .event
+    };
+    // Someone else can't answer for Bo.
+    let forged = mail(
+        &b,
+        &a,
+        "r0",
+        "eve@evil.example",
+        &reply("bo@example.se", "COMPLETED"),
+    )?;
+    assert!(b.apply_task_reply(&a, &forged).is_err());
+    // Bo's done; Cy isn't yet.
+    let bo = mail(
+        &b,
+        &a,
+        "r1",
+        "bo@example.se",
+        &reply("bo@example.se", "COMPLETED"),
+    )?;
+    assert_eq!(b.apply_task_reply(&a, &bo)?, "bo@example.se: completed");
+    let t = kept(&b, "move");
+    assert!(!t.completed);
+    assert!(
+        t.source.contains("PARTSTAT=COMPLETED:mailto:bo@example.se"),
+        "{}",
+        t.source
+    );
+    // Cy couldn't: AUTOMATIC fails it.
+    let cy = mail(
+        &b,
+        &a,
+        "r2",
+        "cy@example.se",
+        &reply("cy@example.se", "FAILED"),
+    )?;
+    b.apply_task_reply(&a, &cy)?;
+    assert_eq!(kept(&b, "move").status, "FAILED");
+    // Past due undone: failed by the sweep, once.
+    assert_eq!(b.fail_overdue_tasks()?, 1);
+    assert_eq!(kept(&b, "late").status, "FAILED");
+    assert_eq!(b.fail_overdue_tasks()?, 0);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

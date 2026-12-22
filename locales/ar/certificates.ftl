@@ -16,6 +16,7 @@ trust-hint-settings = للوثوق بها، راجع الإعدادات ← ال
 trust-exception-mismatch = عرض { $host }:{ $port } شهادة مختلفة عن التي وثقت بها له (SHA-256 { $found }). إذا استُبدلت شهادة الخادم، فافحصها مرة أخرى من الإعدادات ← الشبكة ← الشهادات.
 trust-exception-unverifiable-with-client-certificate = لا تذهب شهادة العميل لديك إلا إلى خادم جرى التحقق منه أولًا، وشهادة { $host }، الموثوق بها باستثناء، لا يمكن التحقق منها بمفردها (فهي منتهية الصلاحية أو ليست موقّعة ذاتيًا)؛ لم يتم الاتصال. اطلب شهادة يمكن التحقق منها، أو أضف الجهة التي أصدرتها من الإعدادات ← الشبكة ← الشهادات.
 trust-no-certificate = لم يعرض الخادم أي شهادة.
+trust-encrypted-hello-refused = رفض { $host } الاتصال الذي يخفي اسمه (Encrypted Client Hello).
 trust-certificate-changed = عرض { $host } شهادة مختلفة في اتصال ثانٍ؛ حاول مرة أخرى
 trust-unknown-destination = تعذّر على Picacho معرفة الخادم الذي يتصل به هذا الاتصال
 trust-handshake-failed = تعذّر إعداد الاتصال الآمن: { $error }

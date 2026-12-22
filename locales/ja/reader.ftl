@@ -66,6 +66,7 @@ reader-list-archive = アーカイブ
 reader-list-on-the-web = { $kind }（Web）
 
 reader-list-by-email = { $kind }（メール）
+reader-view-in-archive = アーカイブで表示
 
 reader-forward = 転送
 
@@ -278,6 +279,9 @@ reader-dmarc-report = DMARC レポート
 reader-dmarc-report-from = { $organization } からの { $domain } の DMARC レポート（{ $start }〜{ $end }）
 reader-dmarc-report-totals = { $messages } 件：DMARC 合格 { $passed } 件、不合格 { $failed } 件（隔離 { $quarantined } 件、拒否 { $rejected } 件）
 reader-dmarc-report-policy = 不合格メールに対するドメインのポリシー：{ $policy }（{ $percent }% に適用）
+reader-dmarc-report-policy-all = 不合格メールに対するドメインのポリシー：{ $policy }
+reader-dmarc-report-policy-testing = 不合格メールに対するドメインのポリシー：{ $policy }（テストモード）
+reader-dmarc-report-nonexistent = 存在しないサブドメイン：{ $policy }
 reader-report-domain = ドメイン
 reader-report-policy = ポリシー
 reader-report-successful = 成功
@@ -297,6 +301,62 @@ reader-report-delivered = 配信
 reader-report-quarantined = 隔離
 reader-report-rejected = 拒否
 reader-report-more = ほか { $n } 件は非表示
+
+reader-feedback-report = フィードバックレポート
+
+reader-feedback-report-kind = { $kind ->
+        [abuse] 迷惑メール報告
+        [fraud] 詐欺報告
+        [virus] ウイルス報告
+        [not-spam] 迷惑メールではない報告
+        [auth-failure] 認証失敗レポート
+        *[other] フィードバックレポート
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] 受信者がメッセージを迷惑メールに指定しました。
+        [fraud] 受信者がメッセージを詐欺またはフィッシングとして報告しました。
+        [virus] メッセージにウイルスが含まれていると報告されました。
+        [not-spam] 受信者がメッセージを迷惑メールではないと指定しました。
+        [auth-failure] メッセージが送信者の確認（DKIM、SPF、DMARC）に失敗しました。
+        *[other] メールプロバイダーがメッセージについてフィードバックを送りました。
+    }
+
+reader-feedback-detail = 項目
+
+reader-feedback-value = 値
+
+reader-feedback-from = 差出人
+
+reader-feedback-to = 宛先
+
+reader-feedback-subject = 件名
+
+reader-feedback-sent = 送信日時
+
+reader-feedback-message-id = メッセージ ID
+
+reader-feedback-envelope-from = エンベロープ送信者
+
+reader-feedback-envelope-to = エンベロープ受信者
+
+reader-feedback-arrived = 受信日時
+
+reader-feedback-failed-check = 失敗した確認
+reader-feedback-unaligned = アライメント不一致
+reader-feedback-dkim-signature = DKIM 署名
+reader-feedback-spf-record = SPF レコード
+reader-feedback-delivery = 配信
+
+reader-feedback-link = リンク
+
+reader-feedback-auth-results = 認証結果
+
+reader-feedback-incidents = 報告回数
+
+reader-feedback-reported-by = 報告元
+
+reader-feedback-reported-with = 報告ソフトウェア
 
 reader-keep-on-server = サーバーに保存
 
@@ -368,3 +428,16 @@ tuta-report-asked-title = { $count ->
 tuta-report-asked-body = Tuta は迷惑メールフィルターの改善のため、これらのメッセージだけを読めるようになります。
 
 tuta-report-asked-report = 報告
+
+reader-expired-on = { $date }に期限切れ
+
+reader-expired = 期限切れ
+
+reader-reactions = リアクション
+reader-reacted = リアクション: { $emoji }
+reader-reaction-chip = { $emoji }、{ $count } 件のリアクション
+reader-reaction-you = あなた
+reader-reaction-add = リアクションを追加
+reader-reaction-more = ほかの絵文字
+reader-reaction-fewer = 絵文字を減らす
+reader-reaction-failed = リアクションを送信できませんでした: { $error }

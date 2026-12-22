@@ -454,9 +454,39 @@ mod tests {
     use super::*;
     use sha2::Digest as _;
 
-    fn certificate(cn: &str) -> Vec<u8> {
-        let (cert, _) = crate::sync::client_tls::tests::made(cn, 30);
-        cert.to_der().unwrap()
+    /// A self-signed server certificate for `name`, which it names as a
+    /// DNS name (RFC 9525 counts no common name).
+    fn certificate(name: &str) -> Vec<u8> {
+        use openssl::{
+            asn1::Asn1Time,
+            ec::{EcGroup, EcKey},
+            hash::MessageDigest,
+            nid::Nid,
+            pkey::PKey,
+            x509::{X509, X509NameBuilder, extension::SubjectAlternativeName},
+        };
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut subject = X509NameBuilder::new().unwrap();
+        subject.append_entry_by_text("CN", name).unwrap();
+        let subject = subject.build();
+        let mut b = X509::builder().unwrap();
+        b.set_version(2).unwrap();
+        b.set_subject_name(&subject).unwrap();
+        b.set_issuer_name(&subject).unwrap();
+        b.set_pubkey(&key).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        b.set_not_before(&Asn1Time::from_unix(now - 86_400).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::from_unix(now + 30 * 86_400).unwrap())
+            .unwrap();
+        let san = SubjectAlternativeName::new()
+            .dns(name)
+            .build(&b.x509v3_context(None, None))
+            .unwrap();
+        b.append_extension(san).unwrap();
+        b.sign(&key, MessageDigest::sha256()).unwrap();
+        b.build().to_der().unwrap()
     }
 
     fn record(usage: u8, selector: u8, matching: u8, data: Vec<u8>) -> Record {

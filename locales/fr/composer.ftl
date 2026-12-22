@@ -676,3 +676,19 @@ composer-server-files-reading = Lecture des fichiers du serveur…
 composer-server-files-none = Le serveur ne garde encore aucun fichier.
 
 composer-server-files-attach = Joindre { $name }
+
+composer-set-expiry-date = Définir une date d’expiration…
+
+composer-change-expiry-date = Modifier la date d’expiration…
+
+composer-expiry-date = Date d’expiration
+
+composer-expiry-date-2 = DATE D’EXPIRATION
+
+composer-set-expiry = Définir
+
+composer-expires-on = Expire { $when }
+
+composer-change-expiry = Modifier
+
+composer-remove-expiry = Retirer

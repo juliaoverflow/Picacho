@@ -48,6 +48,7 @@ outgoing-task-answer = { $status ->
         [accepted] قبل { $who } المهمة { $task }.
         [declined] رفض { $who } المهمة { $task }.
         [tentative] قد يتولى { $who } المهمة { $task }.
+        [failed] تعذّر على { $who } إنجاز المهمة { $task }.
        *[other] ردّ { $who } بشأن المهمة { $task }.
     }
 

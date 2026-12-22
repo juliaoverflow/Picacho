@@ -287,3 +287,23 @@ filters-vacation-formatted = Formatierte Fassung
 filters-vacation-formatted-caption = Wird statt des Textes von Mail-Apps gesendet, die Formatierung anzeigen. Ändern Sie nur den Text, wird diese Fassung daraus neu erstellt; leeren Sie sie, um nur den Text zu senden.
 
 filters-vacation-html-placeholder = <p>Ich bin bis Montag nicht da.</p>
+
+filters-add-to-calendar = In Kalender übernehmen
+
+filters-act-calendar = Einladungen in den Kalender übernehmen
+
+filters-act-calendar-with = Einladungen in den Kalender übernehmen ({ $options })
+
+filters-act-calendar-updates-only = nur vorhandene Termine
+
+filters-act-calendar-public-events = auch Termine ohne Einladung
+
+filters-act-calendar-delete-cancelled = abgesagte Termine entfernt
+
+filters-calendar-updates-only = Nur vorhandene Termine aktualisieren
+
+filters-calendar-public-events = Auch Termine ohne Einladung
+
+filters-calendar-delete-cancelled = Abgesagte Termine entfernen
+
+filters-calendar-caption = Nur für vertrauenswürdige Absender: Der Server ändert deinen Kalender, ohne zu fragen.

@@ -383,11 +383,14 @@ impl Backend {
         let mut used = std::collections::HashSet::new();
         let mut out = Vec::new();
         let parsed = mailparse::parse_mail(plain)?;
-        let listed = parse_message(plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
-        let mut leaves = Vec::new();
-        collect_leaves(&parsed, &mut leaves);
+        // Numbered as the reader lists them: a multilingual message's files
+        // are those of the language it's shown in.
+        let (folder, remote) = (m.folder, &m.remote_folder);
+        let read = self.read_as(m);
+        let listed =
+            crate::sync::mime::parse_message_as(plain, a, &m.id, folder, remote, m.uid, read)?;
         for (i, attachment) in listed.attachments().iter().enumerate() {
-            let Some(leaf) = leaves.get(attachment.part) else {
+            let Ok(bytes) = crate::sync::mime::part_bytes(&parsed, attachment.part) else {
                 continue;
             };
             std::fs::create_dir_all(&dir)?;
@@ -398,7 +401,7 @@ impl Backend {
                 .unwrap_or_else(|| format!("attachment-{}", i + 1));
             let path = dir.join(distinct_name(&name, &mut used));
             // Sealed while the database is encrypted (`sealed_files`).
-            crate::manage::sealed_files::write(&path, &leaf.get_body_raw()?)?;
+            crate::manage::sealed_files::write(&path, &bytes)?;
             out.push(path);
         }
         Ok(out)
@@ -658,7 +661,12 @@ impl Backend {
         }
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
-        sieve::load(&self.sieve_endpoint(a), &secret, &self.tls_connector()?)
+        let mut state = sieve::load(&self.sieve_endpoint(a), &secret, &self.tls_connector()?)?;
+        // RFC 9042: rules follow folders renamed since they were saved.
+        if let Ok(ids) = self.store.mailbox_ids(&a.id) {
+            sieve::follow_renames(&mut state.filters, &ids);
+        }
+        Ok(state)
     }
     /// Saves the account's server-side filters and vacation reply. The
     /// vacation reply answers mail to the account's own addresses.
@@ -727,11 +735,14 @@ impl Backend {
         }
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
+        // RFC 9042: the folders' ids, where the server has OBJECTID.
+        let mut filters = filters.clone();
+        sieve::note_mailbox_ids(&mut filters, &self.store.mailbox_ids(&a.id)?);
         sieve::save(
             &self.sieve_endpoint(a),
             &secret,
             &self.tls_connector()?,
-            filters,
+            &filters,
             &addresses,
         )
     }

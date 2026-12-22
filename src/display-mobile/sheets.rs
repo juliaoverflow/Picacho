@@ -86,6 +86,9 @@ impl MailApp {
                         )
                         .when_some(*swatch, |d, color| d.child(swatch_dot(color, 16., c)))
                         .child(div().flex_1().min_w_0().py_2().child(label.clone()))
+                        .when(opens_menu(&action), |d| {
+                            d.child(icon_el("chevron-right", 18., c.muted))
+                        })
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.menu = None;
                             this.handle(action.clone(), w, cx)

@@ -1,0 +1,11 @@
+# Senders' pictures
+
+Senders' pictures: `manage/sender_pictures.rs` (a child of `backend`, re-exported as `manage::sender_pictures`) finds a picture for each sender address (`find_sender_pictures`, `MAX_PARALLEL` at once, each given to a callback as found) from the sources Settings → Privacy turns on (`Source`): your accounts' pictures for your addresses (`Own`, always), the contacts' photos (`contact_photos`, read again when `records_revision` changes;
+Outlook's and Exchange's beside the card, `photo_beside`), the account's organization directory for colleagues only and a Google account's other contacts (`directory_photo`: Graph's `person_photo` with `oauth::GRAPH_PEOPLE_PHOTOS`, EWS's `user_photo`, Google's `search_directory` with `GOOGLE_DIRECTORY` and `search_other_contacts` with `GOOGLE_OTHER_CONTACTS`, then LDAP), Gravatar and Libravatar (`sync/avatars.rs`) and the registrable domain's website icon (`sync/site_icon.rs`, raster only: `fetch_through` an icon service, DuckDuckGo's or the person's, by `IconRoute`;
+`fetch` from the website itself and its manifest, public internet only). Pictures are 160-pixel PNGs in the cache's `senders/`, their shape baked in since GPUI doesn't round images everywhere: photos cut round, icons filling the square on white with `ICON_CORNER` corners.
+`store_senders.rs` keeps a row a key in `sender_pictures`: what was found for each address (`a:`), each domain's icon (`d:`), sources resting after failing (`r:`), senders hidden by hand (`h:`);
+`sender_pictures_format` forgets what an older format kept. Whether a message may show a picture is the receiving server's verdict (`Mail::sender_auth`, from the topmost `Authentication-Results`, `mime::sender_authenticated`;
+asked for in IMAP's, JMAP's and the Gmail API's list headers) and its spam verdict (`display/sender_pictures.rs`'s `pictured`).
+`display/sender_pictures.rs` draws `sender_picture` (`Mark`: BIMI logo with a badge, photo, icon, else initials;
+labelled for screen readers) and looks senders up as `sender_mark` is asked for rows not known yet and as mail arrives (`look_up_arrivals`), a batch at a time off the window's thread;
+`notify::new_mail_pictured` shows the picture in desktop notifications.

@@ -6,9 +6,14 @@ use lettre::message::{Attachment, Mailbox, Message, MultiPart, SinglePart, heade
 use std::io::{BufRead, BufReader, Read, Write};
 use std::time::Duration;
 
+mod draft_options;
 pub(crate) mod mtqp;
 pub(crate) mod odmr;
 pub(crate) mod pool;
+mod reaction;
+
+use draft_options::{custom_header, draft_options};
+pub(crate) use draft_options::{read_draft_options, read_draft_rules, read_draft_spelling};
 
 /// Without a SIZE limit from the server, messages larger than this aren't
 /// sent: most servers refuse them, often only after the upload.
@@ -24,95 +29,8 @@ pub(crate) const FORMAT_HEADER: &str = "X-Picacho-Format";
 /// it as it was left.
 pub(crate) const OPTIONS_HEADER: &str = "X-Picacho-Options";
 
-/// A draft's `OPTIONS_HEADER`: `read-receipt=yes; delivery-receipt=no;
-/// headers=X-A, X-B; spelling=en_GB`, only what was chosen.
-fn draft_options(d: &Draft, headers: &[crate::manage::custom_headers::CustomHeader]) -> String {
-    let yes = |on: bool| if on { "yes" } else { "no" };
-    let mut parts = Vec::new();
-    if let Some(on) = d.read_receipt {
-        parts.push(format!("read-receipt={}", yes(on)));
-    }
-    if let Some(on) = d.delivery_receipt {
-        parts.push(format!("delivery-receipt={}", yes(on)));
-    }
-    if !headers.is_empty() {
-        let names: Vec<&str> = headers.iter().map(|h| h.name.as_str()).collect();
-        parts.push(format!("headers={}", names.join(", ")));
-    }
-    // Only a language tag (letters, digits, `_`, `-`) goes in the header.
-    if crate::manage::spelling::valid_tag(&d.spell_language) {
-        parts.push(format!("spelling={}", d.spell_language));
-    }
-    // The recipient rules' state (`compose_rules::DraftRules`).
-    if let Some(rules) = d.rules {
-        parts.push(format!("rules={}", rules.to_option()));
-    }
-    parts.join("; ")
-}
-
-/// The recipient rules' state a draft's `OPTIONS_HEADER` keeps, if any.
-pub(crate) fn read_draft_rules(value: &str) -> Option<crate::manage::compose_rules::DraftRules> {
-    value
-        .split(';')
-        .filter_map(|part| part.split_once('='))
-        .find(|(key, _)| key.trim().eq_ignore_ascii_case("rules"))
-        .and_then(|(_, words)| crate::manage::compose_rules::DraftRules::from_option(words))
-}
-
-/// The spelling language a draft's `OPTIONS_HEADER` names, if one that
-/// reads as a language tag; empty otherwise.
-pub(crate) fn read_draft_spelling(value: &str) -> String {
-    value
-        .split(';')
-        .filter_map(|part| part.split_once('='))
-        .find(|(key, _)| key.trim().eq_ignore_ascii_case("spelling"))
-        .map(|(_, tag)| tag.trim())
-        .filter(|tag| crate::manage::spelling::valid_tag(tag))
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// What a draft's `OPTIONS_HEADER` says: its read and delivery receipt
-/// choices and the names of its own headers. Anything else is ignored.
-pub(crate) fn read_draft_options(value: &str) -> (Option<bool>, Option<bool>, Vec<String>) {
-    let (mut read, mut delivery, mut names) = (None, None, Vec::new());
-    for part in value.split(';') {
-        let Some((key, v)) = part.split_once('=') else {
-            continue;
-        };
-        let v = v.trim();
-        let choice = match v.to_ascii_lowercase().as_str() {
-            "yes" => Some(true),
-            "no" => Some(false),
-            _ => None,
-        };
-        match key.trim().to_ascii_lowercase().as_str() {
-            "read-receipt" => read = choice,
-            "delivery-receipt" => delivery = choice,
-            "headers" => {
-                names = v
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                    .take(crate::manage::custom_headers::MAX_HEADERS)
-                    .map(str::to_owned)
-                    .collect()
-            }
-            _ => {}
-        }
-    }
-    (read, delivery, names)
-}
-
 fn raw_header(name: &'static str, value: String) -> header::HeaderValue {
     header::HeaderValue::new(header::HeaderName::new_from_ascii_str(name), value)
-}
-/// One of the sender's own headers (checked by `custom_headers`): the
-/// value is encoded (RFC 2047) and folded as lettre does for any header.
-fn custom_header(h: &crate::manage::custom_headers::CustomHeader) -> Result<header::HeaderValue> {
-    let name = header::HeaderName::new_from_ascii(h.name.clone())
-        .map_err(|_| anyhow::anyhow!(t!("manage-custom-headers-name-invalid", name = h.name)))?;
-    Ok(header::HeaderValue::new(name, h.value.clone()))
 }
 /// Whom a draft is from: one of the mailbox's other addresses (unless
 /// sent as an alias), else the account, with the name to show; with the
@@ -515,6 +433,10 @@ fn build_message(
             .raw_header(raw_header("Importance", i.into()))
             .raw_header(raw_header("X-Priority", x.into()));
     }
+    // When it loses its validity (RFC 10080); a draft's copy keeps it too.
+    if let Some(at) = d.expires_at.and_then(crate::manage::expiry::header_value) {
+        builder = builder.raw_header(raw_header("Expires", at));
+    }
     // Sent by a rule on its own (RFC 3834 §5): only its registered values.
     if !draft && matches!(d.auto_submitted.as_str(), "auto-replied" | "auto-generated") {
         builder = builder.raw_header(raw_header("Auto-Submitted", d.auto_submitted.clone()));
@@ -534,6 +456,12 @@ fn build_message(
             one_line(&d.references)
         };
         builder = builder.references(references);
+    }
+    if !d.reaction.is_empty() {
+        return reaction::message(builder, &d.reaction);
+    }
+    if let Some(report) = &d.abuse_report {
+        return crate::sync::arf::compose::message(builder, report);
     }
     // Plain text as format=flowed (RFC 3676): long paragraphs reflow on
     // narrow screens instead of breaking mid-sentence.
@@ -1385,9 +1313,9 @@ impl std::error::Error for BurlRefused {}
 /// A stream whose reads may be told to wait longer than usual.
 trait Patience {
     fn wait_for(&mut self, wait: Option<Duration>);
-    /// The TLS channel binding (SCRAM-PLUS), where the stream is TLS.
-    fn binding(&self) -> Vec<u8> {
-        Vec::new()
+    /// The TLS channel bindings (SCRAM-PLUS), where the stream is TLS.
+    fn binding(&self) -> sasl::Binding {
+        sasl::Binding::default()
     }
     /// More of a transfer the caller bounds itself arrived (`odmr`): the
     /// stream's own budget for one reply starts again.
@@ -1408,7 +1336,7 @@ impl Patience for native_tls::TlsStream<Wire> {
     fn received(&mut self) {
         self.get_mut().replenish()
     }
-    fn binding(&self) -> Vec<u8> {
+    fn binding(&self) -> sasl::Binding {
         sasl::binding(self)
     }
 }
@@ -1906,7 +1834,7 @@ pub(crate) fn check_server(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<()> {
-    let (mut session, _) = open(endpoint, secret, tls)?;
+    let (mut session, _) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     let _ = session.command("QUIT");
     Ok(())
 }
@@ -2452,7 +2380,7 @@ pub(crate) fn request_queue_run(
                 .all(|c| c.is_ascii_alphanumeric() || "-.@#".contains(c)),
         t!("sync-smtp-thats-not-a-domain-name")
     );
-    let (mut session, limits) = open(endpoint, secret, tls)?;
+    let (mut session, limits) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     ensure!(
         limits.etrn,
         t!(

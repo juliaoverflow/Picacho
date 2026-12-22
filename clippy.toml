@@ -1,0 +1,9 @@
+# Rules from src/sync/AGENTS.md and src/display/AGENTS.md. The few modules
+# that implement the sanctioned way allow the lint where they call these.
+# Tests are exempt (src/main.rs): they talk to loopback fakes directly.
+disallowed-methods = [
+    { path = "std::net::TcpStream::connect", reason = "use sync::proxy::connect/connect_for, so the account's proxy applies" },
+    { path = "native_tls::TlsConnector::connect", reason = "use sync::trust::connect, so certificate trust and exceptions apply" },
+    { path = "reqwest::blocking::Client::builder", reason = "use sync::trust::http_client(tls) for an account's servers, http_client_public for others" },
+    { path = "gpui::App::prompt_for_new_path", reason = "save through display/save_to.rs (MailApp::ask_save_file/ask_save_folder)" },
+]

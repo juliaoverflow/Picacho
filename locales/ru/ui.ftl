@@ -226,6 +226,12 @@ ui-select-all = Выбрать все
 ui-clear-selection = Снять выделение
 
 ui-open-in-new-window = Открыть в новом окне
+ui-menu-forward = Пересылка
+ui-menu-move = Переместить
+ui-menu-conversation = Цепочка
+ui-menu-sender = Отправитель
+ui-menu-add-to = Добавить в
+ui-menu-more = Ещё
 
 ui-reply = Ответить
 
@@ -944,6 +950,7 @@ ui-remote-content-loads-for = Теперь внешнее содержимое �
 ui-thats-not-an-address-or-domain = Это не адрес и не домен.
 
 ui-text-encoding = Кодировка текста…
+ui-message-language = Язык…
 
 ui-open-your-tuta-account = Открыть аккаунт Tuta
 

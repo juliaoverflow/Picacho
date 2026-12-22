@@ -189,6 +189,8 @@ impl Rest {
             .or(v["error_description"].as_str())
             .or(v["error"].as_str())
             .map(str::to_owned)
+            // Problem details (RFC 9457), which some of their APIs answer with.
+            .or_else(|| crate::sync::problem::Problem::parse(body, None)?.summary())
             .unwrap_or_else(|| body.chars().take(200).collect());
         match status.as_u16() {
             401 => anyhow::Error::new(AccessFailure::Authentication).context(t!(

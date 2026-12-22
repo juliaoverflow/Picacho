@@ -24,7 +24,7 @@ output.tasks![].notes {"maxLength":8000,"type":"string"}
 output.tasks![].parent {"type":"string"}
 output.tasks![].priority {"maximum":9,"minimum":0,"type":"integer"}
 output.tasks![].repeats {"type":"boolean"}
-output.tasks![].status {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+output.tasks![].status {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 output.tasks![].tags {"maxItems":20,"type":"array"}
 output.tasks![].tags[] {"type":"string"}
 output.tasks![].title {"maxLength":1000,"type":"string"}
@@ -61,7 +61,7 @@ records.task.notes {"maxLength":8000,"type":"string"}
 records.task.parent {"type":"string"}
 records.task.priority {"maximum":9,"minimum":0,"type":"integer"}
 records.task.repeats {"type":"boolean"}
-records.task.status {"enum":["not_started","in_progress","waiting","completed"],"type":"string"}
+records.task.status {"enum":["not_started","in_progress","waiting","failed","completed"],"type":"string"}
 records.task.tags {"maxItems":20,"type":"array"}
 records.task.tags[] {"type":"string"}
 records.task.title {"maxLength":1000,"type":"string"}

@@ -119,6 +119,9 @@ diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } סיביות
 diagnostics-health-dmarc-none = אין מדיניות DMARC: המקבלים מחליטים לבדם מה לעשות בדואר שנכשל
 diagnostics-health-dmarc-invalid = רשומת ה־DMARC לא מציינת מדיניות תקפה (p=)
 diagnostics-health-dmarc-policy = מדיניות „{ $policy }” על { $percent }% מהדואר שנכשל, מפורסמת ב־{ $at }
+diagnostics-health-dmarc-policy-at = מדיניות „{ $policy }”, מפורסמת ב־{ $at }
+diagnostics-health-dmarc-testing = במצב בדיקה (t=y): השרתים המקבלים מחילים מדיניות מתונה בדרגה אחת
+diagnostics-health-dmarc-pct = pct={ $percent } כבר אינו חלק מ־DMARC: יש להשתמש ב־t=y כדי לבדוק מדיניות
 diagnostics-health-dmarc-monitor = ‏„p=none” רק מנטרת: יש להעלות ל־quarantine או ל־reject כשהדוחות נראים תקינים
 diagnostics-health-dmarc-no-reports = לא מבקשת דוחות מצטברים (rua)
 diagnostics-health-dmarc-reports = הדוחות המצטברים נשלחים אל { $to }
@@ -136,6 +139,11 @@ diagnostics-health-wkd-direct = השיטה הישירה
 diagnostics-health-wkd-key = מגיש את המפתח { $fingerprint } עבור { $email } ({ $method })
 diagnostics-health-wkd-no-key = מדריך מפתחות רשת מוגדר ({ $method }), אבל אינו מגיש מפתח שמיש עבור { $email }
 diagnostics-health-wkd-none = אין מדריך מפתחות רשת: אנשי הקשר שלך לא ימצאו את מפתח ה־OpenPGP שלך דרך הדומיין
+diagnostics-health-dnsbl-listed = { $subject } מופיע ב־{ $list }: שרתים שמשתמשים בה דוחים את הדואר שלו או מסמנים אותו כספאם
+diagnostics-health-dnsbl-clear = לא מופיע ב־{ $lists }
+diagnostics-health-dnsbl-checked = נבדקו: { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } לא ענו כראוי דרך שרת ה־DNS שלך, ולכן לא נבדקו
+diagnostics-health-dnsbl-nothing = אין כתובות ציבוריות לבדיקה
 diagnostics-tab = אבחון סנכרון
 diagnostics-record = תיעוד אבחון הסנכרון
 diagnostics-record-caption-off = כבוי: שום דבר על השרתים, החיבורים או הסנכרונים שלכם לא נרשם. הפעילו כדי לראות מעכשיו מה השרתים שלכם יודעים לעשות, איך החיבורים אובטחו ואיך עוברים הסנכרונים, וכדי לייצא חבילה לדיווח על באג.

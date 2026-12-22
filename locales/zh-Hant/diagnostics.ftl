@@ -121,6 +121,9 @@ diagnostics-health-dkim-key = { $selector }：{ $kind }，{ $bits } 位元
 diagnostics-health-dmarc-none = 沒有 DMARC 政策：收件方自行決定如何處理未通過的郵件
 diagnostics-health-dmarc-invalid = DMARC 記錄沒有指定有效政策（p=）
 diagnostics-health-dmarc-policy = 對 { $percent }% 未通過的郵件採用「{ $policy }」政策，發布於 { $at }
+diagnostics-health-dmarc-policy-at = 採用「{ $policy }」政策，發布於 { $at }
+diagnostics-health-dmarc-testing = 處於測試模式（t=y）：接收方會採用低一級的政策
+diagnostics-health-dmarc-pct = pct={ $percent } 已不再屬於 DMARC：請用 t=y 測試政策
 diagnostics-health-dmarc-monitor = 「p=none」僅做監測：報告無誤後請提升為 quarantine 或 reject
 diagnostics-health-dmarc-no-reports = 未要求彙總報告（rua）
 diagnostics-health-dmarc-reports = 彙總報告寄至 { $to }
@@ -138,6 +141,11 @@ diagnostics-health-wkd-direct = 直接方式
 diagnostics-health-wkd-key = 為 { $email } 提供金鑰 { $fingerprint }（{ $method }）
 diagnostics-health-wkd-no-key = 已設定 Web 金鑰目錄（{ $method }），但沒有為 { $email } 提供可用的金鑰
 diagnostics-health-wkd-none = 沒有 Web 金鑰目錄：聯絡人無法透過你的網域找到你的 OpenPGP 金鑰
+diagnostics-health-dnsbl-listed = { $subject } 在 { $list } 上：使用它的收件伺服器會拒收其郵件或將其歸為垃圾郵件
+diagnostics-health-dnsbl-clear = 不在 { $lists } 上
+diagnostics-health-dnsbl-checked = 已檢查：{ $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } 未透過你的 DNS 伺服器正確回應，因此未檢查
+diagnostics-health-dnsbl-nothing = 沒有可檢查的公開位址
 diagnostics-tab = 同步診斷
 diagnostics-record = 記錄同步診斷
 diagnostics-record-caption-off = 關閉：不記錄有關你的伺服器、連線或同步的任何資訊。開啟後，可以查看之後伺服器支援的功能、連線如何受到保護以及同步結果，並匯出用於錯誤回報的診斷套件。

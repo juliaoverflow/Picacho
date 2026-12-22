@@ -380,6 +380,8 @@ sync-ical-delegated = Delegated
 sync-ical-completed = Completed
 
 sync-ical-in-progress = In progress
+# A task reply's subject starts with this: the assignee couldn't do it
+sync-ical-failed = Failed
 
 sync-ical-join = Join
 sync-ical-join-meeting = Join Meeting
@@ -1607,6 +1609,12 @@ sync-sieve-this-server-cant-refuse-mail-from = This server can't refuse mail fro
 
 sync-sieve-this-server-cant-label-mail-from = This server can't label mail from a filter.
 
+sync-sieve-this-server-cant-add-invitations = This server can't add invitations to the calendar from a filter.
+
+sync-sieve-only-one-filter-can-add = Only one filter can add invitations to the calendar.
+
+sync-sieve-a-filter-that-refuses-mail = Filters can't refuse mail and add invitations to the calendar at once.
+
 sync-sieve-the-filter-server-closed-the-connection = The filter server closed the connection.
 
 sync-sieve-the-filter-servers-reply-is-too = The filter server's reply is too long.
@@ -2603,11 +2611,21 @@ sync-dns-address-invalid = That isn't a DNS over HTTPS address.
 
 sync-dns-address-not-https = The address must start with https://.
 
-sync-dns-service-unavailable = The DNS over HTTPS service can't be used.
-
-sync-dns-timed-out = The DNS over HTTPS service didn't answer in time.
-
 sync-dns-not-found = The name wasn't found.
+
+sync-dns-address-not-tls = Give the service's name, such as dns.example, or a tls:// address.
+
+sync-dns-tls-address-invalid = That isn't a DNS over TLS address.
+
+sync-dns-encrypted-unavailable = The encrypted DNS service can't be used.
+
+sync-dns-encrypted-timed-out = The encrypted DNS service didn't answer in time.
+
+sync-dns-service-records-unavailable = The encrypted DNS service couldn't look up how to reach { $host }.
+
+sync-oauth-signed-request-needs-key = This sign-in only takes signed requests. Give the app's private key in place of its client secret.
+
+sync-oauth-exchange-not-an-access-token = The sign-in server didn't give an access token for this server.
 
 sync-oauth-key-unsupported = Picacho takes RSA keys of 2048 bits or more, or P-256 keys.
 

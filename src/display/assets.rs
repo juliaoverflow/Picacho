@@ -69,6 +69,7 @@ pub const DRAWN: &[&str] = &[
     "tag",
     "snooze",
     "waiting",
+    "expired",
     "answered",
     "forwarded",
     "keyboard",
@@ -124,6 +125,10 @@ impl AssetSource for Assets {
             // Waiting for a reply: an hourglass.
             "mail/waiting.svg" => Some(
                 "<path d='M6 2h12M6 22h12M7 2v4a5 5 0 0 0 5 5 5 5 0 0 0 5-5V2M7 22v-4a5 5 0 0 1 5-5 5 5 0 0 1 5 5v4'/>",
+            ),
+            // Expired mail (RFC 10080): an hourglass struck through.
+            "mail/expired.svg" => Some(
+                "<path d='M6 2h12M6 22h12M7 2v4a5 5 0 0 0 5 5 5 5 0 0 0 5-5V2M7 22v-4a5 5 0 0 1 5-5 5 5 0 0 1 5 5v4M3 3l18 18'/>",
             ),
             "mail/answered.svg" => Some("<path d='m9 6-6 6 6 6M3 12h11a7 7 0 0 1 7 7'/>"),
             "mail/forwarded.svg" => Some("<path d='m15 6 6 6-6 6M21 12H10a7 7 0 0 0-7 7'/>"),
@@ -509,6 +514,7 @@ gpui_component_assets::icon_assets!(
         Circle,
         CircleDot,
         CircleStop,
+        CircleX,
         ClipboardPaste,
         CloudCheck,
         Command,
@@ -575,6 +581,7 @@ gpui_component_assets::icon_assets!(
         TextAlignJustify,
         TextAlignStart,
         Ticket,
+        Timer,
         TrainFront,
         TrendingDown,
         TrendingUp,

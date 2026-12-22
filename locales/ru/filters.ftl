@@ -285,3 +285,23 @@ filters-vacation-formatted = Версия с оформлением
 filters-vacation-formatted-caption = Отправляется вместо текста почтовыми приложениями, которые показывают оформление. Если изменить только текст, эта версия создаётся из него заново; очистите её, чтобы отправлять только текст.
 
 filters-vacation-html-placeholder = <p>Меня не будет до понедельника.</p>
+
+filters-add-to-calendar = Добавить в календарь
+
+filters-act-calendar = добавить приглашения в календарь
+
+filters-act-calendar-with = добавить приглашения в календарь ({ $options })
+
+filters-act-calendar-updates-only = только уже существующие события
+
+filters-act-calendar-public-events = и события без приглашения
+
+filters-act-calendar-delete-cancelled = отменённые события удаляются
+
+filters-calendar-updates-only = Обновлять только существующие события
+
+filters-calendar-public-events = И события без приглашения
+
+filters-calendar-delete-cancelled = Удалять отменённые события
+
+filters-calendar-caption = Только для надёжных отправителей: сервер меняет ваш календарь без вопросов.

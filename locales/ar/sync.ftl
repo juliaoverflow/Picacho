@@ -201,6 +201,7 @@ sync-ical-invitation = دعوة
 sync-ical-delegated = مفوَّضة
 sync-ical-completed = مكتملة
 sync-ical-in-progress = قيد التنفيذ
+sync-ical-failed = فشلت
 sync-ical-join = انضمام
 sync-ical-join-meeting = انضمام إلى الاجتماع
 sync-ical-join-service = انضمام إلى { $service }
@@ -1734,11 +1735,20 @@ sync-dns-address-invalid = هذا ليس عنوان DNS عبر HTTPS.
 
 sync-dns-address-not-https = يجب أن يبدأ العنوان بـ https://.
 
-sync-dns-service-unavailable = لا يمكن استخدام خدمة DNS عبر HTTPS.
-
-sync-dns-timed-out = لم تُجب خدمة DNS عبر HTTPS في الوقت المحدد.
-
 sync-dns-not-found = لم يُعثر على الاسم.
+
+sync-dns-address-not-tls = أدخل اسم الخدمة، مثل dns.example، أو عنوان tls://.
+
+sync-dns-tls-address-invalid = هذا ليس عنوان DNS عبر TLS.
+
+sync-dns-encrypted-unavailable = لا يمكن استخدام خدمة DNS المشفّر.
+
+sync-dns-encrypted-timed-out = لم تستجب خدمة DNS المشفّر في الوقت المحدد.
+sync-dns-service-records-unavailable = تعذّر على خدمة DNS المشفّر معرفة كيفية الوصول إلى { $host }.
+
+sync-oauth-signed-request-needs-key = تسجيل الدخول هذا يقبل الطلبات الموقّعة فقط. أدخل المفتاح الخاص للتطبيق بدل سرّ العميل.
+
+sync-oauth-exchange-not-an-access-token = لم يمنح خادم تسجيل الدخول رمز وصول لهذا الخادم.
 
 sync-oauth-key-unsupported = يقبل Picacho مفاتيح RSA بطول 2048 بت أو أكثر، أو مفاتيح P-256.
 
@@ -1757,3 +1767,9 @@ sync-oauth-device-unreadable = أرسلت خدمة تسجيل الدخول رم�
 sync-oauth-device-expired = انتهت صلاحية الرمز. حاول مرة أخرى.
 
 sync-oauth-device-not-offered = لا يمكن لهذا الحساب تسجيل الدخول على جهاز آخر.
+
+sync-sieve-this-server-cant-add-invitations = لا يستطيع هذا الخادم إضافة الدعوات إلى التقويم من عامل تصفية.
+
+sync-sieve-only-one-filter-can-add = يمكن لعامل تصفية واحد فقط إضافة الدعوات إلى التقويم.
+
+sync-sieve-a-filter-that-refuses-mail = لا يمكن لعوامل التصفية رفض البريد وإضافة الدعوات إلى التقويم معًا.

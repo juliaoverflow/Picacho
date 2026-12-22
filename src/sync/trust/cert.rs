@@ -31,8 +31,12 @@ pub struct CertInfo {
     /// Its issuer is its subject: a root, or a server's self-signed one.
     pub self_issued: bool,
     /// The names it is for: DNS names and IP addresses (subject
-    /// alternative names), lowercase.
+    /// alternative names), lowercase, as shown.
     pub names: Vec<String>,
+    /// Its dNSName and iPAddress entries apart: RFC 9525 §6.2 matches a
+    /// server's name against the one and its address against the other.
+    pub dns_names: Vec<String>,
+    pub addresses: Vec<IpAddr>,
     /// Its serial number, hex.
     pub serial: String,
 }
@@ -82,27 +86,27 @@ impl CertInfo {
                 .filter(|cn| !cn.is_empty())
                 .unwrap_or_else(|| clean(&name.to_string(), 512))
         };
-        let names = cert
-            .subject_alternative_name()
-            .ok()
-            .flatten()
-            .map(|san| {
-                san.value
-                    .general_names
-                    .iter()
-                    .filter_map(|n| match n {
-                        x509_parser::extensions::GeneralName::DNSName(d) => {
-                            Some(clean(d, 255).trim_end_matches('.').to_ascii_lowercase())
+        let mut names = Vec::new();
+        let mut dns_names = Vec::new();
+        let mut addresses = Vec::new();
+        if let Ok(Some(san)) = cert.subject_alternative_name() {
+            for n in san.value.general_names.iter().take(512) {
+                match n {
+                    x509_parser::extensions::GeneralName::DNSName(d) => {
+                        let d = clean(d, 255).trim_end_matches('.').to_ascii_lowercase();
+                        names.push(d.clone());
+                        dns_names.push(d);
+                    }
+                    x509_parser::extensions::GeneralName::IPAddress(ip) => {
+                        if let Some(ip) = ip_from_bytes(ip) {
+                            names.push(ip.to_string());
+                            addresses.push(ip);
                         }
-                        x509_parser::extensions::GeneralName::IPAddress(ip) => {
-                            ip_from_bytes(ip).map(|ip| ip.to_string())
-                        }
-                        _ => None,
-                    })
-                    .take(512)
-                    .collect()
-            })
-            .unwrap_or_default();
+                    }
+                    _ => {}
+                }
+            }
+        }
         let ca = cert
             .basic_constraints()
             .ok()
@@ -119,6 +123,8 @@ impl CertInfo {
             ca,
             self_issued: cert.subject().as_raw() == cert.issuer().as_raw(),
             names,
+            dns_names,
+            addresses,
             serial: clean(&cert.raw_serial_as_string(), 128),
         })
     }
@@ -130,40 +136,34 @@ impl CertInfo {
     pub fn current_at(&self, now: i64) -> bool {
         self.not_before <= now && now <= self.not_after
     }
-    /// Whether it is for `host` (RFC 6125 §6): one of its DNS names, a
-    /// leftmost `*` standing for one label, or its IP address; its common
-    /// name only where it names no DNS names at all.
+    /// Whether it is for `host` (RFC 9525 §6): an address only by one of
+    /// its iPAddress entries, octet for octet (§6.4); a name only by one
+    /// of its dNSName entries (§6.3), in A-labels, a leftmost `*` label
+    /// standing for exactly one label. Never by its common name, which
+    /// RFC 9525 no longer counts (it replaced RFC 6125, which let a
+    /// certificate without DNS names be matched by it).
     pub fn matches_host(&self, host: &str) -> bool {
         let host = normalize_host(host);
         if host.is_empty() {
             return false;
         }
         if let Ok(ip) = host.parse::<IpAddr>() {
-            return self
-                .names
-                .iter()
-                .any(|n| n.parse::<IpAddr>().is_ok_and(|n| n == ip));
+            return self.addresses.contains(&ip);
         }
-        let dns: Vec<&str> = self
-            .names
+        self.dns_names
             .iter()
-            .filter(|n| n.parse::<IpAddr>().is_err())
-            .map(String::as_str)
-            .collect();
-        if dns.is_empty() {
-            let cn = self.subject.trim_end_matches('.').to_ascii_lowercase();
-            return name_matches(&cn, &host);
-        }
-        dns.iter().any(|pattern| name_matches(pattern, &host))
+            .any(|pattern| name_matches(pattern, &host))
     }
 }
 
-/// Whether the DNS name `pattern` (from a certificate) covers `host`.
+/// Whether the DNS name `pattern` (from a certificate) covers `host`. A
+/// pattern with a `*` anywhere but as its whole leftmost label, or with
+/// more than one, is no identifier at all (RFC 9525 §6.3).
 fn name_matches(pattern: &str, host: &str) -> bool {
     let pattern = idna::domain_to_ascii(pattern).unwrap_or_else(|_| pattern.to_owned());
     if let Some(rest) = pattern.strip_prefix("*.") {
-        // A wildcard covers exactly one label, and never a public suffix
-        // alone ("*.com") or a name with fewer than two labels after it.
+        // Never a public suffix alone ("*.com"), nor a name with fewer
+        // than two labels after the wildcard.
         if !rest.contains('.') || rest.contains('*') {
             return false;
         }

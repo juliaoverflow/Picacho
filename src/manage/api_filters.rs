@@ -316,6 +316,7 @@ fn act_gmail(
             }
         }
         Act::Reject(_) => return Err(unsupported("Gmail", t!("filters-act-refuse"))),
+        Act::Calendar(_) => return Err(unsupported("Gmail", t!("filters-act-calendar"))),
         Act::Label(name) => add(&mut f.add_labels, label_id(name)),
     }
     Ok(())
@@ -433,6 +434,7 @@ pub(super) fn gmail_state(
             include: None,
             raw: None,
             server_reply_off: false,
+            mailbox_ids: Default::default(),
         },
         extensions: GMAIL_FEATURES.iter().map(|s| s.to_string()).collect(),
         active: true,
@@ -594,6 +596,9 @@ pub(super) fn graph_rules(rules: &[Rule], folders: &[MailFolder]) -> Result<Vec<
                     }
                 }
                 Act::Reject(_) => return Err(unsupported(SERVICE, t!("filters-act-refuse"))),
+                Act::Calendar(_) => {
+                    return Err(unsupported(SERVICE, t!("filters-act-calendar")));
+                }
                 Act::Label(name) => set("assignCategories", json!([name]))?,
             }
         }
@@ -850,6 +855,7 @@ pub(super) fn graph_state(
             include: None,
             raw: None,
             server_reply_off: false,
+            mailbox_ids: Default::default(),
         },
         extensions: GRAPH_FEATURES.iter().map(|s| s.to_string()).collect(),
         active: true,

@@ -15,6 +15,15 @@ reading-choices-add = Add
 
 reading-choices-as-the-message-says = As the message says
 
+# Reading a message that comes in several languages: the first choice of its Language menu.
+reading-choices-language-yours = Your language
+# The part of a multilingual message meant for every language (pictures, usually).
+reading-choices-language-independent = For every language
+# $language is a language's own name, such as "Deutsch".
+reading-choices-language-original = { $language } (original)
+reading-choices-language-human = { $language } (translated)
+reading-choices-language-automated = { $language } (machine-translated)
+
 reading-choices-only-mail-from-an-account = Only mail from an account can be read in another encoding.
 
 reading-choices-this-message-is-too-large = This message is too large to keep, so it can't be read again in another encoding.

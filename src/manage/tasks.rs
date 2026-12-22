@@ -78,6 +78,9 @@ pub struct TaskDraft {
     /// Where it stands while still to do (not started, under way,
     /// waiting); `None`: as it did. Done is `complete_task`'s.
     pub status: Option<TaskStatus>,
+    /// How long it should take (RFC 10051's ESTIMATED-DURATION), seconds,
+    /// `Some(None)` none; `None`: as it was.
+    pub estimate: Option<Option<i64>>,
 }
 
 impl TaskDraft {
@@ -285,31 +288,36 @@ impl Due {
 
 /// Where a task stands in its work: the Board's columns by status. Open
 /// tasks keep it in `Event::status` (RFC 5545's NEEDS-ACTION and
-/// IN-PROCESS, and `ical::WAITING`); a done one is `Event::completed`.
+/// IN-PROCESS, RFC 10051's PENDING and FAILED, and `ical::WAITING`); a
+/// done one is `Event::completed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TaskStatus {
     NotStarted,
     InProgress,
     /// Waiting on someone else.
     Waiting,
+    /// Not done, and won't be as things stand (RFC 10051 §11.2).
+    Failed,
     Completed,
 }
 
 impl TaskStatus {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::NotStarted,
         Self::InProgress,
         Self::Waiting,
+        Self::Failed,
         Self::Completed,
     ];
     /// Where task `e` stands. A status Picacho doesn't offer (Exchange's
-    /// and To Do's deferred) is not started.
+    /// and To Do's deferred, RFC 10051's PENDING) is not started.
     pub fn of(e: &Event) -> Self {
         if e.completed {
             return Self::Completed;
         }
         match e.status.as_str() {
             "IN-PROCESS" => Self::InProgress,
+            "FAILED" => Self::Failed,
             crate::sync::ical::WAITING => Self::Waiting,
             _ => Self::NotStarted,
         }
@@ -320,6 +328,7 @@ impl TaskStatus {
             Self::NotStarted => "NEEDS-ACTION",
             Self::InProgress => "IN-PROCESS",
             Self::Waiting => crate::sync::ical::WAITING,
+            Self::Failed => "FAILED",
             Self::Completed => "COMPLETED",
         }
     }
@@ -918,7 +927,9 @@ impl Backend {
             .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
         let task = &mut tasks[index];
         let due_changed = task.event.start != d.due;
+        let before = task.event.clone();
         apply(&mut task.event, d);
+        let tell = self.failed_assigned_task(&before, &mut task.event);
         task.event.sequence += 1;
         let calendar = task.calendar.clone();
         *task = self.calendar_save(&server, &calendar, task)?;
@@ -931,6 +942,9 @@ impl Backend {
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         if !saved.event.recurrence.is_empty() && self.calendar_jmap(&server)?.is_some() {
             self.sync_tasks()?;
+        }
+        if let Some(who) = tell {
+            self.tell_task_failed(&saved.event, who)?;
         }
         Ok(saved)
     }
@@ -1204,6 +1218,15 @@ impl Backend {
                 .task_lists()
                 .iter()
                 .any(|l| l.href == href && l.writable && !l.primary)
+    }
+    /// Whether list `href` keeps how long a task should take: those kept as
+    /// iCalendar (RFC 10051's ESTIMATED-DURATION) and JMAP's
+    /// (`estimatedDuration`); Exchange, To Do and Google Tasks have none.
+    pub fn task_list_estimates(&self, href: &str) -> bool {
+        href.starts_with("za:")
+            || href.starts_with(super::DRIVE_PREFIX)
+            || href.strip_prefix("jmap:").is_some_and(|id| !id.is_empty())
+            || url::Url::parse(href).is_ok_and(|u| matches!(u.scheme(), "https" | "http"))
     }
     /// Whether tasks in list `href` can repeat as the editor writes them:
     /// Exchange's (whose repeating tasks move on when done, `ews_tasks.rs`),
@@ -1580,9 +1603,11 @@ impl Backend {
             .position(|t| t.event.uid == uid)
             .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
         let mut task = history.remove(index);
+        let before = task.event.clone();
         task.event.completed = false;
         task.event.completed_at = 0;
         task.event.status = status.word().into();
+        let tell = self.failed_assigned_task(&before, &mut task.event);
         task.event.sequence += 1;
         let calendar = task.calendar.clone();
         let saved = self.calendar_save(&server, &calendar, &task)?;
@@ -1592,6 +1617,9 @@ impl Backend {
         caldav::sort_tasks(&mut tasks);
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)?;
+        if let Some(who) = tell {
+            self.tell_task_failed(&saved.event, who)?;
+        }
         Ok(saved)
     }
     /// Puts task `uid` where `status` says, as a card moved on the Board:
@@ -1649,7 +1677,11 @@ impl Backend {
     /// Changes open task `uid` as `change` does, keeping the rest of it as
     /// the server has it (`ical::update_task`). Nothing is sent where
     /// nothing changed. Returns whether it changed.
-    fn change_task(&self, uid: &str, change: &dyn Fn(&mut Event)) -> Result<bool> {
+    pub(in crate::manage::backend) fn change_task(
+        &self,
+        uid: &str,
+        change: &dyn Fn(&mut Event),
+    ) -> Result<bool> {
         if let Some(id) = self.route_event(uid) {
             return self.in_calendar_source(&id, || self.change_task(uid, change));
         }
@@ -1666,16 +1698,21 @@ impl Backend {
         if changed == task.event {
             return Ok(false);
         }
+        let tell = self.failed_assigned_task(&task.event, &mut changed);
         changed.sequence += 1;
         task.event = changed;
         let calendar = task.calendar.clone();
         *task = self.calendar_save(&server, &calendar, task)?;
         let repeats = !task.event.recurrence.is_empty();
+        let told = tell.map(|who| (task.event.clone(), who));
         caldav::sort_tasks(&mut tasks);
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         // A repeating JMAP task: the occurrence to do may be another now.
         if repeats && self.calendar_jmap(&server)?.is_some() {
             self.sync_tasks()?;
+        }
+        if let Some((saved, who)) = told {
+            self.tell_task_failed(&saved, who)?;
         }
         Ok(true)
     }
@@ -2165,7 +2202,14 @@ fn apply(e: &mut Event, d: &TaskDraft) {
     if let Some(rule) = &d.repeat {
         e.recurrence = rule.trim().to_owned();
     }
-    if let Some(s) = d.status.filter(|s| *s != TaskStatus::Completed) {
+    if let Some(estimate) = d.estimate {
+        e.set_estimated_duration(estimate);
+    }
+    // A task standing so already keeps its own word (PENDING).
+    if let Some(s) = d
+        .status
+        .filter(|s| *s != TaskStatus::Completed && *s != TaskStatus::of(e))
+    {
         e.status = s.word().to_owned();
     }
 }

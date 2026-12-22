@@ -120,6 +120,9 @@ diagnostics-health-dkim-key = { $selector }: { $kind }, { $bits } bits
 diagnostics-health-dmarc-none = Sin política DMARC: los receptores deciden solos qué hacer con el correo que falla
 diagnostics-health-dmarc-invalid = El registro DMARC no indica una política válida (p=)
 diagnostics-health-dmarc-policy = Política “{ $policy }” para el { $percent }% del correo que falla, publicada en { $at }
+diagnostics-health-dmarc-policy-at = Política “{ $policy }”, publicada en { $at }
+diagnostics-health-dmarc-testing = En modo de prueba (t=y): los receptores aplican una política un nivel más suave
+diagnostics-health-dmarc-pct = pct={ $percent } ya no forma parte de DMARC: usa t=y para probar una política
 diagnostics-health-dmarc-monitor = “p=none” solo vigila: súbela a quarantine o reject cuando los informes estén bien
 diagnostics-health-dmarc-no-reports = No pide informes agregados (rua)
 diagnostics-health-dmarc-reports = Los informes agregados van a { $to }
@@ -137,6 +140,11 @@ diagnostics-health-wkd-direct = método directo
 diagnostics-health-wkd-key = Sirve la clave { $fingerprint } de { $email } ({ $method })
 diagnostics-health-wkd-no-key = Hay un directorio de claves web ({ $method }), pero no sirve ninguna clave válida de { $email }
 diagnostics-health-wkd-none = Sin directorio de claves web: tus contactos no pueden encontrar tu clave OpenPGP desde tu dominio
+diagnostics-health-dnsbl-listed = { $subject } está en { $list }: los servidores que la usan rechazan su correo o lo marcan como spam
+diagnostics-health-dnsbl-clear = No está en { $lists }
+diagnostics-health-dnsbl-checked = Comprobado: { $subjects }
+diagnostics-health-dnsbl-unusable = { $lists } no respondió bien a través de tu servidor DNS, así que no se comprobó
+diagnostics-health-dnsbl-nothing = No hay direcciones públicas que comprobar
 diagnostics-tab = Diagnóstico de sincronización
 diagnostics-record = Registrar el diagnóstico de sincronización
 diagnostics-record-caption-off = Desactivado: no se registra nada de tus servidores, conexiones ni sincronizaciones. Actívalo para ver lo que pueden hacer tus servidores, cómo se protegieron las conexiones y cómo van las sincronizaciones a partir de ahora, y para exportar un paquete para un informe de error.

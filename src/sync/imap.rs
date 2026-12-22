@@ -111,6 +111,13 @@ pub(crate) fn imap_login_interruptible(
     s: &Secret,
     tls: &native_tls::TlsConnector,
 ) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
+    sasl::signing_in(|| imap_login_once(a, s, tls))
+}
+fn imap_login_once(
+    a: &Account,
+    s: &Secret,
+    tls: &native_tls::TlsConnector,
+) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
     // The account's network (its own settings, if any), for the connection
     // and everything signing in asks for (Kerberos).
     let _route = super::proxy::scope(&a.id);
@@ -545,7 +552,7 @@ pub(crate) fn sign_in_session(
         .iter()
         .map(str::to_ascii_uppercase)
         .collect();
-    let binding = session.get_ref().binding();
+    let binding = session.get_ref().binding().for_another_sign_in();
     // The server signed in to, a login referral's where one was followed:
     // NTLM's target, not the account's setting.
     let (host, port) = session.get_ref().server();
@@ -1192,6 +1199,14 @@ const STANDARD_NAMES: [&str; 14] = [
     "Archives",
     "Outbox",
 ];
+/// The mailbox the server marks with RFC 9979's mailbox attribute
+/// `attribute` (`manage::keywords::attributes`), if any.
+pub(crate) fn marked_folder(names: &[Name], attribute: &str) -> Option<String> {
+    names
+        .iter()
+        .find(|n| n.has(attribute) && !n.has("NoSelect") && !n.has("NonExistent"))
+        .map(|n| n.name.clone())
+}
 /// `custom_folders` without those Only Subscribed Folders leaves out: the
 /// folders checked and searched with the rest.
 pub(crate) fn shown_folders(names: &[Name]) -> Vec<RemoteFolder> {
@@ -1218,6 +1233,9 @@ pub(crate) fn custom_folders(names: &[Name]) -> Vec<RemoteFolder> {
         // \\NonExistent from servers with LIST-EXTENDED.
         .filter(|n| !n.has("NoSelect") && !n.has("NonExistent"))
         .filter(|n| !STANDARD_ATTRIBUTES.iter().any(|a| n.has(a)))
+        // RFC 9979 §8.3: memos are shown on the messages they annotate,
+        // never as a mailbox of mail.
+        .filter(|n| !n.has(crate::manage::keywords::attributes::MEMOS))
         .filter(|n| !gmail_system(&n.name))
         .filter_map(|n| {
             let delimiter = n.delimiter.as_deref().filter(|d| !d.is_empty());
@@ -1869,9 +1887,10 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// answers from people's (a follow-up reminder waits on a person's).
 /// X-Priority, Importance, Priority, X-MSMail-Priority and MT-Priority say
 /// how urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
+/// Expires says when it loses its validity (RFC 10080).
 /// The spam filter's headers (`junk::headers::NAMES`) give the server's
 /// verdict, for the junk filter's trust rules, before the body downloads.
-pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT AUTHENTICATION-RESULTS)]";
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY EXPIRES DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT AUTHENTICATION-RESULTS)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1955,6 +1974,9 @@ pub(crate) struct Extensions {
     pub(crate) partial: bool,
     /// RFC 9586: messages named by UID alone, once enabled (UIDONLY).
     pub(crate) uidonly: bool,
+    /// RFC 10022: the UID ranges of a mailbox's batches of messages, its
+    /// newest first (UIDBATCHES).
+    pub(crate) uid_batches: bool,
     /// RFC 3691: leaving a mailbox without expunging it (UNSELECT).
     pub(crate) unselect: bool,
     /// RFC 8508: a message replaced by a new version in one step (REPLACE).
@@ -2146,6 +2168,7 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         gmail_raw: caps.has_str("X-GM-EXT-1"),
         partial: caps.has_str("PARTIAL"),
         uidonly: caps.has_str("UIDONLY"),
+        uid_batches: caps.has_str("UIDBATCHES"),
         offers_rev2,
         within: caps.has_str("WITHIN"),
         fuzzy: caps.has_str("SEARCH=FUZZY"),
@@ -2869,14 +2892,20 @@ const SYSTEM_KEYWORDS: [&str; 17] = [
     "$AutoNotJunk",
     "$Important",
 ];
+/// Whether `k` marks messages for mail apps and servers rather than being
+/// a label: one of `SYSTEM_KEYWORDS` or RFC 9979's (`manage::keywords`).
+fn system_keyword(k: &str) -> bool {
+    SYSTEM_KEYWORDS.iter().any(|s| s.eq_ignore_ascii_case(k))
+        || crate::manage::keywords::Keywords::registered(k)
+}
 /// Whether a JMAP keyword is a label a person set: not IMAP's system flags
 /// (`$seen`, `$flagged`, `$answered`, `$draft`, which JMAP spells as
-/// keywords) nor `SYSTEM_KEYWORDS`.
+/// keywords) nor a system keyword (`system_keyword`).
 pub(crate) fn label_keyword(k: &str) -> bool {
     !["$seen", "$flagged", "$answered", "$draft", "$recent"]
         .iter()
-        .chain(SYSTEM_KEYWORDS.iter())
         .any(|s| s.eq_ignore_ascii_case(k))
+        && !system_keyword(k)
 }
 /// A label as an IMAP keyword: an atom, which can't hold spaces or IMAP's
 /// special characters.
@@ -2906,9 +2935,7 @@ pub(crate) fn keyword(label: &str) -> Result<String> {
         )
     );
     ensure!(
-        !SYSTEM_KEYWORDS
-            .iter()
-            .any(|k| k.eq_ignore_ascii_case(label)),
+        !system_keyword(label),
         t!("sync-imap-is-used-by-mail-apps-themselves", label = label)
     );
     Ok(label.into())
@@ -3110,6 +3137,16 @@ impl Row {
     pub(crate) fn pinned(&self) -> bool {
         self.flag(PINNED_KEYWORD)
     }
+    /// The RFC 9979 keywords among its flags.
+    pub(crate) fn keywords(&self) -> crate::manage::keywords::Keywords {
+        crate::manage::keywords::Keywords::from_names(
+            self.flags.iter().flatten().map(String::as_str),
+        )
+    }
+    /// Whether it has attachments, where the server says (RFC 9979 §4).
+    pub(crate) fn attachment_hint(&self) -> Option<bool> {
+        crate::manage::keywords::attachment_hint(self.flags.iter().flatten().map(String::as_str))
+    }
     /// The labels a person set, when this row says: Gmail's labels (where
     /// asked for, `gmail`), else the keywords among its flags.
     pub(crate) fn labels(&self, gmail: bool) -> Option<Vec<String>> {
@@ -3124,10 +3161,7 @@ impl Row {
             self.flags
                 .as_ref()?
                 .iter()
-                .filter(|f| {
-                    !f.starts_with('\\')
-                        && !SYSTEM_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(f))
-                })
+                .filter(|f| !f.starts_with('\\') && !system_keyword(f))
                 .cloned()
                 .collect()
         };
@@ -3792,6 +3826,28 @@ mod extension_tests {
             Some("[Gmail]/All Mail")
         );
     }
+    /// RFC 9979 §8: the mailboxes marked `\Snoozed` and `\Memos` are
+    /// found by their attribute; memos are never a folder of mail, while
+    /// snoozed and scheduled mail are.
+    #[test]
+    fn rfc_9979_mailbox_attributes_are_found() {
+        use crate::manage::keywords::attributes::{MEMOS, SNOOZED};
+        let names = [
+            Name::for_test("INBOX", "/", &[]),
+            Name::for_test("Later", "/", &["\\Snoozed"]),
+            Name::for_test("Notes to self", "/", &["\\Memos"]),
+            Name::for_test("Send later", "/", &["\\Scheduled"]),
+        ];
+        assert_eq!(marked_folder(&names, SNOOZED).as_deref(), Some("Later"));
+        assert_eq!(
+            marked_folder(&names, MEMOS).as_deref(),
+            Some("Notes to self")
+        );
+        let shown: Vec<String> = custom_folders(&names).into_iter().map(|f| f.name).collect();
+        assert_eq!(shown, ["Later", "Send later"]);
+        assert!(!label_keyword("$MailFlagBit0") && !label_keyword("$memo"));
+        assert!(keyword("$muted").is_err() && keyword("$NotifyMe").is_ok());
+    }
     #[test]
     fn mailbox_append_limits_are_read() {
         // The patched parser reads them (imap-codec 0005), so they are asked.
@@ -4076,6 +4132,145 @@ mod scram_tests {
         let (port, cert, server) = imap_server(ScramServer::new("pencil"), true, Ending::Challenge);
         assert!(sign_in(port, &cert, "wrong").is_err());
         server.join().unwrap();
+    }
+
+    /// Signs in to a server that offers SCRAM-SHA-256-PLUS alone and takes
+    /// `takes`, over TLS up to `newest`: the bindings given it, one a
+    /// connection, each checked against the server's own end.
+    fn bound_sign_in(
+        takes: &'static str,
+        newest: native_tls::Protocol,
+        password: &str,
+    ) -> (Result<()>, Vec<String>) {
+        use openssl::ssl::{SslAcceptor, SslMethod};
+        // The usual test acceptor speaks TLS 1.2 at most.
+        let made =
+            crate::sync::trust::tests::make("localhost", &["localhost"], false, None, -1, 30);
+        let cert = made.pem();
+        let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        acceptor.set_private_key(&made.key).unwrap();
+        acceptor.set_certificate(&made.cert).unwrap();
+        let acceptor = acceptor.build();
+        // Its signature is SHA-256's, so the binding is too (RFC 5929 §4.1).
+        let end_point = crate::sync::ews::tls_server_end_point(&made.der());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let (done, stop) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let mut given = Vec::new();
+            loop {
+                let socket = match listener.accept() {
+                    Ok((socket, _)) => socket,
+                    Err(_) if stop.try_recv().is_ok() => return given,
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                let tls = acceptor.accept(socket).unwrap();
+                let mut exported = [0; 32];
+                tls.ssl()
+                    .export_keying_material(&mut exported, "EXPORTER-Channel-Binding", Some(b""))
+                    .unwrap();
+                let mut r = BufReader::new(tls);
+                let read = |r: &mut BufReader<_>| {
+                    let mut line = String::new();
+                    let _ = r.read_line(&mut line);
+                    line.trim_end().to_owned()
+                };
+                write!(
+                    r.get_mut(),
+                    "* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=SCRAM-SHA-256-PLUS AUTH=PLAIN] ready\r\n"
+                )
+                .unwrap();
+                let command = read(&mut r);
+                let words: Vec<&str> = command.split(' ').collect();
+                assert_eq!(words[1..3], ["AUTHENTICATE", "SCRAM-SHA-256-PLUS"]);
+                let first = String::from_utf8(STANDARD.decode(words[3]).unwrap()).unwrap();
+                let (header, bare) = first.split_once(",,").unwrap();
+                let kind = header.strip_prefix("p=").unwrap().to_owned();
+                given.push(kind.clone());
+                if kind != takes {
+                    write!(r.get_mut(), "{} NO unsupported\r\n", words[0]).unwrap();
+                    continue;
+                }
+                let mut scram = ScramServer::new("pencil");
+                let challenge = scram.first(format!("n,,{bare}").as_bytes());
+                write!(r.get_mut(), "+ {}\r\n", STANDARD.encode(challenge)).unwrap();
+                let last = STANDARD.decode(read(&mut r)).unwrap();
+                let ours = if kind == "tls-exporter" {
+                    &exported[..]
+                } else {
+                    &end_point
+                };
+                let bound = [header.as_bytes(), b",,", ours].concat();
+                let bound = format!("c={},", STANDARD.encode(bound));
+                assert!(last.starts_with(bound.as_bytes()), "another connection's");
+                let Some(proof) = scram.last(&last) else {
+                    write!(r.get_mut(), "{} NO wrong\r\n", words[0]).unwrap();
+                    continue;
+                };
+                write!(r.get_mut(), "+ {}\r\n", STANDARD.encode(proof)).unwrap();
+                read(&mut r);
+                write!(r.get_mut(), "{} OK signed in\r\n", words[0]).unwrap();
+                loop {
+                    let line = read(&mut r);
+                    let Some((tag, command)) = line.split_once(' ') else {
+                        break;
+                    };
+                    if command.eq_ignore_ascii_case("CAPABILITY") {
+                        write!(r.get_mut(), "* CAPABILITY IMAP4rev1\r\n").unwrap();
+                    }
+                    let _ = write!(r.get_mut(), "{tag} OK done\r\n");
+                }
+            }
+        });
+        let mut a = Account::new(Provider::Imap);
+        a.email = "user@example.com".into();
+        a.incoming_host = "localhost".into();
+        a.incoming_port = port;
+        let tls = native_tls::TlsConnector::builder()
+            .add_root_certificate(native_tls::Certificate::from_pem(&cert).unwrap())
+            .max_protocol_version(Some(newest))
+            .build()
+            .unwrap();
+        let secret = Secret {
+            password: password.into(),
+            ..Default::default()
+        };
+        let signed_in = imap_login(&a, &secret, &tls).map(drop);
+        done.send(()).unwrap();
+        (signed_in, server.join().unwrap())
+    }
+
+    /// RFC 9266 over TLS 1.3, `tls-server-end-point` over 1.2, and the other
+    /// on a new connection where the server doesn't know the first; never
+    /// AUTH=PLAIN, which the server offers too.
+    #[test]
+    fn sign_ins_are_bound_as_the_server_takes_them() {
+        use native_tls::Protocol::{Tlsv12, Tlsv13};
+        let (exporter, end_point) = ("tls-exporter", "tls-server-end-point");
+        // Secure Transport and SChannel can't export.
+        let exports = cfg!(not(any(windows, target_vendor = "apple")));
+        let first = if exports { exporter } else { end_point };
+        let (result, given) = bound_sign_in(first, Tlsv13, "pencil");
+        result.unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(given, [first]);
+        let (result, given) = bound_sign_in(end_point, Tlsv12, "pencil");
+        result.unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(given, [end_point]);
+        if exports {
+            let (result, given) = bound_sign_in(end_point, Tlsv13, "pencil");
+            result.unwrap_or_else(|e| panic!("{e:#}"));
+            assert_eq!(given, [exporter, end_point]);
+            let (result, given) = bound_sign_in("tls-unique", Tlsv13, "pencil");
+            assert!(result.is_err());
+            assert_eq!(given, [exporter, end_point]);
+        }
+        let (result, _) = bound_sign_in(end_point, Tlsv12, "wrong");
+        assert!(result.is_err());
     }
 }
 

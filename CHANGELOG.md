@@ -13,6 +13,108 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Report Abuse.** A message's menu, under Sender, can report it to someone
+  who can act on it: your own mail provider, or a domain that provably sent
+  the message (its signature or server checks out, whatever the From line
+  says). You see who gets the report and what is in it before anything is
+  sent, and can send the headers without the text.
+- **Web servers' names are hidden from the network.** Where a server
+  publishes how (Encrypted Client Hello), Picacho's web connections, such as
+  JMAP, calendars, contacts and pictures in mail, no longer show its name to
+  whoever watches the connection. Works on Linux and Android with OpenSSL 4
+  or later; choose Encrypted DNS as well, since lookups show the name
+  otherwise.
+- **Sign-ins tied to the connection over TLS 1.3.** Where a mail server takes
+  SCRAM with channel binding, Picacho binds the sign-in to that very
+  connection (tls-exporter, RFC 9266), and to the server's certificate where
+  a server only knows that. A server that refuses both never gets an unbound
+  sign-in instead.
+- **S/MIME with Ed25519, X25519 and post-quantum certificates.** Certificates
+  with Ed25519 and ML-DSA keys sign mail, and those with X25519 and ML-KEM
+  keys encrypt it. Import one of each for your address: each does its part,
+  and your signed mail tells others which to encrypt to. Mail goes to
+  someone's ML-KEM certificate when you have one, and as before otherwise.
+  Settings → Encryption names each certificate's key.
+- **Blocklist warnings in Sync Diagnostics.** Run Checks and Domain health
+  now have a DNSBL row: it turns red when Spamhaus, SpamCop or PSBL lists
+  your domain, its mail servers or your outgoing server, and shows the
+  list's reason. Lists your DNS server can't ask are named as not checked.
+- **Source ports in feedback reports.** A spam or abuse report that gives
+  the sending server's port (RFC 6692) shows it beside the address, so you
+  can find the sender behind a shared address.
+- **Emoji reactions.** Under a message you can now see the emoji people
+  reacted to it with and who did, and add your own from a row of emoji.
+  Reactions from Gmail and from apps that follow RFC 9078 show this way,
+  and yours read as reactions in both; other apps see a short reply. As in
+  Gmail, mailing lists, automatic mail and mail to more than 20 people
+  offer none.
+- **Mail in several languages shows in yours.** A message that carries the
+  same text in several languages (RFC 8255) shows only the version in your
+  language, with its subject and files, instead of an explanation and every
+  version as an attachment. **Language…** in the message's menus reads it
+  in another of its languages, to compare them. Mail kept on this computer
+  follows when your language changes.
+- **View in archive.** Mailing-list mail with an Archived-At header (RFC
+  5064) has a **View in archive** link in its details that opens the
+  message's copy in the list's web archive.
+- **S/MIME certificate handling as RFC 8550 and RFC 9598 say.**
+  Certificates for addresses with non-ASCII names (SmtpUTF8Mailbox) sign
+  and are written to; internationalized domains match whether written in
+  Unicode or `xn--` form. A certificate naming no address is accepted and
+  shown by its name. Signatures whose chain has an RSA or DSA key under
+  2048 bits are marked too weak to trust. Certificates only for signing
+  aren't encrypted to, and your own separate signing and encryption
+  certificates are each used for their job. Revocation lists carried in
+  signed mail are checked on reading and kept for **Check sender**. A
+  signingCertificate attribute decides which certificate made a signature.
+  A signature by the Sender's certificate is shown as sent for the From.
+  An authority's domain limits apply to non-ASCII addresses as RFC 9598
+  says, where OpenSSL alone refused valid ones. Signed mail names your
+  encryption certificate when it isn't the signing one, and the one others
+  name (or carry) is kept for writing to them.
+- **Expired mail (RFC 10080).** A message whose sender gave it an Expires
+  date shows the date in its details. Once it has passed, its row turns
+  grey with an expired mark and a banner above it says since when; nothing
+  is hidden or deleted. `is:expired` finds such mail. Composer → More →
+  **Set expiry date…** sends your own message with one.
+- **Filters that add invitations to the calendar (RFC 9671).** Where the
+  Sieve server offers it, Settings → Filters & vacation has **Add to
+  calendar**, so the server puts invitations, updates and cancellations
+  from chosen senders on your calendar, with switches for updates only,
+  events without invitations and removing cancelled events.
+- **Filters follow renamed folders (RFC 9042).** Where the Sieve server
+  has `mailboxid`, filters name their folders by the server's id too, so
+  mail still reaches a folder renamed in another app, and the filter shows
+  its new name.
+- **Post-quantum OpenPGP keys for every account.** Settings → Encryption →
+  Create a Key offers **Post-quantum**: ML-DSA-65 with Ed25519 for
+  signatures and ML-KEM-768 with X25519 for encryption (RFC 9980). Mail to
+  anyone with a post-quantum key, made here or by another app, is encrypted
+  with ML-KEM and AES-256, and their signatures are checked; such keys are
+  marked Post-quantum in the list. Until now only Proton accounts had this.
+- **Star colors, and mutes other mail apps see (RFC 9979).** A starred
+  message's menu has **Star Color**, kept as the flag color keywords Apple
+  Mail and others read, and unstarring clears it. Muting or watching a
+  conversation on IMAP, JMAP and Pinal Mail accounts sets `$muted` or
+  `$followed` on its messages, and a conversation muted or followed in
+  another app is muted or watched here (and unmuted, once unmuted there).
+  Memos other apps keep on a message show as its note, are edited and
+  removed as memos, and are no longer listed as mail. The reader says when
+  the server vouches for a sender, a message was sent automatically, came
+  through a masked address, was imported, or you unsubscribed (which
+  Picacho now marks for other apps). `$new` mail stands out until opened,
+  `$notify` mail is announced, and a server's `\Snoozed` folder holds
+  snoozed mail.
+- **Tasks can fail, and say how long they take.** A task can be marked
+  Failed: the Board has a Failed column, and the editor's Status offers it.
+  Tasks from other apps that are failed, or pending, stay so when edited
+  here. A task that says how long it should take shows the estimate, and
+  focus time blocked out for it lasts that long (up to 8 hours). Where a
+  task says why it failed or is waiting, that shows beside its status, and
+  the editor's Estimate sets it. A task assigned to you has Couldn't Do It,
+  and marking it failed in Tasks tells its sender too. On a task you
+  organize, an assignee's answer can be noted from the mail, and the task
+  completes or fails by itself where it asks to (RFC 10051).
 - **Exchange servers without EWS connect through ActiveSync.** Where an
   organization's Exchange has EWS turned off but ActiveSync on, adding the
   account now works: Picacho finds ActiveSync on the same server, or takes
@@ -33,11 +135,31 @@ same version in `Cargo.toml`.
   enter on a phone or another computer, for computers without a browser.
   **Sign in on another device** is under the sign-in button and on **Sign
   in again**; where no browser opens, the code shows by itself.
-- **DNS over HTTPS.** Settings → Network → DNS over HTTPS sends Picacho's
-  name lookups to Cloudflare, Google, Quad9 or a service you name, so the
-  network can't see which servers Picacho connects to. It covers mail,
+- **Encrypted DNS, over HTTPS or TLS.** Settings → Network → Encrypted
+  DNS sends Picacho's name lookups to Cloudflare, Google, Quad9 or a
+  service you name, so the network can't see which servers Picacho
+  connects to. **Protocol** picks DNS over HTTPS or DNS over TLS (port 853,
+  or the port you give with a custom service's name). It covers mail,
   calendar and web servers, images in mail, and the DKIM, SPF, DMARC and
   DANE checks.
+- **Web servers' HTTPS DNS records are followed.** Where a server's name
+  publishes an HTTPS record (RFC 9460), as many behind a CDN do, Picacho
+  connects to the addresses it names first, and to the name's own after.
+- **Feedback reports show as tables.** Spam, fraud, virus, not-spam and
+  failed sender check reports that mailbox providers send through
+  feedback loops (ARF) show above the message: the kind of report, the
+  reported message's sender, recipients, subject and date, the sending
+  server, the domains and links reported, and who reported it.
+- **Calendars and contacts use your organization's sign-in.** Signing in
+  to a CalDAV or CardDAV server with the browser, where its sign-in is the
+  identity provider an organization account already uses and it allows
+  token exchange (RFC 8693), takes that account's sign-in instead: no
+  browser opens, and the server's tokens renew from the account's.
+- **Signed sign-in requests.** Where an organization's sign-in uses a
+  private key in place of a client secret and the identity provider takes
+  them, the sign-in request is signed with that key (RFC 9101), so it
+  can't be changed on the way. A provider that only takes signed requests
+  now says so when there's no key.
 - **Google Workspace service accounts.** An administrator can sign a
   Workspace mailbox in with a service account's key file instead of the
   browser: **Choose key file…** on Gmail's sign-in, then the address it
@@ -2744,6 +2866,25 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **Clearer refusals from JMAP and web APIs.** Errors a server explains
+  with problem details are read as RFC 9457 has it (it replaced RFC 7807):
+  in JSON or XML, ignoring malformed fields, and no longer showing
+  `about:blank` as the reason.
+- **DMARC reports and checks follow DMARCbis.** DMARC report cards read
+  the new report format (RFC 9990) as well as the old one, and show a
+  domain's test mode and its policy for subdomains that don't exist. DMARC
+  failure reports show which checks weren't aligned, the failed signature,
+  the SPF record and what the receiver did (RFC 9991). Domain health finds
+  the policy by DMARCbis's DNS tree walk, doesn't count test mode (`t=y`)
+  as enforcing, and points out a `pct=` that DMARC no longer has (RFC
+  9989).
+- **New JMAP contacts are JSContact 2.0.** Contacts added on a JMAP
+  server are written as JSContact 2.0 (RFC 9982); a server that only
+  takes 1.0 gets them as 1.0. Editing a contact that has no uid no longer
+  gives it one.
+
+- **A message's right-click menu is about half as long.** Common actions stay at the top; the rest are in submenus (Forward & Redirect, Move, Conversation, Sender, Add To, More), shown with a chevron. A submenu with one entry shows it in place.
+
 - **Picacho names itself plainly to servers.** Your accounts' servers and
   the services you set up see `Picacho/<version> (<system>)`
   (`Picacho/0.2.0 (Linux)`), Proton's and Tuta's included. Servers that
@@ -2929,6 +3070,12 @@ same version in `Cargo.toml`.
   spacing still counts as the same one.
 
 ### Fixed
+
+- **Separate elliptic-curve encryption certificates are kept.** When someone
+  signed with one certificate and was written to at another, the second was
+  ignored if its key was elliptic-curve, and Picacho said there was no
+  certificate for them.
+- **Merge Conversations is in the menu of selected messages.** It was offered only where it couldn't show; now it's under Conversation when several selected messages are in different conversations of one account.
 
 - **Some marketing mail no longer crashes Picacho when opened.** HTML
   padded with invisible characters (as in some event invitations) closed
@@ -3175,6 +3322,12 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **Mail servers' certificates must name them properly.** IMAP, POP3,
+  SMTP and ManageSieve connections accept a certificate only if its DNS
+  names (or IP addresses) include the server, as RFC 9525 has it. One that
+  names the server only in its common name is refused as for another name,
+  even where the system would accept it; a server exception still allows
+  it.
 - **Hostile HTML can't exhaust memory or the stack.** Printing,
   translating, summarizing and reading mail for other programs parse a
   message's HTML into a tree with limits on its size and nesting: past
@@ -3390,6 +3543,15 @@ same version in `Cargo.toml`.
 
 ### Performance
 
+- **Connecting no longer stalls when IPv6 is broken.** Picacho tries a mail
+  server's IPv6 and IPv4 addresses a quarter of a second apart and keeps
+  whichever answers first, instead of waiting up to 3 seconds for each in
+  turn. Servers that only have IPv4 also work on IPv6-only networks with
+  NAT64.
+- **The first sync of a large mailbox is faster.** On IMAP servers with
+  UIDBATCHES (RFC 10022), a mailbox of 10,000 messages or more lists its
+  newest messages without the server searching all of it first; the rest
+  is listed in the background as before.
 - **Delegates load faster.** On servers that can, the people you're a
   delegate of, and your delegates, come with their names in one request.
 - **Sending several messages is quicker.** The connection to your

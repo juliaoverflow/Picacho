@@ -522,6 +522,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = La dirección de esta 
 # src/manage/detach.rs
 
 manage-detach-this-message-has-no-attachments = Este mensaje no tiene adjuntos.
+manage-detach-inside-a-language-version = Los archivos dentro de un idioma de un mensaje no se pueden quitar.
 
 manage-detach-drafts-attachments-are-changed-in-the = Los adjuntos de un borrador se cambian en el editor. Abre el borrador para quitarlos.
 
@@ -1039,6 +1040,12 @@ manage-smime-not-signed = Sin firmar
 manage-smime-signed-by-s-mime = Firmado por { $who } (S/MIME)
 
 manage-smime-signed-by-s-mime-with-a = Firmado por { $who } (S/MIME), con un certificado que no avala ninguna autoridad de confianza
+
+manage-smime-signed-by-s-mime-weak-key = Firmado por { $who } (S/MIME), con una clave demasiado corta para fiarse de ella
+
+manage-smime-signed-by-s-mime-on-behalf = Firmado por { $who } (S/MIME), que lo envió en nombre del remitente mostrado
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = Firmado por { $who } (S/MIME), que lo envió en nombre del remitente mostrado, con un certificado que no avala ninguna autoridad de confianza
 
 manage-smime-signed-by-s-mime-who-isnt = Firmado por { $who } (S/MIME), que no es el remitente que se muestra
 
@@ -1849,6 +1856,7 @@ manage-imip-no-task = Este mensaje no tiene ninguna tarea.
 manage-imip-task-cancelled = Esta tarea se canceló.
 
 manage-imip-task-not-in-list = Esta tarea no está en tu lista de tareas.
+manage-imip-task-not-yours = No organizas esta tarea.
 
 manage-imip-answer-sent-task-not-changed = Se envió la respuesta, pero no se cambió la lista de tareas: { $error }
 
@@ -1984,3 +1992,16 @@ manage-calendar-this-calendar-isnt-there-anymore = Este calendario ya no está.
 manage-calendar-dav-shared-with-you = { $who } compartió «{ $name }» contigo. Acéptalo en Ajustes → Calendario.
 
 manage-calendar-this-calendar-keeps-no-default-reminders = El servidor de este calendario no guarda recordatorios predeterminados.
+
+manage-memos-the-server-didnt-keep-the-note = El servidor no guardó la nota.
+
+manage-expiry-end-of-today = Al final del día
+
+manage-expiry-end-of-tomorrow = Al final de mañana
+
+manage-expiry-end-of-the-week = Al final de la semana
+
+manage-expiry-in-a-week = En una semana
+
+manage-expiry-in-a-month = En un mes
+manage-reactions-not-an-emoji = Una reacción debe ser un solo emoji

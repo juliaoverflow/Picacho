@@ -666,3 +666,19 @@ composer-server-files-reading = Lendo os arquivos do servidor…
 composer-server-files-none = O servidor ainda não guarda nenhum arquivo.
 
 composer-server-files-attach = Anexar { $name }
+
+composer-set-expiry-date = Definir data de validade…
+
+composer-change-expiry-date = Alterar data de validade…
+
+composer-expiry-date = Data de validade
+
+composer-expiry-date-2 = DATA DE VALIDADE
+
+composer-set-expiry = Definir
+
+composer-expires-on = Expira { $when }
+
+composer-change-expiry = Alterar
+
+composer-remove-expiry = Remover

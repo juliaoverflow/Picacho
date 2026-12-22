@@ -28,6 +28,7 @@ trust-exception-mismatch = { $host }:{ $port } hat ein anderes Zertifikat gezeig
 trust-exception-unverifiable-with-client-certificate = Ihr Client-Zertifikat geht nur an einen zuvor verifizierten Server, und das per Ausnahme vertraute Zertifikat von { $host } kann nicht eigenständig verifiziert werden (es ist abgelaufen oder nicht selbstsigniert); nicht verbunden. Fordern Sie ein verifizierbares Zertifikat an oder fügen Sie die ausstellende Stelle unter Einstellungen → Netzwerk → Zertifikate hinzu.
 
 trust-no-certificate = Der Server hat kein Zertifikat gezeigt.
+trust-encrypted-hello-refused = { $host } hat die Verbindung abgelehnt, die seinen Namen verbirgt (Encrypted Client Hello).
 
 trust-certificate-changed = { $host } hat bei einer zweiten Verbindung ein anderes Zertifikat gezeigt; versuchen Sie es erneut
 

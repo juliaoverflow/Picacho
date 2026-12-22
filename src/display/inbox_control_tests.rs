@@ -495,7 +495,7 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
         ));
         let m = this.messages.find(&linear).unwrap();
         assert!(!this.announces(m));
-        let entries = this.org_entries(m);
+        let entries = this.conversation_entries(m);
         assert!(entries.iter().any(|e| matches!(
             e,
             Entry::Item { action: Action::Organize(OrgAction::ToggleWatch(x)), .. } if *x == linear

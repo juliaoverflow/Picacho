@@ -56,6 +56,7 @@ fn signer_result_label(result: crate::manage::smime::SignerResult) -> (&'static 
             t!("encryption-untrusted-no-trusted-authority-vouches-for"),
             false,
         ),
+        SignerResult::Weak => (t!("encryption-weak-a-key-in-its-chain-is-too-short"), false),
         SignerResult::Unverified => (
             t!("encryption-unverified-the-message-doesnt-include-the"),
             false,
@@ -180,6 +181,9 @@ impl MailApp {
                                         }
                                         .to_owned(),
                                     );
+                                    if key.post_quantum {
+                                        facts.push(t!("encryption-post-quantum").to_owned());
+                                    }
                                     if key.autocrypt {
                                         facts.push(t!("encryption-from-autocrypt").to_owned());
                                     }
@@ -1444,12 +1448,15 @@ impl MailApp {
                         .map(|t| t.local(t!("dates-month-day-year")))
                         .unwrap_or_default();
                     let who = cert.emails.join(", ");
+                    // One address can have a certificate for signing and
+                    // others for encrypting, told apart by their keys.
+                    let key = key_facts(&cert);
                     div()
                         .id(SharedString::from(format!("smime-cert-{fp}")))
                         .role(Role::ListItem)
                         .aria_label(t!(
                             "encryption-expires-2",
-                            who = who,
+                            who = [std::slice::from_ref(&who), &key].concat().join(", "),
                             own = if cert.own { "yes" } else { "no" },
                             expires = expires
                         ))
@@ -1486,13 +1493,17 @@ impl MailApp {
                                         .truncate()
                                         .child(t!(
                                             "encryption-issued-by-expires",
-                                            kind = if let Some(token) = &cert.token {
-                                                t!("security-keys-on-key", name = token.clone())
-                                            } else if cert.own {
-                                                t!("encryption-your-certificate-2").to_owned()
-                                            } else {
-                                                t!("encryption-certificate").to_owned()
-                                            },
+                                            kind =
+                                                std::iter::once(if let Some(token) = &cert.token {
+                                                    t!("security-keys-on-key", name = token.clone())
+                                                } else if cert.own {
+                                                    t!("encryption-your-certificate-2").to_owned()
+                                                } else {
+                                                    t!("encryption-certificate").to_owned()
+                                                })
+                                                .chain(key)
+                                                .collect::<Vec<_>>()
+                                                .join(" · "),
                                             issuer = if cert.issuer.is_empty() {
                                                 t!("encryption-an-unnamed-issuer-2").to_owned()
                                             } else {
@@ -1527,17 +1538,32 @@ impl MailApp {
     }
 }
 
+/// A certificate's key, as the OpenPGP keys above say theirs: its algorithm,
+/// where known, and whether it is post-quantum.
+fn key_facts(cert: &crate::manage::smime::CertInfo) -> Vec<String> {
+    let mut facts = Vec::new();
+    if !cert.key.is_empty() {
+        facts.push(cert.key.clone());
+    }
+    if cert.post_quantum {
+        facts.push(t!("encryption-post-quantum").to_owned());
+    }
+    facts
+}
+
 // --- Key type for Create a Key ---------------------------------------------
 
 impl MailApp {
     /// The version of the key Create a Key makes: Standard (v4, RFC 9580
-    /// §5.5.2.2) unless Modern (v6, §5.5.2.3) is chosen, as GnuPG 2.4 and
-    /// older and most mail apps can't use v6 keys yet.
+    /// §5.5.2.2) unless Modern (v6, §5.5.2.3) or Post-quantum (v6 with
+    /// RFC 9980's ML-DSA and ML-KEM) is chosen, as GnuPG 2.4 and older and
+    /// most mail apps can't use v6 keys yet.
     fn key_version_choice(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let choices = [
             (KeyVersion::V4, t!("encryption-standard-v4")),
             (KeyVersion::V6, t!("encryption-modern-v6")),
+            (KeyVersion::PostQuantum, t!("encryption-post-quantum")),
         ];
         div()
             .flex()
@@ -1575,12 +1601,13 @@ impl MailApp {
                         ),
                     ),
             )
-            .child(
-                div()
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.muted))
-                    .child(t!("encryption-modern-keys-arent-yet-readable-by")),
-            )
+            .child(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
+                if self.key_version == KeyVersion::PostQuantum {
+                    t!("encryption-post-quantum-keys-are-readable-by")
+                } else {
+                    t!("encryption-modern-keys-arent-yet-readable-by")
+                },
+            ))
     }
 }
 

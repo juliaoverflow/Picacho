@@ -75,6 +75,8 @@ pub mod diagnostics;
 /// Search Everything: mail, attachments, events, tasks, contacts and
 /// notes found by one query, ranked together.
 pub mod everywhere;
+/// RFC 10080's Expires header: when a message loses its validity.
+pub mod expiry;
 pub mod forwarding;
 /// The macOS App Group container Picacho shares with its widgets and Share
 /// extension.
@@ -100,6 +102,9 @@ pub mod junk;
 /// and readable after the first unlock.
 #[cfg(any(target_os = "ios", all(test, target_os = "linux")))]
 pub mod keychain_share;
+/// RFC 9979's message keywords and mailbox attributes: flag colors, muted
+/// and followed conversations, memos, unsubscribing and the rest.
+pub mod keywords;
 /// Colors for labels and keywords, which the message list tints rows with.
 pub mod label_colors;
 /// The message list's table view: its columns, their order and widths.
@@ -215,6 +220,9 @@ pub mod summarize;
 /// Mail in the system's search: Spotlight (macOS) and Windows Search.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod system_search;
+/// Conversations muted or followed through their messages' keywords
+/// (RFC 9979), by other mail apps or other computers.
+pub mod thread_marks;
 /// Conversations split or merged by hand, kept on this computer.
 pub mod threading;
 /// Which of a message's actions each toolbar shows, and in what order.
@@ -245,4 +253,6 @@ pub mod widgets;
 /// notifications they let through, and when they turn on.
 pub mod workspaces;
 
+/// Emoji reactions to mail (RFC 9078, and Gmail's).
+pub mod reactions;
 pub mod reading;

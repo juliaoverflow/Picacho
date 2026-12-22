@@ -47,6 +47,7 @@ outgoing-task-answer = { $status ->
         [accepted] { $who } がタスク「{ $task }」を承諾しました。
         [declined] { $who } がタスク「{ $task }」を辞退しました。
         [tentative] { $who } がタスク「{ $task }」を引き受ける可能性があります。
+        [failed] { $who } はタスク「{ $task }」を完了できませんでした。
        *[other] { $who } がタスク「{ $task }」に返信しました。
     }
 

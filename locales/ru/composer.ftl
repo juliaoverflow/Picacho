@@ -694,3 +694,19 @@ composer-server-files-reading = Чтение файлов сервера…
 composer-server-files-none = На сервере пока нет файлов.
 
 composer-server-files-attach = Вложить { $name }
+
+composer-set-expiry-date = Указать срок действия…
+
+composer-change-expiry-date = Изменить срок действия…
+
+composer-expiry-date = Срок действия
+
+composer-expiry-date-2 = СРОК ДЕЙСТВИЯ
+
+composer-set-expiry = Указать
+
+composer-expires-on = Истекает: { $when }
+
+composer-change-expiry = Изменить
+
+composer-remove-expiry = Убрать

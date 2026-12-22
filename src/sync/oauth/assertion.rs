@@ -75,19 +75,30 @@ impl ClientKey {
             key,
         })
     }
-    /// The assertion `client_id` authenticates with at `endpoint` (§3):
-    /// issued by and about the client, for that endpoint, briefly.
-    pub fn assertion(&self, client_id: &str, endpoint: &str) -> Result<String> {
-        let now = chrono::Utc::now().timestamp();
-        let mut header = serde_json::json!({ "typ": "JWT" });
+    pub fn alg(&self) -> &'static str {
+        self.key.alg()
+    }
+    /// A JWS header of type `typ` naming the certificate.
+    fn header(&self, typ: &str) -> serde_json::Value {
+        let mut header = serde_json::json!({ "typ": typ });
         if let Some(x5t) = &self.x5t {
             header["x5t"] = x5t.clone().into();
         }
         if let Some(x5t) = &self.x5t_s256 {
             header["x5t#S256"] = x5t.clone().into();
         }
-        self.key.sign(
-            header,
+        header
+    }
+    /// `claims` signed under `header`.
+    pub(super) fn sign(&self, typ: &str, claims: &serde_json::Value) -> Result<String> {
+        self.key.sign(self.header(typ), claims)
+    }
+    /// The assertion `client_id` authenticates with at `endpoint` (§3):
+    /// issued by and about the client, for that endpoint, briefly.
+    pub fn assertion(&self, client_id: &str, endpoint: &str) -> Result<String> {
+        let now = chrono::Utc::now().timestamp();
+        self.sign(
+            "JWT",
             &serde_json::json!({
                 "iss": client_id,
                 "sub": client_id,

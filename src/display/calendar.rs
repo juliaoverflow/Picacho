@@ -247,7 +247,8 @@ pub(super) struct Invitation {
     pub task: Option<Event>,
     pub note: Option<crate::sync::caldav::Journal>,
     pub free_busy: Option<ical::imip::BusyTimes>,
-    /// That task or note is kept here (for a cancellation, to take out).
+    /// That task or note is kept here (for a cancellation, to take out; for
+    /// a task's answer, to note it on).
     pub kept: bool,
 }
 
@@ -290,10 +291,13 @@ impl MailApp {
                     .and_then(|c| c.polls.first())
                     .and_then(|p| b.poll_votes(&p.uid));
                 // Whether a cancelled task or note is still kept, to offer
-                // taking it out: looked up off the window's thread too.
+                // taking it out, or an answered task, to note the answer on:
+                // looked up off the window's thread too.
                 let kept = cal
                     .as_ref()
-                    .filter(|c| c.method == "CANCEL" && c.events.is_empty())
+                    .filter(|c| {
+                        matches!(c.method.as_str(), "CANCEL" | "REPLY") && c.events.is_empty()
+                    })
                     .is_some_and(|c| b.mailed_item_kept(c));
                 Ok((cal, sent, kept))
             },

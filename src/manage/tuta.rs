@@ -973,8 +973,8 @@ impl Backend {
             }
             Change::Star(on) => self.star_tuta(a, s, current, *on),
             // Tuta has no flag for read receipts, nor pins: pins are
-            // Picacho's own (`pins::PINS_LIST`).
-            Change::Mark(_) | Change::Pin(_) => Ok(()),
+            // Picacho's own (`pins::PINS_LIST`). Nor keywords (RFC 9979).
+            Change::Mark(_) | Change::Pin(_) | Change::Keywords { .. } => Ok(()),
         })
     }
     /// Sends queued changes to Tuta, oldest first. Callers hold the lock.

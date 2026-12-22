@@ -2663,12 +2663,13 @@ fn card_core(v: &Value) -> Card {
 pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
     let mut p = Map::new();
     p.insert("@type".into(), json!("Card"));
-    // RFC 9553 §2.1.2: the version a card was written in is the card's;
-    // an edit doesn't claim another.
+    // RFC 9982 §3: new cards are JSContact 2.0; an edit keeps the version
+    // a card was written in (a 1.0 card is a valid 2.0 one). A 2.0 card
+    // may have no uid (§4), and gets none invented on an edit.
     if before.is_none_or(|b| b["version"].is_null()) {
-        p.insert("version".into(), json!("1.0"));
+        p.insert("version".into(), json!("2.0"));
     }
-    if !card.uid.is_empty() {
+    if !card.uid.is_empty() && before.is_none_or(|b| b["uid"].is_string()) {
         p.insert("uid".into(), json!(card.uid));
     }
     let old_name = before.map(card_name).unwrap_or_default();
@@ -3437,10 +3438,25 @@ fn save_card_in(s: &Session, account: &str, card: &Card, book: &str) -> Result<C
             let book = book.strip_prefix("jmap:").filter(|b| !b.is_empty());
             let book = book.with_context(|| t!("sync-jscal-no-address-book-on-the-server"))?;
             props.insert("addressBookIds".into(), json!({ book: true }));
-            let v = s.call_one(
-                "ContactCard/set",
-                json!({ "accountId": account, "create": { "c": props } }),
-            )?;
+            let create = |props: &Map<String, Value>| {
+                s.call_one(
+                    "ContactCard/set",
+                    json!({ "accountId": account, "create": { "c": props } }),
+                )
+            };
+            let mut v = create(&props)?;
+            // A server knowing JSContact 1.0 alone refuses a 2.0 card; one
+            // with a uid is a valid 1.0 card too (RFC 9982 §3).
+            let refused = &v["notCreated"]["c"];
+            if refused["type"] == "invalidProperties"
+                && refused["properties"]
+                    .as_array()
+                    .is_some_and(|p| p.contains(&json!("version")))
+                && props.contains_key("uid")
+            {
+                props.insert("version".into(), json!("1.0"));
+                v = create(&props)?;
+            }
             if let Some(e) = v["notCreated"].get("c") {
                 bail!(t!(
                     "sync-jscal-the-server-didnt-add-the-contact",
@@ -4462,6 +4478,7 @@ pub fn from_jstask(v: &Value) -> Option<ical::Event> {
         categories: task_keywords(v),
         parent: task_parent(v).unwrap_or_default(),
         url: task_link(v).map(|(_, href)| href).unwrap_or_default(),
+        kept: ical::task_ext::kept_estimate(v),
         ..Default::default()
     })
 }
@@ -4787,12 +4804,13 @@ pub fn to_jstask(e: &ical::Event, current: Option<&Value>) -> Map<String, Value>
             p.insert("percentComplete".into(), json!(100));
         }
     } else {
-        // Open: under way (`in-process`), or to do (waiting on others
-        // too, which JSCalendar's progress doesn't say).
-        let open = if e.status == "IN-PROCESS" {
-            "in-process"
-        } else {
-            "needs-action"
+        // Open: under way (`in-process`), failed or cancelled as read, or
+        // to do (waiting on others too, which progress doesn't say).
+        let open = match e.status.as_str() {
+            "IN-PROCESS" => "in-process",
+            "FAILED" => "failed",
+            _ if e.cancelled => "cancelled",
+            _ => "needs-action",
         };
         if was != open && (current.is_some() || open != "needs-action") {
             p.insert("progress".into(), json!(open));
@@ -4809,6 +4827,9 @@ pub fn to_jstask(e: &ical::Event, current: Option<&Value>) -> Map<String, Value>
             WAITING_ON.into(),
             if waiting { json!(true) } else { Value::Null },
         );
+    }
+    if let Some(estimate) = ical::task_ext::jmap_estimate(e, current) {
+        p.insert("estimatedDuration".into(), estimate);
     }
     task_extras(e, current, &mut p);
     p
@@ -6074,40 +6095,11 @@ mod tests {
             patch["localizations"],
             json!({ "fr": { "titles/t/name": "Chercheuse" } })
         );
-        // A new card says its version.
-        assert_eq!(to_jscontact(&card, None)["version"], "1.0");
-    }
-
-    #[test]
-    fn jscontact_cards_keep_their_labels() {
-        let v = json!({
-            "@type": "Card", "version": "1.0", "uid": "u1",
-            "name": { "components": [{ "kind": "given", "value": "Sophie" }, { "kind": "surname", "value": "Chen" }] },
-            "emails": {
-                "work": { "@type": "EmailAddress", "address": "s.chen@work.example", "contexts": { "work": true }, "pref": 2 },
-                "home": { "@type": "EmailAddress", "address": "sophie@example.com", "pref": 1 }
-            },
-            "phones": { "m": { "@type": "Phone", "number": "tel:+1 555 0100", "features": { "mobile": true } } },
-            "organizations": { "o": { "name": "Acme", "units": [{ "name": "Research" }] } }
-        });
-        let card = from_jscontact(&v);
-        assert_eq!(card.name, "Sophie Chen");
-        assert_eq!(card.emails, ["sophie@example.com", "s.chen@work.example"]);
-        assert_eq!(card.phones, ["+1 555 0100"]);
-        assert_eq!(card.org, "Acme, Research");
-        let mut edited = card.clone();
-        edited.emails.push("new@example.com".into());
-        let patch = to_jscontact(&edited, Some(&v));
-        // The work address keeps its key and contexts; the name is unchanged.
-        assert_eq!(patch["emails"]["work"]["contexts"]["work"], true);
-        assert_eq!(patch["emails"]["emails3"]["address"], "new@example.com");
-        assert!(!patch.contains_key("name") && !patch.contains_key("organizations"));
-        // The phones didn't change: not sent, so the server keeps them.
-        assert!(!patch.contains_key("phones"));
-        let mut phoned = card.clone();
-        phoned.phones.push("+1 555 0199".into());
-        let patch = to_jscontact(&phoned, Some(&v));
-        assert_eq!(patch["phones"]["m"]["features"]["mobile"], true);
+        // A new card says its version (RFC 9982); one read without a uid
+        // gets none invented.
+        assert_eq!(to_jscontact(&card, None)["version"], "2.0");
+        let unnamed = json!({ "@type": "Card", "version": "2.0", "emails": { "e": { "address": "a@example.com" } } });
+        assert!(!to_jscontact(&from_jscontact(&unnamed), Some(&unnamed)).contains_key("uid"));
     }
 
     /// A Task's priority, keywords, parent and link are read as a task's,

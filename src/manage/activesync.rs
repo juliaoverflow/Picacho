@@ -575,7 +575,7 @@ impl Backend {
                 }
                 Ok(false)
             }),
-            Change::Pin(_) | Change::Mark(_) => Ok(false),
+            Change::Pin(_) | Change::Mark(_) | Change::Keywords { .. } => Ok(false),
             Change::Label(name, on) => self.with_eas(a, |s| {
                 for (folder, list) in &by_folder {
                     // Messages ending with the same categories go together.

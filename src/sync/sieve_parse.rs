@@ -602,6 +602,20 @@ fn act_of(action: &Command, keep_copy: &mut bool) -> Option<Act> {
                 _ => Act::Label(flag),
             }
         }
+        // RFC 9671: only its switches; addresses, a calendar, a list of
+        // organizers and variables are more than a rule says.
+        "processcalendar" => {
+            let mut options = super::sieve::CalendarOptions::default();
+            for arg in &action.args {
+                match arg {
+                    Arg::Tag(t) if t == "allowpublic" => options.allow_public = true,
+                    Arg::Tag(t) if t == "updatesonly" => options.updates_only = true,
+                    Arg::Tag(t) if t == "deletecancelled" => options.delete_cancelled = true,
+                    _ => return None,
+                }
+            }
+            Act::Calendar(options)
+        }
         _ => return None,
     })
 }
@@ -1116,6 +1130,7 @@ mod tests {
             include: None,
             raw: None,
             server_reply_off: false,
+            mailbox_ids: Default::default(),
         };
         let ext: Vec<String> = ["vacation", "date", "relational", "vacation-seconds", "fcc"]
             .iter()

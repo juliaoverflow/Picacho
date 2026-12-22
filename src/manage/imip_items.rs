@@ -1,5 +1,8 @@
 //! Tasks, notes and free/busy that come by mail (iMIP, RFC 6047; RFC 5546
-//! §3.3–§3.5): a task assigned to you, answered and put in the task list;
+//! §3.3–§3.5): a task assigned to you, answered and put in the task list
+//! (and told failed when it fails here, RFC 10051 §9.1); an assignee's
+//! answer to a task you organize, noted on it, with what its TASK-MODE
+//! does then (RFC 10051 §10.4);
 //! a published task or journal entry added to the tasks or notes; a
 //! cancelled one taken out; and a request for your free/busy answered
 //! from the calendars kept here.
@@ -62,55 +65,23 @@ impl Backend {
 
     /// Answers a task assigned to you (RFC 5546 §3.4.3): tells its
     /// organizer from the address it was assigned to, and puts it in the
-    /// task list with your answer (accepted), or takes it out (declined).
+    /// task list with your answer (accepted, or failed: RFC 10051's
+    /// PARTSTAT=FAILED, which fails your copy too), or takes it out
+    /// (declined).
     /// Returns a note where the task list couldn't be changed.
     pub fn answer_task(&self, a: &Account, m: &Mail, status: PartStat) -> Result<Option<String>> {
         let (method, task) = self.mailed_task(a, m)?;
         ensure!(method == "REQUEST", t!("manage-imip-no-task"));
         ensure!(!task.cancelled, t!("manage-imip-task-cancelled"));
-        let organizer = task
-            .organizer
-            .clone()
+        task.organizer
+            .as_ref()
             .with_context(|| t!("manage-calendar-this-invitation-doesnt-say-who-to"))?;
         let (me, my_name) = invited_as(a, &task.attendees);
         let kept = self.kept_task(&task.uid);
         if let Some(kept) = &kept {
             self.require_organizer(a, m, kept, &task)?;
         }
-        let reply = ical::reply(&task, &me, &my_name, status)?;
-        let summary = if task.summary.trim().is_empty() {
-            crate::i18n::in_outgoing(|| t!("outgoing-task-untitled").to_owned())
-        } else {
-            task.summary.clone()
-        };
-        let who = if my_name.is_empty() {
-            me.clone()
-        } else {
-            my_name.clone()
-        };
-        let text = crate::i18n::in_outgoing(|| {
-            t!(
-                "outgoing-task-answer",
-                who = who,
-                task = summary.clone(),
-                status = status.as_str().to_ascii_lowercase()
-            )
-        }) + "\r\n";
-        let subject = crate::i18n::in_outgoing(|| format!("{}: {summary}", status.verb()));
-        let raw = super::calendar::imip(
-            &me,
-            &my_name,
-            std::slice::from_ref(&organizer.email),
-            &subject,
-            &text,
-            "REPLY",
-            &reply,
-            &m.message_id,
-        );
-        let raw = self
-            .protect_raw_for_rules(a, &me, std::slice::from_ref(&organizer.email), &raw)?
-            .into_owned();
-        self.send_raw(a, &me, &organizer.email, &raw)?;
+        self.send_task_answer(a, &task, &me, &my_name, status, &m.message_id)?;
         self.note_answer(&task.uid, status)?;
         if self.calendar_server().is_none() {
             return Ok(None);
@@ -122,16 +93,7 @@ impl Backend {
             },
             _ => {
                 let mut mine = task.clone();
-                if let Some(source) = ical::set_partstat_in_source(&task.source, &me, status) {
-                    mine.source = source;
-                }
-                for at in mine
-                    .attendees
-                    .iter_mut()
-                    .filter(|at| at.email.eq_ignore_ascii_case(&me))
-                {
-                    at.status = Some(status);
-                }
+                with_own_answer(&mut mine, &me, status);
                 self.import_tasks(vec![mine], None, None).map(drop)
             }
         };
@@ -141,6 +103,201 @@ impl Backend {
                 error = format!("{e:#}")
             )
         }))
+    }
+
+    /// Tells the organizer of task `task` your answer `status` (RFC 5546
+    /// §3.4.3), from `me`, of account `a`: a REPLY naming you alone.
+    fn send_task_answer(
+        &self,
+        a: &Account,
+        task: &Event,
+        me: &str,
+        my_name: &str,
+        status: PartStat,
+        in_reply_to: &str,
+    ) -> Result<()> {
+        let organizer = task
+            .organizer
+            .clone()
+            .with_context(|| t!("manage-calendar-this-invitation-doesnt-say-who-to"))?;
+        let reply = ical::reply(task, me, my_name, status)?;
+        let summary = if task.summary.trim().is_empty() {
+            crate::i18n::in_outgoing(|| t!("outgoing-task-untitled").to_owned())
+        } else {
+            task.summary.clone()
+        };
+        let who = if my_name.is_empty() { me } else { my_name };
+        let text = crate::i18n::in_outgoing(|| {
+            t!(
+                "outgoing-task-answer",
+                who = who,
+                task = summary.clone(),
+                status = status.as_str().to_ascii_lowercase()
+            )
+        }) + "\r\n";
+        let subject = crate::i18n::in_outgoing(|| format!("{}: {summary}", status.verb()));
+        let raw = super::calendar::imip(
+            me,
+            my_name,
+            std::slice::from_ref(&organizer.email),
+            &subject,
+            &text,
+            "REPLY",
+            &reply,
+            in_reply_to,
+        );
+        let raw = self
+            .protect_raw_for_rules(a, me, std::slice::from_ref(&organizer.email), &raw)?
+            .into_owned();
+        self.send_raw(a, me, &organizer.email, &raw)
+    }
+
+    /// The account task `e` is assigned to you in by someone else, with
+    /// the address (and name) it's assigned to: one of your addresses among
+    /// its attendees, its organizer none of them.
+    pub(super) fn assigned_as(&self, e: &Event) -> Option<(Account, String, String)> {
+        let organizer = e.organizer.as_ref().filter(|o| !o.email.is_empty())?;
+        self.store.accounts().ok()?.into_iter().find_map(|a| {
+            let mine = |address: &str| {
+                a.email.eq_ignore_ascii_case(address)
+                    || a.identities
+                        .iter()
+                        .any(|i| i.email.trim().eq_ignore_ascii_case(address))
+            };
+            if mine(&organizer.email) || !e.attendees.iter().any(|at| mine(&at.email)) {
+                return None;
+            }
+            let (me, name) = invited_as(&a, &e.attendees);
+            Some((a, me, name))
+        })
+    }
+
+    /// Where a task assigned to you by someone else turned failed here
+    /// (`before` to `after`): your part of it says so (PARTSTAT=FAILED,
+    /// RFC 10051 §9.1), and its organizer is told. `after` is changed to
+    /// carry your answer before it's saved. Returns who is to be told.
+    pub(super) fn failed_assigned_task(
+        &self,
+        before: &Event,
+        after: &mut Event,
+    ) -> Option<(Account, String, String)> {
+        let failed = |e: &Event| !e.completed && e.status == "FAILED";
+        if failed(before) || !failed(after) {
+            return None;
+        }
+        let assigned = self.assigned_as(after)?;
+        with_own_answer(after, &assigned.1, PartStat::Failed);
+        Some(assigned)
+    }
+
+    /// Tells the organizer of `task` (as saved) that you couldn't do it,
+    /// from the account `failed_assigned_task` found.
+    pub(super) fn tell_task_failed(
+        &self,
+        task: &Event,
+        (a, me, name): (Account, String, String),
+    ) -> Result<()> {
+        self.send_task_answer(&a, task, &me, &name, PartStat::Failed, "")?;
+        self.note_answer(&task.uid, PartStat::Failed)
+    }
+
+    /// Whether `address` is one of your accounts' addresses.
+    fn is_my_address(&self, address: &str) -> bool {
+        self.store.accounts().is_ok_and(|accounts| {
+            accounts.iter().any(|a| {
+                a.email.eq_ignore_ascii_case(address)
+                    || a.identities
+                        .iter()
+                        .any(|i| i.email.trim().eq_ignore_ascii_case(address))
+            })
+        })
+    }
+
+    /// An assignee's answer (REPLY) to a task you organize, kept here: their
+    /// PARTSTAT is noted on it, and its TASK-MODE (RFC 10051 §10.4) does
+    /// what it says, as the organizer's server would (done once everyone's
+    /// done, failed once one couldn't). Only from the assignee answering,
+    /// vouched for. Returns who answered what.
+    pub fn apply_task_reply(&self, a: &Account, m: &Mail) -> Result<String> {
+        let (method, answer) = self.mailed_task(a, m)?;
+        ensure!(
+            method == "REPLY",
+            t!("manage-calendar-this-message-isnt-an-answer-to")
+        );
+        let guest = answer
+            .attendees
+            .first()
+            .with_context(|| t!("manage-calendar-the-answer-doesnt-say-who-its"))?;
+        let status = guest.status.unwrap_or(PartStat::NeedsAction);
+        ensure!(
+            m.from.eq_ignore_ascii_case(&guest.email),
+            t!(
+                "manage-calendar-this-answer-is-for-but-came",
+                email = guest.email,
+                from = m.from
+            )
+        );
+        let kept = self
+            .kept_task(&answer.uid)
+            .with_context(|| t!("manage-imip-task-not-in-list"))?;
+        ensure!(
+            kept.event
+                .organizer
+                .as_ref()
+                .is_some_and(|o| self.is_my_address(&o.email)),
+            t!("manage-imip-task-not-yours")
+        );
+        ensure!(
+            kept.event
+                .attendees
+                .iter()
+                .any(|at| at.email.eq_ignore_ascii_case(&guest.email)),
+            t!(
+                "manage-calendar-isnt-a-guest-of-this-event",
+                email = guest.email
+            )
+        );
+        self.require_vouched(a, m)?;
+        let email = guest.email.clone();
+        let now = chrono::Utc::now().timestamp();
+        self.change_task(&answer.uid, &|e: &mut Event| {
+            with_partstat(e, &email, status);
+            ical::task_ext::apply_task_mode(e, now);
+        })?;
+        let who = if guest.name.is_empty() {
+            guest.email.clone()
+        } else {
+            guest.name.clone()
+        };
+        Ok(format!("{who}: {}", status.verb().to_lowercase()))
+    }
+
+    /// Fails the open tasks you organize whose TASK-MODE fails them once
+    /// they're past due undone (AUTOMATIC-FAILURE, AUTOMATIC, SERVER; RFC
+    /// 10051 §10.4), as the organizer's server would. Repeating tasks are
+    /// left alone: each occurrence is due in turn. Returns how many failed.
+    pub fn fail_overdue_tasks(&self) -> Result<usize> {
+        let now = chrono::Utc::now().timestamp();
+        let mut failed = 0;
+        for t in self.calendar_tasks() {
+            let e = &t.event;
+            let mine = e
+                .organizer
+                .as_ref()
+                .is_some_and(|o| self.is_my_address(&o.email));
+            if !mine
+                || !e.recurrence.is_empty()
+                || ical::task_ext::task_mode_outcome(e, now) != Some("FAILED")
+            {
+                continue;
+            }
+            if self.change_task(&e.uid, &|e: &mut Event| {
+                ical::task_ext::apply_task_mode(e, now);
+            })? {
+                failed += 1;
+            }
+        }
+        Ok(failed)
     }
 
     /// Takes the task a cancellation in `m` names out of the task list:
@@ -281,6 +438,30 @@ impl Backend {
             .into_owned();
         self.send_raw(a, &me, &organizer.email, &raw)?;
         Ok((from, to))
+    }
+}
+
+/// `who`'s answer `status` on task `e`: their ATTENDEE's PARTSTAT, in its
+/// source too.
+fn with_partstat(e: &mut Event, who: &str, status: PartStat) {
+    if let Some(source) = ical::set_partstat_in_source(&e.source, who, status) {
+        e.source = source;
+    }
+    for at in e
+        .attendees
+        .iter_mut()
+        .filter(|at| at.email.eq_ignore_ascii_case(who))
+    {
+        at.status = Some(status);
+    }
+}
+
+/// Your answer `status` on task `e` as `me` (`with_partstat`); a failed
+/// one fails your copy (RFC 10051 §11.2).
+fn with_own_answer(e: &mut Event, me: &str, status: PartStat) {
+    with_partstat(e, me, status);
+    if status == PartStat::Failed {
+        e.status = "FAILED".to_owned();
     }
 }
 

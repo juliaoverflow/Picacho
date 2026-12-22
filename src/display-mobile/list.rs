@@ -563,7 +563,9 @@ impl MailApp {
                                     alias_tag(&format!("mobile-sent-alias-{}", m.id), alias, c),
                                 ))
                             })
-                            .when(m.starred, |d| d.child(icon_el("star-filled", 14., STAR)))
+                            .when(m.starred, |d| {
+                                d.child(icon_el("star-filled", 14., organize::star_color(m, c)))
+                            })
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -584,6 +586,10 @@ impl MailApp {
                                     .truncate()
                                     .text_size(px(15.))
                                     .font_weight(weight)
+                                    // RFC 10080 §5: quieter, never hidden.
+                                    .when(super::super::reader::expired_now(m), |d| {
+                                        d.text_color(rgb(c.muted))
+                                    })
                                     .child(
                                         match self
                                             .server_snippet(m)

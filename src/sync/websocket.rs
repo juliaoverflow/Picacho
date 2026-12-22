@@ -207,19 +207,31 @@ pub(crate) fn connect(
         .host_str()
         .with_context(|| t!("sync-websocket-the-websocket-address-has-no-host"))?;
     let port = parsed.port_or_known_default().unwrap_or(443);
-    let tcp = open(host, port)?;
+    let failed = |e: super::trust::TlsError| {
+        anyhow::anyhow!(t!(
+            "sync-websocket-tls-with-failed",
+            host = host,
+            error = e.to_string()
+        ))
+    };
+    let stream = match tls.connect_hidden(host, port) {
+        Some(made) => made.map_err(|e| match e.downcast() {
+            Ok(e) => failed(e),
+            Err(e) => e,
+        })?,
+        None => {
+            let tcp = open(host, port)?;
+            tcp.set_read_timeout(Some(timeout))?;
+            tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
+            tls.connect(host, port, super::trust::Upgrade::None, tcp)
+                .map_err(failed)?
+        }
+    };
     // Reads wait this long for the server before coming back `Idle`.
-    tcp.set_read_timeout(Some(timeout))?;
-    tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
-    let stream = tls
-        .connect(host, port, super::trust::Upgrade::None, tcp)
-        .map_err(|e| {
-            anyhow::anyhow!(t!(
-                "sync-websocket-tls-with-failed",
-                host = host,
-                error = e.to_string()
-            ))
-        })?;
+    stream.get_ref().set_read_timeout(Some(timeout))?;
+    stream
+        .get_ref()
+        .set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut path = parsed.path().to_owned();
     if let Some(q) = parsed.query() {
         path.push('?');

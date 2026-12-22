@@ -73,6 +73,7 @@ reader-list-archive = Архив
 reader-list-on-the-web = { $kind } (веб)
 
 reader-list-by-email = { $kind } (почта)
+reader-view-in-archive = Открыть в архиве
 
 reader-forward = Переслать
 
@@ -302,6 +303,9 @@ reader-dmarc-report = Отчёт DMARC
 reader-dmarc-report-from = Отчёт DMARC от { $organization } о домене { $domain }, с { $start } по { $end }
 reader-dmarc-report-totals = Писем: { $messages }. Прошли DMARC: { $passed }, не прошли: { $failed } (в карантине: { $quarantined }, отклонено: { $rejected })
 reader-dmarc-report-policy = Политика домена для писем, не прошедших проверку: { $policy }, для { $percent }% из них
+reader-dmarc-report-policy-all = Политика домена для писем, не прошедших проверку: { $policy }
+reader-dmarc-report-policy-testing = Политика домена для писем, не прошедших проверку: { $policy }, в тестовом режиме
+reader-dmarc-report-nonexistent = Несуществующие поддомены: { $policy }
 reader-report-domain = Домен
 reader-report-policy = Политика
 reader-report-successful = Успешно
@@ -321,6 +325,62 @@ reader-report-delivered = доставлено
 reader-report-quarantined = в карантине
 reader-report-rejected = отклонено
 reader-report-more = Ещё не показано: { $n }
+
+reader-feedback-report = Отчёт о жалобе
+
+reader-feedback-report-kind = { $kind ->
+        [abuse] Жалоба на спам
+        [fraud] Жалоба на мошенничество
+        [virus] Сообщение о вирусе
+        [not-spam] Отметка «не спам»
+        [auth-failure] Отчёт о сбое проверки подлинности
+        *[other] Отчёт о жалобе
+    }
+
+reader-feedback-report-says = { $kind ->
+        [abuse] Получатель отметил письмо как спам.
+        [fraud] Получатель сообщил о письме как о мошенничестве или фишинге.
+        [virus] О письме сообщили, что в нём вирус.
+        [not-spam] Получатель отметил письмо как не спам.
+        [auth-failure] Письмо не прошло проверку отправителя (DKIM, SPF или DMARC).
+        *[other] Почтовый сервис прислал отзыв о письме.
+    }
+
+reader-feedback-detail = Поле
+
+reader-feedback-value = Значение
+
+reader-feedback-from = От
+
+reader-feedback-to = Кому
+
+reader-feedback-subject = Тема
+
+reader-feedback-sent = Отправлено
+
+reader-feedback-message-id = ID письма
+
+reader-feedback-envelope-from = Отправитель конверта
+
+reader-feedback-envelope-to = Получатель конверта
+
+reader-feedback-arrived = Получено
+
+reader-feedback-failed-check = Непройденная проверка
+reader-feedback-unaligned = Не выровнено
+reader-feedback-dkim-signature = Подпись DKIM
+reader-feedback-spf-record = Запись SPF
+reader-feedback-delivery = Доставка
+
+reader-feedback-link = Ссылка
+
+reader-feedback-auth-results = Результаты проверки подлинности
+
+reader-feedback-incidents = Сколько раз
+
+reader-feedback-reported-by = Кто сообщил
+
+reader-feedback-reported-with = Чем отправлено
 
 reader-keep-on-server = Сохранить на сервере
 
@@ -394,3 +454,16 @@ tuta-report-asked-title = { $count ->
 tuta-report-asked-body = Тогда Tuta сможет прочитать эти письма, и только их, чтобы улучшить свой спам-фильтр.
 
 tuta-report-asked-report = Сообщить
+
+reader-expired-on = Истекло { $date }
+
+reader-expired = Истекло
+
+reader-reactions = Реакции
+reader-reacted = Реакция: { $emoji }
+reader-reaction-chip = { $emoji }, реакций: { $count }
+reader-reaction-you = Вы
+reader-reaction-add = Добавить реакцию
+reader-reaction-more = Больше эмодзи
+reader-reaction-fewer = Меньше эмодзи
+reader-reaction-failed = Реакция не отправлена: { $error }

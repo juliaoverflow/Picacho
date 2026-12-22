@@ -1102,10 +1102,10 @@ impl MailApp {
                 Err((host, e)) => self.diag_pair(&format!("DANE · {host}"), e.clone()),
             });
         }
-        // Who may send as it, its logo and its key directory.
+        // Who may send as it, blocklists, its logo and its key directory.
         for row in checks::health(d)
             .into_iter()
-            .filter(|r| matches!(r.name, "SPF" | "DKIM" | "DMARC" | "BIMI" | "WKD"))
+            .filter(|r| matches!(r.name, "SPF" | "DKIM" | "DMARC" | "DNSBL" | "BIMI" | "WKD"))
         {
             out = out.child(
                 self.diag_pair(row.name, row.details.join(" · "))

@@ -20,6 +20,7 @@ trust-hint-settings = 信頼するには 設定 → ネットワーク → 証�
 trust-exception-mismatch = { $host }:{ $port } は、信頼済みのものとは異なる証明書を提示しました（SHA-256 { $found }）。サーバーの証明書が差し替えられた場合は、設定 → ネットワーク → 証明書 でもう一度調べてください。
 trust-exception-unverifiable-with-client-certificate = クライアント証明書は検証済みのサーバーにしか送信されませんが、例外として信頼している { $host } の証明書は単独では検証できません（期限切れか、自己署名ではありません）。接続しませんでした。検証できる証明書を依頼するか、発行した認証局を 設定 → ネットワーク → 証明書 で追加してください。
 trust-no-certificate = サーバーは証明書を提示しませんでした。
+trust-encrypted-hello-refused = { $host } は、サーバー名を隠す接続（Encrypted Client Hello）を拒否しました。
 trust-certificate-changed = { $host } が 2 回目の接続で別の証明書を提示しました。もう一度お試しください
 trust-unknown-destination = Picacho はこの接続の接続先サーバーを判断できませんでした
 trust-handshake-failed = セキュリティで保護された接続を確立できませんでした: { $error }

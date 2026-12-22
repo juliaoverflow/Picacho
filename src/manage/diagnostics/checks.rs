@@ -15,7 +15,9 @@
 //!   DMARC reports name (RFC 6376), its DMARC policy and whether its
 //!   report addresses agreed to take reports (RFC 7489); its BIMI record
 //!   and mark certificate; and the OpenPGP key its Web Key Directory
-//!   serves for the account's address (WKD).
+//!   serves for the account's address (WKD);
+//! - whether DNS blocklists (RFC 5782) name its MX hosts', its outgoing
+//!   servers' addresses or the domain itself (`dnsbl`).
 //!
 //! The same domain check, alone, is Settings → the account → Domain
 //! health; `health` words each result as a row of its table.
@@ -214,6 +216,8 @@ pub struct DomainCheck {
     /// `None`: it publishes no BIMI record.
     pub bimi: Result<Option<BimiCheck>, String>,
     pub wkd: Result<WkdCheck, String>,
+    /// What DNS blocklists say of its servers and itself.
+    pub blocklists: Result<crate::sync::dnsbl::Report, String>,
 }
 
 /// Everything one run of the checks found for an account.
@@ -233,7 +237,8 @@ pub fn run(a: &Account, endpoints: &[Endpoint], selectors: &[String]) -> Checks 
     let (endpoints, domain) = std::thread::scope(|scope| {
         let domain = scope.spawn(|| {
             let _route = crate::sync::proxy::scope(&a.id);
-            email_domain(&a.email).map(|d| check_domain(&d, &a.email, selectors))
+            email_domain(&a.email)
+                .map(|d| check_domain(&d, &a.email, selectors, &outgoing_hosts(endpoints)))
         });
         let endpoints = check_endpoints(Some(&a.id), endpoints);
         (endpoints, domain.join().ok().flatten())
@@ -391,15 +396,32 @@ fn error(e: anyhow::Error) -> String {
     crate::sync::health::clip(&format!("{e:#}"), 600)
 }
 
+/// The hosts of `endpoints` mail goes out through, for the blocklists.
+pub fn outgoing_hosts(endpoints: &[Endpoint]) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for e in endpoints {
+        if e.protocol == crate::sync::health::Protocol::Smtp && !hosts.contains(&e.host) {
+            hosts.push(e.host.clone());
+        }
+    }
+    hosts
+}
+
 /// Checks `domain` as other servers see it: its delivery (MX, MTA-STS,
 /// TLS-RPT, DANE), who may send as it (SPF, DKIM under `selectors`,
-/// DMARC), its BIMI logo and the key its WKD serves for `email`. Blocks;
+/// DMARC), its BIMI logo, the key its WKD serves for `email`, and whether
+/// blocklists name it, its MX hosts or the `outgoing` servers. Blocks;
 /// the groups run at once, on threads of their own, each going the
 /// current thread's network way (`proxy::scope` is per thread: the caller
 /// passes it on).
-pub fn check_domain(domain: &str, email: &str, selectors: &[String]) -> DomainCheck {
+pub fn check_domain(
+    domain: &str,
+    email: &str,
+    selectors: &[String],
+    outgoing: &[String],
+) -> DomainCheck {
     let route = crate::sync::proxy::Route::ambient();
-    let (delivery, senders, extras) = std::thread::scope(|scope| {
+    let (delivery, senders, extras, blocklists) = std::thread::scope(|scope| {
         let delivery = scope.spawn(|| {
             let _route = route.enter();
             check_delivery(domain)
@@ -412,11 +434,20 @@ pub fn check_domain(domain: &str, email: &str, selectors: &[String]) -> DomainCh
             let _route = route.enter();
             check_bimi(domain)
         });
+        let blocklists = scope.spawn(|| {
+            let _route = route.enter();
+            check_blocklists(domain, outgoing)
+        });
         // DMARC and WKD here, meanwhile.
         let dmarc = domain_audit::dmarc(domain).map_err(error);
         let wkd = check_wkd(email);
         let extras = bimi.join().ok().map(|bimi| (dmarc, bimi, wkd));
-        (delivery.join().ok(), senders.join().ok(), extras)
+        (
+            delivery.join().ok(),
+            senders.join().ok(),
+            extras,
+            blocklists.join().ok(),
+        )
     });
     let failed = || t!("ui-something-went-wrong-while-doing-this").to_owned();
     let (mx, mta_sts, tls_rpt, mx_dane) =
@@ -441,7 +472,23 @@ pub fn check_domain(domain: &str, email: &str, selectors: &[String]) -> DomainCh
         dmarc,
         bimi,
         wkd,
+        blocklists: blocklists.unwrap_or_else(|| Err(failed())),
     }
+}
+
+/// The blocklists, asked about the domain, its MX hosts and `outgoing`.
+fn check_blocklists(
+    domain: &str,
+    outgoing: &[String],
+) -> Result<crate::sync::dnsbl::Report, String> {
+    let mut hosts: Vec<String> = crate::sync::auth::mx_hosts(domain)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| !h.is_empty())
+        .take(MOST_MX_DANE)
+        .collect();
+    hosts.extend(outgoing.iter().cloned());
+    crate::sync::dnsbl::check(&hosts, &[domain.to_owned()]).map_err(error)
 }
 
 type Delivery = (
@@ -573,7 +620,7 @@ pub struct HealthRow {
 const MOST_NAMED: usize = 8;
 
 /// `d` as rows of the domain health table: MX, SPF, DKIM, DMARC,
-/// MTA-STS, TLS-RPT, DANE, BIMI and WKD, each graded and worded.
+/// MTA-STS, TLS-RPT, DANE, DNSBL, BIMI and WKD, each graded and worded.
 pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
     let row = |name, grade, details| HealthRow {
         name,
@@ -706,7 +753,7 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
         Err(e) => unknown("DKIM", e),
     });
     // DMARC.
-    let enforced = matches!(&d.dmarc, Ok(Some(m)) if matches!(m.policy.as_str(), "quarantine" | "reject") && m.percent == 100);
+    let enforced = matches!(&d.dmarc, Ok(Some(m)) if matches!(m.policy.as_str(), "quarantine" | "reject") && m.percent == 100 && !m.testing);
     rows.push(match &d.dmarc {
         Ok(None) => row(
             "DMARC",
@@ -717,13 +764,26 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
             let mut details = vec![m.record.clone()];
             if m.policy.is_empty() {
                 details.push(t!("diagnostics-health-dmarc-invalid").to_owned());
-            } else {
+            } else if m.percent < 100 {
                 details.push(t!(
                     "diagnostics-health-dmarc-policy",
                     policy = m.policy.as_str(),
                     percent = m.percent,
                     at = m.at.as_str()
                 ));
+            } else {
+                details.push(t!(
+                    "diagnostics-health-dmarc-policy-at",
+                    policy = m.policy.as_str(),
+                    at = m.at.as_str()
+                ));
+            }
+            if m.testing {
+                details.push(t!("diagnostics-health-dmarc-testing").to_owned());
+            }
+            // RFC 9989 dropped pct for t=y; receivers following it ignore it.
+            if m.has_percent {
+                details.push(t!("diagnostics-health-dmarc-pct", percent = m.percent));
             }
             if m.policy == "none" {
                 details.push(t!("diagnostics-health-dmarc-monitor").to_owned());
@@ -853,6 +913,13 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
         };
         rows.push(row("DANE", grade, details));
     }
+    rows.push(match &d.blocklists {
+        Ok(report) => {
+            let (grade, details) = super::blocklists::row(report);
+            row("DNSBL", grade, details)
+        }
+        Err(e) => unknown("DNSBL", e),
+    });
     // BIMI.
     rows.push(match &d.bimi {
         Ok(None) => row(
@@ -1002,6 +1069,18 @@ pub fn sample_domain_check() -> DomainCheck {
             method: None,
             key: None,
         }),
+        blocklists: Ok(crate::sync::dnsbl::Report {
+            subjects: vec![
+                crate::sync::dnsbl::Subject::Address(
+                    "mx1.example.com".into(),
+                    "203.0.114.25".parse().unwrap(),
+                ),
+                crate::sync::dnsbl::Subject::Domain("example.com".into()),
+            ],
+            usable: vec!["SpamCop", "PSBL"],
+            unusable: vec!["Spamhaus ZEN", "Spamhaus DBL"],
+            listings: Vec::new(),
+        }),
     }
 }
 
@@ -1016,7 +1095,7 @@ mod tests {
         assert_eq!(
             rows.iter().map(|r| r.name).collect::<Vec<_>>(),
             [
-                "MX", "SPF", "DKIM", "DMARC", "MTA-STS", "TLS-RPT", "DANE", "BIMI", "WKD"
+                "MX", "SPF", "DKIM", "DMARC", "MTA-STS", "TLS-RPT", "DANE", "DNSBL", "BIMI", "WKD"
             ]
         );
         assert_eq!(grade("MX"), Some(Grade::Good));
@@ -1027,6 +1106,7 @@ mod tests {
         assert_eq!(grade("MTA-STS"), Some(Grade::Absent));
         assert_eq!(grade("TLS-RPT"), Some(Grade::Absent));
         assert_eq!(grade("DANE"), Some(Grade::Absent));
+        assert_eq!(grade("DNSBL"), Some(Grade::Good));
         // A logo needs DMARC enforced.
         assert_eq!(grade("BIMI"), Some(Grade::Bad));
         assert_eq!(grade("WKD"), Some(Grade::Absent));

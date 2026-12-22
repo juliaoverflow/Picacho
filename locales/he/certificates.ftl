@@ -14,6 +14,7 @@ trust-hint-settings = כדי לבטוח בה, ראו הגדרות ← רשת ←
 trust-exception-mismatch = { $host }:{ $port } הציג תעודה שונה מזו שבטחתם בה עבורו (SHA-256 { $found }). אם התעודה של השרת הוחלפה, בדקו אותה שוב בהגדרות ← רשת ← תעודות.
 trust-exception-unverifiable-with-client-certificate = תעודת הלקוח שלכם נשלחת רק לשרת שאומת קודם, ואת התעודה של { $host }, שמהימנה בגלל חריגה, אי אפשר לאמת בפני עצמה (תוקפה פג, או שאינה חתומה עצמית); לא נוצר חיבור. בקשו תעודה שמתאמתת, או הוסיפו את הרשות שהנפיקה אותה בהגדרות ← רשת ← תעודות.
 trust-no-certificate = השרת לא הציג תעודה.
+trust-encrypted-hello-refused = { $host } דחה את החיבור שמסתיר את שמו (Encrypted Client Hello).
 trust-certificate-changed = { $host } הציג תעודה שונה בחיבור שני; נסו שוב
 trust-unknown-destination = Picacho לא הצליח לדעת לאיזה שרת החיבור הזה מיועד
 trust-handshake-failed = לא ניתן היה להקים את החיבור המאובטח: { $error }

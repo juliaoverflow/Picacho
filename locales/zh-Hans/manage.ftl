@@ -477,6 +477,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = 此账号的地址没�
 ## src/manage/detach.rs: Delete and Detach Attachment
 
 manage-detach-this-message-has-no-attachments = 此邮件没有附件。
+manage-detach-inside-a-language-version = 邮件某一语言版本中的文件无法移除。
 
 manage-detach-drafts-attachments-are-changed-in-the = 草稿的附件要在撰写窗口中变更。请打开草稿以移除附件。
 
@@ -993,6 +994,12 @@ manage-smime-not-signed = 未签章
 manage-smime-signed-by-s-mime = 由 { $who } 签章（S/MIME）
 
 manage-smime-signed-by-s-mime-with-a = 由 { $who } 签章（S/MIME），所用凭证没有任何受信任的机构担保
+
+manage-smime-signed-by-s-mime-weak-key = 由 { $who } 签章（S/MIME），所用密钥太短，无法信任
+
+manage-smime-signed-by-s-mime-on-behalf = 由 { $who } 签章（S/MIME），代表所显示的发件人发送
+
+manage-smime-signed-by-s-mime-on-behalf-untrusted = 由 { $who } 签章（S/MIME），代表所显示的发件人发送，所用凭证没有任何受信任的机构担保
 
 manage-smime-signed-by-s-mime-who-isnt = 由 { $who } 签章（S/MIME），但此人不是显示的发件人
 
@@ -1801,6 +1808,7 @@ manage-imip-no-task = 此邮件中没有工作。
 manage-imip-task-cancelled = 此工作已取消。
 
 manage-imip-task-not-in-list = 此工作不在你的工作列表中。
+manage-imip-task-not-yours = 你不是此工作的组织者。
 
 manage-imip-answer-sent-task-not-changed = 回复已发送，但工作列表未更改：{ $error }
 
@@ -1935,3 +1943,16 @@ manage-calendar-this-calendar-isnt-there-anymore = 这个日历已不存在。
 manage-calendar-dav-shared-with-you = { $who } 与你共享了“{ $name }”。请在“设置 → 日历”中接受。
 
 manage-calendar-this-calendar-keeps-no-default-reminders = 此日历的服务器不保存默认提醒。
+
+manage-memos-the-server-didnt-keep-the-note = 服务器未保存该备注。
+
+manage-expiry-end-of-today = 今天结束时
+
+manage-expiry-end-of-tomorrow = 明天结束时
+
+manage-expiry-end-of-the-week = 本周结束时
+
+manage-expiry-in-a-week = 一周后
+
+manage-expiry-in-a-month = 一个月后
+manage-reactions-not-an-emoji = 回应只能是一个表情符号

@@ -324,7 +324,7 @@ fn senders_move_between_tabs_and_tabs_turn_off(cx: &mut TestAppContext) {
     // The message's menu offers moving its sender; the menu after lists
     // the tabs, the one it's in checked.
     view.read_with(cx, |this, _| {
-        assert!(names(this.mail_entries(&github)).contains(&"Move to Category…".to_owned()));
+        assert!(names(this.mail_entries_all(&github)).contains(&"Move to Category…".to_owned()));
         let tabs = this.cat_menu_entries(std::slice::from_ref(&github));
         let checked: Vec<String> = tabs
             .into_iter()

@@ -264,6 +264,7 @@ fn status_name(e: &Event) -> &'static str {
         TaskStatus::NotStarted => "not_started",
         TaskStatus::InProgress => "in_progress",
         TaskStatus::Waiting => "waiting",
+        TaskStatus::Failed => "failed",
         TaskStatus::Completed => "completed",
     }
 }

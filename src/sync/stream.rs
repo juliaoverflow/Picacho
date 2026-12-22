@@ -183,8 +183,8 @@ impl ImapStream {
     pub(crate) fn server(&self) -> (&str, u16) {
         (&self.server.0, self.server.1)
     }
-    /// The TLS channel binding, for SCRAM-PLUS.
-    pub(crate) fn binding(&self) -> Vec<u8> {
+    /// The TLS channel bindings, for the -PLUS mechanisms.
+    pub(crate) fn binding(&self) -> super::sasl::Binding {
         super::sasl::binding(&self.tls)
     }
     /// A handle on the copy of what the server sends; see [`Tap`].

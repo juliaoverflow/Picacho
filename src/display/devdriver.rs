@@ -2,11 +2,12 @@
 //!
 //! Set `PICACHO_DEV_DIR` to a folder, then append lines to `<dir>/cmd`:
 //! `snap <name> <window-number>` saves `<dir>/<name>.png` of this window,
-//! `size <w> <h>`, `syncing` (toggles the sync spinner), `action <name>`, `select <index>`, `scroll <index>`,
+//! `size <w> <h>`, `menu <x> <y> [forward|move|conversation|sender|addto|more]`, `syncing` (toggles the sync spinner), `action <name>`, `select <index>`, `scroll <index>`,
 //! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`, `tutadrive`, `tutakeys`,
 //! `rscroll <y|end>`, `sscroll <y|end>` (Settings), `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
 //! `eml <path>` (opens a message file at the top of the list), `invite <path>`
-//! (a message or calendar file's calendar as the open message's card) and
+//! (a message or calendar file's calendar as the open message's card),
+//! `abuse [free|nobody|long]` (Report Abuse for a made-up message) and
 //! `travelevent <minutes>` (an event today at 14:00 with that travel time,
 //! kept in this profile's calendar). End a line with
 //! ` &` to run the next one without waiting. Capturing its own window needs no
@@ -117,10 +118,24 @@ fn run(
                 this.handle(Action::Select(id), w, cx);
             }
         }
-        // The open message's right-click menu, at x y.
+        // The open message's right-click menu, at x y, or one of its
+        // submenus.
         Some("menu") => {
             if let Some(id) = this.selected.clone() {
-                let entries = this.mail_entries(&id);
+                let group = match words.get(3).copied() {
+                    Some("forward") => Some(MailGroup::Forward),
+                    Some("move") => Some(MailGroup::Move),
+                    Some("conversation") => Some(MailGroup::Conversation),
+                    Some("sender") => Some(MailGroup::Sender),
+                    Some("addto") => Some(MailGroup::AddTo),
+                    Some("more") => Some(MailGroup::More),
+                    Some("starcolor") => Some(MailGroup::StarColor),
+                    _ => None,
+                };
+                let entries = match group {
+                    Some(g) => this.mail_group(Some(&id), g),
+                    None => this.mail_entries(&id),
+                };
                 this.open_menu(point(px(number(1)), px(number(2))), entries, cx);
             }
         }
@@ -191,6 +206,9 @@ fn run(
                     )
                 }
                 Some("network") => Action::SettingsPage(Page::Network),
+                Some("dnstls") => {
+                    Action::Network(network::NetworkAction::DnsOver(crate::sync::dns::Over::Tls))
+                }
                 Some("translation") => Action::SettingsPage(Page::Translation),
                 Some("developer") => Action::SettingsPage(Page::Developer),
                 Some("fwdopen") => match this.forwarding.first() {
@@ -289,10 +307,12 @@ fn run(
         // Tuta Drive set up for the first account with two links sent, in
         // memory only, to look at Settings → Composing without Tuta.
         Some("tutadrive") => this.stage_tuta_drive(),
-        // A sign-in waiting for another device, and a custom DNS over
-        // HTTPS service, in memory only.
+        // A sign-in waiting for another device, a custom encrypted DNS
+        // service, and a feedback report on the open message, in memory
+        // only.
         Some("devicecode") => this.stage_device_code(),
         Some("dohcustom") => this.stage_doh_custom(),
+        Some("feedback") => this.stage_feedback_report(),
         Some("tutakeys") => this.stage_tuta_keys(),
         Some("invite") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {
@@ -351,6 +371,31 @@ fn run(
                     let _ = store.set_preference(key, &json);
                 }
             }
+        }
+        Some("abuse") => {
+            let mut a = crate::manage::model::Account::new(Provider::Imap);
+            let kind = words.get(1).copied().unwrap_or_default();
+            a.email = match kind {
+                "free" | "nobody" => "ana@gmail.com",
+                _ => "ana@harbor.example",
+            }
+            .into();
+            let mut raw = b"Return-Path: <bounce@mailer.example.net>\r\nReceived: from out.example.net (out.example.net [192.0.2.25]) by mx.harbor.example with ESMTPS; Mon, 21 Dec 2026 09:14:03 +0000\r\nFrom: Prizes <win@prizes.example.org>\r\nTo: ana@harbor.example\r\nSubject: You have won\r\n\r\nClaim it now.\r\n".to_vec();
+            if kind == "long" {
+                raw.extend([b'x'; 2000]);
+            }
+            let mut details = crate::sync::mime::details(&raw, false);
+            if kind != "nobody" {
+                details.dkim = Some("pass".into());
+                details.signed_by = vec!["prizes.example.org".into(), "example.net".into()];
+                details.spf = Some("pass".into());
+                details.mailed_by = Some("mailer.example.net".into());
+                details.dmarc = Some("pass".into());
+            }
+            let m = Mail::default();
+            let plan =
+                crate::manage::backend::abuse_reports::plan(&a, &m, &raw, &details, |_| true);
+            this.show_abuse_plan(m, plan);
         }
         Some("eml") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {

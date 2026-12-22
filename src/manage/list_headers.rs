@@ -1,6 +1,7 @@
 //! A mailing list's headers: where to get help, subscribe, post, reach
 //! its owner and read its archive (RFC 2369), and the list's identity
-//! (List-Id, RFC 2919). They are only stored and shown on request; none
+//! (List-Id, RFC 2919), and where the archive keeps the message itself
+//! (Archived-At, RFC 5064). They are only stored and shown on request; none
 //! of these addresses is ever opened or written to by itself.
 //! List-Unsubscribe has its own handling, in `subscriptions`.
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,36 @@ pub fn post_address(links: &[ListLink]) -> Option<String> {
     (!out.is_empty()).then(|| out.join(", "))
 }
 
+/// Where an archive keeps this message, from its Archived-At fields
+/// (RFC 5064 §2.1: one `<URI>` each, whitespace inside dropped), else its
+/// older X-Archived-At ones (§2.5: the bare URI): the first web address
+/// among them. A sublist adds its own field on top (§2.2), so the first is
+/// the archive of the list the mail came from. Empty where there's none.
+pub fn archived_at(fields: &[String], older: &[String]) -> String {
+    let bracketed = fields.iter().filter_map(|v| {
+        let v = v.trim();
+        let inner = v.strip_prefix('<')?;
+        Some(&inner[..inner.find('>')?])
+    });
+    let bare = older
+        .iter()
+        .map(|v| v.trim().trim_start_matches('<').trim_end_matches('>'));
+    bracketed
+        .chain(bare)
+        .take(MOST_LINKS)
+        .find_map(|uri| {
+            let uri: String = uri.chars().filter(|c| !c.is_whitespace()).collect();
+            if uri.len() > LONGEST_URI || uri.chars().any(char::is_control) {
+                return None;
+            }
+            // §2.4: an IRI where headers carry UTF-8, made a URI here.
+            let url = url::Url::parse(&uri).ok()?;
+            (matches!(url.scheme(), "https" | "http") && url.host().is_some())
+                .then(|| url.to_string())
+        })
+        .unwrap_or_default()
+}
+
 /// The list's identity from List-Id (RFC 2919 §2: an optional phrase,
 /// then `<list-id>`, a dot-atom such as `users.example.org`), lowercase.
 /// Empty where the header has none.
@@ -172,6 +203,43 @@ pub fn list_id(header: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archived_at_is_read() {
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            archived_at(&s(&[" <https://lists.example.org/\r\n arch/42>"]), &[]),
+            "https://lists.example.org/arch/42"
+        );
+        // Not a web address, then the sublist's, then the parent list's.
+        assert_eq!(
+            archived_at(
+                &s(&[
+                    "<javascript:alert(1)>",
+                    "<http://sub.example.org/1>",
+                    "<https://example.org/1>"
+                ]),
+                &s(&["https://old.example.org/1"])
+            ),
+            "http://sub.example.org/1"
+        );
+        assert_eq!(
+            archived_at(
+                &s(&["https://no-brackets.example.org/"]),
+                &s(&["https://x.example.org/m/1"])
+            ),
+            "https://x.example.org/m/1"
+        );
+        assert_eq!(
+            archived_at(&s(&["<https://例え.jp/メール>"]), &[]),
+            "https://xn--r8jz45g.jp/%E3%83%A1%E3%83%BC%E3%83%AB"
+        );
+        assert_eq!(
+            archived_at(&s(&["<file:///etc/passwd>", "<mailto:a@b.c>"]), &[]),
+            ""
+        );
+        assert_eq!(archived_at(&[], &[]), "");
+    }
 
     #[test]
     fn list_headers_are_read() {

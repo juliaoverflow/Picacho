@@ -785,7 +785,7 @@ fn deleting_an_attachment_asks_then_shows_the_message_without_it(cx: &mut TestAp
         this.filter(cx);
     });
     view.read_with(cx, |this, _| {
-        let offered = entry_labels(this.mail_entries(&id));
+        let offered = entry_labels(this.mail_entries_all(&id));
         assert!(
             offered.contains(&"Delete Attachments…".to_owned()),
             "{offered:?}"
@@ -794,7 +794,7 @@ fn deleting_an_attachment_asks_then_shows_the_message_without_it(cx: &mut TestAp
             offered.contains(&"Detach Attachments…".to_owned()),
             "{offered:?}"
         );
-        let offered = entry_labels(this.mail_entries(&draft.id));
+        let offered = entry_labels(this.mail_entries_all(&draft.id));
         assert!(
             !offered.contains(&"Delete Attachments…".to_owned()),
             "{offered:?}"
