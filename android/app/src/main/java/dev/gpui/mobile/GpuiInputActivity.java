@@ -1,5 +1,5 @@
 // From gpui-mobile (https://github.com/itsbalamurali/gpui-mobile, commit
-// 391d8b5, src/android/java/.../GpuiInputActivity.java), Apache-2.0; copyright
+// a6d4262, src/android/java/.../GpuiInputActivity.java), Apache-2.0; copyright
 // Balamurali Pandranki and the gpui-mobile authors. gpui-mobile's Rust side
 // (libpicacho.so) calls gpuiShowKeyboard, gpuiHideKeyboard,
 // gpuiResetComposition and gpuiA11yHost on the activity, and this class's
