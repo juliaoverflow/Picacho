@@ -197,7 +197,8 @@ psl = "2"
 native-tls = { version = "0.2", features = ["alpn"] }
 open = "5"
 # `pqc`: post-quantum keys (RFC 9980: ML-KEM, ML-DSA, SLH-DSA), made and
-# read by manage/openpgp/pqc.rs.
+# read by manage/openpgp/pqc.rs. The version Protected-Email-Bridge uses:
+# 0.23 needs a `kem` its ml-kem 0.2 can't share.
 pgp = { version = "0.22", features = ["pqc"] }
 # S/MIME (manage/smime.rs): PKCS#7 and PKCS#12, from the OpenSSL already
 # linked for native-tls and Proton's push encryption.
@@ -779,10 +780,11 @@ ksni = { version = "0.3", features = ["blocking"] }
 libc = "0.2"
 # The desktop portal's print dialog (Print) and Open With dialog (OpenURI
 # with `ask`), also inside Flatpak, and its Background request, which starts
-# Picacho at sign-in from inside Flatpak; the version GPUI already uses.
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "background", "open_uri", "print"] }
+# Picacho at sign-in from inside Flatpak; the version oo7 and gpui-base use.
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "background", "open_uri", "print"] }
 # GNOME's and KDE's searches ask Picacho for mail over D-Bus
-# (manage/system_search/desktop_search.rs); the version ashpd and ksni use.
+# (manage/system_search/desktop_search.rs); the version ksni and AccessKit
+# use. zbus 6 (ashpd's and oo7's) has no blocking API.
 # Notifications (display/notify/xdg.rs) go out and are heard on one
 # session-bus connection.
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }
@@ -820,9 +822,9 @@ blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180
 stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180445e4e92dff780be78f0a8cc17c9d1f3c2027" }
 # Gmail's X-GM-MSGID, X-GM-THRID and X-GM-LABELS, OBJECTID's EMAILID and
 # THREADID, PREVIEW, SAVEDATE and ANNOTATION FETCH items; STATUS's
-# MAILBOXID and APPENDLIMIT (imap-types and imap-codec patches 0001-0005).
-# imap-codec also reads LIST's extended data (0006) and UIDONLY's UIDFETCH
-# (0007).
+# MAILBOXID and APPENDLIMIT (imap-types and imap-codec patches 0001-0005);
+# BINARY's origin (imap-types 0006, imap-codec 0008). imap-codec also reads
+# LIST's extended data (0006) and UIDONLY's UIDFETCH (0007).
 imap-types = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180445e4e92dff780be78f0a8cc17c9d1f3c2027" }
 imap-codec = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180445e4e92dff780be78f0a8cc17c9d1f3c2027" }
 # Commands Picacho encodes itself (0001); a literal refused with NO ends its
@@ -837,8 +839,7 @@ gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "18044
 # Backdrop blur (`Window::paint_backdrop_blur`), drawn by the wgpu renderer
 # (Linux), for the closing cover. Right-to-left layouts (mirrored, for
 # Arabic, Hebrew, Persian and Urdu) and bidirectional text: wrapped in the
-# text's order, each row reordered for display (patch 0002). TEMPORARY, as blitz-dom above: the
-# fix/blitz-table-block-children branch, pinned, until it is merged.
+# text's order, each row reordered for display (patch 0002).
 # Nested synthetic accessibility nodes (the HTML reader's structure for
 # screen readers), and test windows that act as a screen reader (patch 0003).
 # Live regions (`aria_live`, `aria_atomic`, `aria_busy`) for announcements

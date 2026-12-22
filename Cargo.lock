@@ -10007,7 +10007,7 @@ dependencies = [
  "apple-native-keyring-store",
  "arboard",
  "argon2 0.6.0",
- "ashpd 0.13.13",
+ "ashpd 0.14.3",
  "async-io",
  "async-trait",
  "base64 0.23.1",
