@@ -75,9 +75,17 @@ pub struct HttpFetcher {
 
 impl HttpFetcher {
     pub fn new() -> Result<Self> {
+        Self::with_timeout(10)
+    }
+    /// With the time a trusted list of several megabytes takes
+    /// (`manage::esign`): some countries' servers are slow.
+    pub fn for_lists() -> Result<Self> {
+        Self::with_timeout(60)
+    }
+    fn with_timeout(seconds: u64) -> Result<Self> {
         let client = crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(seconds))
             .connect_timeout(std::time::Duration::from_secs(5))
             .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
@@ -91,7 +99,21 @@ impl HttpFetcher {
             .build()?;
         Ok(Self { client })
     }
-    fn body(&self, url: &str, response: reqwest::blocking::Response) -> Result<Vec<u8>> {
+    /// `get`, for an answer of up to `limit` bytes.
+    pub fn get_up_to(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
+        let response = self
+            .client
+            .get(checked_url(url)?)
+            .send()
+            .with_context(|| t!("manage-smime-revocation-couldnt-fetch", url = url))?;
+        self.body(url, response, limit)
+    }
+    fn body(
+        &self,
+        url: &str,
+        response: reqwest::blocking::Response,
+        limit: u64,
+    ) -> Result<Vec<u8>> {
         let status = response.status();
         ensure!(
             status.is_success(),
@@ -101,24 +123,18 @@ impl HttpFetcher {
                 status = status
             )
         );
-        if response.content_length().is_some_and(|n| n > MAX_RESPONSE) {
+        if response.content_length().is_some_and(|n| n > limit) {
             bail!(t!(
                 "manage-smime-revocation-the-revocation-servers-answer-is-too"
             ));
         }
-        bounded(response, MAX_RESPONSE)
+        bounded(response, limit)
     }
 }
 
 impl RevocationFetcher for HttpFetcher {
     fn get(&self, url: &str) -> Result<Vec<u8>> {
-        let at = checked_url(url)?;
-        let response = self
-            .client
-            .get(at)
-            .send()
-            .with_context(|| t!("manage-smime-revocation-couldnt-fetch", url = url))?;
-        self.body(url, response)
+        self.get_up_to(url, MAX_RESPONSE)
     }
     fn post_ocsp(&self, url: &str, der: &[u8]) -> Result<Vec<u8>> {
         let at = checked_url(url)?;
@@ -130,7 +146,7 @@ impl RevocationFetcher for HttpFetcher {
             .body(der.to_vec())
             .send()
             .with_context(|| t!("manage-smime-revocation-couldnt-ask", url = url))?;
-        self.body(url, response)
+        self.body(url, response, MAX_RESPONSE)
     }
 }
 

@@ -116,6 +116,7 @@ macro_rules! files {
             "diagnostics.ftl",
             "dictation.ftl",
             "encryption.ftl",
+            "esign.ftl",
             "everywhere.ftl",
             "filters.ftl",
             "follow-up.ftl",

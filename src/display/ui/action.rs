@@ -1000,6 +1000,8 @@ pub(super) enum Action {
     Digest(digest::DigestAction),
     /// Reading a message or a digest aloud, and its player (`read_aloud.rs`).
     ReadAloud(read_aloud::ReadAloudAction),
+    /// Signatures on the open message's attachments (`esign.rs`).
+    Document(reader::esign::DocumentAction),
     /// Playing a voice note attached to the open message (`voice_notes.rs`).
     VoiceNote(voice_notes::VoiceAction),
     /// The junk filter's settings and training (`junk`).

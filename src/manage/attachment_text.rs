@@ -360,10 +360,20 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String, reading: &mu
     }
     let mut leaves = Vec::new();
     collect_leaves(&p, &mut leaves);
+    let forks = crate::sync::mime::mac::Forks::of(&p);
     for part in leaves {
         if out.len() >= MAX_TEXT {
             return;
         }
+        if forks.hides(part) {
+            continue;
+        }
+        // A Mac file is read as the file it holds, if it isn't too large.
+        let stand_in = (!too_large(part)).then(|| forks.stand_in(part)).flatten();
+        let stand_in = stand_in
+            .as_deref()
+            .and_then(|s| mailparse::parse_mail(s).ok());
+        let part = stand_in.as_ref().unwrap_or(part);
         let disposition = part.get_content_disposition();
         let name = disposition
             .params

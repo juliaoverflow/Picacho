@@ -75,6 +75,8 @@ pub mod device_codes;
 /// Settings → Developer → Sync Diagnostics: each account's servers, their capabilities and
 /// TLS, recent syncs, security checks and the redacted diagnostic bundle.
 pub mod diagnostics;
+/// Signed PDFs and XML attached to mail (PAdES, XAdES, eIDAS).
+pub mod esign;
 /// Search Everything: mail, attachments, events, tasks, contacts and
 /// notes found by one query, ranked together.
 pub mod everywhere;

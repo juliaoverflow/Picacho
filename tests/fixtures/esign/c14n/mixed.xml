@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?first  one   two ?>
+<!-- before
+the root -->
+<r xmlns="urn:d" xmlns:b="urn:b" xmlns:a="urn:a" z="1" a:z="2" b:a="3" a="4	tab
+line &#9;&#10;&#13;&quot;&apos;&lt;&gt;&amp;" xml:lang="en">
+  text &#13; &gt; ]]&gt; <![CDATA[<raw> & "q"]]> tail
+  <a:e xmlns:a="urn:a" xmlns:unused="urn:u"><a:f b:q="1"/><plain/></a:e>
+  <none xmlns=""><inner xmlns:b="urn:b2" b:x="y"/><b:deep xmlns="urn:d"><back/></b:deep></none>
+  <!-- inside --><?pi?><?pi  data ?>
+  <b:g xmlns:b="urn:b"><c:h xmlns:c="urn:c" c:one="1" b:two="2" three="3" xml:space="preserve"/></b:g>
+  <same xmlns="urn:d" xmlns:a="urn:other"><a:x/></same>
+  <u é="ü">😀 é</u>
+</r>
+<!-- after -->
+<?last?>

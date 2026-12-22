@@ -97,14 +97,14 @@ fn algorithm_identifier<'a>(mut fields: der::Reader<'a>) -> Option<(&'a [u8], Op
 }
 
 /// A SignerInfo's fields (RFC 5652 §5.3) after its sid.
-struct Info<'a> {
-    digest: (&'a [u8], Option<&'a [u8]>),
-    attributes: Option<der::Tlv<'a>>,
-    signature_algorithm: (&'a [u8], Option<&'a [u8]>),
-    signature: &'a [u8],
+pub(super) struct Info<'a> {
+    pub digest: (&'a [u8], Option<&'a [u8]>),
+    pub attributes: Option<der::Tlv<'a>>,
+    pub signature_algorithm: (&'a [u8], Option<&'a [u8]>),
+    pub signature: &'a [u8],
 }
 
-fn info<'a>(signer_info: &der::Tlv<'a>) -> Option<Info<'a>> {
+pub(super) fn info<'a>(signer_info: &der::Tlv<'a>) -> Option<Info<'a>> {
     let mut fields = signer_info.children().ok()?;
     fields.read_tag(der::INTEGER).ok()?;
     fields.read().ok()?;
@@ -122,7 +122,10 @@ fn info<'a>(signer_info: &der::Tlv<'a>) -> Option<Info<'a>> {
 /// The one value of the attribute `kind` among signed `attributes`: `None`
 /// where there is none, `Err` where the attribute or its value isn't alone
 /// (RFC 5652 §11.1, §11.2 and RFC 6211 §2 each allow one of both).
-fn value<'a>(attributes: &der::Tlv<'a>, kind: &[u8]) -> Result<Option<der::Tlv<'a>>, der::Error> {
+pub(super) fn value<'a>(
+    attributes: &der::Tlv<'a>,
+    kind: &[u8],
+) -> Result<Option<der::Tlv<'a>>, der::Error> {
     let mut each = attributes.children()?;
     let mut found = None;
     while !each.is_empty() {
@@ -158,7 +161,7 @@ fn protects(protection: &der::Tlv<'_>, info: &Info<'_>) -> Option<bool> {
 /// Table 1 lists: 2.16.840.1.101.3.4.2 and a number. SHAKE128 gives 256 bits
 /// and SHAKE256 512 (RFC 8702 §3.1). MD5, SHA-1 and the 224-bit ones aren't
 /// among them.
-fn digest(oid: &[u8], content: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn digest(oid: &[u8], content: &[u8]) -> Option<Vec<u8>> {
     let (number, family) = oid.split_last()?;
     if family != &SHA512[..8] {
         return None;

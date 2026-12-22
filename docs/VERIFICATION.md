@@ -850,3 +850,28 @@ The full test suite ran: 5,361 passed and 15 failed, all of which also fail with
 `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above, and 14 that need `models/otp/otp-v2.bin`, which isn't in Git and wasn't in this checkout.
 
 Not verified here: real mail from the 1990s.
+
+## Files old Macs sent, and signatures on documents (December 22, 2026)
+
+AppleDouble, AppleSingle and BinHex: tests cover a BinHex file written by Python 3.10's `binascii` (names in Mac OS Roman, repeated bytes, literal `0x90`s), RFC 1741's own run-length examples, any one character changed and any cut, lengths that promise more than there is;
+AppleDouble with names on its data fork, its header, its multipart, in Real Name and nowhere, names with quotes, line breaks and slashes, header or data missing or not what they say;
+AppleSingle whose type is only the Finder's; a program under another name on the part; a wrapped picture in the HTML;
+opening, saving, forwarding, the search index, and Delete Attachment taking both forks and leaving the other parts' numbers alone.
+
+Canonical XML: the examples of C14N 1.0 §3.1 to §3.4 and §3.6 (without their DTDs, which Picacho refuses) and of Exclusive C14N §2.1 and §2.2, and a document with every kind of node as libxml2 2.15.4 writes it in each mode.
+Signatures: files signed by xmlsec1 1.3.13 (C14N 1.0, 1.1 and exclusive, RSA, RSA-PSS and ECDSA, enveloped, enveloping, over one element, two signers) and by pyHanko 0.29.1 (PAdES, PKCS#7, signature and document timestamps, two signers), made by `tests/fixtures/esign/make.py`;
+changed content, wrapped elements, ids given twice, forged and overflowing ByteRanges, a SHA-1 signature, a certificate swapped, DTDs, deep nesting and many namespaces.
+Trusted lists: ETSI TS 119 615's Tables 1 and 2 cell by cell, qualifiers and criteria, histories, a list signed by someone else, changed, wrapped in another, expired or older, and a pivot.
+Qualified is shown to be refused for a revoked certificate, no answer about revocation, no list, a withdrawn service and an ended certificate.
+
+The EU's own lists as published on December 22, 2026 (`PICACHO_EU_LISTS=… cargo test the_eus_own_lists_are_read -- --ignored`): the LOTL (number 399, signed by a certificate of Official Journal C/2026/1944, whose six certificates were compared with the notice from the Publications Office), and the 30 country lists that could be downloaded (the United Kingdom's closed one among them), each with its signature checked and every service read. Portugal's server refused the connection.
+Real signed PDFs, asked online: the Czech list's (a qualified signature, with a timestamp by a listed service), the Norwegian (issuer not on the list, not qualified), the Spanish and Luxembourg (self-signed, unknown).
+
+On the headless desktop, in light and dark and in the phone's layout: the details open under an attachment, with two signatures, before and after asking (`signedfile` and `signedfile asked` in the dev driver, which shows made-up results).
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,382 passed and 16 failed.
+Fourteen are the sign-in code model's (`local_ai`), whose trained file isn't in the repository, and `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`; all fifteen fail the same way without these changes.
+`a_patchs_lines_select_and_copy_without_their_numbers` failed in the full run and passes alone, with these changes and without.
+
+Not verified here: mail a real old Mac sent, signed files from other signing software than the above, Check Online clicked in the app (its parts were run against the real servers), a signature by a card or in the LT and LTA forms, macOS, Windows and phones, and the translations read by native speakers.

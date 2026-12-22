@@ -1694,6 +1694,7 @@ impl MailApp {
             open_threads,
             find,
             image_previews: HashMap::new(),
+            signed_documents: Default::default(),
             voice_note: None,
             voice_note_ticking: false,
             body_matches: None,

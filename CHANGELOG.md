@@ -35,6 +35,13 @@ same version in `Cargo.toml`.
 - **Files written into old mail's text.** Before mail had attachments, apps
   wrote files into the message (uuencode), which showed as pages of gibberish.
   They're attachments now, and gone from the text.
+- **Signed PDFs and XML files say who signed them.** An attachment signed
+  electronically (PAdES, XAdES) shows whose signature it is under its row, and
+  **Signature Details** what was checked: whether it was changed since, how much
+  of the file is signed, who vouches for the certificate and when it was signed.
+  **Check Online** also asks whether the certificate was revoked, and the EU's
+  trusted lists whether it is a qualified signature or seal under eIDAS. Nothing
+  is asked until you do, and what can't be told is said to be unknown.
 - **Security labels.** Mail an organization marks for its sensitivity (RFC
   7444), such as SECRET, shows the marking in its own colors across the top
   of the message, in the list and on paper. It's the sender's claim, and
@@ -3181,6 +3188,11 @@ same version in `Cargo.toml`.
   OCB), which Picacho couldn't open. Now it does.
 - **A signature Picacho can't read isn't called a bad one.** Mail signed with
   GnuPG's version 5 keys now says the signer's key isn't known.
+- **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle or
+  BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
+  preview and forward as any other. The separate resource-fork file some Mac
+  mail came with no longer shows. One that is damaged, or holds only a
+  resource fork, shows as it was sent.
 - **Renaming a folder never removes mail from it.** On IMAP servers without
   UNSELECT, renaming the open folder permanently removed messages another app
   had marked deleted.

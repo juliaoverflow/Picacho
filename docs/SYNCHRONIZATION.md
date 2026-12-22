@@ -333,6 +333,10 @@ message's text alone:
   `multipart/multilingual`, `Leaf::multilingual`) downloads whole too:
   its languages are message parts, not files, and it's read in the
   person's language from its source.
+- Mail with a file a Mac wrapped (application/applefile,
+  application/mac-binhex40 or a name ending in `.hqx`, `mac::wrapped`)
+  downloads whole on every protocol (`text_only_row`): the file's name is
+  inside it.
 - JMAP and Proton read the text alone (`read_jmap_parts`,
   `read_proton_parts`) of mail listed with attachments. JMAP's Email/get
   asks for `bodyStructure` as well; a `multipart/multilingual` in it (up
@@ -2298,6 +2302,19 @@ The code is described in `docs/architecture/smime-algorithms.md`.
   Algorithms Picacho doesn't know are passed over.
   The key encryption (RSA, ECDH, X25519, ML-KEM) follows from the certificate's key, not from the list.
   Picacho issues no certificates and makes no certificate requests, so it never writes the extension.
+
+## Signed documents and the EU's trusted lists
+
+What **Check Online** asks for a signed PDF or XML attachment (`manage/esign.rs`; the code is described in `docs/architecture/document-signatures.md`).
+Nothing here runs while mail is read or synchronized.
+
+- Revocation: OCSP (RFC 6960), then the certificate's CRL distribution points (RFC 5280 §4.2.1.13), as for S/MIME signers, for the signer, a timestamping authority and the authorities above them.
+- `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, the EU's list of trusted lists (ETSI TS 119 612), any pivot LOTL it names since Official Journal C/2026/1944, and the list of one country: the C of the signer's certificate's issuer, or of a timestamping authority (ETSI TS 119 615 PRO-4.4.4-01, PRO-4.6.4-02; GR is EL).
+- A list is at most 32 MB, over HTTP or HTTPS (Slovakia's is on HTTP), with three redirects and 60 seconds.
+  Its signature, not the connection, vouches for it.
+- One kept under a day ago isn't downloaded again.
+  Out of reach, one still before its NextUpdate is used.
+  A download with a lower sequence number, past its NextUpdate or not signed by who may is passed over.
 
 ## Reference implementation review
 

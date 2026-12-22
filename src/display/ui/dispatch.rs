@@ -2080,6 +2080,7 @@ impl MailApp {
             Action::Writing(action) => self.writing_action(action, cx),
             Action::Digest(action) => self.digest_action(action, w, cx),
             Action::ReadAloud(action) => self.read_aloud_action(action, w, cx),
+            Action::Document(action) => self.document_action(action, cx),
             Action::VoiceNote(action) => self.voice_note_action(action, cx),
             Action::Junk(action) => self.junk_action(action, cx),
             Action::Labels(action) => self.label_action(action, w, cx),

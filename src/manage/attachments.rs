@@ -451,7 +451,12 @@ impl Backend {
     /// here or its attachments download one at a time, else read (and so
     /// downloaded) first.
     pub fn attachments_ready(&self, a: &Account, m: &Mail) -> Result<Mail> {
-        if m.attachments().iter().any(|x| !x.section.is_empty()) || self.store.has_raw(&m.id)? {
+        // A Mac file listed as it came, before Picacho read them, goes by
+        // its own name once the message is read again.
+        let wrapped = |x: &Attachment| crate::sync::mime::mac::wrapped(&x.mime, &x.name);
+        if m.attachments().iter().any(|x| !x.section.is_empty())
+            || (self.store.has_raw(&m.id)? && !m.attachments().iter().any(wrapped))
+        {
             return Ok(m.clone());
         }
         self.read(a, m)
