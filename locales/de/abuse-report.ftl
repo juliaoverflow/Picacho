@@ -7,8 +7,16 @@ abuse-report-to = Melden an
 abuse-report-why-provider = Dein E-Mail-Anbieter
 abuse-report-why-signed = Hat die Nachricht signiert (DKIM)
 abuse-report-why-mailed = Die Server haben die Nachricht gesendet (SPF)
+
+abuse-report-why-feedback = Hier nimmt der Absender Beschwerden an
 abuse-report-may-be-sender = Falls { $domain } dem Absender gehört, verrät ihm die Meldung, dass deine Adresse funktioniert.
+
+abuse-report-tells-sender = Der Absender erfährt, dass du dich beschwert hast und dass deine Adresse funktioniert.
 abuse-report-what = Senden
+
+abuse-report-identifiers = Nur die Nachrichten-ID
+
+abuse-report-identifiers-caption = Reicht dem Absender, um die Nachricht zu finden.
 abuse-report-whole = Ganze Nachricht
 abuse-report-whole-caption = Mit Text und Anhängen. Das hilft am meisten.
 abuse-report-headers = Nur Kopfzeilen

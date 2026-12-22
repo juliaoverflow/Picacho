@@ -389,7 +389,16 @@ fn run(
             if kind == "long" {
                 raw.extend([b'x'; 2000]);
             }
+            if kind == "feedback" {
+                let fields = b"Message-ID: <1@prizes.example.org>\r\nCFBL-Address: complaints@prizes.example.org\r\n";
+                raw.splice(0..0, *fields);
+            }
             let mut details = crate::sync::mime::details(&raw, false);
+            details.signatures = vec![crate::sync::cfbl::DkimSignature {
+                domain: "prizes.example.org".into(),
+                headers: vec!["From".into(), "CFBL-Address".into()],
+                partial: false,
+            }];
             if kind != "nobody" {
                 details.dkim = Some("pass".into());
                 details.signed_by = vec!["prizes.example.org".into(), "example.net".into()];

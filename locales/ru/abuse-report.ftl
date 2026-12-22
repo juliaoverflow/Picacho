@@ -7,8 +7,16 @@ abuse-report-to = Кому
 abuse-report-why-provider = Ваш почтовый провайдер
 abuse-report-why-signed = Подписал письмо (DKIM)
 abuse-report-why-mailed = Письмо отправили его серверы (SPF)
+
+abuse-report-why-feedback = Сюда отправитель принимает жалобы
 abuse-report-may-be-sender = Если { $domain } принадлежит отправителю, из жалобы он узнает, что ваш адрес работает.
+
+abuse-report-tells-sender = Отправитель узнает, что вы пожаловались и что ваш адрес действует.
 abuse-report-what = Что отправить
+
+abuse-report-identifiers = Только идентификатор письма
+
+abuse-report-identifiers-caption = Этого достаточно, чтобы отправитель нашёл письмо.
 abuse-report-whole = Письмо целиком
 abuse-report-whole-caption = С текстом и вложениями. Это полезнее всего.
 abuse-report-headers = Только заголовки

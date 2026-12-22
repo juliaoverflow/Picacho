@@ -3,7 +3,7 @@
 //! and sends it only once confirmed. Whom to report to, and the report, are
 //! the backend's (`manage::abuse_reports`).
 use super::super::*;
-use crate::manage::backend::abuse_reports::{AbusePlan, Reason};
+use crate::manage::backend::abuse_reports::{AbusePlan, Attached, Reason};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::display::ui) enum AbuseAction {
@@ -11,8 +11,8 @@ pub(in crate::display::ui) enum AbuseAction {
     Open(String),
     /// Reports to the recipient at this index.
     To(usize),
-    /// Sends the whole message along, or its headers alone.
-    Whole(bool),
+    /// Sends this much of the message along.
+    Attach(Attached),
     Send,
 }
 
@@ -24,9 +24,43 @@ pub(in crate::display::ui) struct AbuseDialog {
     /// What can be sent, once its sender was checked; or why nothing can.
     plan: Option<Result<Rc<AbusePlan>, String>>,
     to: usize,
-    whole: bool,
+    /// What of the message goes along, where the person picked; else what
+    /// is usual for the recipient.
+    attached: Option<Attached>,
     /// Messages reported since Picacho started: said before another report.
     reported: HashSet<String>,
+}
+
+impl AbuseDialog {
+    /// Reports to the recipient at `i`. What was picked for someone else
+    /// isn't sent to the sender, nor the other way around.
+    fn choose(&mut self, i: usize) {
+        let sender = |i: usize| match &self.plan {
+            Some(Ok(plan)) => plan
+                .recipients
+                .get(i)
+                .is_some_and(|r| r.reason == Reason::Feedback),
+            _ => false,
+        };
+        if sender(i) != sender(self.to) {
+            self.attached = None;
+        }
+        self.to = i;
+    }
+
+    /// What goes along to the chosen recipient.
+    fn attached(&self) -> Attached {
+        let Some(Ok(plan)) = &self.plan else {
+            return Attached::default();
+        };
+        plan.recipients
+            .get(self.to)
+            .map(|r| match self.attached {
+                Some(wanted) => plan.attachable(r, wanted),
+                None => plan.usual(r),
+            })
+            .unwrap_or_default()
+    }
 }
 
 impl MailApp {
@@ -50,8 +84,8 @@ impl MailApp {
     ) {
         match action {
             AbuseAction::Open(id) => self.open_abuse_report(&id, cx),
-            AbuseAction::To(i) => self.abuse_report.to = i,
-            AbuseAction::Whole(whole) => self.abuse_report.whole = whole,
+            AbuseAction::To(i) => self.abuse_report.choose(i),
+            AbuseAction::Attach(attached) => self.abuse_report.attached = Some(attached),
             AbuseAction::Send => self.send_abuse_report(w, cx),
         }
         cx.notify();
@@ -71,7 +105,7 @@ impl MailApp {
         self.abuse_report.mail = Some(m.clone());
         self.abuse_report.plan = None;
         self.abuse_report.to = 0;
-        self.abuse_report.whole = true;
+        self.abuse_report.attached = None;
         self.modal = Some(Modal::AbuseReport);
         self.anim += 1;
         let id = m.id.clone();
@@ -90,12 +124,15 @@ impl MailApp {
     }
 
     /// The dialog as it looks with `plan` (the development driver's).
-    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+    #[cfg(any(
+        test,
+        all(debug_assertions, any(target_os = "macos", target_os = "linux"))
+    ))]
     pub(in crate::display::ui) fn show_abuse_plan(&mut self, m: Mail, plan: AbusePlan) {
         self.abuse_report.mail = Some(m);
         self.abuse_report.plan = Some(Ok(Rc::new(plan)));
         self.abuse_report.to = 0;
-        self.abuse_report.whole = true;
+        self.abuse_report.attached = None;
         self.modal = Some(Modal::AbuseReport);
     }
 
@@ -115,7 +152,7 @@ impl MailApp {
             self.notice(t!("redirect-account-gone"), true, cx);
             return;
         };
-        let whole = dialog.whole;
+        let attached = dialog.attached();
         self.modal = None;
         self.abuse_report.mail = None;
         self.abuse_report.plan = None;
@@ -124,7 +161,7 @@ impl MailApp {
         let address = recipient.address.clone();
         self.task(
             cx,
-            move |b| b.send_abuse_report(&a, &plan, &recipient, whole),
+            move |b| b.send_abuse_report(&a, &plan, &recipient, attached),
             move |this, result, cx| match result {
                 Ok(()) => {
                     this.abuse_report.reported.insert(m.id);
@@ -217,6 +254,7 @@ impl MailApp {
                 Reason::Provider => t!("abuse-report-why-provider"),
                 Reason::Signed => t!("abuse-report-why-signed"),
                 Reason::Mailed => t!("abuse-report-why-mailed"),
+                Reason::Feedback => t!("abuse-report-why-feedback"),
             };
             to = to.child(self.abuse_choice(
                 format!("abuse-report-to-{i}"),
@@ -228,14 +266,25 @@ impl MailApp {
             ));
         }
         let mut what = group("abuse-report-what", t!("abuse-report-what"));
-        let whole = dialog.whole && plan.whole_fits;
+        let attached = dialog.attached();
+        let feedback = chosen.is_some_and(|r| r.reason == Reason::Feedback);
+        if feedback {
+            what = what.child(self.abuse_choice(
+                "abuse-report-identifiers".into(),
+                t!("abuse-report-identifiers"),
+                t!("abuse-report-identifiers-caption"),
+                attached == Attached::Identifiers,
+                AbuseAction::Attach(Attached::Identifiers),
+                cx,
+            ));
+        }
         if plan.whole_fits {
             what = what.child(self.abuse_choice(
                 "abuse-report-whole".into(),
                 t!("abuse-report-whole"),
                 t!("abuse-report-whole-caption"),
-                whole,
-                AbuseAction::Whole(true),
+                attached == Attached::Whole,
+                AbuseAction::Attach(Attached::Whole),
                 cx,
             ));
         }
@@ -243,8 +292,8 @@ impl MailApp {
             "abuse-report-headers".into(),
             t!("abuse-report-headers"),
             t!("abuse-report-headers-caption"),
-            !whole,
-            AbuseAction::Whole(false),
+            attached == Attached::Headers,
+            AbuseAction::Attach(Attached::Headers),
             cx,
         ));
         let report = &plan.report;
@@ -306,11 +355,16 @@ impl MailApp {
             ))
         })
         .child(to)
-        .when_some(chosen.filter(|r| r.reason != Reason::Provider), |d, r| {
-            d.child(warning(
+        .when_some(chosen, |d, r| match r.reason {
+            Reason::Provider => d,
+            Reason::Feedback => d.child(warning(
+                "abuse-report-tells-sender",
+                t!("abuse-report-tells-sender").into(),
+            )),
+            Reason::Signed | Reason::Mailed => d.child(warning(
                 "abuse-report-may-be-sender",
                 t!("abuse-report-may-be-sender", domain = r.domain.as_str()),
-            ))
+            )),
         })
         .child(what)
         .when(!plan.whole_fits, |d| {

@@ -7,8 +7,16 @@ abuse-report-to = 檢舉給
 abuse-report-why-provider = 你的郵件服務商
 abuse-report-why-signed = 為郵件簽署的一方（DKIM）
 abuse-report-why-mailed = 其伺服器寄出了此郵件（SPF）
+
+abuse-report-why-feedback = 寄件者在此接收投訴
 abuse-report-may-be-sender = 如果 { $domain } 屬於寄件者，檢舉會讓對方知道你的地址有效。
+
+abuse-report-tells-sender = 寄件者會知道你投訴了，也會知道你的地址有效。
 abuse-report-what = 傳送
+
+abuse-report-identifiers = 僅郵件 ID
+
+abuse-report-identifiers-caption = 足以讓寄件者找到這封郵件。
 abuse-report-whole = 整封郵件
 abuse-report-whole-caption = 包含內文和附件，最有幫助。
 abuse-report-headers = 僅郵件標頭

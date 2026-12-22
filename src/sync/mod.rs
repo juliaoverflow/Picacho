@@ -119,6 +119,7 @@ pub mod caldav;
 pub mod carddav;
 /// USB smart card readers (CCID), for security keys plugged into a phone.
 pub(crate) mod ccid;
+pub mod cfbl;
 pub(crate) mod client_tls;
 /// CTAP2 over NFC, for security keys held to a phone.
 #[cfg(any(target_os = "android", target_os = "ios", test))]

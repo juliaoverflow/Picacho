@@ -7,8 +7,16 @@ abuse-report-to = الإبلاغ إلى
 abuse-report-why-provider = مزوّد بريدك
 abuse-report-why-signed = وقّع الرسالة (DKIM)
 abuse-report-why-mailed = خوادمه أرسلت الرسالة (SPF)
+
+abuse-report-why-feedback = يستقبل المُرسل الشكاوى هنا
 abuse-report-may-be-sender = إذا كان { $domain } تابعًا للمُرسل، فسيعرف من البلاغ أن عنوانك يعمل.
+
+abuse-report-tells-sender = سيعرف المُرسل أنك اشتكيت وأن عنوانك يعمل.
 abuse-report-what = إرسال
+
+abuse-report-identifiers = معرّف الرسالة فقط
+
+abuse-report-identifiers-caption = يكفي ليعثر المُرسل على الرسالة.
 abuse-report-whole = الرسالة كاملة
 abuse-report-whole-caption = مع نصها ومرفقاتها. هذا هو الأكثر فائدة.
 abuse-report-headers = الترويسات فقط

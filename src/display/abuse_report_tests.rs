@@ -52,7 +52,7 @@ fn a_report_is_shown_before_it_is_sent(cx: &mut TestAppContext) {
         // The From header's domain isn't offered.
         assert_eq!(plan.recipients.len(), 1);
         assert_eq!(plan.recipients[0].address, "abuse@example.com");
-        assert!(this.abuse_report.whole);
+        assert!(this.abuse_report.attached() == Attached::Whole);
     });
     for shown in [
         "abuse-report-explained",
@@ -64,7 +64,9 @@ fn a_report_is_shown_before_it_is_sent(cx: &mut TestAppContext) {
     }
     let headers = center(cx, "abuse-report-headers");
     cx.simulate_click(headers, Modifiers::none());
-    view.read_with(cx, |this, _| assert!(!this.abuse_report.whole));
+    view.read_with(cx, |this, _| {
+        assert!(this.abuse_report.attached() == Attached::Headers)
+    });
 
     // Closed without sending, nothing happened.
     act(&view, Action::Close, cx);
@@ -107,4 +109,46 @@ fn without_a_verified_sender_there_is_nothing_to_send(cx: &mut TestAppContext) {
     view.read_with(cx, |this, _| {
         assert!(this.modal == Some(Modal::AbuseReport));
     });
+}
+
+/// RFC 9477: the sender gets only what names the message unless more is
+/// picked for it, and what was picked for someone else doesn't carry over.
+#[gpui::test]
+fn the_sender_gets_the_least_by_default(cx: &mut TestAppContext) {
+    let (view, cx) = open(store(), cx);
+    let raw = b"From: Shop <news@shop.example>\r\nSubject: Deals\r\nMessage-ID: <1@shop.example>\r\nCFBL-Address: fbl@shop.example\r\n\r\nBuy\r\n";
+    let mut a = Account::new(Provider::Imap);
+    a.email = "work@example.com".into();
+    let mut details = crate::sync::mime::details(raw, false);
+    details.signatures = vec![crate::sync::cfbl::DkimSignature {
+        domain: "shop.example".into(),
+        headers: vec!["From".into(), "CFBL-Address".into()],
+        partial: false,
+    }];
+    let plan =
+        crate::manage::backend::abuse_reports::plan(&a, &Mail::default(), raw, &details, |_| true);
+    assert_eq!(plan.recipients[1].reason, Reason::Feedback);
+    view.update_in(cx, |this, _, cx| {
+        this.show_abuse_plan(Mail::default(), plan);
+        cx.notify();
+    });
+    frame(cx);
+    let attached =
+        |cx: &mut VisualTestContext| view.read_with(cx, |this, _| this.abuse_report.attached());
+    assert_eq!(attached(cx), Attached::Whole);
+    assert!(cx.debug_bounds("abuse-report-identifiers").is_none());
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let at = center(cx, id);
+        cx.simulate_click(at, Modifiers::none());
+        frame(cx);
+    };
+    click(cx, "abuse-report-headers");
+    click(cx, "abuse-report-to-1");
+    assert_eq!(attached(cx), Attached::Identifiers);
+    assert!(cx.debug_bounds("abuse-report-tells-sender").is_some());
+    click(cx, "abuse-report-headers");
+    assert_eq!(attached(cx), Attached::Headers);
+    click(cx, "abuse-report-to-0");
+    assert_eq!(attached(cx), Attached::Whole);
+    assert!(cx.debug_bounds("abuse-report-tells-sender").is_none());
 }

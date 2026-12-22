@@ -18,10 +18,19 @@ abuse-report-why-provider = Your mail provider
 abuse-report-why-signed = Signed the message (DKIM)
 abuse-report-why-mailed = Its servers sent the message (SPF)
 
+abuse-report-why-feedback = The sender takes complaints here
+
 abuse-report-may-be-sender = If { $domain } belongs to the sender, the report tells them your address works.
+
+abuse-report-tells-sender = The sender learns that you complained and that your address works.
 
 # Above the choice of the whole message or its headers alone
 abuse-report-what = Send
+
+# Offered only for the sender's own complaint address: the Message-ID, and the sender's own reference where it has one
+abuse-report-identifiers = Message ID only
+
+abuse-report-identifiers-caption = Enough for the sender to find the message.
 abuse-report-whole = Whole message
 abuse-report-whole-caption = With its text and attachments. This helps the most.
 abuse-report-headers = Headers only

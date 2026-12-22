@@ -14,6 +14,27 @@ const MAX_LINE: usize = 998;
 /// The most characters of the reported subject quoted in the text part.
 const MAX_SUBJECT: usize = 200;
 
+/// What of the reported message goes with a report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Attached {
+    #[default]
+    Whole,
+    /// Its header block alone.
+    Headers,
+    /// Its Message-ID and CFBL-Feedback-ID fields alone (RFC 9477 §3.5):
+    /// for the sender, who knows the rest.
+    Identifiers,
+}
+
+impl Attached {
+    pub(super) fn media_type(self) -> &'static str {
+        match self {
+            Self::Whole => "message/rfc822",
+            Self::Headers | Self::Identifiers => "text/rfc822-headers",
+        }
+    }
+}
+
 /// What an abuse report says, and the message it is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AbuseReport {
@@ -34,9 +55,11 @@ pub struct AbuseReport {
     /// The reported message's subject and Message-ID.
     pub subject: String,
     pub message_id: String,
-    /// The reported message, or its header block alone (`whole`).
+    /// The reported message, or the part of it `attached` says.
     pub original: Vec<u8>,
-    pub whole: bool,
+    pub attached: Attached,
+    /// Written as XARF where what is known allows it, else as ARF.
+    pub xarf: bool,
 }
 
 /// The header block of `raw`, its last line's end included.
@@ -76,9 +99,10 @@ fn path(address: &str) -> Option<String> {
 impl AbuseReport {
     /// The message/feedback-report part (§3): the required fields, and those
     /// RFC 6650 §5.4 asks for where they are known.
-    pub(super) fn fields(&self) -> String {
+    /// `kind` is the Feedback-Type.
+    pub(super) fn fields(&self, kind: &str) -> String {
         let mut out = format!(
-            "Feedback-Type: abuse\r\nUser-Agent: Picacho/{}\r\nVersion: 1\r\n",
+            "Feedback-Type: {kind}\r\nUser-Agent: Picacho/{}\r\nVersion: 1\r\n",
             env!("CARGO_PKG_VERSION")
         );
         let mut field = |name: &str, value: &str| {
@@ -137,10 +161,14 @@ impl AbuseReport {
         line("Checks", &self.results);
         line("Subject", &one_line(&self.subject, MAX_SUBJECT));
         line("Message-ID", &one_line(&self.message_id, MAX_LINE / 2));
-        out.push_str(if self.whole {
-            "\r\nThe whole message is attached.\r\n"
-        } else {
-            "\r\nThe message's complete headers are attached, without its text.\r\n"
+        out.push_str(match self.attached {
+            Attached::Whole => "\r\nThe whole message is attached.\r\n",
+            Attached::Headers => {
+                "\r\nThe message's complete headers are attached, without its text.\r\n"
+            }
+            Attached::Identifiers => {
+                "\r\nOnly the fields that identify the message are attached.\r\n"
+            }
         });
         out.push_str(
             "\r\nA person sent this report by hand, about this one message.\r\n\
@@ -150,13 +178,8 @@ impl AbuseReport {
     }
 
     fn original_part(&self) -> SinglePart {
-        let kind = if self.whole {
-            "message/rfc822"
-        } else {
-            "text/rfc822-headers"
-        };
         SinglePart::builder()
-            .header(ContentType::parse(kind).expect("a valid content type"))
+            .header(ContentType::parse(self.attached.media_type()).expect("a valid content type"))
             .header(header::ContentDisposition::inline())
             .body(as_it_is(self.original.clone()))
     }
@@ -178,9 +201,14 @@ pub(crate) fn message(builder: MessageBuilder, report: &AbuseReport) -> Result<M
         fits(&report.original),
         t!("abuse-report-message-doesnt-fit")
     );
+    let json = report.xarf.then(|| super::xarf::json(report)).flatten();
+    let (kind, original) = match &json {
+        Some(json) => ("xarf", super::xarf::part(json)),
+        None => ("abuse", report.original_part()),
+    };
     let fields = SinglePart::builder()
         .header(ContentType::parse("message/feedback-report").expect("a valid content type"))
-        .body(as_it_is(report.fields().into_bytes()));
+        .body(as_it_is(report.fields(kind).into_bytes()));
     let kind = format!(
         "multipart/report; report-type=feedback-report; boundary=\"{}\"",
         uuid::Uuid::new_v4().simple()
@@ -190,7 +218,7 @@ pub(crate) fn message(builder: MessageBuilder, report: &AbuseReport) -> Result<M
             .header(ContentType::parse(&kind).expect("a valid content type"))
             .singlepart(SinglePart::plain(report.text()))
             .singlepart(fields)
-            .singlepart(report.original_part()),
+            .singlepart(original),
     )?)
 }
 

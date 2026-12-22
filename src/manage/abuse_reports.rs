@@ -15,14 +15,28 @@
 //!   mail than the sender, who shouldn't be told (§5.3).
 //!
 //! Each is asked at `abuse@` (RFC 2142) its registered domain, unless that
-//! domain takes no mail. Nothing is sent but what the person was shown and
-//! confirmed: no rule, command or agent can report.
+//! domain takes no mail.
+//!
+//! The sender itself is offered too where the message asks for complaints
+//! (CFBL-Address, RFC 9477) and signatures vouch for the address
+//! (`sync::cfbl`): it comes before the sender's own `abuse@`, or first after
+//! the provider where someone else takes the complaints. It gets only what
+//! it needs to find the message unless the person picks more.
+//!
+//! Nothing is sent but what the person was shown and confirmed: no rule,
+//! command or agent can report.
 use super::*;
+pub use crate::sync::arf::compose::Attached;
 use crate::sync::arf::compose::{self, AbuseReport};
+use crate::sync::cfbl::{self, Feedback, FeedbackAddress};
 use crate::sync::mime::Details;
 
 /// The most domains offered.
 const MAX_RECIPIENTS: usize = 6;
+
+/// The subject of a report that names the message by its identifiers alone.
+/// In English, as the report (`AbuseReport::text`).
+const PLAIN_SUBJECT: &str = "Abuse report";
 
 /// Why a report may go to someone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +47,14 @@ pub enum Reason {
     Signed,
     /// SPF passed for their domain.
     Mailed,
+    /// The message asks for complaints there (RFC 9477).
+    Feedback,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recipient {
+    /// Several, separated by commas, only for `Reason::Feedback`: each gets
+    /// a report (RFC 9477 §3.2).
     pub address: String,
     pub domain: String,
     pub reason: Reason,
@@ -55,24 +73,61 @@ pub struct AbusePlan {
     /// The address the report is from.
     pub from: String,
     identity: String,
-    /// The report, but for `domain` and `original`.
+    /// The report, but for `domain`, `original`, `attached` and `xarf`.
     pub report: AbuseReport,
+    /// Where the sender takes complaints, for `Reason::Feedback`.
+    feedback: Feedback,
     raw: Vec<u8>,
 }
 
 impl AbusePlan {
+    /// What goes along to `recipient` unless the person picks otherwise.
+    pub fn usual(&self, recipient: &Recipient) -> Attached {
+        match recipient.reason {
+            Reason::Feedback => Attached::Identifiers,
+            _ => self.attachable(recipient, Attached::Whole),
+        }
+    }
+
+    /// `wanted`, or the next smaller choice where that can't go to
+    /// `recipient`.
+    pub fn attachable(&self, recipient: &Recipient, wanted: Attached) -> Attached {
+        match wanted {
+            Attached::Whole if !self.whole_fits => Attached::Headers,
+            Attached::Identifiers if recipient.reason != Reason::Feedback => Attached::Headers,
+            wanted => wanted,
+        }
+    }
+
     /// The report as it goes to `recipient`.
-    fn report_to(&self, recipient: &Recipient, whole: bool) -> AbuseReport {
-        let whole = whole && self.whole_fits;
-        AbuseReport {
+    fn report_to(&self, recipient: &Recipient, wanted: Attached) -> AbuseReport {
+        let attached = self.attachable(recipient, wanted);
+        let mut report = AbuseReport {
             domain: recipient.domain.clone(),
-            original: if whole {
-                self.raw.clone()
-            } else {
-                compose::header_block(&self.raw).to_vec()
+            original: match attached {
+                Attached::Whole => self.raw.clone(),
+                Attached::Headers => compose::header_block(&self.raw).to_vec(),
+                Attached::Identifiers => self.feedback.identifiers.clone(),
             },
-            whole,
+            attached,
             ..self.report.clone()
+        };
+        if recipient.reason == Reason::Feedback {
+            report.domain = self.feedback.from_domain.clone();
+        }
+        if attached == Attached::Identifiers {
+            report.subject.clear();
+        }
+        report
+    }
+
+    /// Each address `recipient` stands for, and whether it wants XARF.
+    fn addresses(&self, recipient: &Recipient) -> Vec<(String, bool)> {
+        if recipient.reason == Reason::Feedback {
+            let to = |a: &FeedbackAddress| (a.address.clone(), a.xarf);
+            self.feedback.addresses.iter().map(to).collect()
+        } else {
+            vec![(recipient.address.clone(), false)]
         }
     }
 }
@@ -157,6 +212,42 @@ fn recipients(
     (found, free)
 }
 
+/// Puts where `feedback` takes complaints among `recipients`.
+fn offer_feedback(recipients: &mut Vec<Recipient>, feedback: &Feedback) {
+    let Some(first) = feedback.addresses.first() else {
+        return;
+    };
+    let join = |of: fn(&FeedbackAddress) -> &String| {
+        let mut out: Vec<&str> = Vec::new();
+        for one in feedback.addresses.iter().map(of) {
+            if !out.contains(&one.as_str()) {
+                out.push(one);
+            }
+        }
+        out.join(", ")
+    };
+    let from = registered(&feedback.from_domain);
+    let after_provider = recipients
+        .iter()
+        .take_while(|r| r.reason == Reason::Provider)
+        .count();
+    let at = if registered(&first.domain) == from {
+        recipients
+            .iter()
+            .skip(after_provider)
+            .position(|r| Some(&r.domain) == from.as_ref())
+            .map_or(recipients.len(), |i| after_provider + i)
+    } else {
+        after_provider
+    };
+    let recipient = Recipient {
+        address: join(|a| &a.address),
+        domain: join(|a| &a.domain),
+        reason: Reason::Feedback,
+    };
+    recipients.insert(at, recipient);
+}
+
 /// When the receiving server took the message in, from the date its own
 /// `Received` field (the topmost) ends with, as RFC 5322 writes dates.
 fn arrival_date(raw: &[u8]) -> Option<String> {
@@ -228,31 +319,50 @@ impl Backend {
         Ok(plan(a, m, &raw, &details, takes_mail))
     }
 
-    /// Sends the report `plan` made of `m` to one of its recipients, with the
-    /// whole message or its headers alone, as the account's other mail is
-    /// sent.
+    /// Sends the report `plan` made of `m` to one of its recipients, with
+    /// what of the message was `wanted`, as the account's other mail is sent.
     pub fn send_abuse_report(
         &self,
         a: &Account,
         plan: &AbusePlan,
         recipient: &Recipient,
-        whole: bool,
+        wanted: Attached,
     ) -> Result<()> {
         ensure!(
             plan.recipients.contains(recipient),
             t!("abuse-report-nobody")
         );
-        let draft = Draft {
-            id: uuid::Uuid::new_v4().to_string(),
-            account: a.id.clone(),
-            identity: plan.identity.clone(),
-            to: recipient.address.clone(),
+        let report = plan.report_to(recipient, wanted);
+        let subject = if report.attached == Attached::Identifiers {
+            PLAIN_SUBJECT.to_owned()
+        } else {
             // RFC 5965 §2: the message's own, but for a forward's prefix.
-            subject: format!("FW: {}", plan.report.subject),
-            abuse_report: Some(Box::new(plan.report_to(recipient, whole))),
-            ..Draft::default()
+            format!("FW: {}", report.subject)
         };
-        self.send(a, &draft)
+        let addresses = plan.addresses(recipient);
+        let several = addresses.len() > 1;
+        let mut failed = Vec::new();
+        for (to, xarf) in addresses {
+            let draft = Draft {
+                id: uuid::Uuid::new_v4().to_string(),
+                account: a.id.clone(),
+                identity: plan.identity.clone(),
+                to: to.clone(),
+                subject: subject.clone(),
+                abuse_report: Some(Box::new(AbuseReport {
+                    xarf,
+                    ..report.clone()
+                })),
+                ..Draft::default()
+            };
+            match self.send(a, &draft) {
+                Ok(()) => {}
+                Err(e) if !several => return Err(e),
+                Err(e) => failed.push(format!("{to}: {e:#}")),
+            }
+        }
+        ensure!(failed.is_empty(), failed.join("; "));
+        Ok(())
     }
 }
 
@@ -274,7 +384,10 @@ pub(crate) fn plan(
         details.mailed_by = None;
         details.spf = None;
     }
-    let (recipients, spam_tells) = recipients(&from, &details, takes_mail);
+    let (mut recipients, spam_tells) = recipients(&from, &details, &takes_mail);
+    let mut feedback = cfbl::read(&raw, &details.signatures).unwrap_or_default();
+    feedback.addresses.retain(|a| takes_mail(&a.domain));
+    offer_feedback(&mut recipients, &feedback);
     let report = AbuseReport {
         mail_from,
         rcpt_to: from.clone(),
@@ -296,6 +409,7 @@ pub(crate) fn plan(
         from,
         identity: identity.map(|i| i.id.clone()).unwrap_or_default(),
         report,
+        feedback,
         raw,
     }
 }

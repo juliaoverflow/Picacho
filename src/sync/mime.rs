@@ -1758,6 +1758,8 @@ pub struct Details {
     /// A signature covering only the body's start (DKIM `l=`): what follows
     /// could have been added by anyone.
     pub partly_signed: bool,
+    /// The DKIM signatures that verified, each with what it covers.
+    pub signatures: Vec<crate::sync::cfbl::DkimSignature>,
     pub security: Security,
     /// How the mailbox's provider received the message, if recorded.
     pub arrival: Option<Arrival>,

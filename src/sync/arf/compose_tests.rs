@@ -30,7 +30,12 @@ fn report(whole: bool) -> AbuseReport {
         subject: "Earn money".into(),
         message_id: "<8787@example.net>".into(),
         original: if whole { raw } else { header_block(raw) }.to_vec(),
-        whole,
+        attached: if whole {
+            Attached::Whole
+        } else {
+            Attached::Headers
+        },
+        xarf: false,
     }
 }
 
@@ -130,7 +135,7 @@ fn only_sound_values_are_written() {
         ..AbuseReport::default()
     };
     assert_eq!(
-        none.fields(),
+        none.fields("abuse"),
         format!(
             "Feedback-Type: abuse\r\nUser-Agent: Picacho/{}\r\nVersion: 1\r\nReported-Domain: example.net\r\n",
             env!("CARGO_PKG_VERSION")
@@ -142,7 +147,7 @@ fn only_sound_values_are_written() {
         source_ip: Some("2001:db8::1".parse().unwrap()),
         ..report(true)
     };
-    let fields = odd.fields();
+    let fields = odd.fields("abuse");
     assert!(!fields.contains("Original-Mail-From") && !fields.contains("192.0.2.9"));
     assert!(fields.contains("Source-IP: IPv6:2001:db8::1\r\n"));
     assert_eq!(
@@ -156,7 +161,11 @@ fn only_sound_values_are_written() {
         mail_from: Some(String::new()),
         ..report(true)
     };
-    assert!(bounce.fields().contains("Original-Mail-From: <>\r\n"));
+    assert!(
+        bounce
+            .fields("abuse")
+            .contains("Original-Mail-From: <>\r\n")
+    );
 }
 
 /// RFC 2046 §5.2.1: a message part can't be encoded to get it through.
@@ -166,4 +175,86 @@ fn a_message_mail_cant_carry_isnt_attached() {
     assert!(fits(format!("{}\r\n", "x".repeat(998)).as_bytes()));
     assert!(!fits(format!("{}\r\n", "x".repeat(999)).as_bytes()));
     assert!(!fits(b"a\0b\r\n"));
+}
+
+/// RFC 9477 §3.5, §8.2: only what identifies the message.
+#[test]
+fn identifiers_alone_say_nothing_else_of_the_message() {
+    let ids = "Message-ID: <8787@example.net>\r\nCFBL-Feedback-ID: 111:222\r\n";
+    let raw = sent(AbuseReport {
+        original: ids.into(),
+        attached: Attached::Identifiers,
+        subject: String::new(),
+        ..report(true)
+    });
+    let mail = mailparse::parse_mail(&raw).unwrap();
+    assert_eq!(mail.subparts[2].ctype.mimetype, "text/rfc822-headers");
+    assert_eq!(mail.subparts[2].get_body_raw().unwrap(), ids.as_bytes());
+    assert_eq!(parse(&raw).unwrap().kind, Kind::Abuse);
+}
+
+/// RFC 9477 §3.5.1 and XARF's "via SMTP": the JSON in place of the
+/// message, holding what its version 3 schema requires of a Spam report.
+#[test]
+fn xarf_is_written_where_it_can_be() {
+    let raw = sent(AbuseReport {
+        xarf: true,
+        ..report(true)
+    });
+    let mail = mailparse::parse_mail(&raw).unwrap();
+    assert_eq!(mail.ctype.params["report-type"], "feedback-report");
+    assert!(
+        mail.subparts[1]
+            .get_body()
+            .unwrap()
+            .starts_with("Feedback-Type: xarf\r\n")
+    );
+    let part = &mail.subparts[2];
+    assert_eq!(part.ctype.mimetype, "application/json");
+    let json: serde_json::Value = serde_json::from_slice(&part.get_body_raw().unwrap()).unwrap();
+    use base64::Engine as _;
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "Version": "3",
+            "ReporterInfo": {
+                "ReporterType": "Person",
+                "ReporterContactEmail": "user@example.com",
+            },
+            "Disclosure": false,
+            "Report": {
+                "ReportClass": "Activity",
+                "ReportType": "Spam",
+                "Date": "2005-03-08T18:00:00Z",
+                "SourceIp": "192.0.2.1",
+                "SmtpMailFromAddress": "somespammer@example.net",
+                "SmtpRcptToAddress": "user@example.com",
+                "Samples": [{
+                    "ContentType": "message/rfc822",
+                    "Base64Encoded": true,
+                    "Description": "The message",
+                    "Payload": base64::engine::general_purpose::STANDARD.encode(SPAM),
+                }],
+            },
+        })
+    );
+    // Its schema needs the server's address and a date: ARF without them.
+    for unknown in [
+        AbuseReport {
+            source_ip: None,
+            ..report(true)
+        },
+        AbuseReport {
+            arrival_date: String::new(),
+            ..report(true)
+        },
+    ] {
+        let raw = sent(AbuseReport {
+            xarf: true,
+            ..unknown
+        });
+        assert_eq!(parse(&raw).unwrap().kind, Kind::Abuse);
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(mail.subparts[2].ctype.mimetype, "message/rfc822");
+    }
 }

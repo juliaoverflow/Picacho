@@ -8,10 +8,12 @@
 //! Postmasters get these through feedback loops; the reader shows what one
 //! says above its text, with the reported message's headers.
 //!
-//! `compose` writes one, for a message the person reports (RFC 6650).
+//! `compose` writes one, for a message the person reports (RFC 6650), also
+//! as XARF where the sender asks for that (RFC 9477).
 use mailparse::ParsedMail;
 
 pub(crate) mod compose;
+mod xarf;
 
 /// The longest any text read from a report is kept.
 const MAX_TEXT: usize = 255;

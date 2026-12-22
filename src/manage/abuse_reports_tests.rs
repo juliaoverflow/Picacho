@@ -133,14 +133,26 @@ fn a_report_holds_what_was_chosen() {
     a.email = "me@example.org".into();
     let whole = plan(&a, &Mail::default(), RAW, &arrived(), |_| true);
     let to = whole.recipients[0].clone();
-    assert!(whole.report_to(&to, true).whole);
-    assert_eq!(whole.report_to(&to, true).original, RAW);
-    let headers = whole.report_to(&to, false);
-    assert!(!headers.whole && headers.original.ends_with(b"Subject: Act now\r\n"));
+    assert_eq!(whole.usual(&to), Attached::Whole);
+    assert_eq!(whole.report_to(&to, Attached::Whole).original, RAW);
+    let headers = whole.report_to(&to, Attached::Headers);
+    assert!(
+        headers.attached == Attached::Headers
+            && headers.original.ends_with(b"Subject: Act now\r\n")
+    );
     // Too long to attach whole, whatever was asked.
     let long = [RAW, &[b'x'; 1200], b"\r\n"].concat();
     let long = plan(&a, &Mail::default(), &long, &arrived(), |_| true);
-    assert!(!long.whole_fits && !long.report_to(&to, true).whole);
+    assert!(!long.whole_fits);
+    assert_eq!(
+        long.report_to(&to, Attached::Whole).attached,
+        Attached::Headers
+    );
+    // Identifiers alone are for the sender.
+    assert_eq!(
+        long.report_to(&to, Attached::Identifiers).attached,
+        Attached::Headers
+    );
 }
 
 #[test]
@@ -176,8 +188,11 @@ fn a_confirmed_report_goes_out_through_the_account() -> Result<()> {
         address: "abuse@bank.example".into(),
         ..to.clone()
     };
-    assert!(b.send_abuse_report(&a, &plan, &stranger, true).is_err());
-    b.send_abuse_report(&a, &plan, &to, true)?;
+    assert!(
+        b.send_abuse_report(&a, &plan, &stranger, Attached::Whole)
+            .is_err()
+    );
+    b.send_abuse_report(&a, &plan, &to, Attached::Whole)?;
     let seen = fixture.finish();
     assert_eq!(seen.transactions.len(), 1, "{seen:#?}");
     let t = &seen.transactions[0];
@@ -190,6 +205,128 @@ fn a_confirmed_report_goes_out_through_the_account() -> Result<()> {
     assert_eq!(read.source_ip, "192.0.2.1");
     assert_eq!(read.domains, ["example.net"]);
     assert_eq!(read.original.from, "Bank <help@bank.example.com>");
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+const NEWS: &[u8] = b"Received: from mail.example.net (mail.example.net [192.0.2.1]) by mx.example.org with ESMTP; Tue, 8 Mar 2005 14:00:00 -0400\r\n\
+From: Shop <news@shop.example>\r\n\
+Subject: Deals\r\n\
+Message-ID: <1@shop.example>\r\n\
+CFBL-Feedback-ID: 111:222\r\n\
+CFBL-Address: a@shop.example; report=xarf\r\n\
+CFBL-Address: b@shop.example\r\n\
+\r\n\
+Buy\r\n";
+
+fn signature(domain: &str) -> cfbl::DkimSignature {
+    cfbl::DkimSignature {
+        domain: domain.into(),
+        headers: ["From", "CFBL-Address", "CFBL-Address", "CFBL-Feedback-ID"]
+            .map(str::to_owned)
+            .to_vec(),
+        partial: false,
+    }
+}
+
+fn news() -> Details {
+    Details {
+        from: "Shop <news@shop.example>".into(),
+        subject: "Deals".into(),
+        message_id: "<1@shop.example>".into(),
+        signed_by: vec!["shop.example".into(), "esp.example.net".into()],
+        signatures: vec![signature("shop.example"), signature("esp.example.net")],
+        spf: None,
+        ..arrived()
+    }
+}
+
+/// RFC 9477: the sender's complaint address stands before its `abuse@`,
+/// after those who may stop the sender; a service that takes complaints
+/// for the sender comes first, after the account's provider.
+#[test]
+fn complaint_addresses_are_offered_by_who_reads_them() {
+    let mut a = Account::new(Provider::Imap);
+    a.email = "me@example.org".into();
+    let offered = |raw: &[u8], details: &Details, takes: fn(&str) -> bool| -> Vec<String> {
+        plan(&a, &Mail::default(), raw, details, takes)
+            .recipients
+            .into_iter()
+            .map(|r| r.address)
+            .collect()
+    };
+    assert_eq!(
+        offered(NEWS, &news(), |_| true),
+        [
+            "abuse@example.org",
+            "abuse@example.net",
+            "a@shop.example, b@shop.example",
+            "abuse@shop.example"
+        ]
+    );
+    let theirs = String::from_utf8_lossy(NEWS)
+        .replace("a@shop.example", "a@esp.example.net")
+        .replace("b@shop.example", "b@esp.example.net");
+    assert_eq!(
+        offered(theirs.as_bytes(), &news(), |_| true)[..2],
+        ["abuse@example.org", "a@esp.example.net, b@esp.example.net"]
+    );
+    // Where nothing vouches for it, or its domain takes no mail, it isn't.
+    let unsigned = Details {
+        signatures: vec![],
+        ..news()
+    };
+    assert_eq!(offered(NEWS, &unsigned, |_| true).len(), 3);
+    assert_eq!(
+        offered(NEWS, &news(), |d| d != "shop.example"),
+        ["abuse@example.org", "abuse@example.net"]
+    );
+}
+
+/// RFC 9477 §3.2, §3.5: each address gets a report, in the format it asks
+/// for, that by default only names the message.
+#[test]
+fn every_complaint_address_gets_its_report() -> Result<()> {
+    let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let plan = plan(&a, &Mail::default(), NEWS, &news(), |_| true);
+    let to = plan
+        .recipients
+        .iter()
+        .find(|r| r.reason == Reason::Feedback)
+        .unwrap()
+        .clone();
+    b.send_abuse_report(&a, &plan, &to, plan.usual(&to))?;
+    let seen = fixture.finish();
+    let sent: Vec<_> = seen.transactions.iter().map(|t| t.rcpt.clone()).collect();
+    assert_eq!(
+        sent,
+        [["RCPT TO:<a@shop.example>"], ["RCPT TO:<b@shop.example>"]]
+    );
+    for t in &seen.transactions {
+        let text = String::from_utf8_lossy(&t.message);
+        assert!(!text.contains("Deals") && !text.contains("Buy"), "{text}");
+        assert!(text.contains("Subject: Abuse report\r\n"));
+        assert!(text.contains("Reported-Domain: shop.example\r\n"));
+    }
+    let part = |i: usize| {
+        let mail = mailparse::parse_mail(&seen.transactions[i].message).unwrap();
+        let part = &mail.subparts[2];
+        (part.ctype.mimetype.clone(), part.get_body_raw().unwrap())
+    };
+    let ids = b"Message-ID: <1@shop.example>\r\nCFBL-Feedback-ID: 111:222\r\n";
+    let (kind, json) = part(0);
+    assert_eq!(kind, "application/json");
+    let json: serde_json::Value = serde_json::from_slice(&json)?;
+    let sample = &json["Report"]["Samples"][0];
+    assert_eq!(sample["ContentType"], "text/rfc822-headers");
+    use base64::Engine as _;
+    assert_eq!(
+        sample["Payload"],
+        base64::engine::general_purpose::STANDARD.encode(ids)
+    );
+    assert_eq!(part(1), ("text/rfc822-headers".to_owned(), ids.to_vec()));
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

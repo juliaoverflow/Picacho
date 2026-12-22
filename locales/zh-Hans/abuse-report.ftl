@@ -7,8 +7,16 @@ abuse-report-to = 举报给
 abuse-report-why-provider = 你的邮件服务商
 abuse-report-why-signed = 为邮件签名的一方（DKIM）
 abuse-report-why-mailed = 其服务器发送了此邮件（SPF）
+
+abuse-report-why-feedback = 发件人在此接收投诉
 abuse-report-may-be-sender = 如果 { $domain } 属于发件人，举报会让对方知道你的地址有效。
+
+abuse-report-tells-sender = 发件人会知道你投诉了，也会知道你的地址有效。
 abuse-report-what = 发送
+
+abuse-report-identifiers = 仅邮件 ID
+
+abuse-report-identifiers-caption = 足以让发件人找到这封邮件。
 abuse-report-whole = 整封邮件
 abuse-report-whole-caption = 包含正文和附件，最有帮助。
 abuse-report-headers = 仅邮件头

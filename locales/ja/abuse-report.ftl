@@ -7,8 +7,16 @@ abuse-report-to = 報告先
 abuse-report-why-provider = ご利用のメールプロバイダー
 abuse-report-why-signed = メッセージに署名した事業者（DKIM）
 abuse-report-why-mailed = メッセージを送信したサーバーの事業者（SPF）
+
+abuse-report-why-feedback = 送信者が苦情を受け付けている宛先
 abuse-report-may-be-sender = { $domain } が送信者のものである場合、報告によってあなたのアドレスが有効だと相手に伝わります。
+
+abuse-report-tells-sender = 苦情を送ったことと、あなたのアドレスが有効であることが送信者に伝わります。
 abuse-report-what = 送信する内容
+
+abuse-report-identifiers = メッセージ ID のみ
+
+abuse-report-identifiers-caption = 送信者がメッセージを特定するのに十分です。
 abuse-report-whole = メッセージ全体
 abuse-report-whole-caption = 本文と添付ファイルを含みます。最も役に立ちます。
 abuse-report-headers = ヘッダーのみ

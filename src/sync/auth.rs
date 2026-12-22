@@ -292,6 +292,20 @@ fn verified_domains(outputs: &[DkimOutput]) -> Vec<String> {
     domains
 }
 
+/// The signatures that verified, and what each covers.
+fn verified_signatures(outputs: &[DkimOutput]) -> Vec<super::cfbl::DkimSignature> {
+    outputs
+        .iter()
+        .filter(|o| *o.result() == DkimResult::Pass)
+        .filter_map(|o| o.signature())
+        .map(|s| super::cfbl::DkimSignature {
+            domain: a_labels(&s.d),
+            headers: s.h.clone(),
+            partial: s.l > 0,
+        })
+        .collect()
+}
+
 /// What could be checked of one message.
 #[derive(Debug, Default, PartialEq)]
 struct Verdicts {
@@ -303,6 +317,7 @@ struct Verdicts {
     dmarc_policy: Option<String>,
     arc: Option<String>,
     partly_signed: bool,
+    signatures: Vec<super::cfbl::DkimSignature>,
 }
 /// Whether a signature's result could come from its signing key having
 /// been replaced or withdrawn since: it no longer verifies, or its key
@@ -429,6 +444,7 @@ async fn verify(
         dmarc_policy: (dmarc.result() != DmarcResult::None).then(|| dmarc.policy().to_string()),
         arc: arc_verdict,
         partly_signed,
+        signatures: verified_signatures(&dkim),
     }
 }
 
@@ -478,6 +494,7 @@ pub fn check(raw: &[u8], details: &mut Details) {
     details.dmarc_policy = v.dmarc_policy;
     details.arc = v.arc;
     details.partly_signed = v.partly_signed;
+    details.signatures = v.signatures;
 }
 
 /// The id of a domain's MTA-STS record (`_mta-sts` TXT, RFC 8461): `None`
@@ -1629,6 +1646,29 @@ mod tests {
         assert_eq!(check(&sign(&other, &all)), None);
         // Unsigned.
         assert_eq!(check(message), None);
+    }
+
+    /// RFC 9477 §3.1.4: a complaint address counts by the signatures that
+    /// verify, not those a message only carries.
+    #[test]
+    fn only_a_signed_complaint_address_is_trusted() {
+        let (runtime, authenticator) = offline();
+        let cache = bank_dns();
+        let check = |raw: &str| {
+            let message = AuthenticatedMessage::parse(raw.as_bytes()).unwrap();
+            let v = runtime.block_on(verify(&authenticator, &cache, &message, None, "", false));
+            crate::sync::cfbl::read(raw.as_bytes(), &v.signatures)
+                .map(|f| f.addresses[0].address.clone())
+        };
+        let message = "From: Bank <news@bank.example>\r\nCFBL-Address: fbl@bank.example; report=arf\r\nMessage-ID: <1@bank.example>\r\n\r\nHello.\r\n";
+        let signed = sign(message, &["From", "CFBL-Address", "Message-ID"]);
+        assert_eq!(check(&signed).as_deref(), Some("fbl@bank.example"));
+        assert_eq!(check(&sign(message, &["From", "Message-ID"])), None);
+        assert_eq!(check(&signed.replace("fbl@", "evil@")), None);
+        assert_eq!(check(&signed.replace("Hello", "Pay up")), None);
+        // One added above the signed one isn't covered.
+        let added = format!("CFBL-Address: evil@bank.example\r\n{signed}");
+        assert_eq!(check(&added).as_deref(), Some("fbl@bank.example"));
     }
 
     /// RFC 8616: domains in Unicode, in the From, the envelope and the

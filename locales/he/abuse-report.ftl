@@ -7,8 +7,16 @@ abuse-report-to = דיווח אל
 abuse-report-why-provider = ספק הדואר שלך
 abuse-report-why-signed = חתם על ההודעה (DKIM)
 abuse-report-why-mailed = השרתים שלו שלחו את ההודעה (SPF)
+
+abuse-report-why-feedback = השולח מקבל תלונות כאן
 abuse-report-may-be-sender = אם { $domain } שייך לשולח, הדיווח מגלה לו שהכתובת שלך פעילה.
+
+abuse-report-tells-sender = השולח ידע שהתלוננת ושהכתובת שלך פעילה.
 abuse-report-what = מה לשלוח
+
+abuse-report-identifiers = מזהה ההודעה בלבד
+
+abuse-report-identifiers-caption = מספיק כדי שהשולח ימצא את ההודעה.
 abuse-report-whole = ההודעה המלאה
 abuse-report-whole-caption = כולל הטקסט והקבצים המצורפים. זה עוזר יותר מכול.
 abuse-report-headers = כותרות בלבד
