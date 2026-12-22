@@ -28,6 +28,7 @@ esign-revocation-good = 憑證未遭撤銷。
 esign-revocation-revoked = 憑證已遭撤銷。
 esign-revocation-not-asked = 未檢查：憑證是否已遭撤銷。
 esign-revocation-unknown = 未知：憑證是否已遭撤銷。
+esign-revocation-not-published = 憑證註明其簽發者不公布撤銷資訊。
 esign-time-proven = { $who } 的時間戳記證明它在 { $date } 前已簽章。
 esign-time-unconfirmed = { $who } 的時間戳記為 { $date }，未經確認。
 esign-time-claimed = 簽署者的電腦顯示時間為 { $date }。

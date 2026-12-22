@@ -28,6 +28,7 @@ esign-revocation-good = 证书未被吊销。
 esign-revocation-revoked = 证书已被吊销。
 esign-revocation-not-asked = 未检查：证书是否已被吊销。
 esign-revocation-unknown = 未知：证书是否已被吊销。
+esign-revocation-not-published = 证书注明其签发者不公布吊销信息。
 esign-time-proven = { $who } 的时间戳证明它在 { $date } 前已签名。
 esign-time-unconfirmed = { $who } 的时间戳为 { $date }，未经确认。
 esign-time-claimed = 签名者的电脑显示时间为 { $date }。

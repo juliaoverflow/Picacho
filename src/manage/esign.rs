@@ -105,9 +105,34 @@ pub enum Revocation {
     NotAsked,
     /// Its issuer says it wasn't.
     Good,
+    /// A certificate says its issuer publishes none (RFC 9608), and the
+    /// others weren't revoked.
+    NotPublished,
     Revoked,
     /// Asked, without an answer that says.
     Unknown(String),
+}
+
+impl Revocation {
+    /// Whether nothing is left to ask: RFC 9608 §4 has a certificate without
+    /// published revocation taken as it is.
+    fn settled(&self) -> bool {
+        matches!(self, Self::Good | Self::NotPublished)
+    }
+    /// What this and the next certificate up the chain come to together.
+    fn and(self, next: Self) -> Self {
+        let doubt = |r: &Self| match r {
+            Self::Good => 0,
+            Self::NotPublished => 1,
+            Self::NotAsked | Self::Unknown(_) => 2,
+            Self::Revoked => 3,
+        };
+        if doubt(&next) > doubt(&self) {
+            next
+        } else {
+            self
+        }
+    }
 }
 
 /// A timestamp of the signature that matches it.
@@ -456,7 +481,7 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         (Some(_), _) if out.fault.is_some() => Qualified::Unknown(Doubt::Certificate),
         (Some(Finding::NotQualified), _) => Qualified::No,
         (Some(Finding::Unknown), _) => Qualified::Unknown(Doubt::List),
-        (Some(_), _) if out.revocation != Revocation::Good => Qualified::Unknown(Doubt::Revocation),
+        (Some(_), _) if !out.revocation.settled() => Qualified::Unknown(Doubt::Revocation),
         (Some(Finding::Signatures { device: true }), _) => Qualified::Signature,
         (Some(Finding::Seals { device: true }), _) => Qualified::Seal,
         (Some(Finding::Signatures { .. } | Finding::Seals { .. }), _) => Qualified::CertificateOnly,
@@ -488,7 +513,7 @@ fn stamp(found: &Timestamp, sources: &Sources<'_>) -> Stamp {
         by: listed.map_or_else(|| named(certificate.subject_name()), |(name, _)| name),
         proven: vouched
             && !document::weak(certificate, &pool)
-            && (itself || revoked(certificate, &pool, &[], sources) == Revocation::Good),
+            && (itself || revoked(certificate, &pool, &[], sources).settled()),
     }
 }
 
@@ -532,7 +557,7 @@ fn revoked(
         Some(_) => Revocation::Unknown(why),
         None => Revocation::NotAsked,
     };
-    let mut out = None;
+    let mut out: Option<Revocation> = None;
     let mut current = certificate;
     for _ in 0..MAX_CHAIN {
         let Some(issuer) = revocation::issuer_in(current, pool) else {
@@ -540,14 +565,16 @@ fn revoked(
         };
         let status =
             revocation::status(current, issuer, &sources.crls, sources.fetcher, sources.now);
-        match status {
+        let found = match status {
             Status::Revoked => return Revocation::Revoked,
-            Status::Good => out = out.or(Some(Revocation::Good)),
-            Status::Unknown(why) if out.is_none() || out == Some(Revocation::Good) => {
-                out = Some(unknown(why));
-            }
-            Status::Unknown(_) => {}
-        }
+            Status::Good => Revocation::Good,
+            Status::NotPublished => Revocation::NotPublished,
+            Status::Unknown(why) => unknown(why),
+        };
+        out = Some(match out {
+            Some(below) => below.and(found),
+            None => found,
+        });
         if anchors.contains(issuer) {
             break;
         }

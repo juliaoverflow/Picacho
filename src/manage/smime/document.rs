@@ -363,15 +363,19 @@ fn chain_in(
     }
     builder.set_param(&param).ok()?;
     let store = builder.build();
-    super::constraints::verify_with(&store, certificate, carried, None, |context| {
-        let ok = context.verify_cert()?;
-        Ok(ok.then(|| {
-            context
-                .chain()
-                .map(|s| s.iter().map(|c| c.to_owned()).collect())
-                .unwrap_or_default()
-        }))
-    })?
+    let chain: Vec<X509> =
+        super::constraints::verify_with(&store, certificate, carried, None, |context| {
+            let ok = context.verify_cert()?;
+            Ok(ok.then(|| {
+                context
+                    .chain()
+                    .map(|s| s.iter().map(|c| c.to_owned()).collect())
+                    .unwrap_or_default()
+            }))
+        })??;
+    // RFC 9608 §3, for all but the authority trusted at its end.
+    let below = &chain[..chain.len().saturating_sub(1)];
+    (!below.iter().any(|c| super::no_rev_avail::invalid(c))).then_some(chain)
 }
 
 /// What a certificate says of itself in its QCStatements (ETSI EN 319

@@ -28,6 +28,7 @@ esign-revocation-good = لم تُبطَل الشهادة.
 esign-revocation-revoked = أُبطِلت الشهادة.
 esign-revocation-not-asked = لم يُتحقَّق: هل أُبطِلت الشهادة.
 esign-revocation-unknown = غير معروف: هل أُبطِلت الشهادة.
+esign-revocation-not-published = تذكر الشهادة أن جهة إصدارها لا تنشر حالة الإبطال.
 esign-time-proven = يثبت ختم زمني من { $who } أنه كان موقَّعًا في { $date }.
 esign-time-unconfirmed = ختم زمني من { $who } يذكر { $date }، دون تأكيد.
 esign-time-claimed = بحسب حاسوب الموقِّع، الوقت هو { $date }.

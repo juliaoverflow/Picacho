@@ -28,6 +28,7 @@ esign-revocation-good = האישור לא בוטל.
 esign-revocation-revoked = האישור בוטל.
 esign-revocation-not-asked = לא נבדק: האם האישור בוטל.
 esign-revocation-unknown = לא ידוע: האם האישור בוטל.
+esign-revocation-not-published = לפי האישור, המנפיק שלו לא מפרסם ביטולים.
 esign-time-proven = חותמת זמן מאת { $who } מוכיחה שהוא היה חתום ב־{ $date }.
 esign-time-unconfirmed = חותמת זמן מאת { $who } מציינת { $date }, לא אומתה.
 esign-time-claimed = לפי המחשב של החותם, המועד הוא { $date }.

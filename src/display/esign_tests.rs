@@ -28,10 +28,11 @@ fn says(s: &DocumentSignature, id: &str) -> bool {
 fn the_headline_claims_only_what_was_checked() {
     assert_eq!(headline(&good()).0, Tone::Good);
     assert_eq!(headline(&good()).1, "Signed by Ana Kask");
-    let doubts: [fn(&mut DocumentSignature); 5] = [
+    let doubts: [fn(&mut DocumentSignature); 6] = [
         |s| s.coverage = Coverage::AddedTo,
         |s| s.coverage = Coverage::Part,
         |s| s.revocation = Revocation::NotAsked,
+        |s| s.revocation = Revocation::NotPublished,
         |s| s.revocation = Revocation::Unknown("offline".into()),
         |s| s.voucher = Voucher::Nobody,
     ];

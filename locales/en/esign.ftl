@@ -42,6 +42,7 @@ esign-revocation-good = The certificate hasn't been revoked.
 esign-revocation-revoked = The certificate has been revoked.
 esign-revocation-not-asked = Not checked: whether the certificate was revoked.
 esign-revocation-unknown = Unknown: whether the certificate was revoked.
+esign-revocation-not-published = The certificate says its issuer doesn't publish revocation.
 
 # $who is the timestamping service; $date a date and time.
 esign-time-proven = A timestamp from { $who } proves it was signed by { $date }.

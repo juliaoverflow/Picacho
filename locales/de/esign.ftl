@@ -28,6 +28,7 @@ esign-revocation-good = Das Zertifikat wurde nicht widerrufen.
 esign-revocation-revoked = Das Zertifikat wurde widerrufen.
 esign-revocation-not-asked = Nicht geprüft: ob das Zertifikat widerrufen wurde.
 esign-revocation-unknown = Unbekannt: ob das Zertifikat widerrufen wurde.
+esign-revocation-not-published = Laut Zertifikat veröffentlicht der Aussteller keine Widerrufe.
 esign-time-proven = Ein Zeitstempel von { $who } belegt, dass es am { $date } schon unterzeichnet war.
 esign-time-unconfirmed = Ein Zeitstempel von { $who } nennt { $date }, nicht bestätigt.
 esign-time-claimed = Laut Computer des Unterzeichners am { $date }.

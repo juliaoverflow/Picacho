@@ -28,6 +28,7 @@ esign-revocation-good = Сертификат не отозван.
 esign-revocation-revoked = Сертификат отозван.
 esign-revocation-not-asked = Не проверено: не отозван ли сертификат.
 esign-revocation-unknown = Неизвестно: не отозван ли сертификат.
+esign-revocation-not-published = В сертификате указано, что издатель не публикует отзыв.
 esign-time-proven = Метка времени от { $who } доказывает, что подпись стояла уже { $date }.
 esign-time-unconfirmed = Метка времени от { $who }: { $date }, не подтверждена.
 esign-time-claimed = Время по компьютеру подписавшего: { $date }.

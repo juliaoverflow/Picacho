@@ -167,6 +167,7 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
     }
     out.push(match &s.revocation {
         Revocation::Good => (Tone::Good, t!("esign-revocation-good").into()),
+        Revocation::NotPublished => (Tone::Plain, t!("esign-revocation-not-published").into()),
         Revocation::Revoked => (Tone::Bad, t!("esign-revocation-revoked").into()),
         Revocation::NotAsked => (Tone::Plain, t!("esign-revocation-not-asked").into()),
         Revocation::Unknown(_) => (Tone::Doubt, t!("esign-revocation-unknown").into()),

@@ -28,6 +28,7 @@ esign-revocation-good = 証明書は失効していません。
 esign-revocation-revoked = 証明書は失効しています。
 esign-revocation-not-asked = 未確認: 証明書が失効しているか。
 esign-revocation-unknown = 不明: 証明書が失効しているか。
+esign-revocation-not-published = 発行者が失効情報を公開しないと証明書に記載されています。
 esign-time-proven = { $who } のタイムスタンプが { $date } までに署名されたことを証明します。
 esign-time-unconfirmed = { $who } のタイムスタンプは { $date } です（未確認）。
 esign-time-claimed = 署名者のコンピューターの時刻では { $date } です。

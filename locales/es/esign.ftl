@@ -28,6 +28,7 @@ esign-revocation-good = El certificado no ha sido revocado.
 esign-revocation-revoked = El certificado ha sido revocado.
 esign-revocation-not-asked = Sin comprobar: si el certificado fue revocado.
 esign-revocation-unknown = Desconocido: si el certificado fue revocado.
+esign-revocation-not-published = El certificado indica que su emisor no publica la revocación.
 esign-time-proven = Un sello de tiempo de { $who } prueba que ya estaba firmado el { $date }.
 esign-time-unconfirmed = Un sello de tiempo de { $who } indica { $date }, sin confirmar.
 esign-time-claimed = Según el equipo del firmante, se firmó el { $date }.

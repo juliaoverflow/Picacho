@@ -318,3 +318,23 @@ fn nothing_beyond_the_root_is_asked() {
     one(&folder, "pdf/pades.pdf", Some(&good), SIGNED);
     assert!(!good.asked.lock().unwrap().contains(&ROOT_CRL.to_owned()));
 }
+
+/// RFC 9608: a certificate without published revocation doesn't hide doubt
+/// about one above it, and isn't said to be good.
+#[test]
+fn unpublished_revocation_leaves_other_doubts() {
+    use Revocation::{Good, NotAsked, NotPublished};
+    let unknown = || Revocation::Unknown("offline".into());
+    for (below, above, both) in [
+        (NotPublished, Good, NotPublished),
+        (Good, NotPublished, NotPublished),
+        (NotPublished, unknown(), unknown()),
+        (NotPublished, NotAsked, NotAsked),
+        (unknown(), NotPublished, unknown()),
+        (Good, Good, Good),
+    ] {
+        assert_eq!(below.and(above), both);
+    }
+    assert!(Good.settled() && NotPublished.settled());
+    assert!(!NotAsked.settled() && !unknown().settled() && !Revocation::Revoked.settled());
+}
