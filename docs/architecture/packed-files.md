@@ -21,6 +21,15 @@ A message whose attachments weren't downloaded (`Mail::partial`) lists the part 
 To add a format, write a module that gives `Option<Packed>` for a part and call it from `inside::open`.
 It must give the same files in the same order every time.
 
+## Files in the text (uuencode)
+
+`sync/mime/uuencode.rs` finds `begin <mode> <name>` … `end` blocks and `begin-base64` ones (POSIX.1-2024, uuencode) in `text/plain` parts that aren't files themselves.
+The rest of the text goes into the entity under the part's own Content-Type, so its charset (or the one chosen for it) and `format=flowed` still count.
+
+Only a whole block that starts its line is taken: an octal mode of three or four digits, a name, lines of one length (at most 45 bytes) save the last, a line of none, and `end`.
+Spaces lost at the ends of lines are put back, unless the block is a single line that lost several.
+Quoted, indented and cut blocks, and files split over several messages, stay text, as do blocks in HTML.
+
 ## winmail.dat (TNEF)
 
 `sync/mime/tnef.rs` reads MS-OXTNEF streams: parts of type `application/ms-tnef` or `application/vnd.ms-tnef`, and any named `winmail.dat`, that start with the format's signature.

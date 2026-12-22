@@ -9,7 +9,9 @@
 //! To add a format: a module giving `Option<Packed>` for a part, and a line
 //! in `unpack`. The same part must always give the same files in the same
 //! order. A part inside an unpacked one isn't unpacked.
-use super::{Content, InlineParts, MAX_LANGUAGE_NESTING, ReadAs, nested_part, read_content, tnef};
+use super::{
+    Content, InlineParts, MAX_LANGUAGE_NESTING, ReadAs, nested_part, read_content, tnef, uuencode,
+};
 use crate::sync::apart::{clean_mime, clean_name};
 use mailparse::ParsedMail;
 use std::borrow::Cow;
@@ -28,7 +30,8 @@ pub(super) struct PackedFile<'a> {
 #[derive(Default)]
 pub(super) struct Packed<'a> {
     pub(super) files: Vec<PackedFile<'a>>,
-    /// Text, each with its Content-Type's value.
+    /// Text, each with its Content-Type's value: what is left of a text
+    /// part, or a message's text packed beside the files.
     pub(super) texts: Vec<(Vec<u8>, Vec<u8>)>,
     /// Something in the part couldn't be read or shown: the part is listed
     /// as well.
@@ -54,7 +57,7 @@ pub(crate) fn open(part: &ParsedMail<'_>, with_text: bool) -> Option<Opened> {
         let bytes = part.get_body_raw().ok()?;
         return Some(write(&tnef::unpack(&bytes, &part.ctype, with_text)?));
     }
-    None
+    uuencode::unpack(part).map(|packed| write(&packed))
 }
 
 /// `packed` as a MIME entity: its files first, so their numbers don't

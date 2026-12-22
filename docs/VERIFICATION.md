@@ -809,7 +809,23 @@ Not verified here: mail from a current Outlook or Exchange server.
 | Mail encrypted to a Kyber subkey | Not opened | Not opened | GnuPG's samples 1 to 5: the algorithm (8) isn't known to pgp |
 | Mail sent to a key asking for OCB | OpenPGP (SEIPD v1) | The same | Its packets read back |
 
-Version 5 keys and signatures and Kyber need support in the `pgp` crate (0.22.1): it refuses version 5 key packets, keeps version 5 signatures unread, and drops a Kyber subkey, which is always a version 5 one.
+Version 5 keys and signatures and Kyber need support in the `pgp` crate (0.22.1): it refuses version 5 key packets, keeps version 5 signatures unread, and drops a Kyber subkey, which GnuPG writes as version 5.
 OCB with Camellia, which GnuPG uses only when told to, isn't in pgp either.
 
 Not verified here: GnuPG 2.5, which isn't installed; a hardware key opening OCB mail (it goes the same way once the key gives the session key); and GnuPG samples 3 to 5's keys, refused for their Brainpool signatures.
+
+## Uuencoded files in text (December 22, 2026)
+
+Tests (`sync/mime/uuencode_tests.rs`) cover files of 1 to 1,000 bytes with zeros written as spaces and as backquotes, as sent and with the spaces at the ends of lines lost; two in one message; `begin-base64`;
+the text around them in its charset, a chosen one, quoted-printable and `format=flowed`; several text parts beside a file; an attached email's; names with folders; 266 blocks, and 5,000 beginnings without an end.
+Twenty-three texts stay as they are: prose starting with "begin", quoted, indented and cut blocks, wrong modes, lengths and characters, and lines out of order.
+One block is as Python's `binascii.b2a_uu` writes it.
+
+On the headless desktop, in light and dark: the files of a sample winmail.dat, a text only winmail.dat has, and a photo and notes uuencoded in a message.
+Digits are missing there from that text's HTML, and as much when the same HTML is sent as an ordinary message: this computer's default serif font is an emoji font, which is probably why.
+
+With winmail.dat, LibrePGP and uuencode in one tree, `sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,361 passed and 15 failed, all of which also fail without these changes:
+`a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above, and 14 that need `models/otp/otp-v2.bin`, which isn't in Git and wasn't in this checkout.
+
+Not verified here: real mail from the 1990s.

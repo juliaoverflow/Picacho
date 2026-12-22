@@ -10,6 +10,7 @@ pub(crate) mod reaction;
 pub(crate) mod sender_fields;
 pub(crate) mod strip;
 pub(crate) mod tnef;
+mod uuencode;
 pub use downgrade::delivered_address;
 
 /// A file sent with a reply to a password-protected message (Proton's or
@@ -477,14 +478,23 @@ fn read_content(
                 inside::open(part, wanted)
             }
         {
-            // What it carries is decoded already: a chosen encoding isn't
-            // for it.
-            let decoded = ReadAs {
-                charset: None,
+            let is_text = part.ctype.mimetype == "text/plain";
+            // What winmail.dat carries is decoded already: a chosen encoding
+            // isn't for it.
+            let read = ReadAs {
+                charset: read.charset.filter(|_| is_text),
                 ..read
             };
-            let (text, html) = inside::read(&opened, outer, with_inline, decoded, out);
-            if !text.trim().is_empty() || html.is_some() {
+            let (text, html) = inside::read(&opened, outer, with_inline, read, out);
+            if is_text {
+                // The message's text, its uuencoded files taken out.
+                if out.body.is_empty() {
+                    out.body = text;
+                } else if !alternative && !text.trim().is_empty() {
+                    out.body.push_str("\n\n");
+                    out.body.push_str(text.trim_end());
+                }
+            } else if !text.trim().is_empty() || html.is_some() {
                 spare = spare.or(Some((text, html)));
             }
             if !opened.keep_part {
