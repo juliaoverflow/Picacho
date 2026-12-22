@@ -794,3 +794,10 @@ The EU's own lists as published on December 22, 2026 (`PICACHO_EU_LISTS=… carg
 Real signed PDFs, asked online: the Czech list's (a qualified signature, with a timestamp by a listed service), the Norwegian (issuer not on the list, not qualified), the Spanish and Luxembourg (self-signed, unknown).
 
 On the headless desktop, in light and dark and in the phone's layout: the details open under an attachment, with two signatures, before and after asking (`signedfile` and `signedfile asked` in the dev driver, which shows made-up results).
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,382 passed and 16 failed.
+Fourteen are the sign-in code model's (`local_ai`), whose trained file isn't in the repository, and `a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`; all fifteen fail the same way without these changes.
+`a_patchs_lines_select_and_copy_without_their_numbers` failed in the full run and passes alone, with these changes and without.
+
+Not verified here: mail a real old Mac sent, signed files from other signing software than the above, Check Online clicked in the app (its parts were run against the real servers), a signature by a card or in the LT and LTA forms, macOS, Windows and phones, and the translations read by native speakers.
