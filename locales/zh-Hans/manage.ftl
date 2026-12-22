@@ -479,6 +479,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = 此账号的地址没�
 
 manage-detach-this-message-has-no-attachments = 此邮件没有附件。
 manage-detach-inside-a-language-version = 邮件某一语言版本中的文件无法移除。
+manage-detach-inside-another-part = 打包在邮件其他部分中的文件无法移除。
 
 manage-detach-drafts-attachments-are-changed-in-the = 草稿的附件要在撰写窗口中变更。请打开草稿以移除附件。
 

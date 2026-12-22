@@ -106,6 +106,11 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   The HTML page is self-contained: inline pictures are embedded, and remote pictures are kept only where the reader shows them.
   Scripts, frames, forms, event handlers, script addresses and SVG animation are removed, and the page carries a Content Security Policy that forbids running or loading anything else in the browser that opens it.
   The text file has each message's headers (as chosen in the preview) above its text, with a rule (or a form feed, each on a new page) between messages.
+- **winmail.dat**: Outlook sends some attachments packed in a file of that name. Picacho shows the files inside it as the message's attachments, and its text where the message has no other.
+  winmail.dat itself is listed only where it can't be read, or not all of it.
+  Files in it can't be deleted or detached. Very large mail (over 200 MB) shows winmail.dat as it is.
+- **Files in old mail's text**: a file uuencoded in a plain-text message (`begin 644 photo.gif` … `end`, or `begin-base64`) shows as an attachment and is left out of the text. It can't be deleted or detached.
+  Quoted or incomplete ones, and files split over several messages, stay in the text.
 - Attachments: **Open** opens one with the system's app for its type, and the ⋯ menu offers **Quick Look** (macOS), **Open With…** (Windows, macOS and Linux), **Show in Finder/Folder** and **Save…**.
   Opening an attachment reuses the file it was saved as (while unchanged), or a single cached copy in Picacho's own `attachments` folder beside the cache (cleaned up after 30 days or when the message is permanently deleted), rather than copying to a temporary folder every time.
   Images (PNG, JPEG, GIF, WebP, SVG, BMP, ICO, TIFF, TGA, PNM, QOI and HDR, plus HEIC/HEIF/AVIF on macOS) have **Preview**, showing them under their row.

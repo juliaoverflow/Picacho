@@ -133,10 +133,8 @@ pub(super) fn verdict(
     from: Option<&str>,
     verifies: impl Fn(Verifier<'_>) -> bool,
 ) -> Signature {
-    // Made with a broken hash, or expired: whoever's it is, it can't vouch
-    // for this message.
-    if !acceptable_signature(signature) {
-        return Signature::Bad;
+    if let Some(verdict) = unchecked(signature) {
+        return verdict;
     }
     let signers = signers(signature, public);
     let made_by = signers
@@ -147,6 +145,18 @@ pub(super) fn verdict(
     judged(signature, &signers, made_by, from)
 }
 
+/// The verdict on a signature no key is tried for. One of a version pgp
+/// doesn't read (LibrePGP's version 5) says nothing against the message
+/// (RFC 9580 §5.2: such signatures are ignored), and its key isn't here, as
+/// such keys can't be read either. One made with a broken hash, or expired,
+/// can't vouch for the message, whoever's it is.
+fn unchecked(signature: &pgp::packet::Signature) -> Option<Signature> {
+    if signature.config().is_none() {
+        return Some(Signature::UnknownKey);
+    }
+    (!acceptable_signature(signature)).then_some(Signature::Bad)
+}
+
 /// The verdict on `signature`, its candidate `signers` checked: `made_by`
 /// is the first of their keys that made it, if any (see `verdict`).
 pub(super) fn judged(
@@ -155,8 +165,8 @@ pub(super) fn judged(
     made_by: Option<&SignedPublicKey>,
     from: Option<&str>,
 ) -> Signature {
-    if !acceptable_signature(signature) {
-        return Signature::Bad;
+    if let Some(verdict) = unchecked(signature) {
+        return verdict;
     }
     match made_by {
         Some(key) => good_from(key, from),

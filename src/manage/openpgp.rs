@@ -24,6 +24,7 @@ pub mod card;
 mod inline;
 pub mod keys;
 mod legacy_display;
+mod librepgp;
 mod nested;
 /// Post-quantum keys and encryption (RFC 9980).
 pub mod pqc;

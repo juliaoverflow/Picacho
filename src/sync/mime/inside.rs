@@ -1,0 +1,163 @@
+//! Files packed inside a part by formats other than MIME: Outlook's
+//! winmail.dat (`tnef`) and uuencoded files in a message's text
+//! (`uuencode`). A format unpacks a part into `Packed`, which is written as
+//! a small MIME entity (`Opened::entity`) read by the same code as the
+//! message itself; its files are numbered past the message's leaves
+//! (`nested_part`), so whatever finds an attachment by its number
+//! (`with_part`, `part_bytes`) finds these too.
+//!
+//! To add a format: a module giving `Option<Packed>` for a part, and a line
+//! in `unpack`. The same part must always give the same files in the same
+//! order. A part inside an unpacked one isn't unpacked.
+use super::{
+    Content, InlineParts, MAX_LANGUAGE_NESTING, ReadAs, nested_part, read_content, tnef, uuencode,
+};
+use crate::sync::apart::{clean_mime, clean_name};
+use mailparse::ParsedMail;
+use std::borrow::Cow;
+
+/// The most files listed from inside one part.
+pub(super) const MAX_FILES: usize = 256;
+
+pub(super) struct PackedFile<'a> {
+    pub(super) name: String,
+    pub(super) mime: String,
+    pub(super) content_id: String,
+    pub(super) data: Cow<'a, [u8]>,
+}
+
+/// What a format found in a part.
+#[derive(Default)]
+pub(super) struct Packed<'a> {
+    pub(super) files: Vec<PackedFile<'a>>,
+    /// Text, each with its Content-Type's value: what is left of a text
+    /// part, or a message's text packed beside the files.
+    pub(super) texts: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Something in the part couldn't be read or shown: the part is listed
+    /// as well.
+    pub(super) incomplete: bool,
+}
+
+/// A part opened: what it holds, as a MIME entity.
+pub(crate) struct Opened {
+    pub(crate) entity: Vec<u8>,
+    /// The part itself is still to be listed.
+    pub(crate) keep_part: bool,
+}
+
+/// What's packed inside `part`; `None` for an ordinary part, or one that
+/// can't be read. `with_text` says whether a text is wanted where the
+/// format carries one beside its files.
+pub(crate) fn open(part: &ParsedMail<'_>, with_text: bool) -> Option<Opened> {
+    let mime = part.ctype.mimetype.as_str();
+    if mime.starts_with("multipart/") || mime.starts_with("message/") {
+        return None;
+    }
+    if tnef::is_tnef(part) {
+        let bytes = part.get_body_raw().ok()?;
+        return Some(write(&tnef::unpack(&bytes, &part.ctype, with_text)?));
+    }
+    uuencode::unpack(part).map(|packed| write(&packed))
+}
+
+/// `packed` as a MIME entity: its files first, so their numbers don't
+/// depend on whether there's a text.
+fn write(packed: &Packed<'_>) -> Opened {
+    // Unguessable, so a file can't end its own part.
+    let boundary = uuid::Uuid::new_v4().simple().to_string();
+    let size: usize = packed.files.iter().map(|f| f.data.len() + 1024).sum();
+    let mut out = Vec::with_capacity(size + 1024);
+    out.extend_from_slice(
+        format!("Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n").as_bytes(),
+    );
+    let binary = "\r\nContent-Transfer-Encoding: binary\r\n";
+    for file in packed.files.iter().take(MAX_FILES) {
+        let name = file_name(&file.name);
+        let name = if name.is_empty() { "attachment" } else { &name };
+        let (ctype_name, filename) = crate::sync::msg::name_params(name);
+        out.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Type: {}; {ctype_name}{binary}Content-Disposition: attachment; {filename}\r\n",
+                file_mime(&file.mime, name)
+            )
+            .as_bytes(),
+        );
+        let id = file.content_id.trim().trim_matches(['<', '>']);
+        if !id.is_empty() && id.len() <= 512 && id.bytes().all(|b| b.is_ascii_graphic()) {
+            out.extend_from_slice(format!("Content-ID: <{id}>\r\n").as_bytes());
+        }
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(&file.data);
+        out.extend_from_slice(b"\r\n");
+    }
+    for (content_type, text) in &packed.texts {
+        out.extend_from_slice(format!("--{boundary}\r\nContent-Type: ").as_bytes());
+        out.extend_from_slice(content_type);
+        out.extend_from_slice(binary.as_bytes());
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(text);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    Opened {
+        entity: out,
+        keep_part: packed.incomplete || packed.files.len() > MAX_FILES,
+    }
+}
+
+/// A packed file's name: the last part of a path, without what a listed
+/// name can't have (`clean_name`).
+fn file_name(name: &str) -> String {
+    clean_name(name.rsplit(['/', '\\']).next().unwrap_or_default())
+}
+
+/// A packed file's type, by its name where it says none. Never one the
+/// entity would be read differently for.
+fn file_mime(mime: &str, name: &str) -> String {
+    let mime = if mime.trim().is_empty() {
+        new_mime_guess::from_path(name)
+            .first_or_octet_stream()
+            .essence_str()
+            .to_owned()
+    } else {
+        clean_mime(mime)
+    };
+    if mime.starts_with("multipart/") || super::strip::is_removed(&mime) {
+        "application/octet-stream".into()
+    } else {
+        mime
+    }
+}
+
+/// Lists the files of an opened part, leaf `outer` of the message, in
+/// `out`, and gives back its text and HTML.
+pub(super) fn read(
+    opened: &Opened,
+    outer: usize,
+    with_inline: bool,
+    read: ReadAs,
+    out: &mut Content,
+) -> (String, Option<String>) {
+    let Ok(entity) = mailparse::parse_mail(&opened.entity) else {
+        return Default::default();
+    };
+    let mut found = Content {
+        inline: std::mem::take::<InlineParts>(&mut out.inline),
+        ..Content::default()
+    };
+    read_content(
+        &entity,
+        with_inline,
+        read,
+        MAX_LANGUAGE_NESTING,
+        &|_, i| nested_part(outer, i),
+        &mut found,
+    );
+    out.inline = found.inline;
+    out.attachments.extend(found.attachments);
+    (found.body, found.html)
+}
+
+#[cfg(test)]
+#[path = "inside_tests.rs"]
+mod tests;

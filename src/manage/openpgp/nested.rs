@@ -5,7 +5,7 @@
 //! OpenPGP message, which may itself be encrypted, compressed or signed).
 use super::signers::MAX_SIGNATURES;
 use super::{Keyring, Secrets, Signature, Verdict};
-use pgp::composed::{Message, SignedPublicKey, TheRing};
+use pgp::composed::{DecryptionOptions, Message, SignedPublicKey, TheRing};
 use pgp::types::Password;
 
 /// How many layers a message may have: each PGP/MIME part opened counts
@@ -124,8 +124,12 @@ pub(super) fn unwrap_message<'a>(
                 let ring = TheRing {
                     secret_keys: secret.keys.iter().collect(),
                     key_passwords: passwords.iter().collect(),
+                    message_password: Vec::new(),
                     session_keys: super::card::session_keys(&message, &secret.cards),
-                    ..TheRing::default()
+                    // GnuPG's OCB packet (tag 20): what GnuPG 2.3 and later
+                    // send to keys they made. Older data without integrity
+                    // protection stays refused.
+                    decrypt_options: DecryptionOptions::new().enable_gnupg_aead(),
                 };
                 message = message.decrypt_the_ring(ring, true).ok()?.0;
                 decrypted = true;

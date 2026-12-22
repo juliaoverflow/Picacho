@@ -36,6 +36,8 @@ Keys, certificates, signing, encrypting, reading protected mail.
     Some certificates, usually short-lived ones, say that their authority publishes no revocation (RFC 9608): nothing is looked up for those, **Check sender** says so, and they pass a rule that wants revocation checked.
     One that says so and still names a place to check, or belongs to an authority, isn't valid: it neither signs nor encrypts.
   - Reading: PGP/MIME (`multipart/encrypted`, `multipart/signed`) and S/MIME (`application/pkcs7-mime` enveloped or signed data, `multipart/signed` with `pkcs7-signature`) mail is decrypted with your keys, its readable content held in memory only, as Pinal Mail's is.
+    Mail GnuPG encrypts in LibrePGP's format (OCB) opens too. Mail you send never uses it.
+    LibrePGP's version 5 keys and GnuPG 2.5's Kyber keys can't be read: neither imported, nor used to decrypt, and a signature by one shows as by an unknown key.
     Inline PGP (a plain-text body that is cleartext-signed or an armored message) is read too;
     its attachments are kept beside the text, and encrypted ones (`.pgp`, `.gpg`, armored `.asc`) are decrypted and shown under their own names.
     The message's details say who signed it, or that the signature doesn't match. A protected subject (protected headers) replaces the "..." shown outside.

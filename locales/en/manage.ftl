@@ -583,6 +583,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = This account's address
 manage-detach-this-message-has-no-attachments = This message has no attachments.
 
 manage-detach-inside-a-language-version = Files inside one language of a message can't be removed.
+manage-detach-inside-another-part = Files packed inside another part of the message can't be removed.
 
 manage-detach-drafts-attachments-are-changed-in-the = A draft's attachments are changed in the composer. Open the draft to remove them.
 

@@ -50,6 +50,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [App lock](architecture/app-lock.md): `manage/applock.rs`, `display/applock.rs`, `display/biometric.rs`
 - [Code and math in formatted mail](architecture/code-and-math.md): `manage/typeset/`, `sync/smtp.rs`, `code.rs`
 - Encryption: Pinal Mail's zero-access encryption is `manage/crypto.rs`; OpenPGP with the person's own keys (keyring in the keychain, PGP/MIME reading, signature checks, signing and encrypting outgoing mail) is `manage/openpgp.rs`, reached through `Backend::plaintext_of` when reading and `smtp::protected` when sending;
+  Mail in LibrePGP's OCB packet, which GnuPG sends to keys it made, is opened in `openpgp/nested.rs`; `openpgp/librepgp.rs` tests it with GnuPG's own output, and what isn't read: version 5 keys and signatures, and Kyber.
   Post-quantum OpenPGP (RFC 9980: ML-KEM and ML-DSA keys made and read, ML-KEM subkeys preferred, AES-256 for them) is `manage/openpgp/pqc.rs`, on rPGP's `pqc` feature.
   Settings → Encryption is `display/encryption.rs`, with S/MIME certificates and key lookup.
   Plaintext from encrypted mail must stay in memory (`Protection::Pinal` keeps it out of the cache for both).
@@ -109,6 +110,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [macOS's extensions](architecture/macos-extensions.md): `packaging/macos/project.yml`, `scripts/bundle.sh`, `manage/group_container.rs`
 - [Workspaces (sets of accounts, calendars and address books shown together)](architecture/workspaces.md): `manage/workspaces.rs`, `display/tray.rs`, `shell.rs`
 - [Attachments across mail and the reader's contact panel](architecture/attachments.md): `manage/attachments.rs`, `manage/detach.rs`, `sync/mime/strip.rs`
+- [Files packed inside a part (winmail.dat, uuencode)](architecture/packed-files.md): `sync/mime/inside.rs`, `sync/mime/tnef.rs`, `sync/mime/uuencode.rs`, `sync/msg.rs`
 - [Companies and Keep in Touch (Contacts' tabs)](architecture/relationships.md): `manage/relationships.rs`, `relationships_tests.rs`, `display/relationships.rs`
 - [Settings → Storage](architecture/storage-report.md): `manage/storage.rs`, `store_storage.rs`, `local_folders.rs`
 - [Attachments' text for the full-text index](architecture/attachment-text.md): `manage/attachment_text.rs`, `attachment_text/`, `rtf.rs`

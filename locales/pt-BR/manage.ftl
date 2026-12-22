@@ -473,6 +473,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = O endereço desta cont
 
 manage-detach-this-message-has-no-attachments = Esta mensagem não tem anexos.
 manage-detach-inside-a-language-version = Não é possível remover arquivos dentro de um idioma da mensagem.
+manage-detach-inside-another-part = Não é possível remover arquivos empacotados dentro de outra parte da mensagem.
 
 manage-detach-drafts-attachments-are-changed-in-the = Os anexos de um rascunho são alterados no editor. Abra o rascunho para removê-los.
 

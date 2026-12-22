@@ -27,6 +27,14 @@ same version in `Cargo.toml`.
   Picacho no longer looks for any: Check sender tells you, and a rule that
   wants revocation checked lets them through. One that contradicts itself
   isn't accepted.
+- **Files inside winmail.dat.** Some Outlook senders' attachments arrive
+  locked in a file called winmail.dat. Picacho now shows the files in it as
+  the message's own attachments, so they open, preview, save, forward and are
+  found by a search. Where the message's text is only in there, that shows
+  too. Mail you already have shows them once you open it.
+- **Files written into old mail's text.** Before mail had attachments, apps
+  wrote files into the message (uuencode), which showed as pages of gibberish.
+  They're attachments now, and gone from the text.
 - **Security labels.** Mail an organization marks for its sensitivity (RFC
   7444), such as SECRET, shows the marking in its own colors across the top
   of the message, in the list and on paper. It's the sender's claim, and
@@ -3168,6 +3176,11 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Mail from people who use GnuPG opens.** If your key was made with
+  GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
+  OCB), which Picacho couldn't open. Now it does.
+- **A signature Picacho can't read isn't called a bad one.** Mail signed with
+  GnuPG's version 5 keys now says the signer's key isn't known.
 - **Renaming a folder never removes mail from it.** On IMAP servers without
   UNSELECT, renaming the open folder permanently removed messages another app
   had marked deleted.

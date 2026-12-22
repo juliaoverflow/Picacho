@@ -797,3 +797,56 @@ With `--features sample-data`, `display::` has 1,159 passed and 5 failed, all am
 The Report Abuse dialog with a complaint address (`abuse feedback`) and account setup with an offered sign-in service (`issuer`) looked at on the headless desktop in light and dark.
 
 Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a real domain's WebFinger answer and a sign-in through it, the phone layout, and the translations read by native speakers.
+
+## Files packed in winmail.dat (December 22, 2026)
+
+Tests build TNEF streams as MS-OXTNEF lays them out (`sync/mime/tnef_tests.rs`):
+files in attributes alone and with MAPI properties around named, multi-valued and padded ones, a long Unicode name, MIME type and Content-ID, an empty file, contents ending in line breaks;
+names in Windows-1251, ISO 8859-5 and Shift_JIS by each source of the code page;
+a message attached to a message attached;
+the only body as HTML in Windows-1251, as HTML kept in compressed RTF, and as RTF; a message's own text winning;
+streams that aren't TNEF, are cut at every byte, or have any byte changed; counts that claim more than there is; streams nested 500 deep; 261 files;
+names and types trying to add headers, folders, or a type that would hide the file.
+`opened.rs` checks opening, saving, forwarding, Edit as New, the index, and that removing one is refused, on a message first listed with winmail.dat alone.
+HTML kept in RTF follows MS-OXRTFEX §3.1's example.
+
+Read once, not added here: 27 samples from the test suites of Apache POI and verdammelt/tnef, some of them real mail.
+The files named in the lists that come with 15 of them are all shown, and streams with nothing in them stay winmail.dat.
+
+Not verified here: mail from a current Outlook or Exchange server.
+
+## LibrePGP, GnuPG's OpenPGP (December 22, 2026)
+
+`manage/openpgp/librepgp.rs` tests with keys and messages GnuPG 2.4.9 made for it (`--compliance=gnupg`, in a keyring of their own), against draft-koch-librepgp-04.
+
+| Feature | Before | Now | Tested with |
+| --- | --- | --- | --- |
+| OCB packet (tag 20) to a version 4 key | Not opened | Opens, signature checked | GnuPG 2.4.9: PGP/MIME and inline, one chunk and many, compressed and not |
+| The same, damaged | Not opened | Not opened | Chunks removed, swapped, the last cut, bytes changed |
+| Signature by a version 5 key | "Bad signature" | Unknown key; the mail opens | GnuPG 2.4.9: inside an OCB message, and detached |
+| Version 5 keys, public and secret | Not imported | Not imported | GnuPG 2.4.9 |
+| Mail encrypted to a version 5 key | Not opened | Not opened | GnuPG 2.4.9 |
+| Version 4 key with a Kyber subkey | Imported without the subkey | The same | GnuPG's own samples 1 and 2, read once, not added here |
+| Mail encrypted to a Kyber subkey | Not opened | Not opened | GnuPG's samples 1 to 5: the algorithm (8) isn't known to pgp |
+| Mail sent to a key asking for OCB | OpenPGP (SEIPD v1) | The same | Its packets read back |
+
+Version 5 keys and signatures and Kyber need support in the `pgp` crate (0.22.1): it refuses version 5 key packets, keeps version 5 signatures unread, and drops a Kyber subkey, which GnuPG writes as version 5.
+OCB with Camellia, which GnuPG uses only when told to, isn't in pgp either.
+
+Not verified here: GnuPG 2.5, which isn't installed; a hardware key opening OCB mail (it goes the same way once the key gives the session key); and GnuPG samples 3 to 5's keys, refused for their Brainpool signatures.
+
+## Uuencoded files in text (December 22, 2026)
+
+Tests (`sync/mime/uuencode_tests.rs`) cover files of 1 to 1,000 bytes with zeros written as spaces and as backquotes, as sent and with the spaces at the ends of lines lost; two in one message; `begin-base64`;
+the text around them in its charset, a chosen one, quoted-printable and `format=flowed`; several text parts beside a file; an attached email's; names with folders; 266 blocks, and 5,000 beginnings without an end.
+Twenty-three texts stay as they are: prose starting with "begin", quoted, indented and cut blocks, wrong modes, lengths and characters, and lines out of order.
+One block is as Python's `binascii.b2a_uu` writes it.
+
+On the headless desktop, in light and dark: the files of a sample winmail.dat, a text only winmail.dat has, and a photo and notes uuencoded in a message.
+Digits are missing there from that text's HTML, and as much when the same HTML is sent as an ordinary message: this computer's default serif font is an emoji font, which is probably why.
+
+With winmail.dat, LibrePGP and uuencode in one tree, `sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,361 passed and 15 failed, all of which also fail without these changes:
+`a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above, and 14 that need `models/otp/otp-v2.bin`, which isn't in Git and wasn't in this checkout.
+
+Not verified here: real mail from the 1990s.

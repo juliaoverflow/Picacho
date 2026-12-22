@@ -3,11 +3,14 @@ use crate::manage::model::*;
 use anyhow::Result;
 use mailparse::MailHeaderMap;
 mod downgrade;
+pub(crate) mod inside;
 pub(crate) mod multilingual;
 pub(crate) mod parameters;
 pub(crate) mod reaction;
 pub(crate) mod sender_fields;
 pub(crate) mod strip;
+pub(crate) mod tnef;
+mod uuencode;
 pub use downgrade::delivered_address;
 
 /// A file sent with a reply to a password-protected message (Proton's or
@@ -363,26 +366,27 @@ const MAX_LANGUAGE_NESTING: usize = 2;
 
 /// Files inside the language version a multilingual message is shown in
 /// (RFC 8255, usually a message/rfc822 of its own, which `collect_leaves`
-/// doesn't open) are numbered past every leaf of the message, by the
-/// version's place and theirs within it: `NESTED * (outer + 1) + inner`.
+/// doesn't open), or packed inside a part (`inside`), are numbered past
+/// every leaf of the message, by the part's place and theirs within it:
+/// `NESTED * (outer + 1) + inner`.
 /// Partly read mail numbers its files from 10 000, well below; the
 /// largest fits 32 bits.
 const NESTED: usize = 1 << 19;
 
-/// The number of file `inner` of the language version at leaf `outer`.
+/// The number of file `inner` inside leaf `outer`.
 fn nested_part(outer: usize, inner: usize) -> Option<usize> {
     (outer < MAX_LEAVES && inner < MAX_LEAVES).then(|| NESTED * (outer + 1) + inner)
 }
 
-/// Whether `part` is a file inside a language version (`nested_part`),
-/// which can be read but not taken out of the message.
+/// Whether `part` is a file inside another part (`nested_part`), which can
+/// be read but not taken out of the message.
 pub(crate) fn is_nested(part: usize) -> bool {
     part >= NESTED
 }
 
 /// Calls `f` with the leaf `part` numbers in `parsed`: one of its own
-/// leaves (`collect_leaves`), or a file inside one of its language
-/// versions (`nested_part`). `None` where there's no such part.
+/// leaves (`collect_leaves`), or a file inside one of them (`nested_part`).
+/// `None` where there's no such part.
 pub(crate) fn with_part<R>(
     parsed: &mailparse::ParsedMail<'_>,
     part: usize,
@@ -394,10 +398,11 @@ pub(crate) fn with_part<R>(
         return leaves.get(part).map(|leaf| f(leaf));
     }
     let outer = leaves.get((part / NESTED).checked_sub(1)?)?;
-    if !multilingual::is_message(outer) {
-        return None;
-    }
-    let bytes = outer.get_body_raw().ok()?;
+    let bytes = if multilingual::is_message(outer) {
+        outer.get_body_raw().ok()?
+    } else {
+        inside::open(outer, false)?.entity
+    };
     let inner = mailparse::parse_mail(&bytes).ok()?;
     let mut inner_leaves = Vec::new();
     collect_leaves(&inner, &mut inner_leaves);
@@ -445,6 +450,8 @@ fn read_content(
         .map(|leaf| std::ptr::from_ref(leaf).cast())
         .collect();
     let mut merged = false;
+    // A text packed beside files (winmail.dat's), for a message without any.
+    let mut spare = None;
     for (index, &(part, alternative)) in leaves.iter().enumerate() {
         // A note left where an attachment was removed (Delete or Detach
         // Attachment, here or in Thunderbird): neither an attachment nor
@@ -464,6 +471,35 @@ fn read_content(
                 multilingual::read_language(m, with_inline, read, depth, &here, out);
             }
             continue;
+        }
+        if let Some(outer) = number(part, index).filter(|&n| !is_nested(n))
+            && let Some(opened) = {
+                let wanted = out.body.trim().is_empty() && out.html.is_none() && spare.is_none();
+                inside::open(part, wanted)
+            }
+        {
+            let is_text = part.ctype.mimetype == "text/plain";
+            // What winmail.dat carries is decoded already: a chosen encoding
+            // isn't for it.
+            let read = ReadAs {
+                charset: read.charset.filter(|_| is_text),
+                ..read
+            };
+            let (text, html) = inside::read(&opened, outer, with_inline, read, out);
+            if is_text {
+                // The message's text, its uuencoded files taken out.
+                if out.body.is_empty() {
+                    out.body = text;
+                } else if !alternative && !text.trim().is_empty() {
+                    out.body.push_str("\n\n");
+                    out.body.push_str(text.trim_end());
+                }
+            } else if !text.trim().is_empty() || html.is_some() {
+                spare = spare.or(Some((text, html)));
+            }
+            if !opened.keep_part {
+                continue;
+            }
         }
         // Parts with a Content-ID can be shown in the HTML (`cid:` images),
         // also when listed as attachments. MHTML (RFC 2557): a part named
@@ -556,6 +592,13 @@ fn read_content(
                 out.body = unflow(&out.body, delsp);
             }
         }
+    }
+    if let Some((text, html)) = spare
+        && out.body.trim().is_empty()
+        && out.html.is_none()
+    {
+        out.body = text;
+        out.html = html;
     }
 }
 

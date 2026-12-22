@@ -357,6 +357,9 @@ message's text alone:
   message. A message larger than one answer may carry whole (about 48 MB
   through Gmail, 64 MB through Graph, 120 MB through EWS) is read this way
   when opened, and its attachments download when saved.
+- Files packed inside a part (`sync/mime/inside.rs`; winmail.dat, MS-OXTNEF, and uuencoded text) are read from the message's source, never from a part listed apart from it:
+  a `partial` row lists winmail.dat itself, and shows the text as it is, until the message is downloaded whole.
+  A TNEF stream is read up to 100 MB, 256 files, 16,384 attributes and as many properties of each object, and five attached messages deep.
 - Opening a `partial` message small enough to keep downloads it whole;
   offline, the text read before is shown. `Store::missing` and
   `download_counts` leave out rows already read as far as the account goes.

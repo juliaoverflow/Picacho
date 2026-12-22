@@ -497,6 +497,7 @@ manage-dav-accounts-this-accounts-address-has-no-domain = Die Adresse dieses Kon
 
 manage-detach-this-message-has-no-attachments = Diese Nachricht hat keine Anhänge.
 manage-detach-inside-a-language-version = Dateien in einer Sprachfassung einer Nachricht lassen sich nicht entfernen.
+manage-detach-inside-another-part = Dateien, die in einem anderen Teil der Nachricht verpackt sind, lassen sich nicht entfernen.
 
 manage-detach-drafts-attachments-are-changed-in-the = Die Anhänge eines Entwurfs werden beim Verfassen geändert. Öffnen Sie den Entwurf, um sie zu entfernen.
 

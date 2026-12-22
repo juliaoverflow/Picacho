@@ -752,7 +752,6 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
 /// it.
 fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
     let strings = &msg.props.strings;
-    let binaries = &msg.props.binaries;
     let fixed = &msg.props.fixed;
     let get_str = |tag: u16| {
         strings
@@ -868,24 +867,7 @@ fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
         if !mid.is_empty() { mid } else { hdr_mid }
     };
     let subject = get_str(0x0037);
-    let mut plain = get_str(0x1000);
-    let mut html = strings
-        .get(&0x1013)
-        .cloned()
-        .or_else(|| binaries.get(&0x1013).map(|b| decode_ansi(b)))
-        .unwrap_or_default();
-
-    // If neither HTML nor plain body is present, try PR_RTF_COMPRESSED (0x1009).
-    if html.trim().is_empty()
-        && let Some(rtf_comp) = binaries.get(&0x1009)
-        && let Ok(rtf) = decompress_rtf(rtf_comp)
-    {
-        if let Some(extracted_html) = extract_html_from_rtf(&rtf) {
-            html = extracted_html;
-        } else if plain.trim().is_empty() {
-            plain = strip_rtf_to_text(&rtf);
-        }
-    }
+    let (plain, html) = texts_of(&msg.props);
 
     // Attachments.
     let mut attachments = Vec::new();
@@ -964,6 +946,56 @@ fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
     }
 }
 
+/// A MAPI message's plain text and HTML: its own (`PR_BODY`, `PR_HTML`),
+/// or, without HTML, what its compressed RTF (`PR_RTF_COMPRESSED`) was
+/// written from.
+fn texts_of(props: &MapiProps) -> (String, String) {
+    let mut plain = props
+        .strings
+        .get(&0x1000)
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let mut html = html_of(props);
+    if html.trim().is_empty()
+        && let Some(rtf_comp) = props.binaries.get(&0x1009)
+        && let Ok(rtf) = decompress_rtf(rtf_comp)
+    {
+        if let Some(extracted_html) = extract_html_from_rtf(&rtf) {
+            html = extracted_html;
+        } else if plain.trim().is_empty() {
+            plain = strip_rtf_to_text(&rtf);
+        }
+    }
+    (plain, html)
+}
+
+/// `texts_of` for a message that comes from mail (winmail.dat): a panic
+/// reading it is no text.
+pub(crate) fn mapi_texts(props: &MapiProps) -> (String, String) {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| texts_of(props))).unwrap_or_default()
+}
+
+/// `PR_HTML`: text, or bytes in the code page `PR_INTERNET_CPID` names
+/// (UTF-8 where they are that).
+fn html_of(props: &MapiProps) -> String {
+    if let Some(html) = props.strings.get(&0x1013) {
+        return html.clone();
+    }
+    let Some(bytes) = props.binaries.get(&0x1013) else {
+        return String::new();
+    };
+    let code_page = props
+        .fixed
+        .get(&0x3FDE)
+        .and_then(|&cp| crate::manage::attachment_text::code_page(i64::from(cp as u32)));
+    match code_page {
+        // Its bytes are ASCII, so they always pass for UTF-8.
+        Some(e) if e == encoding_rs::ISO_2022_JP => e.decode(bytes).0.into_owned(),
+        Some(e) if std::str::from_utf8(bytes).is_err() => e.decode(bytes).0.into_owned(),
+        _ => decode_ansi(bytes),
+    }
+}
+
 /// A MAPI item's text, as plain text: its plain body (`PR_BODY`), else its
 /// HTML body (`PR_HTML`), else its compressed RTF (`PR_RTF_COMPRESSED`),
 /// the HTML in it where it was written from HTML. For calendar items',
@@ -975,12 +1007,7 @@ pub(crate) fn mapi_body_text(props: &MapiProps) -> String {
         if !plain.trim().is_empty() {
             return plain;
         }
-        let html = props
-            .strings
-            .get(&0x1013)
-            .cloned()
-            .or_else(|| props.binaries.get(&0x1013).map(|b| decode_ansi(b)))
-            .unwrap_or_default();
+        let html = html_of(props);
         if !html.trim().is_empty() {
             return crate::sync::mime::html_to_text(&html);
         }
@@ -1062,119 +1089,9 @@ fn decompress_rtf(data: &[u8]) -> Result<String> {
     Ok(decode_ansi(&out))
 }
 
-/// Extracts encapsulated HTML from `{\fromhtml1 ... {\*\htmltag ...}}` RTF.
+/// The HTML an RTF body was written from (MS-OXRTFEX), where it was.
 fn extract_html_from_rtf(rtf: &str) -> Option<String> {
-    if !rtf.contains("\\fromhtml") {
-        return None;
-    }
-    let mut out = String::new();
-    let bytes = rtf.as_bytes();
-    let mut i = 0;
-    let mut in_htmltag = false;
-    let mut tag_depth = 0usize;
-    let mut skip_depth: Option<usize> = None;
-    let mut depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => {
-                depth += 1;
-                if bytes[i..].starts_with(b"{\\*\\htmltag") {
-                    in_htmltag = true;
-                    tag_depth = depth;
-                    i += "{\\*\\htmltag".len();
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    if i < bytes.len() && bytes[i] == b' ' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                if (bytes[i..].starts_with(b"{\\*\\mhtmltag") || bytes[i..].starts_with(b"{\\*\\"))
-                    && skip_depth.is_none()
-                    && !in_htmltag
-                {
-                    skip_depth = Some(depth);
-                }
-                i += 1;
-            }
-            b'}' => {
-                if in_htmltag && depth == tag_depth {
-                    in_htmltag = false;
-                }
-                if skip_depth == Some(depth) {
-                    skip_depth = None;
-                }
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            b'\\' => {
-                i += 1;
-                if i >= bytes.len() {
-                    break;
-                }
-                if matches!(bytes[i], b'\\' | b'{' | b'}') {
-                    if skip_depth.is_none() {
-                        out.push(bytes[i] as char);
-                    }
-                    i += 1;
-                } else if bytes[i] == b'\'' {
-                    // `\'hh`: a byte in the document's code page. The two
-                    // digits are read with `get`, as what follows may not be
-                    // ASCII (slicing inside a character would panic).
-                    match rtf.get(i + 1..i + 3).map(|h| u8::from_str_radix(h, 16)) {
-                        Some(Ok(val)) => {
-                            if skip_depth.is_none() {
-                                out.push_str(&encoding_rs::WINDOWS_1252.decode(&[val]).0);
-                            }
-                            i += 3;
-                        }
-                        _ => i += 1,
-                    }
-                } else {
-                    let start = i;
-                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                        i += 1;
-                    }
-                    let word = &rtf[start..i];
-                    if i < bytes.len() && (bytes[i] == b'-' || bytes[i].is_ascii_digit()) {
-                        i += 1;
-                        while i < bytes.len() && bytes[i].is_ascii_digit() {
-                            i += 1;
-                        }
-                    }
-                    if i < bytes.len() && bytes[i] == b' ' {
-                        i += 1;
-                    }
-                    if skip_depth.is_none() {
-                        match word {
-                            "par" | "line" => out.push('\n'),
-                            "tab" => out.push('\t'),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            b'\r' | b'\n' => i += 1,
-            c if c.is_ascii() => {
-                if skip_depth.is_none() {
-                    out.push(c as char);
-                }
-                i += 1;
-            }
-            // Text that isn't ASCII (the RTF was UTF-8): the whole character,
-            // which also keeps `i` on a character boundary.
-            _ => {
-                let ch = rtf[i..].chars().next().unwrap_or('\u{FFFD}');
-                if skip_depth.is_none() {
-                    out.push(ch);
-                }
-                i += ch.len_utf8().max(1);
-            }
-        }
-    }
-    let trimmed = out.trim();
-    (!trimmed.is_empty() && trimmed.contains('<')).then(|| trimmed.to_owned())
+    crate::manage::attachment_text::rtf_html(rtf.as_bytes(), MAX_STREAM_BYTES)
 }
 
 /// An RTF body's text (`attachment_text`'s reader: code pages, fonts'
@@ -1218,7 +1135,7 @@ fn push_b64_wrapped(out: &mut String, bytes: &[u8]) {
 /// `filename` parameters: quoted where it's ASCII; otherwise an encoded
 /// word for `name` (as mail apps read it) and RFC 2231's UTF-8 form for
 /// `filename`.
-fn name_params(name: &str) -> (String, String) {
+pub(crate) fn name_params(name: &str) -> (String, String) {
     let safe = sanitize_header(name).replace(['"', '\\'], "");
     if safe.is_ascii() {
         return (format!("name=\"{safe}\""), format!("filename=\"{safe}\""));
