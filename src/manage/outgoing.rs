@@ -786,17 +786,22 @@ impl AccountCloud {
         }
     }
 
-    fn send(request: reqwest::blocking::RequestBuilder) -> Result<serde_json::Value> {
+    fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<serde_json::Value> {
         let response = request.send()?;
         if !response.status().is_success() {
-            return Err(Self::refused(response));
+            return Err(self.refused(response));
         }
         Ok(crate::manage::cloud::answer_json(response))
     }
 
     /// What a refusal says: signed out, full, or the service's message.
-    fn refused(response: reqwest::blocking::Response) -> anyhow::Error {
+    fn refused(&self, response: reqwest::blocking::Response) -> anyhow::Error {
         let status = response.status().as_u16();
+        if status == 401
+            && let Some(e) = crate::sync::oauth::step_up::refused(&self.token, response.headers())
+        {
+            return e;
+        }
         let answer = crate::manage::cloud::answer_json(response);
         let message = answer["error"]["message"]
             .as_str()
@@ -820,7 +825,8 @@ impl AccountCloud {
             CloudKind::GoogleDrive => format!("{}/drive/v3/about?fields=user", self.base),
             _ => format!("{}/me/drive", self.base),
         };
-        Self::send(self.http.get(url).bearer_auth(&self.token)).map(|_| ())
+        self.send(self.http.get(url).bearer_auth(&self.token))
+            .map(|_| ())
     }
 
     pub fn share(&self, local: &Path, name: &str) -> Result<String> {
@@ -855,11 +861,11 @@ impl AccountCloud {
             .append_pair("q", &query)
             .append_pair("fields", "files(id)")
             .append_pair("spaces", "drive");
-        let found = Self::send(self.http.get(url).bearer_auth(&self.token))?;
+        let found = self.send(self.http.get(url).bearer_auth(&self.token))?;
         let id = match found["files"][0]["id"].as_str() {
             Some(id) => id.to_owned(),
             None => {
-                let made = Self::send(
+                let made = self.send(
                     self.http
                         .post(format!("{}/drive/v3/files?fields=id", self.base))
                         .bearer_auth(&self.token)
@@ -882,7 +888,7 @@ impl AccountCloud {
             .as_str()
             .context(t!("manage-outgoing-cloud-no-link"))?
             .to_owned();
-        Self::send(
+        self.send(
             self.http
                 .post(format!("{}/drive/v3/files/{id}/permissions", self.base))
                 .bearer_auth(&self.token)
@@ -915,7 +921,7 @@ impl AccountCloud {
             .json(&serde_json::json!({"name": name, "parents": [folder]}))
             .send()?;
         if !response.status().is_success() {
-            return Err(Self::refused(response));
+            return Err(self.refused(response));
         }
         let location = response
             .headers()
@@ -936,7 +942,7 @@ impl AccountCloud {
             (same && session.scheme() == base.scheme()) || google,
             t!("manage-outgoing-cloud-no-link")
         );
-        Self::send(
+        self.send(
             self.http
                 .put(session)
                 .bearer_auth(&self.token)
@@ -959,7 +965,7 @@ impl AccountCloud {
             .append_pair("q", &query)
             .append_pair("fields", "files(id)")
             .append_pair("spaces", "drive");
-        let found = Self::send(self.http.get(url).bearer_auth(&self.token))?;
+        let found = self.send(self.http.get(url).bearer_auth(&self.token))?;
         if let Some(id) = found["files"][0]["id"].as_str() {
             return Ok(id.to_owned());
         }
@@ -970,7 +976,7 @@ impl AccountCloud {
         if let Some(p) = parent {
             asked["parents"] = serde_json::json!([p]);
         }
-        let made = Self::send(
+        let made = self.send(
             self.http
                 .post(format!("{}/drive/v3/files?fields=id", self.base))
                 .bearer_auth(&self.token)
@@ -1012,7 +1018,7 @@ impl AccountCloud {
             if let Some(t) = &token {
                 url.query_pairs_mut().append_pair("pageToken", t);
             }
-            let page = Self::send(self.http.get(url).bearer_auth(&self.token))?;
+            let page = self.send(self.http.get(url).bearer_auth(&self.token))?;
             if let Some(files) = page["files"].as_array() {
                 out.extend(files.iter().filter_map(|f| {
                     Some((f["id"].as_str()?.to_owned(), f["name"].as_str()?.to_owned()))
@@ -1094,7 +1100,7 @@ impl AccountCloud {
                         break;
                     }
                     if !response.status().is_success() {
-                        return Err(Self::refused(response));
+                        return Err(self.refused(response));
                     }
                     let page = crate::manage::cloud::answer_json(response);
                     if let Some(items) = page["value"].as_array() {
@@ -1134,7 +1140,7 @@ impl AccountCloud {
                         .bearer_auth(&self.token)
                         .send()?;
                     if !response.status().is_success() && response.status().as_u16() != 404 {
-                        return Err(Self::refused(response));
+                        return Err(self.refused(response));
                     }
                 }
                 Ok(())
@@ -1145,7 +1151,7 @@ impl AccountCloud {
                 if response.status().is_success() || response.status().as_u16() == 404 {
                     Ok(())
                 } else {
-                    Err(Self::refused(response))
+                    Err(self.refused(response))
                 }
             }
         }
@@ -1186,7 +1192,7 @@ impl AccountCloud {
         // /me/drive/root:/<folder>/<name>:/createUploadSession
         let url = self.onedrive_url(folder, Some(name), &["createUploadSession"])?;
         let session =
-            Self::send(self.http.post(url).bearer_auth(&self.token).json(
+            self.send(self.http.post(url).bearer_auth(&self.token).json(
                 &serde_json::json!({"item": {"@microsoft.graph.conflictBehavior": "rename"}}),
             ))?;
         let upload_address = session["uploadUrl"]
@@ -1216,7 +1222,7 @@ impl AccountCloud {
             } else {
                 format!("bytes {at}-{}/{total}", end - 1)
             };
-            item = Self::send(
+            item = self.send(
                 self.http
                     .put(upload_url.clone())
                     .header("Content-Range", range)
@@ -1247,7 +1253,7 @@ impl AccountCloud {
         }
         let link_url = format!("{}/me/drive/items/{id}/createLink", self.base);
         // Organizations may allow links only within them.
-        let link = match Self::send(
+        let link = match self.send(
             self.http
                 .post(&link_url)
                 .bearer_auth(&self.token)
@@ -1259,7 +1265,7 @@ impl AccountCloud {
                 if let Some(o) = asked.as_object_mut() {
                     o.remove("expirationDateTime");
                 }
-                Self::send(
+                self.send(
                     self.http
                         .post(&link_url)
                         .bearer_auth(&self.token)

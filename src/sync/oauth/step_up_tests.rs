@@ -3,6 +3,8 @@
 use super::super::test_server::{Reply, Request, json, serve};
 use super::super::*;
 use super::*;
+use crate::manage::composing::{CloudKind, CloudStorage};
+use crate::manage::outgoing::AccountCloud;
 use std::collections::HashMap;
 use std::prelude::v1::test;
 
@@ -302,6 +304,22 @@ fn each_client_reports_the_challenge() {
     let rest = crate::sync::rest::Rest::new(&origin, "c-rest", "Test", connector).unwrap();
     check("c-rest", rest.get("/x").unwrap_err());
     server.join().unwrap();
+
+    for (token, kind) in [
+        ("c-drive", CloudKind::GoogleDrive),
+        ("c-onedrive", CloudKind::OneDrive),
+    ] {
+        let (origin, server) = one();
+        used(token, holder(token));
+        let storage = CloudStorage {
+            kind,
+            ..Default::default()
+        };
+        let connector = native_tls::TlsConnector::new().unwrap();
+        let cloud = AccountCloud::new(&storage, token, &origin, connector).unwrap();
+        check(token, cloud.check().unwrap_err());
+        server.join().unwrap();
+    }
 
     let (origin, server) = one();
     used("c-dav", holder("c-dav"));

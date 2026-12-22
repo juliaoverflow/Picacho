@@ -14,8 +14,8 @@ same version in `Cargo.toml`.
 ### Added
 
 - **Servers can ask for a newer or stronger sign-in.** When a mail,
-  calendar or contacts server refuses a sign-in because it's too old or
-  wasn't strong enough (RFC 9470), Picacho says so, and signing in again
+  calendar, contacts or storage server refuses a sign-in because it's too
+  old or wasn't strong enough (RFC 9470), Picacho says so, and signing in again
   asks your organization's sign-in service for what the server wants. If
   the server still refuses, Picacho tells you instead of asking again.
 - **Report Abuse.** A message's menu, under Sender, can report it to someone

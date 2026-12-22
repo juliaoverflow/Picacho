@@ -727,7 +727,7 @@ Elsewhere connections are made as they were.
 - A server that refuses must first show a certificate for the configuration's public name that verifies by the system's authorities and those trusted in Settings; a server's exception never counts.
   With new configurations (`retry_configs`), one more connection uses them, and if that fails too it's an error.
   With none, the server has turned ECH off, and one more connection goes without it (§6.1.6), for that connection only: the next one tries ECH again.
-  Anything else (a certificate that doesn't verify, a reset, a timeout) is an error, never a connection that shows the name.
+  Anything else (a certificate that doesn't verify, new configurations that can't be read, a reset, a timeout) is an error, never a connection that shows the name.
 - The cost of that one exception: whoever holds a certificate for the public name that this computer trusts, such as a company's or antivirus's inspection root, can turn ECH off and see the server's name.
   Without it, every site that publishes ECH would be out of reach behind such inspection.
 - A connection offering ECH takes TLS 1.3 only, as the hidden ClientHello may offer nothing older (§6.1). A server that speaks only TLS 1.2 though its record offers ECH is an error.
@@ -868,7 +868,7 @@ That is the flow Picacho takes:
   `x5t` and `x5t#S256` from the certificate).
   It's pushed as `request` where pushing is used, else sent in the address with `client_id`, and `response_type` and `scope` repeated for OpenID Connect (Core §6.1).
   A server requiring signed requests gets no unsigned one: without a key it takes, the sign-in stops with an error.
-- Step-up authentication (RFC 9470, `oauth/step_up.rs`): a refusal whose Bearer or DPoP challenge says `insufficient_user_authentication` (JMAP and its WebSocket's handshake, CalDAV and CardDAV, Exchange with a token, the Gmail API and Microsoft Graph, Pinal's zero-access API) is `AccessFailure::Authentication` with a message of its own, and the token isn't renewed for it.
+- Step-up authentication (RFC 9470, `oauth/step_up.rs`): a refusal whose Bearer or DPoP challenge says `insufficient_user_authentication` (JMAP and its WebSocket's handshake, CalDAV and CardDAV, Exchange with a token, the Gmail API and Microsoft Graph, uploads to Google Drive and OneDrive, Pinal's zero-access API) is `AccessFailure::Authentication` with a message of its own, and the token isn't renewed for it.
   The next sign-in for that account, or that CalDAV or CardDAV server, asks for the challenge's `acr_values` and `max_age`, in the pushed or signed request where those are used (`max_age` a JSON number in a request object); on another device they go with the request for the code.
   From a challenge, at most 8 `acr_values` of at most 256 visible ASCII characters (no `"` or `\`) and a `max_age` of digits that fits 32 bits are taken; a value that isn't one, or a parameter given twice, is left out. A `scope` in the challenge isn't asked for.
   What's wanted is kept in memory, by a hash of the token refused, for at most 64 sign-ins; after a restart the server says it again.

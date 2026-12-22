@@ -592,7 +592,7 @@ Fourteen need the trained `otp-v2.bin`, which isn't in Git, and fail the same wa
 The code for another device looked at on the headless desktop in light and dark (the `devicecode` dev driver command).
 Microsoft's, Okta's and Google's documentation read for the audience and type of their assertions, on this date.
 
-Tests cover, against loopback servers: a step-up challenge reported by the JMAP, CalDAV, Gmail and Graph (`rest.rs`) and Exchange clients and a WebSocket's handshake;
+Tests cover, against loopback servers: a step-up challenge reported by the JMAP, CalDAV, Gmail and Graph (`rest.rs`), Google Drive, OneDrive and Exchange clients and a WebSocket's handshake;
 an organization's sign-in refused, made again with `acr_values` and `max_age` in a signed, pushed request, and refused again without another request or sign-in;
 a CalDAV server wanting a newer sign-in given a browser's token and not an exchanged one, with `max_age` in the address; the parameters in a request for a device's code;
 malformed, repeated, oversized and unterminated challenges, other schemes' and other errors'; a renewed token counted as the same sign-in; `unmet_authentication_requirements`;
