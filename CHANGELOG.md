@@ -3154,6 +3154,11 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle or
+  BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
+  preview and forward as any other. The separate resource-fork file some Mac
+  mail came with no longer shows. One that is damaged, or holds only a
+  resource fork, shows as it was sent.
 - **Renaming a folder never removes mail from it.** On IMAP servers without
   UNSELECT, renaming the open folder permanently removed messages another app
   had marked deleted.

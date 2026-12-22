@@ -128,6 +128,9 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - Links to `imap://` addresses another person authorized (URLAUTH, RFC 4467: a `;URLAUTH=` part) are fetched from the mail server they name, decoded (URLFETCH with BINARY, RFC 5524), when it's the IMAP server of one of your accounts (the one signing in as the address's user, where several are), and Picacho asks where to save what came.
   A server without BINARY sends a part as it's encoded in the message: Picacho decodes it where it's plainly base64 (lines of one length, 60 to 76 characters), and saves it as it came otherwise.
   A link to any other server isn't followed, and nothing is sent anywhere else. An IMAP account's Settings has **Revoke Links** where its server makes such links (URLAUTH): every link it made stops working, also those used to send large mail through the outgoing server (RESETKEY).
+- Files sent from old Macs (AppleDouble, AppleSingle, and BinHex's `.hqx`) show as the file itself, under its own name.
+  Their resource fork, which only classic Mac apps used, isn't saved with them.
+  A damaged one shows as it was sent.
 - **Voice notes**: an Ogg Opus attachment (`.opus`, or `.ogg`/`.oga` sent as `audio/ogg`) gets a player under its row on Windows, macOS and Linux: **Play** downloads it, draws its waveform and plays it, and a click on the waveform goes there.
   One plays at a time; it stops when another message opens or the app locks. Recordings past 15 minutes play their first 15.
   Phones open them with the system's player, as other attachments.

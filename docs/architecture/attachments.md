@@ -16,3 +16,14 @@ Words, labels, sign-offs, disclaimers, countries and address shapes cover the co
 `suggestion_for` reads their newest messages with text (the open one only when they sent it, as the reader holds it where given (`shown`, copied after `SETTLE`, so text decrypted or downloaded but not saved counts, and stays in memory), at most `SCANNED`, decrypted text through `with_readable`, ciphertext passed over) in the panel's background read, which runs again once when a message's text arrives after it was read (`ContactPanel::text_for`);
 the panel's `signature_suggestion` offers Add/Update Contact (`PanelAction::ApplySignature`), Review (`edit_contact` with the merged card) and Dismiss (in memory, `DISMISSED` addresses).
 Where the panel can't show (`signature_in_banner`: phones, which render `reader_body`, and a desktop reader alone in the window with the panel open), `signature_banner` in the reader's banners reads the person itself (`request_contact_panel`, shared with the panel) and offers the same actions.
+
+## Mac files
+
+Files a Mac wrapped are read as the file they hold: `sync/mime/mac.rs` (which of a message's leaves are such, and what stands in for each), `sync/mime/applefile.rs` (AppleSingle and AppleDouble, RFC 1740) and `sync/mime/binhex.rs` (BinHex 4.0, RFC 1741, its header's and data fork's CRCs checked).
+Leaves keep their numbers.
+`Forks::of` looks at a message's tree, `hides` says a leaf is an AppleDouble's header (not listed), and `stand_in` gives the source of a MIME part made in a leaf's place, holding the data fork under its own name.
+`mime::with_part` reads parts through it, so everything that reads an attachment by its number gets the file; the listing (`read_content`), `strip` and `attachment_text` ask `Forks` themselves.
+An AppleDouble whose data fork's part has a name is left as it is but for its header; a nameless one takes its name from the multipart, the header's Real Name, or the header's own part.
+What can't be decoded, has no data fork, or is past `mac::MAX_DATA` is listed as it came.
+Mail carrying such files (`mac::wrapped`) is downloaded whole rather than its text apart (`text_only_row`), as their names are inside.
+A message too large to keep, whose attachments download one at a time, lists them as they were sent.

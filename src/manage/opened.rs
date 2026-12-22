@@ -566,6 +566,54 @@ mod tests {
         assert_eq!(crate::manage::backend::picture_extension("image/"), "png");
     }
 
+    /// BinHex and AppleDouble (`sync::mime::mac`): one attachment, the file
+    /// itself under its own name, opened, saved, forwarded and detached.
+    #[test]
+    fn mac_files_open_save_and_forward_as_what_they_hold() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-mac-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
+        let a = Account::new(Provider::Pop3);
+        let raw = [
+            b"From: a@example.org\r\nSubject: Files\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n--b\r\nContent-Type: application/mac-binhex40; name=hello.hqx\r\n\r\n".as_slice(),
+            include_bytes!("../../tests/fixtures/mac/hello.hqx"),
+            b"\r\n--b\r\nContent-Type: multipart/appledouble; boundary=m\r\n\r\n--m\r\nContent-Type: application/applefile; name=notes.csv\r\nContent-Transfer-Encoding: base64\r\n\r\nAAUWBwACAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAACAAAAJgAAAANyZXM=\r\n--m\r\nContent-Type: text/csv; name=notes.csv\r\n\r\na,b\r\n--m--\r\n--b--\r\n",
+        ]
+        .concat();
+        let id = format!("{}:pop:1", a.id);
+        let m = parse_message(&raw, &a, &id, Folder::Inbox, "", 0)?;
+        b.store.save_messages(std::slice::from_ref(&m))?;
+        b.store.save_raw(&id, &raw)?;
+        let names: Vec<_> = m.attachments().iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["h\u{e9}llo.txt", "notes.csv"]);
+        let hello = &m.attachments()[0];
+        let opened = b.attachment_file(&a, &m, hello.part, &hello.name)?;
+        let bytes = std::fs::read(&opened)?;
+        assert!(bytes.starts_with(b"Hello from a Mac.\r"));
+        assert_eq!(bytes.len(), hello.size);
+        assert_eq!(b.attachment(&a, &m, hello.part)?, bytes);
+        let saved = path.join("saved");
+        b.attachment_to(&a, &m, hello.part, &saved)?;
+        assert_eq!(std::fs::read(&saved)?, bytes);
+
+        let forwarded = b.forward_files(&a, &m, "draft")?;
+        let names: Vec<_> = forwarded.iter().filter_map(|p| p.file_name()).collect();
+        assert_eq!(names, ["h\u{e9}llo.txt", "notes.csv"]);
+        assert_eq!(std::fs::read(&forwarded[0])?, bytes);
+        assert_eq!(std::fs::read(&forwarded[1])?, b"a,b");
+
+        // Listed before Picacho read them: read again, not saved wrong.
+        let mut old = m.clone();
+        let mut listed = m.attachments().to_vec();
+        listed[0].name = "hello.hqx".into();
+        listed[0].mime = "application/mac-binhex40".into();
+        old.set_attachments(listed);
+        let ready = b.attachments_ready(&a, &old)?;
+        assert_eq!(ready.attachments()[0].name, "h\u{e9}llo.txt");
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
     #[test]
     fn attachments_open_from_their_saved_file_or_one_copy() -> Result<()> {
         let path = std::env::temp_dir().join(format!("picacho-opened-{}", uuid::Uuid::new_v4()));

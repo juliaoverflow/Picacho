@@ -55,7 +55,8 @@ pub(crate) struct Stripped {
 }
 
 /// Whether a leaf is an attachment as `parse_message` lists them: named,
-/// or marked as one; never a note left by an earlier removal.
+/// or marked as one; never a note left by an earlier removal. A Mac file's
+/// is asked of the part standing in for it (`mac::Forks::with`).
 pub(crate) fn is_attachment(part: &ParsedMail<'_>) -> bool {
     if is_removed(&part.ctype.mimetype) {
         return false;
@@ -140,21 +141,36 @@ fn size_text(bytes: usize) -> String {
     }
 }
 
-/// The note in place of `part`: its headers (with `eol`), a blank line and
-/// what it says, without a line ending after (the boundary that follows
+/// An attachment taken out, as it was listed.
+#[derive(Clone)]
+struct Removed<'a> {
+    name: String,
+    kind: String,
+    size: usize,
+    saved_as: Option<&'a str>,
+}
+
+impl<'a> Removed<'a> {
+    fn of(shown: &ParsedMail<'_>, removal: &'a Removal) -> Self {
+        Self {
+            name: attachment_name(shown),
+            kind: shown.ctype.mimetype.clone(),
+            size: super::decoded_size(shown),
+            saved_as: removal.saved_as.as_deref(),
+        }
+    }
+}
+
+/// The note in place of `removed`: its headers (with `eol`), a blank line
+/// and what it says, without a line ending after (the boundary that follows
 /// brings its own).
-fn note(
-    part: &ParsedMail<'_>,
-    removal: &Removal,
-    when: &chrono::DateTime<chrono::FixedOffset>,
-    eol: &str,
-) -> Vec<u8> {
+fn note(removed: &Removed<'_>, when: &chrono::DateTime<chrono::FixedOffset>, eol: &str) -> Vec<u8> {
     use base64::Engine as _;
-    let name = clean(&attachment_name(part), MAX_NAME);
-    let kind = clean(&part.ctype.mimetype, 100);
-    let size = size_text(super::decoded_size(part));
+    let name = clean(&removed.name, MAX_NAME);
+    let kind = clean(&removed.kind, 100);
+    let size = size_text(removed.size);
     let date = when.format("%Y-%m-%d %H:%M").to_string();
-    let text = crate::i18n::in_outgoing(|| match &removal.saved_as {
+    let text = crate::i18n::in_outgoing(|| match removed.saved_as {
         Some(path) => t!(
             "sync-mime-attachment-detached-note",
             name = name.as_str(),
@@ -174,7 +190,7 @@ fn note(
         .to_string(),
     });
     let shown = format!("Deleted: {name}");
-    let altered = if removal.saved_as.is_some() {
+    let altered = if removed.saved_as.is_some() {
         "AttachmentDetached"
     } else {
         "AttachmentDeleted"
@@ -263,7 +279,7 @@ fn body_start(root: &[u8], part: &ParsedMail<'_>) -> Option<usize> {
 struct Plan<'a, 'b> {
     root: &'b [u8],
     /// The removed leaves, by address, with what each removal says.
-    removed: HashMap<usize, &'b Removal>,
+    removed: HashMap<usize, Removed<'b>>,
     parts: std::marker::PhantomData<&'b ParsedMail<'a>>,
     when: &'b chrono::DateTime<chrono::FixedOffset>,
     eol: &'static str,
@@ -271,10 +287,8 @@ struct Plan<'a, 'b> {
 }
 
 impl<'a> Plan<'a, '_> {
-    fn removal(&self, part: &ParsedMail<'a>) -> Option<&Removal> {
-        self.removed
-            .get(&(part as *const ParsedMail<'a> as usize))
-            .copied()
+    fn removal(&self, part: &ParsedMail<'a>) -> Option<&Removed<'_>> {
+        self.removed.get(&(part as *const ParsedMail<'a> as usize))
     }
     /// Whether `part` is, or holds, a removed leaf.
     fn touches(&self, part: &ParsedMail<'a>) -> bool {
@@ -292,7 +306,7 @@ impl<'a> Plan<'a, '_> {
             return Ok(());
         }
         if let Some(removal) = self.removal(part) {
-            out.extend_from_slice(&note(part, removal, self.when, self.eol));
+            out.extend_from_slice(&note(removal, self.when, self.eol));
             return Ok(());
         }
         if part.ctype.mimetype.eq_ignore_ascii_case("multipart/signed")
@@ -334,8 +348,9 @@ pub(crate) fn strip(
     let parsed = mailparse::parse_mail(raw)?;
     let mut leaves = Vec::new();
     collect_leaves(&parsed, &mut leaves);
+    let forks = super::mac::Forks::of(&parsed);
     let mut seen = HashSet::new();
-    let mut chosen: Vec<(&ParsedMail<'_>, &Removal)> = Vec::new();
+    let mut chosen: Vec<(&ParsedMail<'_>, Removed<'_>)> = Vec::new();
     for removal in removals {
         if !seen.insert(removal.part) {
             continue;
@@ -343,19 +358,28 @@ pub(crate) fn strip(
         let Some(leaf) = leaves.get(removal.part).copied() else {
             bail!(t!("sync-mime-the-attachment-is-no-longer-in"));
         };
-        ensure!(
-            is_attachment(leaf),
-            t!("sync-mime-only-attachments-can-be-removed")
-        );
-        chosen.push((leaf, removal));
+        let removed = forks.with(leaf, |shown| {
+            is_attachment(shown).then(|| Removed::of(shown, removal))
+        });
+        let Some(removed) = removed else {
+            bail!(t!("sync-mime-only-attachments-can-be-removed"));
+        };
+        chosen.push((leaf, removed));
     }
     chosen.sort_by_key(|(leaf, _)| leaf.raw_bytes.as_ptr() as usize);
-    let names = chosen.iter().map(|(l, _)| attachment_name(l)).collect();
+    let names = chosen.iter().map(|(_, r)| r.name.clone()).collect();
+    // An AppleDouble's resource fork goes with its file.
+    for i in 0..chosen.len() {
+        if let Some(header) = forks.header_of(chosen[i].0, &leaves) {
+            let removed = chosen[i].1.clone();
+            chosen.push((header, removed));
+        }
+    }
     let mut plan = Plan {
         root: raw,
         removed: chosen
             .iter()
-            .map(|(l, r)| (*l as *const ParsedMail<'_> as usize, *r))
+            .map(|(l, r)| (*l as *const ParsedMail<'_> as usize, r.clone()))
             .collect(),
         parts: std::marker::PhantomData,
         when,
@@ -380,7 +404,7 @@ pub(crate) fn strip(
         }
         let mut entity = Vec::new();
         if let Some(removal) = plan.removal(&parsed) {
-            entity = note(&parsed, removal, when, plan.eol);
+            entity = note(removal, when, plan.eol);
         } else if let Some(first) = parsed.subparts.first() {
             plan.unsigned = true;
             plan.render(first, &mut entity)?;

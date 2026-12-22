@@ -1688,8 +1688,6 @@ impl Backend {
             };
             {
                 let parsed = mailparse::parse_mail(&plain)?;
-                let mut leaves = Vec::new();
-                crate::sync::mime::collect_leaves(&parsed, &mut leaves);
                 for ((attachment, removal), path) in chosen.iter().zip(&removals).zip(&paths) {
                     let failed = || {
                         t!(
@@ -1697,10 +1695,7 @@ impl Backend {
                             name = attachment.name.as_str()
                         )
                     };
-                    let bytes = leaves
-                        .get(removal.part)
-                        .with_context(|| t!("sync-mime-the-attachment-is-no-longer-in"))
-                        .and_then(|leaf| Ok(leaf.get_body_raw()?))
+                    let bytes = crate::sync::mime::part_bytes(&parsed, removal.part)
                         .with_context(failed)?;
                     // A file of the person's choosing replaces what they
                     // chose; one named in a folder is always a new file.

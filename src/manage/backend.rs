@@ -291,8 +291,8 @@ pub(crate) fn prefetch_for(a: &Account) -> Prefetch {
 /// whole when opened, with what only the listing says kept. Its signature
 /// isn't listed as an attachment: it is checked once the message is opened.
 /// None for encrypted mail (OpenPGP ciphertext for text, or encryption's
-/// own parts), whose text is inside, and multilingual mail, whose text
-/// is in its languages: both are read whole instead.
+/// own parts), whose text is inside, multilingual mail, whose text is in
+/// its languages, and Mac files, named inside: all are read whole instead.
 pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
     // Multilingual mail is read whole, in the person's language.
     if !next.languages().is_empty()
@@ -300,10 +300,10 @@ pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
             .body
             .as_deref()
             .is_some_and(|b| b.contains("-----BEGIN PGP MESSAGE-----"))
-        || next
-            .attachments()
-            .iter()
-            .any(|f| encrypted_part(&f.mime, Some(&f.name)))
+        || next.attachments().iter().any(|f| {
+            encrypted_part(&f.mime, Some(&f.name))
+                || crate::sync::mime::mac::wrapped(&f.mime, &f.name)
+        })
     {
         return None;
     }

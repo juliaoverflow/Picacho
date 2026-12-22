@@ -2,7 +2,11 @@
 use crate::manage::model::*;
 use anyhow::Result;
 use mailparse::MailHeaderMap;
+mod applefile;
+mod binhex;
 mod downgrade;
+/// AppleDouble, AppleSingle and BinHex files, read as the file they hold.
+pub(crate) mod mac;
 pub(crate) mod multilingual;
 pub(crate) mod parameters;
 pub(crate) mod reaction;
@@ -382,7 +386,8 @@ pub(crate) fn is_nested(part: usize) -> bool {
 
 /// Calls `f` with the leaf `part` numbers in `parsed`: one of its own
 /// leaves (`collect_leaves`), or a file inside one of its language
-/// versions (`nested_part`). `None` where there's no such part.
+/// versions (`nested_part`). A Mac file's leaf is given as the file it
+/// holds (`mac::Forks`), as it's listed. `None` where there's no such part.
 pub(crate) fn with_part<R>(
     parsed: &mailparse::ParsedMail<'_>,
     part: usize,
@@ -391,7 +396,9 @@ pub(crate) fn with_part<R>(
     let mut leaves = Vec::new();
     collect_leaves(parsed, &mut leaves);
     if !is_nested(part) {
-        return leaves.get(part).map(|leaf| f(leaf));
+        return leaves
+            .get(part)
+            .map(|leaf| mac::Forks::of(parsed).with(leaf, f));
     }
     let outer = leaves.get((part / NESTED).checked_sub(1)?)?;
     if !multilingual::is_message(outer) {
@@ -401,7 +408,9 @@ pub(crate) fn with_part<R>(
     let inner = mailparse::parse_mail(&bytes).ok()?;
     let mut inner_leaves = Vec::new();
     collect_leaves(&inner, &mut inner_leaves);
-    inner_leaves.get(part % NESTED).map(|leaf| f(leaf))
+    inner_leaves
+        .get(part % NESTED)
+        .map(|leaf| mac::Forks::of(&inner).with(leaf, f))
 }
 
 /// The decoded bytes of part `part` of `parsed` (`with_part`).
@@ -445,6 +454,7 @@ fn read_content(
         .map(|leaf| std::ptr::from_ref(leaf).cast())
         .collect();
     let mut merged = false;
+    let forks = mac::Forks::of(p);
     for (index, &(part, alternative)) in leaves.iter().enumerate() {
         // A note left where an attachment was removed (Delete or Detach
         // Attachment, here or in Thunderbird): neither an attachment nor
@@ -465,6 +475,15 @@ fn read_content(
             }
             continue;
         }
+        if forks.hides(part) {
+            continue;
+        }
+        let numbered = part;
+        let stand_in = forks.stand_in(part);
+        let stand_in = stand_in
+            .as_deref()
+            .and_then(|s| mailparse::parse_mail(s).ok());
+        let part = stand_in.as_ref().unwrap_or(part);
         // Parts with a Content-ID can be shown in the HTML (`cid:` images),
         // also when listed as attachments. MHTML (RFC 2557): a part named
         // by the address the HTML uses; relative ones against the message's
@@ -517,7 +536,7 @@ fn read_content(
             .get("filename")
             .or_else(|| part.ctype.params.get("name"));
         if filename.is_some() || disposition.disposition == mailparse::DispositionType::Attachment {
-            let Some(listed) = number(part, index) else {
+            let Some(listed) = number(numbered, index) else {
                 continue;
             };
             out.attachments.push(Attachment {

@@ -333,6 +333,10 @@ message's text alone:
   `multipart/multilingual`, `Leaf::multilingual`) downloads whole too:
   its languages are message parts, not files, and it's read in the
   person's language from its source.
+- Mail with a file a Mac wrapped (application/applefile,
+  application/mac-binhex40 or a name ending in `.hqx`, `mac::wrapped`)
+  downloads whole on every protocol (`text_only_row`): the file's name is
+  inside it.
 - JMAP and Proton read the text alone (`read_jmap_parts`,
   `read_proton_parts`) of mail listed with attachments. JMAP's Email/get
   asks for `bodyStructure` as well; a `multipart/multilingual` in it (up
