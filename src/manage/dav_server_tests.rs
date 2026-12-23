@@ -754,7 +754,7 @@ fn apps_patch_copy_move_and_bind_items_on_this_computer() -> Result<()> {
         |r| r.body = rename.as_bytes().to_vec(),
     );
     assert_eq!(r.status, 207, "{}", text_of(&r));
-    assert!(!text_of(&r).contains("424"), "{}", text_of(&r));
+    assert!(!text_of(&r).contains("HTTP/1.1 424"), "{}", text_of(&r));
     assert!(b.notebooks().iter().any(|nb| nb.name == "Ideas"));
     let pin = r#"<d:propertyupdate xmlns:d="DAV:" xmlns:x="urn:x"><d:set><d:prop><x:pinned>note</x:pinned></d:prop></d:set></d:propertyupdate>"#;
     let r = asked(&*repo, "PROPPATCH", &at(&one, "n1.ics"), |r| {
@@ -1272,7 +1272,7 @@ fn notebooks_take_the_colours_apps_give() -> Result<()> {
         r.body = set.as_bytes().to_vec()
     });
     assert_eq!(r.status, 207);
-    assert!(!text_of(&r).contains("403"), "{}", text_of(&r));
+    assert!(!text_of(&r).contains("HTTP/1.1 403"), "{}", text_of(&r));
     // On this computer, the notebook's own colour: Picacho shows it too.
     assert_eq!(b.notebook(&one.href).unwrap().color, "#FF8800");
     let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
@@ -1371,7 +1371,10 @@ fn a_note_moves_whole_on_its_caldav_server() -> Result<()> {
         |r| r.body = set.as_bytes().to_vec(),
     );
     let said = text_of(&r);
-    assert!(!said.contains("403") && !said.contains("424"), "{said}");
+    assert!(
+        !said.contains("HTTP/1.1 403") && !said.contains("HTTP/1.1 424"),
+        "{said}"
+    );
     assert_eq!(b.notebook(&second.href).unwrap().color, "#336699");
     assert_eq!(a.notebook(&to.id).unwrap().color, "#336699");
     drop(served);
