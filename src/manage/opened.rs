@@ -103,7 +103,40 @@ impl Backend {
             mark_from_internet(&path);
             return Ok(path);
         }
-        create_private_dir(&dir)?;
+        self.copy_folder(m, &dir)?;
+        // Written whole, then named, so a half-written copy is never opened.
+        let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
+        self.attachment_to(a, m, part, &partial)?;
+        std::fs::rename(&partial, &path)?;
+        mark_from_internet(&path);
+        Ok(path)
+    }
+
+    /// A file holding `content`, taken out of `m`'s attachment `part` and
+    /// named `name` there, beside Picacho's copy of the attachment: kept
+    /// and removed as that is.
+    pub(in crate::manage) fn content_file(
+        &self,
+        m: &Mail,
+        part: usize,
+        name: &str,
+        content: &[u8],
+    ) -> Result<PathBuf> {
+        let dir = self
+            .opened_attachments()
+            .join(&digest(key(&m.id, part).as_bytes())[..24]);
+        self.copy_folder(m, &dir)?;
+        let path = dir.join(safe_file_name(name));
+        let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&partial, content)?;
+        std::fs::rename(&partial, &path)?;
+        mark_from_internet(&path);
+        Ok(path)
+    }
+
+    /// Makes `dir`, where copies of `m`'s attachments go.
+    fn copy_folder(&self, m: &Mail, dir: &Path) -> Result<()> {
+        create_private_dir(dir)?;
         // Of encrypted mail: kept a day, not a month (`tidy_opened_attachments`).
         // So is every copy while the database is encrypted: a month of
         // plain copies beside it would undo what encrypting it keeps safe.
@@ -117,12 +150,7 @@ impl Backend {
         if sealed {
             let _ = std::fs::write(dir.join(SEALED_MARK), b"");
         }
-        // Written whole, then named, so a half-written copy is never opened.
-        let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
-        self.attachment_to(a, m, part, &partial)?;
-        std::fs::rename(&partial, &path)?;
-        mark_from_internet(&path);
-        Ok(path)
+        Ok(())
     }
 
     /// Writes `m`'s attachment `part` to the file `path`. One downloading

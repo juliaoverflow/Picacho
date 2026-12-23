@@ -64,6 +64,7 @@ macro_rules! t {
 
 mod catalog;
 pub mod dates;
+pub mod regions;
 #[cfg(test)]
 mod tests;
 

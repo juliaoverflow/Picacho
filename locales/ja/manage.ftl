@@ -988,6 +988,8 @@ manage-smime-revocation-list-for-other-certificates = 別の証明書を対象�
 
 manage-smime-revocation-list-only-some-reasons = { $url } から、特定の理由で失効した証明書のみのリストが返され、この証明書は含まれていませんでした。
 
+manage-smime-revocation-list-after-it-ended = { $url } から返されたリストは証明書の期限後のもので、この証明書が省かれている可能性があります。
+
 manage-smime-revocation-the-request-couldnt-be-made = リクエストを作成できませんでした
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = 応答が OCSP レスポンスではありません
@@ -1001,6 +1003,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = 応答が証明書の発
 manage-smime-revocation-the-answer-isnt-about-this-certificate = 応答がこの証明書に関するものではありません
 
 manage-smime-revocation-the-answer-is-out-of-date = 応答が古くなっています
+
+manage-smime-revocation-answer-after-it-ended = 証明書は期限切れで、応答はその時点までさかのぼりません
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = レスポンダーがこの証明書を認識していません
 

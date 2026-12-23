@@ -123,6 +123,66 @@ fn a_hidden_label_shows_only_decrypted() -> Result<()> {
     Ok(())
 }
 
+/// A signed document in encrypted mail is checked from what reading the
+/// message decrypted: with the keys gone since, as with a security key not
+/// touched again, it still is.
+#[test]
+fn a_document_in_encrypted_mail_is_checked_without_decrypting_again() -> Result<()> {
+    use crate::manage::esign::{Coverage, Integrity};
+    let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
+    let (b, mut a, path) = smtp_account(&fixture)?;
+    a.provider = Provider::Pop3;
+    let (ring, _) = keyring_for(&["Ana <ana@example.com>"])?;
+    b.set_keyring(ring)?;
+    let file = |name: &str| {
+        std::fs::read(format!(
+            "{}/tests/fixtures/esign/later/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+    };
+    let attachments = ["Contract 1.txt", "Contract 1.txt.p7s", "form-filled.pdf"]
+        .iter()
+        .map(|name| b.save_pasted("sealed", name, &file(name)?))
+        .collect::<Result<Vec<_>>>()?;
+    let d = Draft {
+        encrypt: true,
+        security_label: None,
+        attachments,
+        ..draft(&a, "sealed")
+    };
+    b.store.save_draft(&d)?;
+    b.send(&a, &d)?;
+    fixture.finish();
+    let sent = b.store.messages(&a.id, Folder::Sent, 10)?.remove(0);
+    // Nothing is known of one that hasn't been opened.
+    assert!(b.signed_documents(&a, &sent).is_empty());
+    let read = b.read(&a, &sent)?;
+    b.set_keyring(crate::manage::openpgp::Keyring::default())?;
+    let place = |name: &str| {
+        read.attachments()
+            .iter()
+            .position(|x| x.name == name)
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let found = b.signed_documents(&a, &read);
+        let of = |name: &str| {
+            let (_, report) = found.iter().find(|(i, _)| *i == place(name)).unwrap();
+            let s = &report.signatures[0];
+            assert_eq!((s.integrity, s.signer.as_str()), (Integrity::Intact, "Bo"));
+            s.clone()
+        };
+        assert_eq!(found.len(), 2);
+        assert_eq!(of("Contract 1.txt.p7s").of, ["Contract 1.txt"]);
+        assert!(matches!(of("form-filled.pdf").coverage, Coverage::AddedTo(later) if later.filled));
+    }
+    b.forget_signed_files(&a.id);
+    assert!(b.signed_documents(&a, &read).is_empty());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// With the subject shown, the label is outside too, as it is, and signed
 /// or encrypted inside.
 #[test]

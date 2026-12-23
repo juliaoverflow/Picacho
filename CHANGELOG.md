@@ -41,10 +41,15 @@ same version in `Cargo.toml`.
 - **Files written into old mail's text.** Before mail had attachments, apps
   wrote files into the message (uuencode), which showed as pages of gibberish.
   They're attachments now, and gone from the text, in HTML mail too.
-- **Signed PDFs and XML files say who signed them.** An attachment signed
-  electronically (PAdES, XAdES) shows whose signature it is under its row, and
-  **Signature Details** what was checked: whether it was changed since, how much
-  of the file is signed, who vouches for the certificate and when it was signed.
+- **Signed files say who signed them.** An attachment signed electronically
+  (a PDF, an XML file, a signed container such as `.asice`, or a `.p7m`) shows
+  whose signature it is under its row, and **Signature Details** what was
+  checked: whether it was changed since, which of it is signed, who vouches for
+  the certificate and when it was signed. A signature on its own (`.p7s`) finds
+  the attachment it is of, and **Open Signed File** opens what a `.p7m` holds.
+  For a PDF added to after signing, it says what came after: another signature,
+  filled-in fields, comments or changed pages. Old signatures stay good after
+  their certificate ends, where the file has what shows it.
   **Check Online** also asks whether the certificate was revoked, and the EU's
   trusted lists whether it is a qualified signature or seal under eIDAS. Nothing
   is asked until you do, and what can't be told is said to be unknown.

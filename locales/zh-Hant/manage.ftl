@@ -1083,6 +1083,8 @@ manage-smime-revocation-list-for-other-certificates = 它適用於其他憑證
 
 manage-smime-revocation-list-only-some-reasons = { $url } 提供的清單只列出因部分原因而撤銷的憑證，其中沒有此憑證。
 
+manage-smime-revocation-list-after-it-ended = { $url } 提供的清單晚於此憑證的到期時間，可能已不再列出它。
+
 manage-smime-revocation-the-request-couldnt-be-made = 無法發出請求
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = 回應不是 OCSP 回應
@@ -1096,6 +1098,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = 回應並非由該憑證
 manage-smime-revocation-the-answer-isnt-about-this-certificate = 回應與此憑證無關
 
 manage-smime-revocation-the-answer-is-out-of-date = 回應已過期
+
+manage-smime-revocation-answer-after-it-ended = 憑證已到期，回應未涵蓋那麼早的時間
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = 回應端不認得此憑證
 

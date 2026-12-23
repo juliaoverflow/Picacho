@@ -998,6 +998,8 @@ manage-smime-revocation-list-for-other-certificates = он относится к
 
 manage-smime-revocation-list-only-some-reasons = { $url } выдал список сертификатов, отозванных только по некоторым причинам, и этот сертификат в нём не назван.
 
+manage-smime-revocation-list-after-it-ended = { $url } выдал список, составленный после окончания срока сертификата: в нём его может уже не быть.
+
 manage-smime-revocation-the-request-couldnt-be-made = не удалось выполнить запрос
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = ответ не является ответом OCSP
@@ -1011,6 +1013,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = ответ не подп
 manage-smime-revocation-the-answer-isnt-about-this-certificate = ответ не относится к этому сертификату
 
 manage-smime-revocation-the-answer-is-out-of-date = ответ устарел
+
+manage-smime-revocation-answer-after-it-ended = срок сертификата истёк, а ответ не охватывает то время
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = респондер не знает этот сертификат
 

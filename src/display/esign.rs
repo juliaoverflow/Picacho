@@ -5,8 +5,8 @@
 //! issuers and the EU's trusted lists are asked only by Check Online.
 use super::*;
 use crate::manage::esign::{
-    self, Coverage, DocumentSignature, Doubt, Fault, Integrity, Qualified, Report, Revocation,
-    Unchecked, Voucher,
+    self, Coverage, DocumentSignature, Doubt, Fault, Integrity, Later, Qualified, Report,
+    Revocation, Unchecked, Voucher,
 };
 
 /// Messages remembered; all are forgotten past it.
@@ -19,6 +19,8 @@ pub(in crate::display) enum DocumentAction {
     Details(usize),
     /// Asks its certificates' issuers and the EU's trusted lists.
     CheckOnline(usize),
+    /// Opens the file it holds (a `.p7m`).
+    OpenContent(usize),
 }
 
 /// What was found of messages' attachments, by message id.
@@ -87,23 +89,65 @@ fn headline(s: &DocumentSignature) -> (Tone, String) {
             t!("esign-in-the-name-of", who = s.signer.as_str()),
         ),
         Integrity::Intact => {
-            let tone = match (s.coverage, &s.revocation) {
-                (Coverage::Whole, Revocation::Good) => Tone::Good,
-                _ => Tone::Plain,
+            let as_signed = match s.coverage {
+                Coverage::Whole => true,
+                Coverage::AddedTo(later) => later.harmless() && later != Later::default(),
+                Coverage::Part | Coverage::Unknown => false,
+            };
+            let good = matches!(s.revocation, Revocation::Good | Revocation::GoodThen);
+            let changed = matches!(s.coverage, Coverage::AddedTo(later)
+                if later.pages || later.other || later.forbidden);
+            let tone = match (changed, as_signed && good) {
+                (true, _) => Tone::Doubt,
+                (false, true) => Tone::Good,
+                (false, false) => Tone::Plain,
             };
             (tone, t!("esign-signed-by", who = s.signer.as_str()))
         }
     }
 }
 
-/// How much of the file is signed, where it isn't all: said under the
-/// headline too, closed or open.
-fn shortfall(s: &DocumentSignature) -> Option<String> {
+/// Files' names in a row: a container can hold a thousand.
+fn names(files: &[String]) -> String {
+    const MOST: usize = 10;
+    let shown = files.iter().take(MOST).cloned();
+    let more = (files.len() > MOST).then(|| "…".to_owned());
+    shown.chain(more).collect::<Vec<_>>().join(", ")
+}
+
+/// How much of the file is signed, where it isn't all, and what came after:
+/// said under the headline too, closed or open.
+fn shortfall(s: &DocumentSignature) -> Vec<String> {
     match s.coverage {
-        Coverage::AddedTo => Some(t!("esign-covers-before").into()),
-        Coverage::Part => Some(t!("esign-covers-part").into()),
-        Coverage::Whole | Coverage::Unknown => None,
+        Coverage::AddedTo(later) => {
+            let said = [
+                (later == Later::default(), t!("esign-covers-before")),
+                (later.filled, t!("esign-later-filled")),
+                (later.comments, t!("esign-later-comments")),
+                (later.pages, t!("esign-later-pages")),
+                (later.other, t!("esign-later-other")),
+                (later.forbidden, t!("esign-later-forbidden")),
+            ];
+            let said = said.into_iter().filter(|(so, _)| *so);
+            said.map(|(_, text)| text.into()).collect()
+        }
+        Coverage::Part if !s.leaves.is_empty() => {
+            vec![t!("esign-covers-not", files = names(&s.leaves))]
+        }
+        Coverage::Part => vec![t!("esign-covers-part").into()],
+        Coverage::Whole | Coverage::Unknown => Vec::new(),
     }
+}
+
+/// What came after a signature and leaves what it signed as it was.
+fn harmless(later: Later) -> Vec<String> {
+    let said = [
+        (later.signatures, t!("esign-later-signatures")),
+        (later.validation, t!("esign-later-validation")),
+        (later.properties, t!("esign-later-properties")),
+    ];
+    let said = said.into_iter().filter(|(so, _)| *so);
+    said.map(|(_, text)| text.into()).collect()
 }
 
 /// What was checked, a line each. Of a signature that doesn't match, or
@@ -113,7 +157,12 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
     match s.integrity {
         Integrity::Intact => out.push((Tone::Good, t!("esign-intact").into())),
         Integrity::Altered => {
-            out.push((Tone::Bad, t!("esign-not-matching").into()));
+            let text = if s.of.is_empty() {
+                t!("esign-not-matching").into()
+            } else {
+                t!("esign-not-matching-files", files = names(&s.of))
+            };
+            out.push((Tone::Bad, text));
             return out;
         }
         Integrity::Unchecked(why) => {
@@ -122,16 +171,25 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
                 Unchecked::Unsupported => t!("esign-why-unsupported"),
                 Unchecked::Weak => t!("esign-why-weak"),
                 Unchecked::NoCertificate => t!("esign-why-no-certificate"),
-                Unchecked::OtherFiles => t!("esign-why-other-files"),
+                Unchecked::OtherFiles => t!("esign-why-files-missing"),
             };
             out.push((Tone::Doubt, why.into()));
             return out;
         }
     }
-    match s.coverage {
-        Coverage::Whole => out.push((Tone::Good, t!("esign-covers-whole").into())),
-        _ => out.extend(shortfall(s).map(|text| (Tone::Doubt, text))),
+    if !s.of.is_empty() {
+        let tone = match s.coverage {
+            Coverage::Whole => Tone::Good,
+            _ => Tone::Plain,
+        };
+        out.push((tone, t!("esign-covers-files", files = names(&s.of))));
+    } else if s.coverage == Coverage::Whole {
+        out.push((Tone::Good, t!("esign-covers-whole").into()));
     }
+    if let Coverage::AddedTo(later) = s.coverage {
+        out.extend(harmless(later).into_iter().map(|text| (Tone::Plain, text)));
+    }
+    out.extend(shortfall(s).into_iter().map(|text| (Tone::Doubt, text)));
     if !s.organization.is_empty() {
         out.push((
             Tone::Plain,
@@ -148,7 +206,7 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
             t!(
                 "esign-vouched-list",
                 provider = provider.as_str(),
-                country = country.as_str()
+                country = crate::i18n::regions::name(country)
             ),
         ),
         Voucher::Nobody => (
@@ -167,6 +225,10 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
     }
     out.push(match &s.revocation {
         Revocation::Good => (Tone::Good, t!("esign-revocation-good").into()),
+        Revocation::GoodThen => (Tone::Good, t!("esign-revocation-good-then").into()),
+        Revocation::RevokedLater(at) => {
+            (Tone::Plain, t!("esign-revocation-later", date = day(*at)))
+        }
         Revocation::NotPublished => (Tone::Plain, t!("esign-revocation-not-published").into()),
         Revocation::Revoked => (Tone::Bad, t!("esign-revocation-revoked").into()),
         Revocation::NotAsked => (Tone::Plain, t!("esign-revocation-not-asked").into()),
@@ -199,6 +261,10 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
         Qualified::Signature => (Tone::Good, t!("esign-qualified-signature").into()),
         Qualified::Seal => (Tone::Good, t!("esign-qualified-seal").into()),
         Qualified::CertificateOnly => (Tone::Plain, t!("esign-qualified-certificate").into()),
+        Qualified::Former => (Tone::Good, t!("esign-qualified-former").into()),
+        Qualified::FormerCertificate => {
+            (Tone::Plain, t!("esign-qualified-former-certificate").into())
+        }
         Qualified::No => (Tone::Plain, t!("esign-qualified-no").into()),
         Qualified::NotAsked => (Tone::Plain, t!("esign-qualified-not-asked").into()),
         Qualified::Unknown(doubt) => {
@@ -291,6 +357,7 @@ impl MailApp {
                 }
                 cx.notify();
             }
+            DocumentAction::OpenContent(i) => self.open_signed_content(i, cx),
             DocumentAction::CheckOnline(i) => {
                 let Some(report) = d.reports.get(&i).cloned() else {
                     return;
@@ -328,6 +395,37 @@ impl MailApp {
         }
     }
 
+    /// Opens the file the open message's attachment `i` holds, as an
+    /// attachment is opened (`ToolAction::OpenAttachment`): a program is
+    /// shown in its folder instead.
+    fn open_signed_content(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
+        let Some(part) = m.attachments().get(i).map(|a| a.part) else {
+            return;
+        };
+        let Some(account) = self.account_of(&m) else {
+            return;
+        };
+        self.task(
+            cx,
+            move |b| b.signed_content(&account, &m, part),
+            |this, result, cx| match result {
+                Ok(path) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    if crate::manage::backend::opened::runs_code(&name) {
+                        cx.reveal_path(&path);
+                        this.notice(t!("tools-programs-arent-opened"), true, cx);
+                    } else {
+                        cx.open_with_system(&path);
+                    }
+                }
+                Err(e) => this.notice(format!("{e:#}"), true, cx),
+            },
+        );
+    }
+
     /// The signatures on attachment `i` of `m`, a line each and no buttons,
     /// for a message's own window.
     pub(in crate::display) fn document_signature_lines(
@@ -341,7 +439,9 @@ impl MailApp {
             .flat_map(|(_, r)| &r.signatures)
             .flat_map(|s| {
                 let (tone, text) = headline(s);
-                let more = shortfall(s).map(|text| (text, tone_color(Tone::Doubt, c)));
+                let more = shortfall(s)
+                    .into_iter()
+                    .map(|text| (text, tone_color(Tone::Doubt, c)));
                 std::iter::once((text, tone_color(tone, c))).chain(more)
             })
             .collect()
@@ -385,7 +485,7 @@ impl MailApp {
                                 .child(text),
                         ),
                 )
-                .children(shortfall(s).filter(|_| !open).map(|text| {
+                .children(shortfall(s).into_iter().filter(|_| !open).map(|text| {
                     div()
                         .pl(px(23.))
                         .text_color(rgb(tone_color(Tone::Doubt, c)))
@@ -453,6 +553,20 @@ impl MailApp {
                             false,
                             cx,
                         ))
+                        .children(report.holds.as_ref().map(|name| {
+                            self.button(
+                                format!("document-open-{i}"),
+                                t!("esign-open-content"),
+                                "external",
+                                Action::Document(DocumentAction::OpenContent(i)),
+                                false,
+                                cx,
+                            )
+                            .tooltip({
+                                let name = name.clone();
+                                move |w, cx| Tooltip::new(name.clone()).build(w, cx)
+                            })
+                        }))
                         .when(open && worth_asking, |el| {
                             if asking {
                                 return el.child(spinner(13., c.muted)).child(

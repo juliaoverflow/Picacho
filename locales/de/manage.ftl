@@ -1038,6 +1038,8 @@ manage-smime-revocation-list-for-other-certificates = sie gilt für andere Zerti
 
 manage-smime-revocation-list-only-some-reasons = { $url } hat eine Liste von nur aus bestimmten Gründen widerrufenen Zertifikaten geliefert, die dieses nicht nennt.
 
+manage-smime-revocation-list-after-it-ended = { $url } hat eine Liste geliefert, die nach dem Ablauf des Zertifikats entstand und es auslassen kann.
+
 manage-smime-revocation-the-request-couldnt-be-made = die Anfrage konnte nicht gestellt werden
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = die Antwort ist keine OCSP-Antwort
@@ -1051,6 +1053,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = die Antwort ist nicht vo
 manage-smime-revocation-the-answer-isnt-about-this-certificate = die Antwort betrifft nicht dieses Zertifikat
 
 manage-smime-revocation-the-answer-is-out-of-date = die Antwort ist veraltet
+
+manage-smime-revocation-answer-after-it-ended = das Zertifikat ist abgelaufen, und die Antwort reicht nicht so weit zurück
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = der Responder kennt dieses Zertifikat nicht
 

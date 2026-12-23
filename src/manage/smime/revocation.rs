@@ -12,6 +12,10 @@ use anyhow::{Context, Result, bail, ensure};
 /// a megabyte or two; past this, the server is sending without end.
 pub const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
 
+/// The most addresses of each kind asked for one certificate: it can name
+/// any number, of anyone's servers.
+const MAX_URLS: usize = 3;
+
 /// Fetches revocation data: a CRL by GET (RFC 5280 §4.2.1.13), and an OCSP
 /// answer by POST (RFC 6960 Appendix A.1).
 pub trait RevocationFetcher {
@@ -178,6 +182,7 @@ pub fn crl_urls(cert: &openssl::x509::X509Ref) -> Vec<String> {
         .filter_map(|p| p.distpoint()?.fullname())
         .flat_map(|names| names.iter().filter_map(|n| n.uri().map(str::to_owned)))
         .filter(|u| checked_url(u).is_ok())
+        .take(MAX_URLS)
         .collect()
 }
 
@@ -202,16 +207,21 @@ pub fn current_from(
     issuer: &openssl::x509::X509Ref,
     now: i64,
 ) -> bool {
-    let same_name = crl.issuer_name().to_der().ok() == issuer.subject_name().to_der().ok();
-    let signed = issuer
-        .public_key()
-        .is_ok_and(|key| crl.verify(&key).unwrap_or(false));
     let issued = unix(crl.last_update()).is_some_and(|this| this <= now + CRL_SLACK);
     let fresh = crl
         .next_update()
         .and_then(unix)
         .is_some_and(|next| now < next);
-    same_name && signed && issued && fresh && signs_crls(issuer)
+    issued && fresh && issued_by(crl, issuer)
+}
+
+/// Whether `crl` is `issuer`'s, whenever it is from.
+pub(super) fn issued_by(crl: &openssl::x509::X509CrlRef, issuer: &openssl::x509::X509Ref) -> bool {
+    let same_name = crl.issuer_name().to_der().ok() == issuer.subject_name().to_der().ok();
+    let signed = issuer
+        .public_key()
+        .is_ok_and(|key| crl.verify(&key).unwrap_or(false));
+    same_name && signed && signs_crls(issuer)
 }
 
 /// RFC 5280 §4.2.1.3: an issuer whose key usage is given signs lists only
@@ -292,7 +302,11 @@ pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url
     if point.is_some_and(|p| p.crl_issuer.is_some()) {
         return unrelated(t!("manage-smime-revocation-list-indirect"));
     }
-    let mut partial = point.is_some_and(|p| p.reasons.is_some());
+    // Not fetched from any of them, it may be for one limited to some.
+    let mut partial = match point {
+        Some(point) => point.reasons.is_some(),
+        None => points.iter().any(|p| p.reasons.is_some()),
+    };
     let mut idp = None;
     for ext in crl.extensions() {
         if ext.oid == OID_X509_EXT_DELTA_CRL_INDICATOR {
@@ -367,6 +381,10 @@ fn judged(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url: &
     }
     match crl.get_by_cert(&cert.to_owned()) {
         openssl::x509::CrlStatus::Revoked(_) => Status::Revoked,
+        // RFC 5280 §3.3: it may have been in the list until it ended.
+        _ if !super::evidence::list_reaches(cert, crl) => {
+            Status::Unknown(t!("manage-smime-revocation-list-after-it-ended", url = url))
+        }
         _ if scope == Scope::Complete => Status::Good,
         _ => Status::Unknown(t!(
             "manage-smime-revocation-list-only-some-reasons",
@@ -559,6 +577,7 @@ pub fn ocsp_urls(cert: &openssl::x509::X509Ref) -> Vec<String> {
             list.iter()
                 .map(|u| u.to_string())
                 .filter(|u| checked_url(u).is_ok())
+                .take(MAX_URLS)
                 .collect()
         })
         .unwrap_or_default()
@@ -571,6 +590,25 @@ pub fn ocsp_urls(cert: &openssl::x509::X509Ref) -> Vec<String> {
 const OCSP_MAX_AGE: u32 = 7 * 86_400;
 /// Clock difference allowed either way.
 const OCSP_SLACK: u32 = 5 * 60;
+
+/// A store trusting `issuer` alone, whether or not it is a root: most
+/// issuers of certificates aren't, and a responder one delegated to is told
+/// by a chain that ends there. With `at`, certificates are judged then.
+pub(super) fn issuer_store(
+    issuer: &openssl::x509::X509Ref,
+    at: Option<i64>,
+) -> Result<openssl::x509::store::X509Store, openssl::error::ErrorStack> {
+    use openssl::x509::verify::{X509VerifyFlags, X509VerifyParam};
+    let mut param = X509VerifyParam::new()?;
+    param.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
+    if let Some(at) = at {
+        param.set_time(at as _);
+    }
+    let mut store = openssl::x509::store::X509StoreBuilder::new()?;
+    store.add_cert(issuer.to_owned())?;
+    store.set_param(&param)?;
+    Ok(store.build())
+}
 
 /// RFC 6960: `cert`'s status from its issuer's OCSP responder at `url`.
 /// The answer must be signed by the issuer or a responder it delegated to
@@ -613,11 +651,10 @@ pub fn ocsp_status(
     // §4.2.2.2: signed by the issuer itself, or by a certificate it
     // issued for answering OCSP (id-kp-OCSPSigning).
     let verified = (|| -> Result<()> {
-        let mut store = openssl::x509::store::X509StoreBuilder::new()?;
-        store.add_cert(issuer.to_owned())?;
+        let store = issuer_store(issuer, None)?;
         let mut certs = openssl::stack::Stack::new()?;
         certs.push(issuer.to_owned())?;
-        basic.verify(&certs, &store.build(), OcspFlag::TRUST_OTHER)?;
+        basic.verify(&certs, &store, OcspFlag::TRUST_OTHER)?;
         Ok(())
     })();
     if verified.is_err() {
@@ -638,6 +675,9 @@ pub fn ocsp_status(
         return unknown(t!("manage-smime-revocation-the-answer-is-out-of-date"));
     }
     match status.status {
+        OcspCertStatus::GOOD if !super::evidence::answer_reaches(cert, issuer, &answer) => {
+            unknown(t!("manage-smime-revocation-answer-after-it-ended"))
+        }
         OcspCertStatus::GOOD => Status::Good,
         OcspCertStatus::REVOKED => Status::Revoked,
         _ => unknown(t!(

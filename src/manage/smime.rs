@@ -11,12 +11,16 @@
 use crate::manage::store;
 /// RFC 8550 §3 and RFC 9598: a certificate's addresses, and comparing them.
 mod address;
+/// What CAdES signatures and timestamp tokens carry to be checked with.
+mod cades;
 mod capabilities;
 mod constraints;
 mod der;
 /// Signatures on documents (`manage::esign`), checked with what's here.
 pub(crate) mod document;
 mod ess;
+/// What revocation lists and OCSP answers say, and when they said it.
+pub(crate) mod evidence;
 /// Which algorithm a key is for, and what it can do.
 mod keys;
 mod learning;
@@ -35,6 +39,8 @@ mod rfc4262_tests;
 pub(crate) mod rfc8550_tests;
 /// Ed25519 (RFC 8419) and ML-DSA (RFC 9882) signatures.
 mod signatures;
+#[cfg(test)]
+pub(crate) mod testing;
 /// Identities whose keys are on PKCS#11 tokens (security keys).
 pub mod token;
 /// X25519 key agreement (RFC 8418), which OpenSSL's CMS doesn't do.
