@@ -224,7 +224,7 @@ fn identifiers(headers: &[MailHeader]) -> Vec<u8> {
 /// Where complaints about `raw` go, by the `signatures` on it that
 /// verified. `None` where it asks for none, or nobody vouches for where.
 pub(crate) fn read(raw: &[u8], signatures: &[DkimSignature]) -> Option<Feedback> {
-    let (headers, _) = mailparse::parse_headers(super::arf::compose::header_block(raw)).ok()?;
+    let (headers, _) = mailparse::parse_headers(super::auth::plain_header(raw)?).ok()?;
     let fields = named(&headers, ADDRESS);
     if fields.is_empty() {
         return None;
@@ -238,6 +238,10 @@ pub(crate) fn read(raw: &[u8], signatures: &[DkimSignature]) -> Option<Feedback>
         .ok()?
         .extract_single_info()?;
     let from_domain = a_labels(from.addr.rsplit_once('@')?.1);
+    // The report says it (`Reported-Domain`): nothing but a domain.
+    if !super::mta_sts::is_domain(&from_domain) {
+        return None;
+    }
     // A signature over the start of the text alone vouches for less than
     // what is complained about.
     let signatures: Vec<&DkimSignature> = signatures.iter().filter(|s| !s.partial).collect();

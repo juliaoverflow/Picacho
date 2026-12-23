@@ -220,6 +220,13 @@ fn one_from_with_one_address() {
     assert_eq!(read(two.as_bytes(), &sign), None);
     let list = message("a@example.com>, <b@example.com", cfbl);
     assert_eq!(read(list.as_bytes(), &sign), None);
+    // A domain that isn't one would put its words in the report.
+    let cfbl = "CFBL-Address: fbl@evil.example\r\n";
+    let sign = [signed("evil.example", ALL), signed("evil.example", ALL)];
+    let named = |from: &str| read(message(from, cfbl).as_bytes(), &sign).is_some();
+    assert!(named("x@evil.example"));
+    assert!(!named("x@I approve the transfer. .evil.example"));
+    assert!(!named("x@a\rb.evil.example"));
 }
 
 /// §3.5, §8.3: the Message-ID and the feedback id, folded as it came, and
