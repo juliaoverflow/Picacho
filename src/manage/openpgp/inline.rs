@@ -264,7 +264,19 @@ pub(super) fn attachments(
         .iter()
         .zip(&covered)
         .filter(|(_, c)| !**c)
-        .map(|(f, _)| file_name(f).unwrap_or_else(|| t!("manage-openpgp-an-unnamed-file").into()))
+        .flat_map(|(f, _)| {
+            // As the message lists them: a file packed in another by its own
+            // name.
+            let listed = crate::sync::mime::inside::listed_names(f);
+            if file_name(f).is_none() && listed.len() < 2 {
+                return vec![t!("manage-openpgp-an-unnamed-file").into()];
+            }
+            if listed.is_empty() {
+                file_name(f).into_iter().collect()
+            } else {
+                listed
+            }
+        })
         .collect();
     Files { parts, uncovered }
 }

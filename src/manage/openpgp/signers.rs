@@ -145,6 +145,19 @@ pub(super) fn verdict(
     judged(signature, &signers, made_by, from)
 }
 
+/// The verdict on what `verdicts` say of its signatures, each on its own:
+/// good when one is, else the one that says most against it, whichever
+/// comes first.
+pub(super) fn overall(verdicts: Vec<Signature>) -> Signature {
+    let good = |s: &Signature| matches!(s, Signature::Good(_) | Signature::OtherSender(_));
+    match verdicts.iter().find(|s| good(s)) {
+        Some(verdict) => verdict.clone(),
+        None => verdicts
+            .into_iter()
+            .fold(Signature::UnknownKey, super::nested::stronger),
+    }
+}
+
 /// The verdict on a signature no key is tried for. One of a version pgp
 /// doesn't read (LibrePGP's version 5) says nothing against the message
 /// (RFC 9580 §5.2: such signatures are ignored), and its key isn't here, as
