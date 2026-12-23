@@ -981,3 +981,42 @@ The full test suite ran: 5,577 passed and one failed, `sorting_a_large_inbox_is_
 On the headless desktop, in light and dark: a form filled in and a PDF signed twice, a `.p7s` naming its file while closed, and one beside two files of one name, which couldn't be checked.
 
 Not verified here: the phone's layout, macOS and Windows, and the new translations read by native speakers.
+
+## Signed files: a third review (December 22, 2026)
+
+Its six findings and its notes have tests that failed before their fixes (`third_review_tests.rs`, `hostile_tests.rs`, `crl_files.rs`).
+Nothing added to a PDF is called harmless any more, and the code that compared its revisions is gone.
+`preview_tests.rs` has Picacho's own preview read a PDF whose last section it can't, and show other text than was signed: such a file isn't checked.
+
+Hostile files, before: one kept a processor busy past 50 seconds, and three took 0.8, 1.4 and 2.6 GB.
+Looking through the loops again found another that didn't end (text and comments by the hundred thousand in a signature).
+Now none of the 23 takes over 150 MB, and all but one end within a few seconds unoptimized (the one that looks for ids in a long document 16 times takes about 16).
+
+`mutation_tests.rs` now holds who signed, when, revocation and qualified status against what is said of each file unchanged, and fails where too few signatures still match, as a reader that answers nothing would be.
+It found six things passed over under "covers the whole file": loose text among a signature's unsigned properties, in another signature left out of what is signed, and in a container's other signature file; a stylesheet before a signature that holds its document; a manifest whose own signature no longer matches; and text after a `.p7m`'s end (seen on the desktop, then put into the test).
+Twenty-five minutes on ten processors, 3,515,055 changed files, 1,310,000 of them still with a signature that matches: no crash, none over a second, and nothing said that isn't so.
+
+The 745 test documents of the European Commission's DSS library: two PDFs now aren't checked, as their sections aren't as the format has them (one was made broken on purpose), and 33 signatures in containers with evidence records, or archive timestamps that don't match, now name those as not covered.
+
+On the headless desktop: an 11 MB `.p7m` and a PDF with something added after both its signatures.
+
+## Signed files: a fourth review (December 23, 2026)
+
+Four readings in a row had each found another way for a stranger's file to crash Picacho or keep it busy once its message was opened, so opening one parses nothing any more (`Backend::seem_signed`); **Check Signature** reads a file, on a thread of its own.
+
+The review's findings have tests that failed before their fixes (`fourth_review_tests.rs`, `document_tests.rs`, `hostile_tests.rs`):
+60,000 elements between what one reader takes for a comment and another for CDATA overflowed the stack, and folders in folders ran past 50 seconds;
+hundreds of signatures of a thousand long names took 498 MB, now 2;
+an authority limited to other names, or to websites, vouched for a signer; `lnvoice.pdf` passed for `Invoice.pdf`; judging went on after its time; and XML too large to read was called unsigned.
+Of the 27 hostile files none takes over 200 MB, and unoptimized the slowest takes about 20 seconds.
+
+`mutation_tests.rs` for five minutes on eight processors: 497,076 changed files, nothing said that isn't so, none over 0.2 seconds.
+The 745 test documents of the European Commission's DSS library: the same answers but for two damaged files, now said to be unreadable instead of unsigned.
+The EU's own trusted lists are still read (`PICACHO_EU_LISTS`).
+
+On the headless desktop, with pointer clicks, in light and dark: files that seem to be signed, a PDF and a container checked, the container's files a line each.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,562 passed and one failed, `writes_keep_the_activity_on_until_they_stop`, which waits for a moment when no other test writes; it passes alone.
+
+Not verified here: **Cancel** clicked while a large file is read (a test stops a check through the same action), encrypted mail with a real security key, the phone's layout, macOS and Windows, and the new translations read by native speakers.
