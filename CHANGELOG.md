@@ -3183,6 +3183,12 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Digits show in mail where an emoji font comes first.** On Linux, with the
+  system's fonts set to try an emoji font before any other, mail lost its
+  digits and its spaces grew wide. Text now comes from the first font that has
+  letters and digits, and emoji still from yours.
+- **Settings' bottom corners are round** in the light theme too, and the phone
+  layout shown on a desktop (Settings → Developer) isn't cut off on the right.
 - **Mail from people who use GnuPG opens.** If your key was made with
   GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
   OCB), which Picacho couldn't open. Now it does.

@@ -638,9 +638,7 @@ pub(super) fn decode_image_preview(
             match fonts.upgrade() {
                 Some(db) => db,
                 None => {
-                    let mut db = resvg::usvg::fontdb::Database::new();
-                    db.load_system_fonts();
-                    let db = std::sync::Arc::new(db);
+                    let db = std::sync::Arc::new(crate::display::html::svg_fonts());
                     *fonts = std::sync::Arc::downgrade(&db);
                     db
                 }

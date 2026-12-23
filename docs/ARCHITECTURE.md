@@ -156,7 +156,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Favorites and virtual folders](architecture/favorites-and-virtual-folders.md): `manage/organize.rs`, `display/virtual_folders.rs`, `virtual_folders_tests.rs`
 - [Accessibility](architecture/accessibility.md): `display/rich_editor/a11y.rs`
 - HTML renderer: `display/html/` is a reusable component with no mailbox, database, or MailApp dependencies.
-  `document.rs` owns Blitz layout and vector painting, `view.rs` adapts GPUI input and visible-tile painting, and `resources.rs` is the only resource-loading boundary.
+  `document.rs` owns Blitz layout and vector painting, `fonts.rs` the fonts (a default family that would blank digits, as an emoji font set first does, goes after the first that writes text), `view.rs` adapts GPUI input and visible-tile painting, and `resources.rs` is the only resource-loading boundary.
   The reader supplies HTML and a per-email remote-content policy. Reading defaults live in `manage/reading.rs`;
   both defaults and overrides use Store preferences. See [Picacho-Patches](https://github.com/pinaltech/Picacho-Patches/tree/HEAD/stylo_derive) for the scoped upstream compatibility patch.
 - [Translating mail](architecture/translation.md): `system.rs`, `remote.rs`, `keys.rs`

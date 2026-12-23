@@ -2,6 +2,7 @@
 //! Callers supply HTML and a remote-content policy; this component owns its lifecycle.
 mod accessible;
 mod document;
+mod fonts;
 mod pdf_scene;
 pub mod print;
 /// Windows' print dialog and print system, for Print.
@@ -19,6 +20,7 @@ mod worker;
 // Called at startup, not in tests.
 #[cfg_attr(test, allow(unused_imports))]
 pub use document::warm_up;
+pub(super) use fonts::svg_fonts;
 pub use resources::BlockedTrackers;
 pub use view::{HtmlContextMenu, HtmlLink, HtmlReveal, HtmlView, scroll_to_reveal, thumbnail};
 
