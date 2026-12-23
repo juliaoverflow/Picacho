@@ -132,11 +132,14 @@ fn address(part: &ParsedMail<'_>) -> *const () {
 
 impl Forks {
     pub(crate) fn of(root: &ParsedMail<'_>) -> Self {
+        Self::within(root, MAX_DECODED)
+    }
+    /// `of`, for a message whose BinHex files may take `left` bytes more.
+    pub(super) fn within(root: &ParsedMail<'_>, mut left: usize) -> Self {
         let mut out = Self::default();
         out.find(root);
         let mut leaves = Vec::new();
         super::collect_leaves(root, &mut leaves);
-        let mut left = MAX_DECODED;
         for leaf in leaves {
             if is_binhex(&leaf.ctype.mimetype, &name_of(leaf).unwrap_or_default())
                 && let Ok(text) = leaf.get_body_raw()
@@ -148,6 +151,10 @@ impl Forks {
             }
         }
         out
+    }
+    /// `decodes`, of all of them.
+    pub(super) fn total(&self) -> usize {
+        self.decoded.values().sum()
     }
     /// How many bytes giving the file `leaf` stands for decodes to beyond
     /// its own: BinHex's, which writes repeated bytes in next to nothing.

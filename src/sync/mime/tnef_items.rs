@@ -21,8 +21,8 @@ const EXCEPTION_CLASS: &str = "IPM.OLE.CLASS.{00061055-0000-0000-C000-0000000000
 /// PidTagAttachmentContactPhoto.
 const CONTACT_PHOTO: u16 = 0x7FFF;
 
-/// Classes worth reading every property for.
-fn is_item(class: &str) -> bool {
+/// Whether a message of `class` is an item of Outlook's rather than mail.
+pub(super) fn is_item(class: &str) -> bool {
     let class = class.to_ascii_lowercase();
     [
         "ipm.schedule.meeting.",
@@ -139,6 +139,16 @@ fn scheduling(stream: &Stream<'_>, encoding: &'static Encoding, mail: &Envelope)
 
 /// The iTIP message in winmail.dat `leaf` of the message `mail`.
 pub(crate) fn calendar(leaf: &ParsedMail<'_>, mail: &ParsedMail<'_>) -> Option<String> {
+    with_body(leaf, mail, true)
+}
+
+/// `calendar`, without the message's text for a description, which changes
+/// apart from the meeting.
+pub(super) fn meeting(leaf: &ParsedMail<'_>, mail: &ParsedMail<'_>) -> Option<String> {
+    with_body(leaf, mail, false)
+}
+
+fn with_body(leaf: &ParsedMail<'_>, mail: &ParsedMail<'_>, body: bool) -> Option<String> {
     if !tnef::is_tnef(leaf) {
         return None;
     }
@@ -161,7 +171,7 @@ pub(crate) fn calendar(leaf: &ParsedMail<'_>, mail: &ParsedMail<'_>) -> Option<S
     super::collect_leaves(mail, &mut leaves);
     let body = leaves
         .iter()
-        .find(|l| l.ctype.mimetype == "text/plain" && !super::strip::is_attachment(l))
+        .find(|l| body && l.ctype.mimetype == "text/plain" && !super::strip::is_attachment(l))
         .and_then(|l| l.get_body().ok())
         .unwrap_or_default();
     let envelope = Envelope {

@@ -402,33 +402,260 @@ fn tuta_mail_is_rewritten_through_tuta() -> Result<()> {
 /// inside a message of their own there: "all" leaves them out, and asking
 /// for one says why.
 #[test]
-fn files_inside_a_language_version_are_left_out() {
-    use super::detach::chosen;
-    let file = |name: &str, part: usize| Attachment {
-        name: name.into(),
-        size: 1,
-        mime: "application/octet-stream".into(),
-        part,
-        section: String::new(),
-        encoding: String::new(),
+fn files_inside_a_language_version_are_left_out() -> Result<()> {
+    let pop = Pop::new();
+    let version = |language: &str| {
+        format!(
+            "--m\r\nContent-Language: {language}\r\nContent-Type: message/rfc822\r\n\r\nSubject: {language}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=i\r\n\r\n--i\r\nContent-Type: text/plain\r\n\r\nHi\r\n--i\r\nContent-Type: text/csv; name={language}.csv\r\n\r\n1,2\r\n--i--\r\n"
+        )
     };
-    let nested = file("es.pdf", 1 << 20);
-    assert!(crate::sync::mime::is_nested(nested.part));
-    let mut m = Mail::default();
-    m.set_attachments(vec![file("all.csv", 3), nested.clone()]);
-    m.set_languages(vec![LanguageVersion {
-        tag: "es".into(),
-        translation: String::new(),
-        shown: true,
-    }]);
-    let all = chosen(&m, &[]).unwrap();
-    let names: Vec<_> = all.iter().map(|x| x.name.as_str()).collect();
-    assert_eq!(names, ["all.csv"]);
-    let refused = chosen(&m, std::slice::from_ref(&nested)).unwrap_err();
+    let multilingual = format!(
+        "Content-Type: multipart/multilingual; boundary=m\r\n\r\n--m\r\nContent-Type: text/plain\r\n\r\nPreface\r\n{}{}--m--",
+        version("en"),
+        version("es")
+    );
+    let raw = mixed(&[
+        &multilingual,
+        "Content-Type: text/csv; name=all.csv\r\n\r\n3,4",
+    ]);
+    let m = pop.put("pop:pop:1", &raw);
+    let names: Vec<_> = m.attachments().iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names[1], "all.csv");
+    let refused = pop.delete(&m, &names[..1]).unwrap_err();
     assert_eq!(
         refused.to_string(),
         t!("manage-detach-inside-a-language-version")
     );
-    m.set_attachments(vec![nested]);
-    assert!(chosen(&m, &[]).is_err());
+    let done = pop.b.delete_attachments(&pop.a, &m, &[])?;
+    assert_eq!(done.names, ["all.csv"]);
+    let left = pop.listed("pop:pop:1");
+    assert_eq!(left.attachments().len(), 1);
+    assert!(pop.b.delete_attachments(&pop.a, &left, &[]).is_err());
+    Ok(())
+}
+
+/// A POP3 account in a folder of its own, removed when dropped.
+pub(super) struct Pop {
+    pub(super) b: Backend,
+    pub(super) a: Account,
+    pub(super) dir: std::path::PathBuf,
+}
+impl Pop {
+    pub(super) fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+        let store = crate::manage::store::Store::open(&dir.join("db")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let mut a = Account::new(Provider::Pop3);
+        a.id = "pop".into();
+        Self {
+            b: Backend::new(Arc::new(store)),
+            a,
+            dir,
+        }
+    }
+    pub(super) fn put(&self, id: &str, raw: &[u8]) -> Mail {
+        let m = parse_message(raw, &self.a, id, Folder::Inbox, "INBOX", 0).unwrap();
+        self.b
+            .store
+            .save_messages(std::slice::from_ref(&m))
+            .unwrap();
+        self.b.store.save_raw(id, raw).unwrap();
+        m
+    }
+    pub(super) fn raw(&self, id: &str) -> Vec<u8> {
+        self.b.store.raw(id).unwrap().unwrap()
+    }
+    pub(super) fn listed(&self, id: &str) -> Mail {
+        self.b.store.message(id).unwrap().unwrap()
+    }
+    fn delete(&self, m: &Mail, names: &[&str]) -> Result<detach::Detached> {
+        self.b.delete_attachments(&self.a, m, &named(m, names))
+    }
+    fn detach(&self, m: &Mail, names: &[&str]) -> Result<detach::Detached> {
+        let to = DetachTo::Folder(self.dir.join("out"));
+        self.b.detach_attachments(&self.a, m, &named(m, names), &to)
+    }
+    /// The bytes of each file `m` lists, with its name.
+    pub(super) fn files(&self, m: &Mail) -> Vec<(String, Vec<u8>)> {
+        let of = |x: &Attachment| self.b.attachment(&self.a, m, x.part).unwrap();
+        m.attachments()
+            .iter()
+            .map(|x| (x.name.clone(), of(x)))
+            .collect()
+    }
+}
+impl Drop for Pop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+/// The attachments of `m` with these names: its first with each.
+fn named(m: &Mail, names: &[&str]) -> Vec<Attachment> {
+    let of = |name: &&str| m.attachments().iter().find(|x| x.name == **name);
+    names.iter().map(|n| of(n).unwrap().clone()).collect()
+}
+fn mixed(parts: &[&str]) -> Vec<u8> {
+    let mut out = "From: ana@example.org\r\nSubject: Files\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n".to_owned();
+    for part in parts {
+        out.push_str(&format!("--b\r\n{part}\r\n"));
+    }
+    (out + "--b--\r\n").into_bytes()
+}
+const CAT: &str = "begin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
+
+/// Two files detached from one listing, the second after the message was
+/// rewritten without the first: each file saved is the one listed, and
+/// what goes is what was saved.
+#[test]
+fn a_file_is_detached_from_the_message_as_it_is_now() -> Result<()> {
+    let pop = Pop::new();
+    let text = format!("Content-Type: text/plain\r\n\r\nHello\r\n\r\n{CAT}\r\nBye");
+    let raw = mixed(&[
+        &text,
+        "Content-Type: application/pdf; name=x.pdf\r\n\r\n%PDF-real",
+    ]);
+    let m = pop.put("pop:pop:1", &raw);
+    pop.detach(&m, &["cat.txt"])?;
+    let done = pop.detach(&m, &["x.pdf"])?;
+    assert_eq!(std::fs::read(&done.saved[0])?, b"%PDF-real");
+    let left = pop.listed("pop:pop:1");
+    assert!(left.attachments().is_empty());
+    assert!(left.body.as_deref().unwrap().contains("Bye"));
+    Ok(())
+}
+
+/// The same file removed twice, from one listing: the second time it's
+/// gone, and another of its name, size and type isn't taken for it.
+#[test]
+fn a_file_of_the_same_name_is_never_taken_for_another() -> Result<()> {
+    let file = |bytes: &str| format!("Content-Type: application/pdf; name=a.pdf\r\n\r\n{bytes}");
+    let dog = "begin 644 cat.txt\r\n#1&]G\r\n`\r\nend\r\n";
+    let text = format!("Content-Type: text/plain\r\n\r\n{CAT}\r\n{dog}\r\nBye");
+    for (raw, name, second) in [
+        (
+            mixed(&[
+                "Content-Type: text/plain\r\n\r\nHi",
+                &file("one"),
+                &file("two"),
+            ]),
+            "a.pdf",
+            &b"two"[..],
+        ),
+        (mixed(&[&text]), "cat.txt", b"Dog"),
+    ] {
+        for detach in [false, true] {
+            let pop = Pop::new();
+            let m = pop.put("pop:pop:1", &raw);
+            let remove = |m: &Mail| {
+                if detach {
+                    pop.detach(m, &[name])
+                } else {
+                    pop.delete(m, &[name])
+                }
+            };
+            remove(&m)?;
+            let after = pop.raw("pop:pop:1");
+            assert!(remove(&m).is_err());
+            assert_eq!(pop.raw("pop:pop:1"), after);
+            let left = pop.files(&pop.listed("pop:pop:1"));
+            assert_eq!(left, [(name.to_owned(), second.to_vec())]);
+        }
+    }
+    Ok(())
+}
+
+/// Where an attachment was saved is forgotten once its message is
+/// rewritten: its number is another file's then.
+#[test]
+fn a_saved_file_isnt_opened_for_another() -> Result<()> {
+    let pop = Pop::new();
+    let text = format!("Content-Type: text/plain\r\n\r\n{CAT}");
+    let part = |name: &str| format!("Content-Type: text/plain; name={name}\r\n\r\n{name}");
+    let raw = mixed(&[&text, &part("one.txt"), &part("two.txt"), &part("six.txt")]);
+    let m = pop.put("pop:pop:1", &raw);
+    let saved = pop.dir.join("saved");
+    for x in m.attachments() {
+        let written = pop.b.attachment_to(&pop.a, &m, x.part, &saved)?;
+        let own = pop.dir.join(format!("saved-{}", x.name));
+        std::fs::rename(&saved, &own)?;
+        pop.b.note_saved_attachment(&m, x.part, &own, &written);
+        pop.b.attachment_file(&pop.a, &m, x.part, &x.name)?;
+    }
+    pop.delete(&m, &["cat.txt"])?;
+    let left = pop.listed("pop:pop:1");
+    assert_eq!(left.attachments().len(), 3);
+    for x in left.attachments() {
+        let opened = pop.b.attachment_file(&pop.a, &left, x.part, &x.name)?;
+        assert_eq!(std::fs::read(opened)?, x.name.as_bytes());
+    }
+    Ok(())
+}
+
+/// Two removals at once, from one listing: one after the other, each
+/// either done whole or refused.
+#[test]
+fn removals_of_one_message_wait_for_each_other() -> Result<()> {
+    let pop = Pop::new();
+    let part = |n: usize| format!("Content-Type: text/plain; name=f{n}.txt\r\n\r\nfile {n}");
+    let parts: Vec<String> = (0..8).map(part).collect();
+    let raw = mixed(&parts.iter().map(String::as_str).collect::<Vec<_>>());
+    let m = pop.put("pop:pop:1", &raw);
+    let gone: Vec<usize> = std::thread::scope(|s| {
+        let pop = &pop;
+        let m = &m;
+        let run = |n: usize| s.spawn(move || pop.delete(m, &[&format!("f{n}.txt")]).map(|_| n));
+        let all: Vec<_> = (0..6).map(run).collect();
+        all.into_iter()
+            .filter_map(|t| t.join().unwrap().ok())
+            .collect()
+    });
+    assert!(!gone.is_empty());
+    let left = pop.files(&pop.listed("pop:pop:1"));
+    let expected: Vec<_> = (0..8)
+        .filter(|n| !gone.contains(n))
+        .map(|n| (format!("f{n}.txt"), format!("file {n}").into_bytes()))
+        .collect();
+    assert_eq!(left, expected);
+    Ok(())
+}
+
+/// A file with line feeds of its own beside the one removed stays as it is.
+#[test]
+fn other_files_keep_their_line_endings() -> Result<()> {
+    for encoding in ["binary", "8bit"] {
+        let pop = Pop::new();
+        let own = format!(
+            "Content-Type: application/octet-stream; name=b.bin\r\nContent-Transfer-Encoding: {encoding}\r\n\r\na\nb\n\nc"
+        );
+        let raw = mixed(&[
+            &own,
+            "Content-Type: application/pdf; name=x.pdf\r\n\r\n%PDF",
+        ]);
+        let m = pop.put("pop:pop:1", &raw);
+        pop.delete(&m, &["x.pdf"])?;
+        let left = pop.files(&pop.listed("pop:pop:1"));
+        assert_eq!(left, [("b.bin".to_owned(), b"a\nb\n\nc".to_vec())]);
+    }
+    Ok(())
+}
+
+/// A file taken out of a text signed in the clear: the signature, which
+/// can't match any more, goes too, and that's said.
+#[test]
+fn a_cleartext_signature_goes_with_what_it_covered() -> Result<()> {
+    let pop = Pop::new();
+    let text = format!(
+        "Content-Type: text/plain\r\n\r\nBefore\r\n-----BEGIN PGP SIGNED MESSAGE-----\r\nHash: SHA512\r\n\r\nHello\r\n- - dashed\r\n\r\n{CAT}\r\nBye\r\n-----BEGIN PGP SIGNATURE-----\r\n\r\nabcd\r\n-----END PGP SIGNATURE-----\r\nAfter"
+    );
+    let m = pop.put("pop:pop:1", &mixed(&[&text]));
+    let done = pop.delete(&m, &["cat.txt"])?;
+    assert!(done.unsigned);
+    let left = pop.listed("pop:pop:1");
+    assert!(left.attachments().is_empty());
+    let body = left.body.as_deref().unwrap();
+    assert!(!body.contains("PGP"), "{body}");
+    let lines: Vec<&str> = body.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(lines, ["Before", "Hello", "- dashed", "Bye", "After"]);
+    Ok(())
 }

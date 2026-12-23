@@ -1,5 +1,6 @@
 use crate::manage::model::{Account, Folder, Mail, Provider};
-use crate::sync::mime::strip::{Removal, Stripped, strip};
+use crate::sync::mime::removal::{Pick, contents, remove};
+use crate::sync::mime::strip::Stripped;
 use crate::sync::mime::tnef::tests::{Tnef, carrying, rtf, text_property};
 use crate::sync::mime::{parse_message, part_bytes};
 
@@ -12,21 +13,25 @@ fn read(raw: &[u8]) -> Mail {
 fn names(m: &Mail) -> Vec<&str> {
     m.attachments().iter().map(|a| a.name.as_str()).collect()
 }
-/// `raw` without the attachments named.
-fn without(raw: &[u8], gone: &[&str]) -> Stripped {
+/// `raw` without the attachments named, or why not.
+fn try_without(raw: &[u8], gone: &[&str]) -> anyhow::Result<Stripped> {
     let when = chrono::DateTime::parse_from_rfc3339("2026-11-29T10:30:00+01:00").unwrap();
-    let m = read(raw);
-    let removals: Vec<Removal> = m
+    let held = contents(&mailparse::parse_mail(raw).unwrap());
+    let picks: Vec<Pick> = read(raw)
         .attachments()
         .iter()
         .filter(|a| gone.contains(&a.name.as_str()))
-        .map(|a| Removal {
+        .map(|a| Pick {
             part: a.part,
+            holds: held[&a.part],
             saved_as: None,
         })
         .collect();
-    assert_eq!(removals.len(), gone.len());
-    let out = strip(raw, &removals, &when).unwrap();
+    assert_eq!(picks.len(), gone.len());
+    remove(raw, &picks, &when)
+}
+fn without(raw: &[u8], gone: &[&str]) -> Stripped {
+    let out = try_without(raw, gone).unwrap();
     assert_eq!(out.names, gone);
     let text = String::from_utf8_lossy(&out.raw);
     for name in gone {
@@ -198,5 +203,111 @@ fn boundaries_are_apart_from_the_messages() {
     for _ in 0..200 {
         let out = without(raw.as_bytes(), &["cat.txt"]);
         assert_eq!(names(&read(&out.raw)), ["dog.txt"]);
+    }
+}
+
+/// In a text sent in uuencode itself, the file's block is cut from what
+/// that says, not the text as a whole.
+#[test]
+fn a_file_is_cut_from_a_text_sent_in_uuencode() {
+    let sent = |ctype: &str, inner: &[u8]| {
+        let mut body = String::from("begin 644 text\r\n");
+        for line in inner.chunks(45) {
+            let c = |v: u8| if v == 0 { '`' } else { char::from(v + b' ') };
+            body.push(c(line.len() as u8));
+            for three in line.chunks(3) {
+                let b = |i: usize| three.get(i).copied().unwrap_or(0);
+                for v in [
+                    b(0) >> 2,
+                    (b(0) & 3) << 4 | b(1) >> 4,
+                    (b(1) & 15) << 2 | b(2) >> 6,
+                    b(2) & 63,
+                ] {
+                    body.push(c(v));
+                }
+            }
+            body.push_str("\r\n");
+        }
+        format!(
+            "Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: {ctype}\r\nContent-Transfer-Encoding: x-uuencode\r\n\r\n{body}`\r\nend\r\n"
+        )
+    };
+    let raw = sent(
+        "text/plain",
+        format!("Hello\r\n\r\n{CAT}\r\nBye\r\n").as_bytes(),
+    );
+    let m = read(raw.as_bytes());
+    assert_eq!(names(&m), ["cat.txt"]);
+    let out = without(raw.as_bytes(), &["cat.txt"]);
+    let m = read(&out.raw);
+    assert!(m.attachments().is_empty());
+    assert_eq!(m.body.as_deref().map(str::trim), Some("Hello\r\n\r\nBye"));
+    // winmail.dat sent so, removed itself: its text stays.
+    let stream = Tnef::new(1252)
+        .message(&[text_property(0x1000, "Only here")])
+        .plain_file(b"a.txt", b"first")
+        .build();
+    let raw = sent(TNEF, &stream[..stream.len() - 5]);
+    assert_eq!(names(&read(raw.as_bytes())), ["winmail.dat"]);
+    let m = read(&without(raw.as_bytes(), &["winmail.dat"]).raw);
+    assert_eq!(m.body.as_deref().map(str::trim), Some("Only here"));
+}
+
+/// An unnamed file is called by its place, which another's removal changes.
+#[test]
+fn an_unnamed_file_doesnt_keep_others_from_going() {
+    let stream = Tnef::new(1252)
+        .plain_file(b"report.pdf", b"first")
+        .plain_file(b"", b"unnamed")
+        .build();
+    let raw = carrying(&stream, Some("Hi"), TNEF);
+    let m = read(&raw);
+    assert_eq!(names(&m), ["report.pdf", "attachment-2"]);
+    let out = without(&raw, &["report.pdf"]);
+    let m = read(&out.raw);
+    assert_eq!(m.attachments().len(), 1);
+    assert_eq!(bytes(&out.raw, &m, names(&m)[0]), b"unnamed");
+}
+
+/// winmail.dat isn't removed over files still listed in it: they'd go
+/// without being asked for.
+#[test]
+fn winmail_dat_isnt_removed_with_files_not_chosen() {
+    let stream = Tnef::new(1252)
+        .plain_file(b"a.txt", b"first")
+        .plain_file(b"b.txt", b"second")
+        .build();
+    // Something after them that can't be read.
+    let stream = [stream, vec![2, 1, 2, 3, 4, 5]].concat();
+    let raw = carrying(&stream, Some("Hi"), TNEF);
+    let refused = try_without(&raw, &["winmail.dat"]).unwrap_err().to_string();
+    assert!(
+        refused.contains("a.txt") && refused.contains("b.txt"),
+        "{refused}"
+    );
+    assert!(try_without(&raw, &["winmail.dat", "a.txt"]).is_err());
+    assert!(try_without(&raw, &["winmail.dat", "a.txt", "b.txt"]).is_ok());
+}
+
+fn alternative(html: &str) -> Vec<u8> {
+    format!("Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n\r\n{CAT}\r\n--b\r\nContent-Type: text/html\r\n\r\n{html}\r\n--b--\r\n").into_bytes()
+}
+
+/// A block that is in the HTML version too goes from both, where both hold
+/// the same file; where that can't be told, neither changes.
+#[test]
+fn a_block_in_both_versions_goes_from_both() {
+    let raw = alternative(&format!("<p>Hi</p><pre>{CAT}</pre><p>there</p>"));
+    let out = without(&raw, &["cat.txt"]);
+    let text = String::from_utf8(out.raw.clone()).unwrap();
+    assert!(!text.contains("#0V%T"), "{text}");
+    assert!(text.contains("<p>Hi</p><pre></pre><p>there</p>"), "{text}");
+    assert_eq!(text.matches("Deleted: cat.txt").count(), 2, "one note");
+    for html in [
+        format!("<pre>{}</pre>", CAT.replace("#0V%T", "#1&]G")),
+        format!("<p>{CAT}</p>"),
+    ] {
+        let raw = alternative(&html);
+        assert!(try_without(&raw, &["cat.txt"]).is_err(), "{html}");
     }
 }

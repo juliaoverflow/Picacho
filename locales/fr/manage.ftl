@@ -507,6 +507,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = L'adresse de ce compte
 manage-detach-this-message-has-no-attachments = Ce message n'a pas de pièces jointes.
 manage-detach-inside-a-language-version = Les fichiers à l'intérieur d'une langue du message ne peuvent pas être supprimés.
 
+manage-detach-message-changed = Le message a changé. Rouvrez-le et choisissez de nouveau les fichiers.
+
+manage-detach-saved-copy-differs = La copie enregistrée ne correspond pas à la pièce jointe.
+
 manage-detach-drafts-attachments-are-changed-in-the = Les pièces jointes d'un brouillon se modifient dans le compositeur. Ouvrez le brouillon pour les retirer.
 
 manage-detach-this-message-is-too-large-to = Ce message est trop volumineux (plus de 200 Mo) pour que Picacho le réécrive sans ses pièces jointes.

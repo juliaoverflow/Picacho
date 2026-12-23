@@ -584,6 +584,10 @@ manage-detach-this-message-has-no-attachments = This message has no attachments.
 
 manage-detach-inside-a-language-version = Files inside one language of a message can't be removed.
 
+manage-detach-message-changed = The message has changed. Open it again and choose the files once more.
+
+manage-detach-saved-copy-differs = The saved copy doesn't match the attachment.
+
 manage-detach-drafts-attachments-are-changed-in-the = A draft's attachments are changed in the composer. Open the draft to remove them.
 
 manage-detach-this-message-is-too-large-to = This message is too large (over 200 MB) for Picacho to rewrite without its attachments.

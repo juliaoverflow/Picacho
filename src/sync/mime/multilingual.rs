@@ -234,6 +234,7 @@ pub(super) fn read_language(
         let mut found = Content {
             inline: std::mem::take(&mut out.inline),
             unpacked: out.unpacked,
+            decoded: out.decoded,
             ..Content::default()
         };
         if is_message(part) {
@@ -261,6 +262,7 @@ pub(super) fn read_language(
         }
         out.inline = std::mem::take(&mut found.inline);
         out.unpacked = found.unpacked;
+        out.decoded = found.decoded;
         if found.body.trim().is_empty() && found.html.is_none() {
             continue;
         }

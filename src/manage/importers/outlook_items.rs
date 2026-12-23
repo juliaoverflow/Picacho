@@ -1488,8 +1488,12 @@ fn v(value: &str) -> String {
 }
 
 /// A contact (`IPM.Contact`) as a card, with its picture where it has one.
+/// `None` for one without an email address or phone number.
 pub(super) fn contact(p: &ItemProps, named: &Named, photo: Option<&[u8]>) -> Option<Card> {
-    first_card(&contact_text(p, named, photo)?)
+    first_card(
+        &contact_text(p, named, photo)
+            .filter(|text| text.contains("\r\nEMAIL;") || text.contains("\r\nTEL;"))?,
+    )
 }
 
 fn first_card(text: &str) -> Option<Card> {
@@ -1561,12 +1565,10 @@ fn contact_text(p: &ItemProps, named: &Named, photo: Option<&[u8]>) -> Option<St
         (0x3A1F, "VOICE"),
         (0x3A2E, "VOICE"),
     ];
-    let mut tels = 0;
     for (id, kind) in phones {
         let number = s(id);
         if !number.is_empty() {
             lines.raw(&format!("TEL;TYPE={kind}:{}", v(&number)));
-            tels += 1;
         }
     }
     let org = s(0x3A16);
@@ -1660,7 +1662,9 @@ fn contact_text(p: &ItemProps, named: &Named, photo: Option<&[u8]>) -> Option<St
         ));
     }
     lines.raw("END:VCARD");
-    (!emails.is_empty() || tels > 0).then(|| lines.into_string())
+    let text = lines.into_string();
+    // More than its frame: a name, a number, an address.
+    (!shown.is_empty() || text.lines().count() > 5).then_some(text)
 }
 
 /// The display name and address a one-off entry id names ([MS-OXCDATA]

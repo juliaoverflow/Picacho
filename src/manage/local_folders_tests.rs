@@ -818,7 +818,12 @@ fn a_local_messages_attachments_are_stripped_in_place() -> Result<()> {
     assert_eq!(before.attachments().len(), 2);
     let pdf = before.attachments()[0].clone();
     assert_eq!(pdf.name, "plan.pdf");
-    let stripped = b.delete_local_attachments(&folder, &unique, std::slice::from_ref(&pdf))?;
+    let stripped = b.delete_local_attachments(
+        &folder,
+        &unique,
+        before.attachments(),
+        std::slice::from_ref(&pdf),
+    )?;
     assert_eq!(stripped.names, ["plan.pdf"]);
     assert!(stripped.freed > 0);
     assert!(stripped.saved.is_empty());
@@ -842,8 +847,11 @@ fn a_local_messages_attachments_are_stripped_in_place() -> Result<()> {
     assert_eq!(std::fs::read_dir(dir.join("tmp"))?.count(), 0);
     // None left to take out: refused, the file as it was.
     let photo = after.attachments().to_vec();
-    b.delete_local_attachments(&folder, &unique, &photo)?;
-    assert!(b.delete_local_attachments(&folder, &unique, &[]).is_err());
+    b.delete_local_attachments(&folder, &unique, &photo, &photo)?;
+    assert!(
+        b.delete_local_attachments(&folder, &unique, &[], &[])
+            .is_err()
+    );
     done(b, p)
 }
 
@@ -857,7 +865,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     let out = p.join("out");
     std::fs::create_dir_all(&out)?;
     let to = DetachTo::Folder(out.clone());
-    let failed = b.detach_local_attachments_then(&folder, &unique, &[], &to, &mut |_| {
+    let failed = b.detach_local_attachments_then(&folder, &unique, &[], &[], &to, &mut |_| {
         anyhow::bail!("the folder went away")
     });
     assert!(failed.is_err());
@@ -870,6 +878,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     let changed = b.detach_local_attachments_then(
         &folder,
         &unique,
+        &[],
         &[],
         &DetachTo::Folder(other),
         &mut |saved| {
@@ -891,6 +900,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     let stripped = b.detach_local_attachments_then(
         &folder,
         &unique,
+        &[],
         &[],
         &DetachTo::Folder(saved_to.clone()),
         &mut |saved| shown(saved),
@@ -920,20 +930,59 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
             &other_folder,
             &second,
             &[],
+            &[],
             &DetachTo::File(file.clone()),
             &mut |saved| shown(saved),
         )
         .is_err()
     );
-    let pdf = b.open_local_message(&other_folder, &second)?.attachments()[0].clone();
+    let all = b
+        .open_local_message(&other_folder, &second)?
+        .attachments()
+        .to_vec();
+    let pdf = all[0].clone();
     b.detach_local_attachments_then(
         &other_folder,
         &second,
+        &all,
         &[pdf],
         &DetachTo::File(file.clone()),
         &mut |saved| shown(saved),
     )?;
     assert!(std::fs::read(&file)?.starts_with(b"%PDF-1.4"));
+    done(b, p)
+}
+
+/// Files taken from one listing, one after another: each is found by what
+/// it held, and one that's gone isn't taken for another of its name.
+#[test]
+fn an_old_listing_of_a_local_message_takes_no_other_file() -> Result<()> {
+    let (b, p) = backend()?;
+    let cat = "begin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
+    let raw = format!(
+        "Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n{cat}\r\n--b\r\nContent-Type: text/csv; name=a.csv\r\n\r\n1\r\n--b\r\nContent-Type: text/csv; name=a.csv\r\n\r\n2\r\n--b--\r\n"
+    );
+    let (folder, unique) = local_with(&b, raw.as_bytes())?;
+    let listed = b
+        .open_local_message(&folder, &unique)?
+        .attachments()
+        .to_vec();
+    assert_eq!(listed.len(), 3);
+    b.delete_local_attachments(&folder, &unique, &listed, &listed[..1])?;
+    let to = DetachTo::Folder(p.join("saved"));
+    std::fs::create_dir_all(p.join("saved"))?;
+    let detach = || {
+        let one = std::slice::from_ref(&listed[1]);
+        b.detach_local_attachments_then(&folder, &unique, &listed, one, &to, &mut |s| shown(s))
+    };
+    let detached = detach()?;
+    assert_eq!(std::fs::read(&detached.saved[0])?, b"1");
+    let before = b.local_source(&folder, &unique)?;
+    assert!(detach().is_err());
+    assert_eq!(b.local_source(&folder, &unique)?, before);
+    let left = b.open_local_message(&folder, &unique)?;
+    assert_eq!(left.attachments().len(), 1);
+    assert!(before.windows(5).any(|w| w == b"\r\n2\r\n"));
     done(b, p)
 }
 
@@ -962,7 +1011,10 @@ hQEMA0000000000000AQf/\r\n\
 -----END PGP MESSAGE-----\r\n\
 --e--\r\n";
     let (folder, unique) = local_with(&b, raw)?;
-    assert!(b.delete_local_attachments(&folder, &unique, &[]).is_err());
+    assert!(
+        b.delete_local_attachments(&folder, &unique, &[], &[])
+            .is_err()
+    );
     assert_eq!(b.local_source(&folder, &unique)?, raw);
     done(b, p)
 }

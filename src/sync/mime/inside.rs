@@ -192,10 +192,16 @@ pub(super) fn add_links(links: &[(String, String)], out: &mut Content) {
     for (name, url) in links {
         let shown = if name.is_empty() { url } else { name };
         if let Some(html) = &mut out.html {
+            // A name can be any address: where it really goes is said too.
+            let host = url::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_default();
             html.push_str(&format!(
-                "<p><a href=\"{}\">{}</a></p>",
+                "<p><a href=\"{}\">{}</a> ({})</p>",
                 crate::manage::printing::escape_html(url, true),
-                crate::manage::printing::escape_html(shown, false)
+                crate::manage::printing::escape_html(shown, false),
+                crate::manage::printing::escape_html(&host, false)
             ));
             if out.body.trim().is_empty() {
                 continue;

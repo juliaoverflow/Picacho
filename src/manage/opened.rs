@@ -229,6 +229,24 @@ impl Backend {
             .unwrap_or_default()
     }
 
+    /// Forgets where message `id`'s attachments were saved: once it's
+    /// rewritten, their numbers are other files'.
+    pub(super) fn forget_saved_attachments(&self, id: &str) {
+        let mut saved = self.saved_attachments();
+        let before = saved.len();
+        let own = key(id, 0);
+        let own = own.trim_end_matches('0');
+        saved.retain(|k, _| {
+            !k.strip_prefix(own)
+                .is_some_and(|part| part.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if saved.len() < before
+            && let Ok(json) = serde_json::to_string(&saved)
+        {
+            let _ = self.store.set_preference(SAVED, &json);
+        }
+    }
+
     /// The file `id`'s attachment `part` was saved as, while it still holds
     /// what was saved.
     fn saved_attachment(&self, id: &str, part: usize) -> Option<PathBuf> {

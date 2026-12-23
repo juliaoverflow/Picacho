@@ -1585,9 +1585,10 @@ impl Backend {
         &self,
         folder: &FolderPath,
         unique: &str,
+        listed: &[Attachment],
         attachments: &[Attachment],
     ) -> Result<super::detach::Detached> {
-        self.strip_local(folder, unique, attachments, None)
+        self.strip_local(folder, unique, listed, attachments, None)
     }
 
     /// Saves `attachments` (none: all) of a local message to `to`, calls
@@ -1599,11 +1600,12 @@ impl Backend {
         &self,
         folder: &FolderPath,
         unique: &str,
+        listed: &[Attachment],
         attachments: &[Attachment],
         to: &DetachTo,
         publish: &mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>,
     ) -> Result<super::detach::Detached> {
-        self.strip_local(folder, unique, attachments, Some((to, publish)))
+        self.strip_local(folder, unique, listed, attachments, Some((to, publish)))
     }
 
     /// `delete_local_attachments` and `detach_local_attachments_then`.
@@ -1615,11 +1617,14 @@ impl Backend {
         &self,
         folder: &FolderPath,
         unique: &str,
+        shown: &[Attachment],
         attachments: &[Attachment],
         detach: Option<(&DetachTo, Publish<'_>)>,
     ) -> Result<super::detach::Detached> {
         use super::detach::{self as d, Detached};
-        use crate::sync::mime::strip::{self, Removal};
+        let key = format!("{}/{unique}", dir_key(&self.local_dir(folder)?));
+        let one = self.account_lock(&format!("removal {key}"));
+        let _alone = one.lock().unwrap();
         let dir = self.local_dir(folder)?;
         let found = locate(&dir, &[unique.to_owned()])
             .remove(unique)
@@ -1647,85 +1652,41 @@ impl Backend {
             .unwrap_or_else(|_| raw.clone());
         let id = mail_id(folder, unique);
         let listed = parse_message(&plain, &reader, &id, Folder::Inbox, "", 0)?;
-        let chosen = d::chosen(&listed, attachments)?;
-        let mut removals = Vec::with_capacity(chosen.len());
-        for attachment in &chosen {
-            removals.push(Removal {
-                part: d::same_attachment(&listed, attachment)?,
-                saved_as: None,
-            });
-        }
+        let found = removal::find(&key, &listed, &plain, shown, attachments)?;
+        let before = removal::files(&listed, &plain)?;
         drop(listed);
-        // Opened to something else: each part must be the same in the
-        // file itself, or it can't be taken out of it.
-        if plain != raw {
-            d::same_parts(&raw, &plain, &removals)?;
-        }
         let mut saved = Vec::new();
+        let mut places = Vec::new();
         if let Some((to, publish)) = detach {
-            let names = || {
-                chosen
-                    .iter()
-                    .map(|x| x.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            let paths: Vec<PathBuf> = match to {
-                DetachTo::File(path) => {
-                    ensure!(
-                        chosen.len() == 1,
-                        t!("manage-detach-choose-a-folder-for-several-attachments")
-                    );
-                    vec![path.clone()]
-                }
-                DetachTo::Folder(into) => {
-                    ensure!(into.is_dir(), t!("manage-detach-the-folder-isnt-there"));
-                    crate::manage::attachments::file_names(
-                        chosen.iter().map(|x| x.name.as_str()),
-                        into,
-                    )
-                }
-            };
-            {
-                let parsed = mailparse::parse_mail(&plain)?;
-                for ((attachment, removal), path) in chosen.iter().zip(&removals).zip(&paths) {
-                    let failed = || {
-                        t!(
-                            "manage-detach-couldnt-save-nothing-was-removed",
-                            name = attachment.name.as_str()
-                        )
-                    };
-                    let bytes = crate::sync::mime::part_bytes(&parsed, removal.part)
-                        .with_context(failed)?;
-                    // A file of the person's choosing replaces what they
-                    // chose; one named in a folder is always a new file.
-                    let fresh = matches!(to, DetachTo::Folder(_));
-                    write_whole(path, &bytes, fresh).with_context(failed)?;
-                    // Saved as any attachment saved is: marked as from the internet.
-                    super::opened::mark_from_internet(path);
-                    saved.push(path.clone());
-                }
+            let names = found.iter().map(|x| x.attachment.name.as_str());
+            let parsed = mailparse::parse_mail(&plain)?;
+            // A file of the person's choosing replaces what they chose; one
+            // named in a folder is always a new file.
+            let fresh = matches!(to, DetachTo::Folder(_));
+            for (x, path) in found.iter().zip(removal::paths(to, names)?) {
+                crate::sync::mime::part_bytes(&parsed, x.attachment.part)
+                    .and_then(|bytes| write_whole(&path, &bytes, fresh))
+                    .and_then(|()| removal::on_disk(&path, &x.holds))
+                    .map_err(|e| removal::not_saved(std::slice::from_ref(x), e))?;
+                // Saved as any attachment saved is: marked as from the internet.
+                super::opened::mark_from_internet(&path);
+                saved.push(path);
             }
-            let places = publish(&saved).map_err(|e| {
-                e.context(t!(
-                    "manage-detach-couldnt-save-nothing-was-removed",
-                    name = names()
-                ))
-            })?;
-            ensure!(
-                places.len() == saved.len(),
-                t!(
-                    "manage-detach-couldnt-save-nothing-was-removed",
-                    name = names()
-                )
-            );
-            for (removal, place) in removals.iter_mut().zip(places) {
-                removal.saved_as = Some(place);
-            }
+            places = removal::published(&found, &saved, publish)?;
         }
+        let opened = plain != raw;
         drop(plain);
-        let now = chrono::Local::now().fixed_offset();
-        let stripped = strip::strip(&raw, &removals, &now)?;
+        let picks = removal::picks(&found, places);
+        let when = chrono::Local::now().fixed_offset();
+        let stripped = crate::sync::mime::removal::remove(&raw, &picks, &when).map_err(|e| {
+            if opened {
+                e.context(t!(
+                    "manage-detach-attachments-cant-be-removed-from-encrypted"
+                ))
+            } else {
+                e
+            }
+        })?;
         let freed = raw.len().saturating_sub(stripped.raw.len()) as u64;
         drop(raw);
         // Sealed as it was if it must stay so, else as files are now.
@@ -1742,6 +1703,7 @@ impl Backend {
             );
             replace_file(&dir, &now.path, &bytes)?;
         }
+        removal::rewritten(&key, before);
         // Listed again from the file.
         self.store
             .update_local_index(&dir_key(&dir), &[], &[unique.to_owned()])?;

@@ -609,7 +609,7 @@ fn files_kept_elsewhere_are_links_only_on_the_web() {
     let m = read_mail(html.as_bytes());
     assert!(
         m.html.as_deref().unwrap().ends_with(
-            "<p><a href=\"https://example.org/d/1?a=1&amp;b=%222\">Q3 &lt;plan&gt;.docx</a></p>"
+            "<p><a href=\"https://example.org/d/1?a=1&amp;b=%222\">Q3 &lt;plan&gt;.docx</a> (example.org)</p>"
         ),
         "{:?}",
         m.html

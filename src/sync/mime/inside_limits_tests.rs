@@ -130,3 +130,81 @@ fn a_text_only_winmail_dat_has_never_vanishes() {
     assert_eq!(m.html.as_deref(), Some("<p>Rich</p>"));
     assert!(m.attachments().is_empty());
 }
+
+/// A text winmail.dat has beside one the message says first, or beside
+/// another winmail.dat's: what isn't shown is listed.
+#[test]
+fn a_text_after_the_messages_own_never_vanishes() {
+    let ctype = "application/ms-tnef; name=winmail.dat";
+    let stream = |text: &str| {
+        Tnef::new(1252)
+            .message(&[text_property(0x1000, text)])
+            .plain_file(b"a.txt", b"first")
+            .build()
+    };
+    let notice = |text: &str| format!("Content-Type: text/plain\r\n\r\n{text}");
+    let raw = mixed(&[
+        notice("This is the list."),
+        encoded(ctype, &stream("The terms are strict.")),
+    ]);
+    let m = read(&raw);
+    assert_eq!(names(&m), ["a.txt", "winmail.dat"]);
+    check(&raw, &m);
+    // The same words, set otherwise, are said.
+    let raw = mixed(&[
+        notice("* The terms\r\nare <https://example.org> strict."),
+        encoded(ctype, &stream("The terms are strict.")),
+    ]);
+    assert_eq!(names(&read(&raw)), ["a.txt"]);
+    let raw = mixed(&[
+        encoded(ctype, &stream("First text")),
+        encoded(ctype, &stream("Second text")),
+    ]);
+    let m = read(&raw);
+    assert_eq!(m.body.as_deref().map(str::trim), Some("First text"));
+    assert_eq!(names(&m), ["a.txt", "a.txt", "winmail.dat"]);
+}
+
+/// BinHex is counted over all of a multilingual message's versions.
+#[test]
+fn versions_in_other_languages_share_the_binhex_limit() {
+    let one = mac::MAX_DECODED / 5 * 2;
+    let file = String::from_utf8(hqx_file(b"zeros", b"BINA", &vec![0; one])).unwrap();
+    let hqx = format!("Content-Type: application/mac-binhex40; name=z.hqx\r\n\r\n{file}");
+    let mut raw = "Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/multilingual; boundary=m\r\n\r\n--m\r\nContent-Type: text/plain\r\n\r\nHi\r\n".to_owned();
+    for language in ["en", "es", "de", "ja", "fr"] {
+        raw.push_str(&format!("--m\r\nContent-Language: {language}\r\nContent-Type: message/rfc822\r\n\r\nSubject: s\r\nMIME-Version: 1.0\r\n{hqx}\r\n"));
+    }
+    raw.push_str("--m--\r\n");
+    let parsed = mailparse::parse_mail(raw.as_bytes()).unwrap();
+    let mut found = Content::default();
+    super::super::read_content(
+        &parsed,
+        true,
+        ReadAs::default(),
+        0,
+        &|_, i| Some(i),
+        &mut found,
+    );
+    assert!(found.decoded <= mac::MAX_DECODED, "{}", found.decoded);
+    assert!(found.decoded > 0);
+}
+
+/// A linked file says where it is beside its name, in HTML too.
+#[test]
+fn a_link_says_its_host() {
+    let mut content = Content {
+        html: Some("<p>Hi</p>".into()),
+        ..Content::default()
+    };
+    let link = (
+        "https://bank.com/a.pdf".to_owned(),
+        "https://evil.example/x".to_owned(),
+    );
+    add_links(&[link], &mut content);
+    let html = content.html.unwrap();
+    assert!(
+        html.ends_with("https://bank.com/a.pdf</a> (evil.example)</p>"),
+        "{html}"
+    );
+}

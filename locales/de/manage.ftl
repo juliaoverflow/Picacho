@@ -498,6 +498,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = Die Adresse dieses Kon
 manage-detach-this-message-has-no-attachments = Diese Nachricht hat keine Anhänge.
 manage-detach-inside-a-language-version = Dateien in einer Sprachfassung einer Nachricht lassen sich nicht entfernen.
 
+manage-detach-message-changed = Die Nachricht hat sich geändert. Öffnen Sie sie erneut und wählen Sie die Dateien noch einmal aus.
+
+manage-detach-saved-copy-differs = Die gesicherte Kopie stimmt nicht mit dem Anhang überein.
+
 manage-detach-drafts-attachments-are-changed-in-the = Die Anhänge eines Entwurfs werden beim Verfassen geändert. Öffnen Sie den Entwurf, um sie zu entfernen.
 
 manage-detach-this-message-is-too-large-to = Diese Nachricht ist zu groß (über 200 MB), als dass Picacho sie ohne ihre Anhänge neu schreiben könnte.

@@ -480,6 +480,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = 此账号的地址没�
 manage-detach-this-message-has-no-attachments = 此邮件没有附件。
 manage-detach-inside-a-language-version = 邮件某一语言版本中的文件无法移除。
 
+manage-detach-message-changed = 邮件已更改。请重新打开邮件，再次选择文件。
+
+manage-detach-saved-copy-differs = 保存的副本与附件不一致。
+
 manage-detach-drafts-attachments-are-changed-in-the = 草稿的附件要在撰写窗口中变更。请打开草稿以移除附件。
 
 manage-detach-this-message-is-too-large-to = 此邮件太大（超过 200 MB），Picacho 无法在不含附件的情况下重写。

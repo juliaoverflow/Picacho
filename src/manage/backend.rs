@@ -173,6 +173,8 @@ pub mod proton_contacts;
 pub mod proton_extras;
 #[path = "proton_security.rs"]
 pub mod proton_security;
+#[path = "removal.rs"]
+mod removal;
 #[path = "reply_files.rs"]
 pub mod reply_files;
 #[path = "sender_pictures.rs"]
