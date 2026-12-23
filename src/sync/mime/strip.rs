@@ -18,7 +18,7 @@
 //!
 //! A file packed inside a part (winmail.dat, uuencoded text) is taken out
 //! of it, and its note put after what's left of the part (`repack`).
-use super::{NESTED, collect_leaves, is_nested, multilingual, repack, tnef};
+use super::{NESTED, collect_leaves, is_nested, multilingual, repack};
 use anyhow::{Context as _, Result, bail, ensure};
 use mailparse::{MailHeaderMap as _, ParsedMail};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -441,45 +441,48 @@ pub(crate) fn strip(
     }
     let eol = line_ending(raw);
     let own_text = own_text(&leaves);
-    let mut names: Vec<(usize, String)> = chosen
-        .iter()
-        .map(|(leaf, r)| (leaf.raw_bytes.as_ptr() as usize, r.name.clone()))
-        .collect();
-    let mut replaced = HashMap::new();
+    let boundaries = repack::Boundaries::of(&parsed);
+    let mut names: Vec<(usize, String)> = Vec::new();
+    let mut replaced: HashMap<usize, Vec<Vec<u8>>> = HashMap::new();
     let mut notes = 0;
     for (outer, mut files) in packed {
         let leaf = leaves[outer];
-        // The part itself goes too: nothing to write again.
-        if chosen.iter().any(|(l, _)| std::ptr::eq(*l, leaf)) {
-            continue;
-        }
         files.sort_by_key(|(inner, _)| *inner);
-        let places: Vec<usize> = files.iter().map(|(inner, _)| *inner).collect();
-        let root = std::ptr::eq(leaf, &parsed);
-        let rest = repack::without(leaf, &places, root, eol, &own_text)
-            .with_context(|| t!("sync-mime-the-message-couldnt-be-rewritten"))?;
-        let mut parts = match rest {
-            repack::Rest::Part(part) => vec![part],
-            repack::Rest::Nothing => Vec::new(),
+        // The part itself goes too: there's only its own note to add.
+        let mut parts = if chosen.iter().any(|(l, _)| std::ptr::eq(*l, leaf)) {
+            Vec::new()
+        } else {
+            let places: Vec<usize> = files.iter().map(|(inner, _)| *inner).collect();
+            let root = std::ptr::eq(leaf, &parsed);
+            let rest = repack::without(leaf, &places, root, eol, &own_text)
+                .with_context(|| t!("sync-mime-the-message-couldnt-be-rewritten"))?;
+            match rest {
+                repack::Rest::Part(part) => vec![part],
+                repack::Rest::Nothing => Vec::new(),
+            }
         };
         for (_, removed) in &files {
             names.push((leaf.raw_bytes.as_ptr() as usize, removed.name.clone()));
             parts.push(note(removed, when, eol));
             notes += 1;
         }
-        replaced.insert(address(leaf), repack::mixed(parts, eol));
+        replaced.insert(address(leaf), parts);
     }
     // winmail.dat itself removed: a text only it has stays, as the message's.
     for (leaf, removed) in &chosen {
-        if !tnef::is_tnef(leaf) {
-            continue;
-        }
-        let mut parts = repack::own_texts(leaf, eol, &own_text);
-        if !parts.is_empty() {
+        names.push((leaf.raw_bytes.as_ptr() as usize, removed.name.clone()));
+        let mut parts = repack::own_texts(leaf, eol, &own_text, &boundaries);
+        let within = replaced.remove(&address(leaf)).unwrap_or_default();
+        if !parts.is_empty() || !within.is_empty() {
+            parts.extend(within);
             parts.push(note(removed, when, eol));
-            replaced.insert(address(leaf), repack::mixed(parts, eol));
+            replaced.insert(address(leaf), parts);
         }
     }
+    let replaced: HashMap<usize, Vec<u8>> = replaced
+        .into_iter()
+        .map(|(leaf, parts)| (leaf, repack::mixed(parts, eol, &boundaries)))
+        .collect();
     names.sort_by_key(|(at, _)| *at);
     let names = names.into_iter().map(|(_, name)| name).collect();
     chosen.sort_by_key(|(leaf, _)| leaf.raw_bytes.as_ptr() as usize);
@@ -561,6 +564,20 @@ pub(crate) fn strip(
         removed_after >= removed_before + plan.removed.len() + notes,
         t!("sync-mime-the-message-couldnt-be-rewritten")
     );
+    // What was made for a part is read as it was made.
+    let bodies: HashSet<&[u8]> = after
+        .iter()
+        .map(|l| repack::written(l).trim_ascii_end())
+        .collect();
+    for made in plan.replaced.values() {
+        let made = mailparse::parse_mail(made)?;
+        let mut leaves = Vec::new();
+        collect_leaves(&made, &mut leaves);
+        let whole = leaves
+            .iter()
+            .all(|leaf| bodies.contains(repack::written(leaf).trim_ascii_end()));
+        ensure!(whole, t!("sync-mime-the-message-couldnt-be-rewritten"));
+    }
     Ok(Stripped {
         raw: out,
         names,

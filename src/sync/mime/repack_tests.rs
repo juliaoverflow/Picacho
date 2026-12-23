@@ -113,6 +113,20 @@ fn removing_the_part_keeps_a_text_only_it_has() {
     assert_eq!(m.body.as_deref().map(str::trim), Some("Año nuevo"));
 }
 
+/// All that a stream cut short lists, deleted at once: each has its note.
+#[test]
+fn winmail_dat_goes_with_the_files_listed_beside_it() {
+    let stream = Tnef::new(1252)
+        .plain_file(b"a.txt", b"first")
+        .plain_file(b"b.txt", b"second")
+        .build();
+    let raw = carrying(&stream[..stream.len() - 5], Some("Hi"), TNEF);
+    let out = without(&raw, &["a.txt", "winmail.dat"]);
+    let m = read(&out.raw);
+    assert!(m.attachments().is_empty());
+    assert_eq!(m.body.as_deref().map(str::trim), Some("Hi"));
+}
+
 const CAT: &str = "begin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
 const DOG: &str = "begin 644 dog.txt\r\n#1&]G\r\n`\r\nend\r\n";
 
@@ -172,4 +186,17 @@ fn a_signature_over_the_part_goes() {
     let m = read(&out.raw);
     assert!(m.attachments().is_empty());
     assert_eq!(m.body.as_deref().map(str::trim), Some("Hi"));
+}
+
+/// A part made for a message never takes a boundary that one of the
+/// message's starts: the parts around it would end there.
+#[test]
+fn boundaries_are_apart_from_the_messages() {
+    let raw = format!(
+        "Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: text/plain\r\n\r\nHi\r\n\r\n{CAT}\r\n{DOG}\r\n--a--\r\n"
+    );
+    for _ in 0..200 {
+        let out = without(raw.as_bytes(), &["cat.txt"]);
+        assert_eq!(names(&read(&out.raw)), ["dog.txt"]);
+    }
 }

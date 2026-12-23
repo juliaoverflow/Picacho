@@ -112,15 +112,19 @@ fn with_body(leaf: &ParsedMail<'_>, body: &Encoded, root: bool, eol: &str) -> Op
     Some(out)
 }
 
-/// The header fields of `leaf` whose names (lowercase) `keep` takes, as
-/// they were written.
-pub(super) fn fields(leaf: &ParsedMail<'_>, keep: &dyn Fn(&str) -> bool) -> Option<Vec<u8>> {
-    let body = match leaf.get_body_encoded() {
+/// `leaf`'s body as it's written.
+pub(super) fn written<'a>(leaf: &'a ParsedMail<'a>) -> &'a [u8] {
+    match leaf.get_body_encoded() {
         Body::Base64(b) | Body::QuotedPrintable(b) => b.get_raw(),
         Body::SevenBit(b) | Body::EightBit(b) => b.get_raw(),
         Body::Binary(b) => b.get_raw(),
-    };
-    let end = leaf.raw_bytes.len().checked_sub(body.len())?;
+    }
+}
+
+/// The header fields of `leaf` whose names (lowercase) `keep` takes, as
+/// they were written.
+pub(super) fn fields(leaf: &ParsedMail<'_>, keep: &dyn Fn(&str) -> bool) -> Option<Vec<u8>> {
+    let end = leaf.raw_bytes.len().checked_sub(written(leaf).len())?;
     let mut out = Vec::new();
     let mut keeping = false;
     for line in leaf.raw_bytes[..end].split_inclusive(|&b| b == b'\n') {
@@ -139,12 +143,37 @@ pub(super) fn fields(leaf: &ParsedMail<'_>, keep: &dyn Fn(&str) -> bool) -> Opti
     Some(out)
 }
 
+/// Boundaries for parts made for a message: none of its own starts one, as
+/// that would end the part around it (RFC 2046 §5.1.1).
+pub(super) struct Boundaries(Vec<String>);
+impl Boundaries {
+    pub(super) fn of(message: &ParsedMail<'_>) -> Self {
+        fn collect(part: &ParsedMail<'_>, out: &mut Vec<String>) {
+            out.extend(part.ctype.params.get("boundary").cloned());
+            for inner in &part.subparts {
+                collect(inner, out);
+            }
+        }
+        let mut taken = Vec::new();
+        collect(message, &mut taken);
+        taken.retain(|b| b.len() <= 32);
+        Self(taken)
+    }
+    fn next(&self) -> String {
+        let new = || uuid::Uuid::new_v4().simple().to_string();
+        std::iter::repeat_with(new)
+            .take(1_000)
+            .find(|b| !self.0.iter().any(|taken| b.starts_with(taken.as_str())))
+            .unwrap_or_else(new)
+    }
+}
+
 /// `parts` in a multipart/mixed, or the one there is.
-pub(super) fn mixed(mut parts: Vec<Vec<u8>>, eol: &str) -> Vec<u8> {
+pub(super) fn mixed(mut parts: Vec<Vec<u8>>, eol: &str, boundaries: &Boundaries) -> Vec<u8> {
     if parts.len() == 1 {
         return parts.remove(0);
     }
-    let boundary = uuid::Uuid::new_v4().simple().to_string();
+    let boundary = boundaries.next();
     let mut out =
         format!("Content-Type: multipart/mixed; boundary=\"{boundary}\"{eol}{eol}").into_bytes();
     for part in parts {
@@ -162,6 +191,7 @@ pub(super) fn own_texts(
     leaf: &ParsedMail<'_>,
     eol: &str,
     own_text: &dyn Fn(&str) -> bool,
+    boundaries: &Boundaries,
 ) -> Vec<Vec<u8>> {
     let Some(bytes) = tnef::is_tnef(leaf)
         .then(|| leaf.get_body_raw().ok())
@@ -189,7 +219,7 @@ pub(super) fn own_texts(
     match texts.len() {
         0 | 1 => texts,
         _ => {
-            let mixed = mixed(texts, eol);
+            let mixed = mixed(texts, eol, boundaries);
             let text = String::from_utf8_lossy(&mixed);
             vec![
                 text.replacen("multipart/mixed", "multipart/alternative", 1)
