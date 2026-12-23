@@ -17,6 +17,10 @@ same version in `Cargo.toml`.
   mail server snoozes mail itself (IMAP's SNOOZE), Picacho hands it over and
   the server brings it back at its time. Snooze until another time works the
   same way. On other servers nothing changes.
+- **Filters can snooze mail.** Where the server allows it (Sieve's `snooze`),
+  a filter can keep mail out of the way until a time of day, on the days you
+  choose. With a folder too, the mail comes back there. Scripts written by
+  hand can use it as well.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you

@@ -2720,3 +2720,11 @@ sync-oauth-step-up-sign-in-again = The server wants a newer or stronger sign-in.
 sync-oauth-step-up-still-refused = The server still doesn't accept this sign-in. Ask its administrator what it needs.
 
 sync-oauth-step-up-unmet = The sign-in service can't sign you in the way the server wants. Ask your administrator.
+
+sync-sieve-enter-the-time-mail-comes-back = Enter the time mail comes back, such as 08:00.
+
+sync-sieve-this-server-cant-snooze = This server can't snooze mail from a filter.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = A filter can't refuse mail and snooze it too.
+
+sync-sieve-parse-snooze-takes-times = “snooze” takes one list of times.

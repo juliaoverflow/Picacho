@@ -1833,3 +1833,11 @@ sync-sieve-this-server-cant-add-invitations = لا يستطيع هذا الخا�
 sync-sieve-only-one-filter-can-add = يمكن لعامل تصفية واحد فقط إضافة الدعوات إلى التقويم.
 
 sync-sieve-a-filter-that-refuses-mail = لا يمكن لعوامل التصفية رفض البريد وإضافة الدعوات إلى التقويم معًا.
+
+sync-sieve-enter-the-time-mail-comes-back = أدخل وقت عودة البريد، مثل 08:00.
+
+sync-sieve-this-server-cant-snooze = لا يستطيع هذا الخادم جعل البريد يغفو من عامل تصفية.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = لا يمكن لعامل تصفية أن يرفض البريد ويجعله يغفو معًا.
+
+sync-sieve-parse-snooze-takes-times = يأخذ «snooze» قائمة أوقات واحدة.

@@ -1937,6 +1937,10 @@ Later additions:
 - An `elsif` is read as a rule only where each branch before it is a rule that stops; otherwise it applies to less mail than the rule would.
 - Sieve `environment` (RFC 5183, `sync/sieve_environment.rs`): its name, keys, match type and comparator are checked, any item's name is allowed (§4), and it is never read as a rule.
   The editor offers none: most items are the same for all of an account's mail, and `remote-host` and `remote-ip` usually name the provider's own relay.
+- Sieve `snooze` (draft-ietf-extra-email-snooze §5, `sync/sieve_snooze.rs`): `Act::Snooze` writes `snooze [:weekdays […]] [:tzid "…"] "hh:mm:ss";`.
+  A rule that also moves mail to a folder writes that folder as the snooze's `:mailbox` (with `:create`, `:mailboxid` or `:specialuse` as `fileinto` has them) and no `fileinto`.
+  A rule can't both refuse and snooze.
+  Several times, seconds, `:addflags` and `:removeflags` are left to scripts written by hand, whose arguments are checked.
 - Sieve `redirect-dsn` (RFC 6009, `sync/sieve_delivery.rs`): `Rule::no_failure_notices` writes `redirect [:copy] :notify "NEVER" "address";`, only where the server lists the extension; Gmail, Microsoft 365 and Exchange refuse such a rule.
   Another app's `redirect` is read as a rule only with one address, `:copy` and `:notify "NEVER"`, the same for every `redirect` in the rule; `:ret`, other `:notify` values, `:bytimerelative`, `:bytimeabsolute`, `:bymode`, `:bytrace` and unknown tags leave it out, as do the envelope parts of `envelope-dsn` and `envelope-deliverby`.
   In a script written by hand their values and combinations are checked: no address part with the new envelope parts, `:zone` as `+hhmm`, one time limit, and `:bymode` or `:bytrace` only with one.

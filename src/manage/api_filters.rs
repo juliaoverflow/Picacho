@@ -326,6 +326,7 @@ fn act_gmail(
         Act::Reject(_) => return Err(unsupported("Gmail", t!("filters-act-refuse"))),
         Act::Calendar(_) => return Err(unsupported("Gmail", t!("filters-act-calendar"))),
         Act::Notify(_) => return Err(unsupported("Gmail", t!("filters-notify"))),
+        Act::Snooze(_) => return Err(unsupported("Gmail", t!("filters-snooze"))),
         Act::Label(name) => add(&mut f.add_labels, label_id(name)),
     }
     Ok(())
@@ -610,6 +611,7 @@ pub(super) fn graph_rules(rules: &[Rule], folders: &[MailFolder]) -> Result<Vec<
                     return Err(unsupported(SERVICE, t!("filters-act-calendar")));
                 }
                 Act::Notify(_) => return Err(unsupported(SERVICE, t!("filters-notify"))),
+                Act::Snooze(_) => return Err(unsupported(SERVICE, t!("filters-snooze"))),
                 Act::Label(name) => set("assignCategories", json!([name]))?,
             }
         }

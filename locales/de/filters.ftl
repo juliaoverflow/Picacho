@@ -335,3 +335,16 @@ filters-no-failure-notices = Keine Fehlermeldungen
 filters-no-failure-notices-caption = Kann eine Mail an diese Adresse nicht zugestellt werden, erfährt es niemand.
 
 filters-act-without-failure-notices = { $action }, ohne Fehlermeldungen
+
+# A filter's action, on a button
+filters-snooze = Zurückstellen
+
+filters-snooze-time = Uhrzeit, etwa 08:00
+
+filters-snooze-caption = E-Mails warten unter „Zurückgestellt“ bis zu dieser Uhrzeit an einem der gewählten Tage, ohne Auswahl an jedem Tag. Ist auch ein Ordner gewählt, kommen sie dorthin zurück.
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = bis { $time } zurückstellen
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = bis { $time } zurückstellen ({ $days })

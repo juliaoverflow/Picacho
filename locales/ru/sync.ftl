@@ -2810,3 +2810,11 @@ sync-sieve-this-server-cant-add-invitations = Этот сервер не мож�
 sync-sieve-only-one-filter-can-add = Добавлять приглашения в календарь может только один фильтр.
 
 sync-sieve-a-filter-that-refuses-mail = Фильтры не могут одновременно отклонять почту и добавлять приглашения в календарь.
+
+sync-sieve-enter-the-time-mail-comes-back = Введите время, когда письма вернутся, например 08:00.
+
+sync-sieve-this-server-cant-snooze = Этот сервер не может откладывать письма фильтром.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = Фильтр не может одновременно отклонять и откладывать письма.
+
+sync-sieve-parse-snooze-takes-times = Для «snooze» нужен один список времени.

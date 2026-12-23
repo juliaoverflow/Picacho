@@ -333,3 +333,16 @@ filters-no-failure-notices = Без уведомлений о недоставк
 filters-no-failure-notices-caption = Если письмо не удастся доставить на этот адрес, никто об этом не узнает.
 
 filters-act-without-failure-notices = { $action }, без уведомлений о недоставке
+
+# A filter's action, on a button
+filters-snooze = Отложить
+
+filters-snooze-time = Время, например 08:00
+
+filters-snooze-caption = Письма ждут в «Отложенных» до этого времени в один из выбранных дней, а если дни не выбраны — в любой день. Если выбрана и папка, письма вернутся в неё.
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = отложить до { $time }
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = отложить до { $time } ({ $days })

@@ -2747,3 +2747,11 @@ sync-sieve-this-server-cant-add-invitations = このサーバーはフィルタ�
 sync-sieve-only-one-filter-can-add = 招待をカレンダーに追加できるフィルターは1つだけです。
 
 sync-sieve-a-filter-that-refuses-mail = フィルターでメールの拒否と招待のカレンダー追加を同時に行うことはできません。
+
+sync-sieve-enter-the-time-mail-comes-back = メールが戻る時刻を入力してください（例: 08:00）。
+
+sync-sieve-this-server-cant-snooze = このサーバーはフィルターでメールをスヌーズできません。
+
+sync-sieve-a-filter-cant-refuse-and-snooze = 1 つのフィルターで拒否とスヌーズを同時に行うことはできません。
+
+sync-sieve-parse-snooze-takes-times = 「snooze」には時刻のリストを 1 つ指定します。

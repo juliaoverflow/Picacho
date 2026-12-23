@@ -2,7 +2,7 @@
 //! 5804) and the Sieve script (RFC 5228, vacation RFC 5230, imap4flags RFC
 //! 5232, mailboxid RFC 9042, processcalendar RFC 9671, extlists RFC 6134 in
 //! `sieve_lists`, enotify RFC 5435 in `sieve_notify`, redirect-dsn RFC 6009
-//! in `sieve_delivery`) that Picacho writes
+//! in `sieve_delivery`, snooze in `sieve_snooze`) that Picacho writes
 //! for its rules.
 //!
 //! Picacho keeps its rules in a script of its own, `picacho`, whose first
@@ -20,6 +20,7 @@
 //! extensions it requires (`sieve_parse::check`) and the server checks
 //! the rest (CHECKSCRIPT).
 pub use super::sieve_notify::Notice;
+pub use super::sieve_snooze::Snooze;
 use crate::sync::{sasl, wire::Wire};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -208,6 +209,9 @@ pub enum Act {
     Calendar(CalendarOptions),
     /// Another address is told of it by mail (`notify`, RFC 5436).
     Notify(Notice),
+    /// Out of the way until a time of day, then back in the inbox, or in
+    /// the folder the same rule names (`snooze`).
+    Snooze(Snooze),
 }
 /// How `Act::Calendar` treats what it reads (RFC 9671 §4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -664,8 +668,17 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
                 many.join(", ")
             ),
         };
+        let snoozed = rule.acts().any(|a| matches!(a, Act::Snooze(_)));
+        ensure!(
+            !snoozed || !rule.acts().any(|a| matches!(a, Act::Reject(_))),
+            t!("sync-sieve-a-filter-cant-refuse-and-snooze")
+        );
         let mut actions = Vec::new();
         for act in rule.acts() {
+            // Where snoozed mail comes back to, in the `snooze` itself.
+            if snoozed && matches!(act, Act::Folder(_) | Act::Inbox) {
+                continue;
+            }
             actions.push(sieve_action(act, rule, &context, &has, &mut require)?);
         }
         body.push_str(&format!(
@@ -949,50 +962,8 @@ fn sieve_action(
                 t!("sync-sieve-this-server-cant-file-mail-into")
             );
             require.push("fileinto");
-            // A standard folder by its role (`\\Trash`): the server
-            // finds it by its special use (RFC 8579), whatever it's
-            // called; its usual name if the server can't.
-            if let Some(role) = name.strip_prefix('\\') {
-                let plain = match role {
-                    "Junk" => "Junk",
-                    "Trash" => "Trash",
-                    "Archive" => "Archive",
-                    "Sent" => "Sent",
-                    other => bail!(t!(
-                        "sync-sieve-isnt-a-folder-filters-can-use",
-                        folder = other
-                    )),
-                };
-                if has("special-use") {
-                    require.push("special-use");
-                    format!("fileinto :specialuse {} {};", string(name), string(plain))
-                } else {
-                    format!("fileinto {};", string(plain))
-                }
-            } else {
-                // `mailbox`'s :create (RFC 5490): a folder deleted
-                // since isn't a reason to lose the mail.
-                let create = if has("mailbox") {
-                    require.push("mailbox");
-                    ":create "
-                } else {
-                    ""
-                };
-                // RFC 9042 §4: the folder by its id first, so a rename
-                // doesn't send the mail elsewhere; never with :specialuse.
-                let by_id = match mailbox_id(context.ids, name).filter(|_| has("mailboxid")) {
-                    Some(id) => {
-                        require.push("mailboxid");
-                        format!(":mailboxid {} ", string(id))
-                    }
-                    None => String::new(),
-                };
-                // Sieve names folders in UTF-8.
-                format!(
-                    "fileinto {by_id}{create}{};",
-                    string(&super::transport::decode_name(name))
-                )
-            }
+            let (tags, name) = destination(name, context, has, require)?;
+            format!("fileinto {tags}{name};")
         }
         Act::MarkRead => {
             ensure!(
@@ -1071,7 +1042,64 @@ fn sieve_action(
                 None => format!("notify {method};"),
             }
         }
+        Act::Snooze(snooze) => {
+            ensure!(has("snooze"), t!("sync-sieve-this-server-cant-snooze"));
+            require.push("snooze");
+            let folder = rule.acts().find_map(|a| match a {
+                Act::Folder(name) => Some(name),
+                _ => None,
+            });
+            let back = match folder {
+                Some(name) => {
+                    let (tags, name) = destination(name, context, has, require)?;
+                    format!(" {tags}:mailbox {name}")
+                }
+                None => String::new(),
+            };
+            format!("snooze{back}{};", snooze.arguments()?)
+        }
     })
+}
+
+/// A folder mail is filed into: the tags that find it, and its name.
+fn destination(
+    name: &str,
+    context: &ActContext,
+    has: &impl Fn(&str) -> bool,
+    require: &mut Vec<&'static str>,
+) -> Result<(String, String)> {
+    // A standard folder by its role (`\\Trash`): the server finds it by
+    // its special use (RFC 8579), whatever it's called; its usual name if
+    // the server can't.
+    if let Some(role) = name.strip_prefix('\\') {
+        let plain = match role {
+            "Junk" | "Trash" | "Archive" | "Sent" => role,
+            other => bail!(t!(
+                "sync-sieve-isnt-a-folder-filters-can-use",
+                folder = other
+            )),
+        };
+        if !has("special-use") {
+            return Ok((String::new(), string(plain)));
+        }
+        require.push("special-use");
+        return Ok((format!(":specialuse {} ", string(name)), string(plain)));
+    }
+    let mut tags = String::new();
+    // RFC 9042 §4: the folder by its id first, so a rename doesn't send the
+    // mail elsewhere; never with :specialuse.
+    if let Some(id) = mailbox_id(context.ids, name).filter(|_| has("mailboxid")) {
+        require.push("mailboxid");
+        tags.push_str(&format!(":mailboxid {} ", string(id)));
+    }
+    // `mailbox`'s :create (RFC 5490): a folder deleted since isn't a reason
+    // to lose the mail.
+    if has("mailbox") {
+        require.push("mailbox");
+        tags.push_str(":create ");
+    }
+    // Sieve names folders in UTF-8.
+    Ok((tags, string(&super::transport::decode_name(name))))
 }
 
 /// The rules a script of Picacho's carries, if it is one.

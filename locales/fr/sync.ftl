@@ -2831,3 +2831,11 @@ sync-sieve-this-server-cant-add-invitations = Ce serveur ne peut pas ajouter d�
 sync-sieve-only-one-filter-can-add = Un seul filtre peut ajouter des invitations au calendrier.
 
 sync-sieve-a-filter-that-refuses-mail = Les filtres ne peuvent pas à la fois refuser du courrier et ajouter des invitations au calendrier.
+
+sync-sieve-enter-the-time-mail-comes-back = Saisissez l’heure de retour du courrier, par exemple 08:00.
+
+sync-sieve-this-server-cant-snooze = Ce serveur ne peut pas mettre du courrier en attente depuis un filtre.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = Un filtre ne peut pas à la fois refuser du courrier et le mettre en attente.
+
+sync-sieve-parse-snooze-takes-times = « snooze » prend une seule liste d’heures.

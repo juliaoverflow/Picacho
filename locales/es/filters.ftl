@@ -332,3 +332,16 @@ filters-no-failure-notices = Sin avisos de error
 filters-no-failure-notices-caption = Si el correo no se puede entregar en esta dirección, no se avisa a nadie.
 
 filters-act-without-failure-notices = { $action }, sin avisos de error
+
+# A filter's action, on a button
+filters-snooze = Posponer
+
+filters-snooze-time = Hora, como 08:00
+
+filters-snooze-caption = El correo espera en Pospuestos hasta esta hora de uno de los días que elijas, o de cualquier día si no eliges ninguno. Si también eliges una carpeta, vuelve a ella.
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = posponer hasta las { $time }
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = posponer hasta las { $time } ({ $days })

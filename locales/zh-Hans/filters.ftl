@@ -225,3 +225,16 @@ filters-no-failure-notices = 不发送失败通知
 filters-no-failure-notices-caption = 如果邮件无法送达此地址，不会通知任何人。
 
 filters-act-without-failure-notices = { $action }，不发送失败通知
+
+# A filter's action, on a button
+filters-snooze = 延后
+
+filters-snooze-time = 时间，例如 08:00
+
+filters-snooze-caption = 邮件会在“已延后”中等到所选日期的这个时间；不选日期则每天都可以。如果还选了文件夹，邮件会回到那里。
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = 延后至 { $time }
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = 延后至 { $time }（{ $days }）

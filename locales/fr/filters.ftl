@@ -345,3 +345,13 @@ filters-no-failure-notices = Sans avis d'échec
 filters-no-failure-notices-caption = Si le courrier ne peut pas être remis à cette adresse, personne n'est prévenu.
 
 filters-act-without-failure-notices = { $action }, sans avis d'échec
+
+filters-snooze = Mettre en attente
+
+filters-snooze-time = Heure, par exemple 08:00
+
+filters-snooze-caption = Le courrier attend dans Snoozed jusqu’à cette heure, l’un des jours choisis, ou n’importe quel jour si aucun n’est choisi. Si un dossier est aussi choisi, il y revient.
+
+filters-act-snooze = mettre en attente jusqu’à { $time }
+
+filters-act-snooze-days = mettre en attente jusqu’à { $time } ({ $days })

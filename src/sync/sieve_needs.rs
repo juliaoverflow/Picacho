@@ -41,6 +41,7 @@ pub(super) fn of_command(c: &Command) -> Vec<Need> {
         "extracttext" => &["extracttext"],
         "convert" => &["convert"],
         "processcalendar" => &["processcalendar"],
+        "snooze" => &["snooze"],
         "error" => &["ihave"],
         _ => &[],
     };
@@ -52,10 +53,11 @@ pub(super) fn of_command(c: &Command) -> Vec<Need> {
     for (tag, _) in &args.tags {
         let by_tag: &[&str] = match (name, *tag) {
             ("fileinto" | "redirect", "copy") => &["copy"],
-            ("fileinto", "create") => &["mailbox"],
+            ("fileinto" | "snooze", "create") => &["mailbox"],
             ("fileinto" | "keep", "flags") => &["imap4flags", "imapflags"],
-            ("fileinto", "specialuse") => &["special-use"],
-            ("fileinto", "mailboxid") => &["mailboxid"],
+            ("snooze", "addflags" | "removeflags") => &["imap4flags"],
+            ("fileinto" | "snooze", "specialuse") => &["special-use"],
+            ("fileinto" | "snooze", "mailboxid") => &["mailboxid"],
             ("vacation" | "notify", "fcc") => &["fcc"],
             ("vacation", "seconds") => &["vacation-seconds"],
             ("redirect", "list") => &["extlists"],
@@ -209,6 +211,7 @@ mod tests {
             "include",
             "mailbox",
             "mailboxid",
+            "snooze",
             "mime",
             "processcalendar",
             "redirect-dsn",
@@ -273,7 +276,15 @@ mod tests {
             mailbox_ids: [("A".to_owned(), "F1".to_owned())].into(),
             ..Filters::default()
         };
-        for last in [Act::Reject("No.".into()), Act::Calendar(Default::default())] {
+        let snooze = Act::Snooze(crate::sync::sieve::Snooze {
+            time: "08:00".into(),
+            ..Default::default()
+        });
+        for last in [
+            Act::Reject("No.".into()),
+            Act::Calendar(Default::default()),
+            snooze,
+        ] {
             filters.rules[0].act = last;
             let text = script(&filters, &extensions, &["me@x.example".into()]).unwrap();
             check(&text, &extensions).unwrap_or_else(|e| panic!("{e:#}\n{text}"));

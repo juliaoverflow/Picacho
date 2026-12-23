@@ -326,8 +326,9 @@ fn run(
         // `feedback dkim`: a DKIM failure's report rather than spam's.
         Some("feedback") => this.stage_feedback_report(words.get(1) == Some(&"dkim")),
         // The first account's Settings page with server filters, in memory
-        // only; `filters redirect`: a new one sending mail on.
-        Some("filters") => this.stage_filters(words.get(1) == Some(&"redirect"), w, cx),
+        // only; `filters redirect` and `filters snooze`: a new one sending
+        // mail on, or snoozing it.
+        Some("filters") => this.stage_filters(words.get(1).copied(), w, cx),
         Some("tutakeys") => this.stage_tuta_keys(),
         Some("invite") => {
             let Some(raw) = words.get(1).and_then(|p| crate::sys::fs::read(p).ok()) else {

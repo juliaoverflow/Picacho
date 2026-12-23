@@ -235,3 +235,16 @@ filters-no-failure-notices = بلا إشعارات فشل
 filters-no-failure-notices-caption = إذا تعذر تسليم البريد إلى هذا العنوان، فلن يُبلَّغ أحد.
 
 filters-act-without-failure-notices = { $action }، بلا إشعارات فشل
+
+# A filter's action, on a button
+filters-snooze = غفوة
+
+filters-snooze-time = الوقت، مثل 08:00
+
+filters-snooze-caption = ينتظر البريد في الغفوة حتى هذا الوقت في أحد الأيام التي تختارها، أو في أي يوم إن لم تختر شيئًا. وإذا اخترت مجلدًا أيضًا، يعود البريد إليه.
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = غفوة حتى { $time }
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = غفوة حتى { $time } ({ $days })

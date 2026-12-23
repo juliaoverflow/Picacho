@@ -2802,3 +2802,11 @@ sync-sieve-this-server-cant-add-invitations = Dieser Server kann Einladungen nic
 sync-sieve-only-one-filter-can-add = Nur ein Filter kann Einladungen in den Kalender übernehmen.
 
 sync-sieve-a-filter-that-refuses-mail = Filter können nicht gleichzeitig E-Mails ablehnen und Einladungen in den Kalender übernehmen.
+
+sync-sieve-enter-the-time-mail-comes-back = Gib die Uhrzeit an, zu der E-Mails zurückkommen, etwa 08:00.
+
+sync-sieve-this-server-cant-snooze = Dieser Server kann E-Mails nicht per Filter zurückstellen.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = Ein Filter kann E-Mails nicht zugleich ablehnen und zurückstellen.
+
+sync-sieve-parse-snooze-takes-times = „snooze“ braucht genau eine Liste von Uhrzeiten.

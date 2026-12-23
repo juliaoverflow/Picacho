@@ -210,6 +210,7 @@ pub(crate) mod sieve_lists;
 mod sieve_needs;
 pub(crate) mod sieve_notify;
 pub(crate) mod sieve_parse;
+pub(crate) mod sieve_snooze;
 pub(crate) mod site_icon;
 pub(crate) mod smtp;
 pub(crate) mod stream;

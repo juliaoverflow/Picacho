@@ -231,3 +231,16 @@ filters-no-failure-notices = בלי הודעות כשל
 filters-no-failure-notices-caption = אם אי אפשר למסור דואר לכתובת הזו, איש לא יקבל על כך הודעה.
 
 filters-act-without-failure-notices = { $action }, בלי הודעות כשל
+
+# A filter's action, on a button
+filters-snooze = נודניק
+
+filters-snooze-time = שעה, למשל 08:00
+
+filters-snooze-caption = הדואר ממתין בנודניק עד לשעה הזו באחד הימים שנבחרו, או בכל יום אם לא נבחרו ימים. אם נבחרה גם תיקייה, הוא חוזר אליה.
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = נודניק עד { $time }
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = נודניק עד { $time } ({ $days })

@@ -1909,3 +1909,11 @@ sync-sieve-this-server-cant-add-invitations = השרת הזה אינו יכול 
 sync-sieve-only-one-filter-can-add = רק מסנן אחד יכול להוסיף הזמנות ללוח השנה.
 
 sync-sieve-a-filter-that-refuses-mail = מסננים אינם יכולים לדחות דואר ולהוסיף הזמנות ללוח השנה בו־זמנית.
+
+sync-sieve-enter-the-time-mail-comes-back = יש להזין את השעה שבה הדואר חוזר, למשל 08:00.
+
+sync-sieve-this-server-cant-snooze = השרת הזה לא יכול להעביר דואר לנודניק ממסנן.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = מסנן לא יכול גם לדחות דואר וגם להעביר אותו לנודניק.
+
+sync-sieve-parse-snooze-takes-times = הפקודה „snooze“ מקבלת רשימת שעות אחת.

@@ -5,7 +5,9 @@
 //! (Script), for what rules can't say.
 use super::*;
 use crate::manage::backend::ServerNotes;
-use crate::sync::sieve::{Act, CalendarOptions, Field, Filters, Match, Notice, State, Test};
+use crate::sync::sieve::{
+    Act, CalendarOptions, Field, Filters, Match, Notice, Snooze, State, Test,
+};
 use crate::sync::sieve_lists;
 
 /// One account's filters as shown in Settings.
@@ -57,6 +59,8 @@ pub(super) struct FilterInputs {
     pub(super) act_text: Entity<InputState>,
     /// The subject of the mail Notify sends.
     pub(super) notice: Entity<InputState>,
+    /// The time of day snoozed mail comes back.
+    pub(super) wake: Entity<InputState>,
     pub(super) subject: Entity<InputState>,
     pub(super) body: Entity<TextareaState>,
     /// The formatted version a JMAP server keeps beside the text, as HTML.
@@ -75,6 +79,7 @@ impl FilterInputs {
             extra: input(t!("filters-header-name"), false, window, cx),
             act_text: input(t!("filters-address-reason-or-label"), false, window, cx),
             notice: input(t!("filters-notify-subject"), false, window, cx),
+            wake: input(t!("filters-snooze-time"), false, window, cx),
             subject: input(t!("filters-out-of-office"), false, window, cx),
             body: textarea(t!("filters-im-away-until-monday-and-will"), window, cx),
             html: textarea(t!("filters-vacation-html-placeholder"), window, cx),
@@ -463,7 +468,11 @@ impl MailApp {
                     stop: acts.iter().any(|a| {
                         matches!(
                             a,
-                            Act::Folder(_) | Act::Discard | Act::Reject(_) | Act::Redirect(_)
+                            Act::Folder(_)
+                                | Act::Discard
+                                | Act::Reject(_)
+                                | Act::Redirect(_)
+                                | Act::Snooze(_)
                         )
                     }),
                     ..Default::default()
@@ -683,6 +692,7 @@ impl MailApp {
         let notice = Self::value(&self.filter_inputs.notice, cx)
             .trim()
             .to_owned();
+        let wake = Self::value(&self.filter_inputs.wake, cx);
         let Some(ui) = self.filters.get_mut(id) else {
             return Ok(());
         };
@@ -705,8 +715,27 @@ impl MailApp {
             Act::Redirect(_) => Act::Redirect(act_text),
             Act::Reject(_) => Act::Reject(act_text),
             Act::Label(_) => Act::Label(act_text),
+            Act::Snooze(snooze) => {
+                let Some(time) = crate::sync::sieve_snooze::time(&wake) else {
+                    return Err(t!("sync-sieve-enter-the-time-mail-comes-back"));
+                };
+                Act::Snooze(Snooze {
+                    time: time.format("%H:%M").to_string(),
+                    zone: crate::manage::backend::calendar::local_zone().unwrap_or_default(),
+                    ..snooze.clone()
+                })
+            }
             other => other.clone(),
         };
+        let one_snooze = |a: &Act| matches!(a, Act::Snooze(_));
+        let with = |f: fn(&Act) -> bool| ui.new_acts.iter().any(f);
+        let refusal = |a: &Act| matches!(a, Act::Reject(_));
+        if (one_snooze(&act) && with(refusal)) || (refusal(&act) && with(one_snooze)) {
+            return Err(t!("sync-sieve-a-filter-cant-refuse-and-snooze"));
+        }
+        if one_snooze(&act) {
+            ui.new_acts.retain(|a| !one_snooze(a));
+        }
         if matches!(act, Act::Folder(_)) && ui.new_acts.iter().any(|a| matches!(a, Act::Folder(_)))
         {
             return Err(t!("filters-one-folder-per-filter"));
@@ -732,6 +761,7 @@ impl MailApp {
         ui.error = None;
         Self::set(&self.filter_inputs.act_text, "", w, cx);
         Self::set(&self.filter_inputs.notice, "", w, cx);
+        Self::set(&self.filter_inputs.wake, "", w, cx);
         Ok(())
     }
     /// Rules read from the script written by hand, in its place.
@@ -1059,6 +1089,7 @@ impl MailApp {
             Act::Label(l) => t!("filters-label", l = l),
             Act::Calendar(o) => describe_calendar(o),
             Act::Notify(n) => describe_notice(n),
+            Act::Snooze(s) => describe_snooze(s),
         };
         let describe_test = |t: &Test| {
             let negate = if t.negate { "yes" } else { "no" };
@@ -1305,6 +1336,16 @@ impl MailApp {
                 matches!(ui.new_act, Act::Notify(_)),
             ));
         }
+        if state.has("snooze") {
+            acts.push((
+                t!("filters-snooze").into(),
+                act(FilterAction::NewAct(
+                    id.clone(),
+                    Act::Snooze(Snooze::default()),
+                )),
+                matches!(ui.new_act, Act::Snooze(_)),
+            ));
+        }
         if state.has("reject") {
             acts.push((
                 t!("filters-refuse").into(),
@@ -1470,6 +1511,7 @@ impl MailApp {
                             Act::Inbox => t!("filters-keep-in-the-inbox").to_owned(),
                             Act::Calendar(o) => describe_calendar(o),
                             Act::Notify(n) => describe_notice(n),
+                            Act::Snooze(s) => describe_snooze(s),
                         };
                         self.filter_chip(
                             format!("filter-new-act-{id}-{i}"),
@@ -1480,7 +1522,33 @@ impl MailApp {
                     }),
                 ))
             })
-            .child(self.segmented(&format!("filter-act-{id}"), acts, cx));
+            .child(
+                // More than fit side by side by their whole names.
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(
+                        acts.into_iter()
+                            .enumerate()
+                            .map(|(i, (label, action, on))| {
+                                self.button(
+                                    format!("filter-act-{id}-{i}"),
+                                    &label,
+                                    "",
+                                    action,
+                                    false,
+                                    cx,
+                                )
+                                .role(Role::RadioButton)
+                                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                                .when(!c.touch, |d| d.h(px(26.)))
+                                .border_1()
+                                .border_color(rgb(if on { c.accent } else { c.border }))
+                                .when(on, |d| d.bg(rgb(c.soft)))
+                            }),
+                    ),
+            );
         // The action's own text.
         if matches!(
             ui.new_act,
@@ -1512,6 +1580,9 @@ impl MailApp {
         }
         if let Act::Calendar(options) = ui.new_act {
             form = form.child(self.calendar_options(&id, options, cx));
+        }
+        if let Act::Snooze(snooze) = &ui.new_act {
+            form = form.child(self.snooze_options(&id, snooze, cx));
         }
         if let Act::Folder(chosen) = &ui.new_act {
             if folders.is_empty() {
@@ -1981,11 +2052,16 @@ impl MailApp {
         page.child(self.filters_footer(id, ui, state, Some(check), cx))
     }
 
-    /// The dev driver's `filters [redirect]`: the first account's Settings page with a
-    /// server that looks in address books, notifies and sends mail on without
-    /// failure notices, in memory only.
+    /// The dev driver's `filters [redirect|snooze]`: the first account's Settings page with a
+    /// server that looks in address books, notifies, snoozes and sends mail on
+    /// without failure notices, in memory only.
     #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
-    pub(super) fn stage_filters(&mut self, redirect: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn stage_filters(
+        &mut self,
+        new: Option<&str>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.accounts.is_empty() {
             let mut a = Account::new(Provider::Imap);
             a.id = "sample-imap".into();
@@ -2003,6 +2079,7 @@ impl MailApp {
                 "reject",
                 "copy",
                 "redirect-dsn",
+                "snooze",
             ]
             .map(String::from)
             .to_vec(),
@@ -2044,6 +2121,16 @@ impl MailApp {
                         Act::Redirect("me@phone.example".into()),
                     )
                 },
+                rule(
+                    Match::Contains,
+                    "news@example.com",
+                    false,
+                    Act::Snooze(Snooze {
+                        time: "17:30".into(),
+                        weekdays: vec![1, 5],
+                        ..Snooze::default()
+                    }),
+                ),
             ],
             ..Filters::default()
         };
@@ -2053,12 +2140,15 @@ impl MailApp {
                 state: Some(state),
                 draft,
                 new_match: Match::List,
-                new_act: if redirect {
-                    Act::Redirect(String::new())
-                } else {
-                    Act::Notify(Notice::default())
+                new_act: match new {
+                    Some("redirect") => Act::Redirect(String::new()),
+                    Some("snooze") => Act::Snooze(Snooze {
+                        weekdays: vec![1, 2],
+                        ..Snooze::default()
+                    }),
+                    _ => Act::Notify(Notice::default()),
                 },
-                new_no_failure_notices: redirect,
+                new_no_failure_notices: new == Some("redirect"),
                 populate: true,
                 ..FiltersUi::default()
             },
@@ -2123,6 +2213,50 @@ impl MailApp {
                     .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .child(t!("filters-calendar-caption")),
+            )
+    }
+    /// When `Act::Snooze` brings mail back.
+    fn snooze_options(&self, id: &str, snooze: &Snooze, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let days = (0..7).map(|n| {
+            let day = chrono::Weekday::Mon;
+            let day = (0..n).fold(day, |day, _| day.succ());
+            let number = day.num_days_from_sunday() as u8;
+            let on = snooze.weekdays.contains(&number);
+            let mut weekdays = snooze.weekdays.clone();
+            if on {
+                weekdays.retain(|d| *d != number);
+            } else {
+                weekdays.push(number);
+                weekdays.sort_unstable();
+            }
+            let next = Snooze {
+                weekdays,
+                ..snooze.clone()
+            };
+            self.act_option(
+                format!("filter-snooze-{number}-{id}"),
+                &crate::i18n::dates::weekday(day, true),
+                on,
+                FilterAction::NewAct(id.to_owned(), Act::Snooze(next)),
+                cx,
+            )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().max_w(px(160.)).child(field(
+                Input::new(&self.filter_inputs.wake),
+                c,
+                false,
+            )))
+            .child(div().flex().flex_wrap().gap_1().children(days))
+            .child(
+                div()
+                    .text_size(c.ts(11.))
+                    .text_color(rgb(c.muted))
+                    .child(t!("filters-snooze-caption")),
             )
     }
     /// Whether mail sent on goes without failure notices, and what that means.
@@ -2233,6 +2367,32 @@ fn describe_notice(n: &Notice) -> String {
         t!("filters-act-notify", to = n.to)
     } else {
         t!("filters-act-notify-with", to = n.to, text = n.text)
+    }
+}
+
+/// `Act::Snooze` in a filter's description, with its time zone where that
+/// isn't this computer's.
+fn describe_snooze(s: &Snooze) -> String {
+    let days: Vec<String> = s
+        .weekdays
+        .iter()
+        .filter_map(|d| chrono::Weekday::try_from((d + 6) % 7).ok())
+        .map(|d| crate::i18n::dates::weekday(d, true))
+        .collect();
+    let mut time = s.time.clone();
+    if !s.zone.is_empty()
+        && crate::manage::backend::calendar::local_zone().as_deref() != Some(&*s.zone)
+    {
+        time = format!("{time} {}", s.zone);
+    }
+    if days.is_empty() {
+        t!("filters-act-snooze", time = time)
+    } else {
+        t!(
+            "filters-act-snooze-days",
+            time = time,
+            days = days.join(", ")
+        )
     }
 }
 

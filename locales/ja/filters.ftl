@@ -323,3 +323,16 @@ filters-no-failure-notices = 失敗通知なし
 filters-no-failure-notices-caption = このアドレスに配信できなくても、誰にも通知されません。
 
 filters-act-without-failure-notices = { $action }（失敗通知なし）
+
+# A filter's action, on a button
+filters-snooze = スヌーズ
+
+filters-snooze-time = 時刻（例: 08:00）
+
+filters-snooze-caption = メールは、選んだ曜日のこの時刻までスヌーズ中で待機します。曜日を選ばない場合は毎日が対象です。フォルダーも選ぶと、そこに戻ります。
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = { $time } までスヌーズ
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = { $time } までスヌーズ（{ $days }）

@@ -347,3 +347,16 @@ filters-no-failure-notices-caption = If mail can't be delivered to this address,
 
 # $action: filters-send-on-to or filters-send-a-copy-to
 filters-act-without-failure-notices = { $action }, without failure notices
+
+# A filter's action, on a button
+filters-snooze = Snooze
+
+filters-snooze-time = Time, such as 08:00
+
+filters-snooze-caption = Mail waits in Snoozed until this time on one of the days you choose, or on any day if you choose none. With a folder too, it comes back there.
+
+# Lowercase: part of a sentence describing a filter. $time: a time of day, "08:00"
+filters-act-snooze = snooze until { $time }
+
+# $days: short weekday names, "Mon, Tue"
+filters-act-snooze-days = snooze until { $time } ({ $days })

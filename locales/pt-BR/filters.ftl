@@ -336,3 +336,13 @@ filters-no-failure-notices = Sem avisos de falha
 filters-no-failure-notices-caption = Se o e-mail não puder ser entregue a este endereço, ninguém é avisado.
 
 filters-act-without-failure-notices = { $action }, sem avisos de falha
+
+filters-snooze = Adiar
+
+filters-snooze-time = Hora, como 08:00
+
+filters-snooze-caption = O e-mail espera em Snoozed até essa hora em um dos dias escolhidos, ou em qualquer dia se nenhum for escolhido. Se houver também uma pasta, ele volta para ela.
+
+filters-act-snooze = adiar até { $time }
+
+filters-act-snooze-days = adiar até { $time } ({ $days })

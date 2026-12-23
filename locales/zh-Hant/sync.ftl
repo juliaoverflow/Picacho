@@ -2327,3 +2327,11 @@ sync-sieve-this-server-cant-add-invitations = 這部伺服器無法透過篩選�
 sync-sieve-only-one-filter-can-add = 只能有一個篩選器將邀請加入行事曆。
 
 sync-sieve-a-filter-that-refuses-mail = 篩選器無法同時拒收郵件並將邀請加入行事曆。
+
+sync-sieve-enter-the-time-mail-comes-back = 請輸入郵件返回的時間，例如 08:00。
+
+sync-sieve-this-server-cant-snooze = 此伺服器無法透過篩選器延後郵件。
+
+sync-sieve-a-filter-cant-refuse-and-snooze = 一個篩選器不能既拒收郵件又延後。
+
+sync-sieve-parse-snooze-takes-times = 「snooze」需要一個時間清單。

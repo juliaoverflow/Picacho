@@ -321,6 +321,7 @@ fn action(
         Act::Reject(_) => return Err(unsupported(t!("filters-act-refuse"))),
         Act::Calendar(_) => return Err(unsupported(t!("filters-act-calendar"))),
         Act::Notify(_) => return Err(unsupported(t!("filters-notify"))),
+        Act::Snooze(_) => return Err(unsupported(t!("filters-snooze"))),
     })
 }
 

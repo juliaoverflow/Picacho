@@ -2755,3 +2755,11 @@ sync-sieve-this-server-cant-add-invitations = Este servidor não consegue adicio
 sync-sieve-only-one-filter-can-add = Só um filtro pode adicionar convites à agenda.
 
 sync-sieve-a-filter-that-refuses-mail = Os filtros não podem recusar e-mails e adicionar convites à agenda ao mesmo tempo.
+
+sync-sieve-enter-the-time-mail-comes-back = Digite a hora em que o e-mail volta, como 08:00.
+
+sync-sieve-this-server-cant-snooze = Este servidor não pode adiar e-mails por um filtro.
+
+sync-sieve-a-filter-cant-refuse-and-snooze = Um filtro não pode recusar e adiar o mesmo e-mail.
+
+sync-sieve-parse-snooze-takes-times = “snooze” recebe uma única lista de horas.

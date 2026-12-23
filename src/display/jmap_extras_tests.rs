@@ -220,6 +220,69 @@ fn one_filter_adds_invitations_to_the_calendar(cx: &mut TestAppContext) {
     });
 }
 
+/// A filter snoozes mail until a time it's given, on the days chosen, and
+/// can't refuse it too.
+#[gpui::test]
+fn filters_snooze_mail_until_a_time(cx: &mut TestAppContext) {
+    use crate::sync::sieve::{Act, Snooze, State};
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    view.update_in(cx, |this, w, cx| {
+        let ui = this.filters.entry(id.clone()).or_default();
+        ui.state = Some(State {
+            extensions: vec!["snooze".into(), "reject".into()],
+            scripted: true,
+            ..Default::default()
+        });
+        MailApp::set(&this.filter_inputs.value, "news@example.com", w, cx);
+    });
+    let run = |action: filters::FilterAction, cx: &mut gpui::VisualTestContext| {
+        act(&view, Action::Filters(action), cx)
+    };
+    let error = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |this, _| this.filters[&id].error.clone())
+    };
+    let type_time = |time: &'static str, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |this, w, cx| {
+            MailApp::set(&this.filter_inputs.wake, time, w, cx)
+        })
+    };
+    let snooze = Act::Snooze(Snooze {
+        weekdays: vec![1, 5],
+        ..Snooze::default()
+    });
+    run(
+        filters::FilterAction::NewAct(id.clone(), snooze.clone()),
+        cx,
+    );
+    type_time("soon", cx);
+    run(filters::FilterAction::AddAct(id.clone()), cx);
+    assert!(error(cx).is_some());
+    type_time("08:00", cx);
+    run(filters::FilterAction::AddAct(id.clone()), cx);
+    assert_eq!(error(cx), None);
+    let refuse = Act::Reject(String::new());
+    run(filters::FilterAction::NewAct(id.clone(), refuse), cx);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.filter_inputs.act_text, "No.", w, cx)
+    });
+    run(filters::FilterAction::AddAct(id.clone()), cx);
+    assert_eq!(
+        error(cx).as_deref(),
+        Some("A filter can't refuse mail and snooze it too.")
+    );
+    run(filters::FilterAction::NewAct(id.clone(), Act::Inbox), cx);
+    run(filters::FilterAction::Add(id.clone()), cx);
+    view.read_with(cx, |this, _| {
+        let rule = &this.filters[&id].draft.rules[0];
+        let Act::Snooze(s) = &rule.act else {
+            panic!("{rule:?}");
+        };
+        assert_eq!((s.time.as_str(), &s.weekdays[..]), ("08:00", &[1, 5][..]));
+        assert!(rule.stop && rule.also.is_empty());
+    });
+}
+
 /// RFC 6134 and RFC 5436: a filter looks senders up in the server's address
 /// book and notifies an address, offered only where the server can.
 #[gpui::test]

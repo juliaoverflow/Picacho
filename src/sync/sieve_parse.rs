@@ -5,7 +5,7 @@
 //! person knows the script does more than the list shows.
 use super::sieve::{Act, Field, Filters, Match, Rule};
 use super::sieve_ihave::{self, Reach, after_test};
-use super::{sieve_convert, sieve_delivery, sieve_needs};
+use super::{sieve_convert, sieve_delivery, sieve_needs, sieve_snooze};
 use anyhow::{Result, bail, ensure};
 
 /// A token of the script.
@@ -513,6 +513,7 @@ fn check_block(
                 Err(anyhow::anyhow!(t!("sync-sieve-parse-convert-takes")))
             }
             "convert" => sieve_convert::check(&c.args),
+            "snooze" => sieve_snooze::check(&c.args),
             _ => Ok(()),
         }
         .map_err(on_line)?;
@@ -659,6 +660,19 @@ fn rule_of(c: &Command) -> Option<Rule> {
                 return None;
             }
             acts.push(Act::Redirect(to.to.to_owned()));
+            continue;
+        }
+        if action.name == "snooze" {
+            let (folder, snooze) = sieve_snooze::read(&action.args)?;
+            // Beside a rule's own folder, one of the two would be lost.
+            if acts
+                .iter()
+                .any(|a| matches!(a, Act::Folder(_) | Act::Snooze(_)))
+            {
+                return None;
+            }
+            acts.extend(folder.map(Act::Folder));
+            acts.push(Act::Snooze(snooze));
             continue;
         }
         acts.push(act_of(action)?);
