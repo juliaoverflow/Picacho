@@ -3183,6 +3183,9 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **TalkBack finds things where they are on Android 14 and older.** Everything
+  was read and outlined a status bar's height too low, so touching a button
+  could read the one above it.
 - **Mail from people who use GnuPG opens.** If your key was made with
   GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
   OCB), which Picacho couldn't open. Now it does.

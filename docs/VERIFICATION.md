@@ -875,3 +875,14 @@ Fourteen are the sign-in code model's (`local_ai`), whose trained file isn't in 
 `a_patchs_lines_select_and_copy_without_their_numbers` failed in the full run and passes alone, with these changes and without.
 
 Not verified here: mail a real old Mac sent, signed files from other signing software than the above, Check Online clicked in the app (its parts were run against the real servers), a signature by a card or in the LT and LTA forms, macOS, Windows and phones, and the translations read by native speakers.
+
+## Dependencies with advisories, arrow keys and TalkBack (December 22, 2026)
+
+fcm_receiver_rs on reqwest 0.13 and p256 0.14 (Picacho-Patches' 0004): its own tests pass, among them the example of draft-ietf-webpush-encryption-04 decrypted with a key saved by the version before,
+and registering, as an Android app and as a web push client, against a loopback HTTPS server that checks what is sent.
+h2 0.3 and rustls-pemfile are no longer linked; crypto-bigint 0.5 still is, through pgp 0.22 and openpgp-card-rpgp.
+
+gpui-base's own tests pass with its patches: 2,290, and 3 ignored.
+In a right-to-left window a line of digits now takes the arrow keys as it is drawn, left to right.
+
+TalkBack's positions, on an Android 14 emulator (1080 by 2400, status bar 63 pixels high), as `uiautomator dump` gives them for Get Started, drawn from 1212 to 1338: 1276 to 1402 before, 1213 to 1339 now.
