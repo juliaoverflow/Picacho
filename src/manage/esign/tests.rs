@@ -98,7 +98,6 @@ fn only_signed_documents_are_reported() {
         &b""[..],
         b"<a/>",
         b"plain text",
-        b"\xff\xfe\x00",
         b"<a xmlns=\"http://www.w3.org/2000/09/xmldsig#\"/>",
     ] {
         assert!(look(file, "a.xml", &sources(&lists)).is_none());

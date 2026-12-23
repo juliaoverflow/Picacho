@@ -56,7 +56,7 @@ fn the_headline_claims_only_what_was_checked() {
     // The file being only partly signed shows closed too.
     let mut s = good();
     s.coverage = Coverage::Part;
-    assert!(shortfall(&s).is_some());
+    assert!(!shortfall(&s).is_empty());
 }
 
 /// Something added after a signature is never played down, however well the
@@ -68,7 +68,7 @@ fn what_was_added_later_is_said_first() {
     let mut s = good();
     s.coverage = Coverage::AddedTo;
     assert_eq!(headline(&s).0, Tone::Plain);
-    assert_eq!(shortfall(&s).as_deref(), Some(ADDED));
+    assert_eq!(shortfall(&s), [(Tone::Doubt, ADDED.to_owned())]);
     assert!(says(&s, ADDED) && !says(&s, "It covers the whole file."));
 }
 
@@ -76,21 +76,32 @@ fn what_was_added_later_is_said_first() {
 #[test]
 fn files_signed_and_not_are_named() {
     let mut s = good();
-    s.of = vec!["Contract.txt".into(), "Annex.txt".into()];
-    assert!(says(&s, "It covers Contract.txt, Annex.txt."));
+    // Where one name could be read as two, each has a line of its own.
+    s.of = FileNames::from_iter(["Annex.pdf, Contract.pdf", "Note.txt"]);
+    let named = [
+        (Tone::Good, "It covers:".to_owned()),
+        (Tone::File, "Annex.pdf, Contract.pdf".to_owned()),
+        (Tone::File, "Note.txt".to_owned()),
+    ];
+    assert_eq!(covered_files(&s), named);
+    assert!(lines(&s).windows(3).any(|w| w == named));
     assert!(!says(&s, "It covers the whole file."));
-    // Closed too: the name says which of two files it is.
-    assert!(covered_files(&s).is_some());
-    s.leaves = vec!["Note.txt".into()];
+    s.leaves = FileNames::from_iter(["Other.txt"]);
     s.coverage = Coverage::Part;
-    assert_eq!(shortfall(&s).as_deref(), Some("It doesn't cover Note.txt."));
+    let unsigned = [
+        (Tone::Doubt, "It doesn't cover:".to_owned()),
+        (Tone::File, "Other.txt".to_owned()),
+    ];
+    assert_eq!(shortfall(&s), unsigned);
     assert_ne!(headline(&s).0, Tone::Good);
     s.integrity = Integrity::Altered;
-    assert!(covered_files(&s).is_none());
-    assert!(says(
-        &s,
-        "The signature doesn't match Contract.txt, Annex.txt."
-    ));
+    assert!(covered_files(&s).is_empty());
+    let all = lines(&s);
+    assert_eq!(
+        all[0],
+        (Tone::Bad, "The signature doesn't match:".to_owned())
+    );
+    assert_eq!(all.len(), 3);
 }
 
 #[test]
@@ -108,7 +119,6 @@ fn nothing_is_said_of_a_signature_that_doesnt_match() {
         Integrity::Unchecked(Unchecked::Weak),
         Integrity::Unchecked(Unchecked::Unsupported),
         Integrity::Unchecked(Unchecked::Ambiguous),
-        Integrity::Unchecked(Unchecked::NotYet),
     ] {
         let mut s = good();
         s.integrity = integrity;
@@ -140,89 +150,113 @@ fn what_isnt_known_is_said_to_be() {
     ));
 }
 
-/// Opening a message with a signed PDF and an unsigned one shows whose the
-/// first is, and nothing about the other.
+fn place(view: &Entity<MailApp>, cx: &mut VisualTestContext, name: &str) -> usize {
+    view.read_with(cx, |this, _| {
+        let files = this.selected_ref().unwrap().attachments();
+        files.iter().position(|a| a.name == name).unwrap()
+    })
+}
+
+/// What a message's own window says of attachment `i`.
+fn said(view: &Entity<MailApp>, cx: &mut VisualTestContext, i: usize) -> Vec<String> {
+    view.read_with(cx, |this, _| {
+        let lines = this.document_signature_lines(this.selected_ref().unwrap(), i);
+        lines.into_iter().map(|(text, _)| text).collect()
+    })
+}
+
+fn settled(cx: &mut VisualTestContext) {
+    frame(cx);
+    cx.run_until_parked();
+    frame(cx);
+}
+
+/// Opening a message only says which files seem to be signed, and nothing
+/// of who signed them until one is checked.
 #[gpui::test]
-fn a_signed_attachment_says_who_signed_it(cx: &mut TestAppContext) {
+fn a_signed_attachment_says_who_signed_it_once_checked(cx: &mut TestAppContext) {
+    let mut word = fixture("pdf/unsigned.pdf");
+    word.extend(b"% /ByteRange");
     let (view, cx, _) = seeded_with(
         cx,
         &[
             ("signed.pdf", "application/pdf", fixture("pdf/pades.pdf")),
             ("plain.pdf", "application/pdf", fixture("pdf/unsigned.pdf")),
             ("invoice.xml", "text/xml", fixture("xml/enveloped.xml")),
+            ("word.pdf", "application/pdf", word),
         ],
     );
-    frame(cx);
-    cx.run_until_parked();
-    frame(cx);
-    let of = |view: &Entity<MailApp>, cx: &mut VisualTestContext, name: &str| {
-        view.read_with(cx, |this, _| {
-            let m = this.selected_ref().unwrap();
-            let i = m.attachments().iter().position(|a| a.name == name).unwrap();
-            (i, this.document_signature_lines(m, i))
-        })
+    settled(cx);
+    let plain = place(&view, cx, "plain.pdf");
+    assert!(said(&view, cx, plain).is_empty());
+    let row = |i: usize| -> &'static str {
+        Box::leak(format!("document-signatures-{i}").into_boxed_str())
     };
+    assert!(cx.debug_bounds(row(plain)).is_none());
     for name in ["signed.pdf", "invoice.xml"] {
-        let (_, lines) = of(&view, cx, name);
+        let i = place(&view, cx, name);
+        assert_eq!(said(&view, cx, i), ["Seems to be signed"]);
+        let unchecked = cx.debug_bounds(row(i)).expect("shown under its row");
+        act(&view, Action::Document(DocumentAction::Check(i)), cx);
+        settled(cx);
+        let lines = said(&view, cx, i);
         assert_eq!(lines.len(), 1, "{name}");
-        assert!(lines[0].0.contains("Ana") && lines[0].0.contains("not confirmed"));
+        assert!(lines[0].contains("Ana") && lines[0].contains("not confirmed"));
+        let open = cx.debug_bounds(row(i)).unwrap();
+        assert!(open.size.height > unchecked.size.height);
+        act(&view, Action::Document(DocumentAction::Details(i)), cx);
+        frame(cx);
+        assert!(cx.debug_bounds(row(i)).unwrap().size.height < open.size.height);
     }
-    let (plain, lines) = of(&view, cx, "plain.pdf");
-    assert!(lines.is_empty());
-    assert!(
-        cx.debug_bounds(Box::leak(
-            format!("document-signatures-{plain}").into_boxed_str()
-        ))
-        .is_none()
-    );
-    let (i, _) = of(&view, cx, "signed.pdf");
-    let selector: &'static str = Box::leak(format!("document-signatures-{i}").into_boxed_str());
-    let closed = cx.debug_bounds(selector).expect("shown under its row");
-    act(&view, Action::Document(DocumentAction::Details(i)), cx);
-    frame(cx);
-    let open = cx.debug_bounds(selector).unwrap();
-    assert!(open.size.height > closed.size.height);
+    // One that only looked it.
+    let i = place(&view, cx, "word.pdf");
+    assert_eq!(said(&view, cx, i), ["Seems to be signed"]);
+    act(&view, Action::Document(DocumentAction::Check(i)), cx);
+    settled(cx);
+    assert_eq!(said(&view, cx, i), ["No signature found"]);
 }
 
-/// A large file, and a signature of one, wait until the person opens the
-/// details. A large one without a signature shows nothing.
+/// A check that is stopped, by Cancel or by leaving the message, says
+/// nothing, and can be started again.
 #[gpui::test]
-fn large_files_are_checked_when_asked(cx: &mut TestAppContext) {
-    let large = vec![b'x'; 11 << 20];
-    let mut plain = fixture("pdf/unsigned.pdf");
-    plain.extend(&large);
+fn a_check_can_be_stopped(cx: &mut TestAppContext) {
     let (view, cx, _) = seeded_with(
         cx,
-        &[
-            ("Contract 1.txt", "text/plain", large),
-            (
-                "Contract 1.txt.p7s",
-                "application/pkcs7-signature",
-                fixture("later/Contract 1.txt.p7s"),
-            ),
-            ("plain.pdf", "application/pdf", plain),
-        ],
+        &[("signed.pdf", "application/pdf", fixture("pdf/pades.pdf"))],
     );
-    frame(cx);
-    cx.run_until_parked();
-    frame(cx);
-    let integrity = |view: &Entity<MailApp>, cx: &mut VisualTestContext, i: usize| {
-        view.read_with(cx, |this, _| {
-            let m = this.selected_ref().unwrap();
-            let (_, report) = this.report_on(m, i)?;
-            Some(report.signatures[0].integrity)
+    settled(cx);
+    // As `act` does, but without waiting for what it starts.
+    let ask = |view: &Entity<MailApp>, cx: &mut VisualTestContext, action| {
+        view.update(cx, |this, cx| {
+            this.document_action(action, cx);
+            let running = this.signed_documents.running.iter();
+            running
+                .map(|(.., cancel)| cancel.clone())
+                .collect::<Vec<_>>()
         })
     };
-    assert_eq!(integrity(&view, cx, 0), None);
-    assert_eq!(integrity(&view, cx, 2), None);
-    assert_eq!(
-        integrity(&view, cx, 1),
-        Some(Integrity::Unchecked(Unchecked::NotYet))
-    );
-    act(&view, Action::Document(DocumentAction::Details(1)), cx);
-    cx.run_until_parked();
-    // It is of another file by that name.
-    assert_eq!(integrity(&view, cx, 1), Some(Integrity::Altered));
+    ask(&view, cx, DocumentAction::Check(0));
+    // Asked for twice, it runs once.
+    let running = ask(&view, cx, DocumentAction::Check(0));
+    assert_eq!(running.len(), 1);
+    assert!(ask(&view, cx, DocumentAction::Cancel(0)).is_empty());
+    assert!(running[0].cancelled());
+    settled(cx);
+    assert_eq!(said(&view, cx, 0), ["Seems to be signed"]);
+
+    let running = ask(&view, cx, DocumentAction::Check(0));
+    view.update(cx, |this, _| {
+        this.signed_documents.left(this.selected.as_deref());
+        assert!(!running[0].cancelled());
+        this.signed_documents.left(None);
+    });
+    assert!(running[0].cancelled());
+    settled(cx);
+    assert_eq!(said(&view, cx, 0), ["Seems to be signed"]);
+
+    ask(&view, cx, DocumentAction::Check(0));
+    settled(cx);
+    assert!(said(&view, cx, 0)[0].contains("Ana"));
 }
 
 /// A `.p7m` offers the file in it, and a signature on its own names the
@@ -249,17 +283,13 @@ fn a_signed_file_can_be_opened_from_its_signature(cx: &mut TestAppContext) {
             ),
         ],
     );
-    frame(cx);
-    cx.run_until_parked();
-    frame(cx);
-    let place = |view: &Entity<MailApp>, cx: &mut VisualTestContext, name: &str| {
-        view.read_with(cx, |this, _| {
-            let m = this.selected_ref().unwrap();
-            m.attachments().iter().position(|a| a.name == name).unwrap()
-        })
-    };
+    settled(cx);
     let holder = place(&view, cx, "Contract.txt.p7m");
     let signature = place(&view, cx, "Contract 1.txt.p7s");
+    for i in [holder, signature] {
+        act(&view, Action::Document(DocumentAction::Check(i)), cx);
+        settled(cx);
+    }
     let (holds, of) = view.read_with(cx, |this, _| {
         let m = this.selected_ref().unwrap();
         let holds = |i| this.report_on(m, i).unwrap().1.holds.clone();
@@ -287,8 +317,9 @@ fn a_signed_file_can_be_opened_from_its_signature(cx: &mut TestAppContext) {
 /// A container of a thousand files names a few.
 #[test]
 fn only_a_few_files_are_named() {
-    let files: Vec<String> = (0..1000).map(|i| format!("{i}.txt")).collect();
-    assert_eq!(names(&files[..2]), "0.txt, 1.txt");
-    let many = names(&files);
-    assert!(many.ends_with("9.txt, …"), "{many}");
+    let files = |n: usize| (0..n).map(|i| format!("{i}.txt")).collect::<FileNames>();
+    assert_eq!(about(Tone::Plain, "", &files(2)).len(), 3);
+    let many = about(Tone::Plain, "", &files(1000));
+    assert_eq!(many.len(), 12);
+    assert_eq!(many.last().unwrap().1, "…");
 }

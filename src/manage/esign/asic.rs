@@ -4,6 +4,7 @@
 //! What a signature is of is told by the files whose digests match, by the
 //! names the zip has for them. Files no signature is of are named too, as a
 //! container says nothing of who added them.
+use super::names::FileNames;
 use super::read::{Read, integrity};
 use super::xml::{self, ATTACHMENT, DSIG};
 use super::xmldsig::{self, Files};
@@ -13,10 +14,13 @@ use crate::manage::smime::document;
 use crate::manage::smime::evidence::{Evidence, Stamps};
 use roxmltree::Document;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// The most files a container may list, and the most they may come to
 /// inflated: one, and together.
 const MAX_ENTRIES: usize = 1000;
+/// The longest name, folders and all.
+const MAX_NAME: usize = 1024;
 const MAX_FILE: u64 = 100 << 20;
 const MAX_INFLATED: u64 = 160 << 20;
 /// The most signature files and manifests a container may have, of a kind.
@@ -30,7 +34,8 @@ struct Container(Vec<(String, Vec<u8>)>);
 /// Whether a file's name is one it can be told apart by, wherever it is
 /// unpacked: no way out of its folder, or to the same place as another.
 fn plain(name: &str) -> bool {
-    !name.contains(['\\', ':'])
+    name.len() <= MAX_NAME
+        && !name.contains(['\\', ':'])
         && !name.chars().any(char::is_control)
         && name
             .trim_end_matches('/')
@@ -88,8 +93,9 @@ fn open(bytes: &[u8], budget: &Budget) -> Result<Container, Unchecked> {
             return Err(Unchecked::Unsupported);
         }
         left -= data.len() as u64;
+        // The name is kept again as it is shown.
         budget
-            .hold(data.len())
+            .hold(data.len() + 4 * name.len())
             .and_then(|()| budget.read(data.len()))
             .ok_or(Unchecked::TooMuch)?;
         files.push((name, data));
@@ -170,28 +176,41 @@ impl Container {
             .filter(|i| self.meta(*i).is_none())
             .collect()
     }
-    /// `found`, of the files at `of`; `loose` are those in META-INF that
-    /// aren't what their names say.
-    fn found(&self, mut found: Found, of: &[usize], loose: &[usize]) -> Found {
-        let name = |i: &usize| crate::sync::apart::clean_name(&self.0[*i].0);
-        let data = self.data();
-        found.of = data.iter().filter(|i| of.contains(i)).map(name).collect();
-        found.leaves = data
-            .iter()
-            .filter(|i| !of.contains(i))
-            .chain(loose)
-            .map(name)
-            .collect();
+}
+
+/// What is said of the files in a container, the same for each signature.
+struct Told {
+    names: Arc<[String]>,
+    /// Which are the files it is for.
+    data: Vec<bool>,
+    /// Those in META-INF that aren't what their names say.
+    loose: Vec<usize>,
+}
+
+impl Told {
+    /// `found`, of the files at `of`.
+    fn found(&self, mut found: Found, of: &[usize], budget: &Budget) -> Option<Found> {
+        budget.hold(4 * self.names.len())?;
+        let mut signed = vec![false; self.names.len()];
+        for i in budget.each(of) {
+            signed[*i] = self.data[*i];
+        }
+        let which = |is: &dyn Fn(usize) -> bool| (0..signed.len()).filter(|i| is(*i)).collect();
+        let of: Vec<usize> = which(&|i| signed[i]);
+        let mut leaves: Vec<usize> = which(&|i| self.data[i] && !signed[i]);
+        leaves.extend(&self.loose);
         if found.integrity == Integrity::Intact {
-            found.coverage = if found.of.is_empty() {
+            found.coverage = if of.is_empty() {
                 Coverage::Unknown
-            } else if found.leaves.is_empty() && found.coverage == Coverage::Whole {
+            } else if leaves.is_empty() && found.coverage == Coverage::Whole {
                 Coverage::Whole
             } else {
                 Coverage::Part
             };
         }
-        found
+        found.of = FileNames::of(&self.names, of);
+        found.leaves = FileNames::of(&self.names, leaves);
+        Some(found)
     }
 }
 
@@ -286,15 +305,23 @@ pub(super) fn signatures(bytes: &[u8], budget: &Budget) -> Read {
     let mut known = HashSet::new();
     let mut out = xades(&container, &mut known, budget);
     out.extend(cades(&container, &mut known, budget));
-    let loose: Vec<usize> = (0..container.0.len())
-        .filter(|i| container.meta(*i).is_some() && !known.contains(i))
-        .filter(|i| container.0[*i].0 != "mimetype" && !container.lists(*i, budget))
-        .collect();
-    let found: Vec<Found> = out
-        .into_iter()
-        .map(|(found, of)| container.found(found, &of, &loose))
-        .collect();
-    found.into()
+    let files = 0..container.0.len();
+    let told = Told {
+        names: container
+            .0
+            .iter()
+            .map(|(name, _)| crate::sync::apart::clean_name(name))
+            .collect(),
+        data: files.clone().map(|i| container.meta(i).is_none()).collect(),
+        loose: files
+            .filter(|i| container.meta(*i).is_some() && !known.contains(i))
+            .filter(|i| container.0[*i].0 != "mimetype" && !container.lists(*i, budget))
+            .collect(),
+    };
+    out.into_iter()
+        .map_while(|(found, of)| told.found(found, &of, budget))
+        .collect::<Vec<Found>>()
+        .into()
 }
 
 impl Container {
@@ -304,11 +331,19 @@ impl Container {
     fn lists(&self, i: usize, budget: &Budget) -> bool {
         const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
         let (name, data) = &self.0[i];
+        if name != "META-INF/manifest.xml" {
+            return false;
+        }
         // Each file, and the folders it is in.
         let mut there: HashSet<&str> = HashSet::from(["/"]);
         for (name, _) in &self.0 {
+            for (at, _) in name.match_indices('/') {
+                if budget.read(at).is_none() {
+                    return false;
+                }
+                there.insert(&name[..=at]);
+            }
             there.insert(name);
-            there.extend(name.match_indices('/').map(|(at, _)| &name[..=at]));
         }
         let read = || {
             let text = xml::text_of(data, ATTACHMENT)?;
@@ -329,7 +364,7 @@ impl Container {
             };
             Some(budget.each(doc.descendants()).all(plain))
         };
-        name == "META-INF/manifest.xml" && read().unwrap_or(false)
+        read().unwrap_or(false)
     }
 }
 

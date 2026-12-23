@@ -262,7 +262,7 @@ fn canonicalizing_a_made_up_signature_is_bounded() {
     );
     assert_eq!(of(&long), unsupported);
     // Attributes past any document's, each compared with every other.
-    let attributes: String = (0..5_000).map(|i| format!(" a{i}=''")).collect();
+    let attributes: String = (0..50_000).map(|i| format!(" a{i}=''")).collect();
     assert_eq!(
         of(&file.replacen("<Text>", &format!("<Text{attributes}>"), 1)),
         None

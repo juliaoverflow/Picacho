@@ -9,9 +9,11 @@
 //! (`Stamp`), and whether it is a qualified signature (`Qualified`). What
 //! can't be told is said to be unknown.
 //!
-//! Reading mail checks what is here, on this device (`Backend::
-//! signed_documents`). Certificates' issuers and the EU's trusted lists are
-//! asked only when the person chooses to (`Backend::check_signed_document`).
+//! Opening mail only looks which files seem to be signed (`Backend::
+//! seem_signed`): they are from strangers, and nothing in them is parsed.
+//! The person has one checked with what is on this device (`Backend::
+//! check_document`), and may then have its certificates' issuers and the
+//! EU's trusted lists asked (`Backend::check_document_online`).
 use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document;
 use crate::manage::smime::evidence::Evidence;
@@ -22,6 +24,8 @@ use std::sync::Arc;
 mod asic;
 mod c14n;
 #[cfg(test)]
+mod fourth_review_tests;
+#[cfg(test)]
 mod hostile_tests;
 #[cfg(test)]
 mod later_tests;
@@ -29,6 +33,7 @@ mod lists;
 mod mail;
 #[cfg(test)]
 mod mutation_tests;
+mod names;
 #[cfg(test)]
 mod notice_tests;
 mod online;
@@ -52,7 +57,10 @@ mod xml;
 mod xmldsig;
 
 pub(in crate::manage) use mail::Decrypted;
-pub use mail::worth_checking;
+pub use mail::may_seem_signed;
+pub use names::FileNames;
+
+pub use crate::manage::smime::budget::Cancel;
 
 use lists::Lists;
 use proof::Proof;
@@ -84,9 +92,6 @@ pub enum Unchecked {
     TooMuch,
     /// A PDF that other readers may find other objects in.
     Ambiguous,
-    /// It is large: read once the person asks (`Backend::
-    /// check_large_document`).
-    NotYet,
 }
 
 /// How much of the file a signature is over.
@@ -224,9 +229,9 @@ pub struct DocumentSignature {
     pub qualified: Qualified,
     /// The files it is of, where they aren't the attachment itself: those
     /// in a container, or another attachment.
-    pub of: Vec<String>,
+    pub of: FileNames,
     /// The files in its container it isn't of.
-    pub leaves: Vec<String>,
+    pub leaves: FileNames,
 }
 
 /// What was read of a document's signatures, before anyone is asked.
@@ -238,11 +243,11 @@ struct Found {
     evidence: Evidence,
     /// The files it is of, where they aren't the attachment itself, and
     /// those with them that it isn't of.
-    of: Vec<String>,
-    leaves: Vec<String>,
+    of: FileNames,
+    leaves: FileNames,
 }
 
-/// A signed document: `None` of these is made for one that isn't.
+/// What was found of a document; one without signatures isn't signed.
 #[derive(Clone)]
 pub struct Report {
     found: Arc<Vec<Found>>,
@@ -284,18 +289,12 @@ fn examine(files: &[read::Attached<'_>], at: usize, sources: &Sources<'_>) -> Op
 }
 
 impl Report {
-    /// Whether it waits to be asked for.
-    pub fn not_yet(&self) -> bool {
-        self.signatures
-            .iter()
-            .any(|s| s.integrity == Integrity::Unchecked(Unchecked::NotYet))
-    }
     fn of(found: Arc<Vec<Found>>, holds: Option<String>, sources: &Sources<'_>) -> Self {
         let assessed = |f: &Found| {
             // Before and after: each may take long.
-            let judged = (!sources.budget.spent()).then(|| assess(f, sources));
+            let judged = sources.budget.clock().map(|()| assess(f, sources));
             judged
-                .filter(|_| !sources.budget.spent())
+                .filter(|_| sources.budget.clock().is_some())
                 .unwrap_or_else(|| assess(&Found::unchecked(Unchecked::TooMuch), sources))
         };
         Self {
@@ -449,8 +448,8 @@ impl Report {
             voucher: Voucher::Nobody,
             revocation: Revocation::NotAsked,
             qualified: Qualified::NotAsked,
-            of: Vec::new(),
-            leaves: Vec::new(),
+            of: FileNames::default(),
+            leaves: FileNames::default(),
         };
         let listed = DocumentSignature {
             voucher: Voucher::List {

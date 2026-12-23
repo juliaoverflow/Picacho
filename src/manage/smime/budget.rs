@@ -4,6 +4,8 @@
 //! number of times. Once any of it is spent all of it is, so whoever
 //! started only has to ask at the end whether the file was read through.
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Objects, elements and nodes visited.
@@ -19,6 +21,23 @@ const TICKS: usize = 256;
 /// What parsing a byte of a certificate or a revocation list takes.
 const PARSED: usize = 10;
 
+/// Whoever asked for a file to be read no longer wants to know.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+    /// Whether it is the same question's.
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 pub(crate) struct Budget {
     steps: Cell<usize>,
     read: Cell<usize>,
@@ -26,22 +45,29 @@ pub(crate) struct Budget {
     until: Instant,
     ticks: Cell<usize>,
     spent: Cell<bool>,
+    cancel: Cancel,
 }
 
 impl Budget {
     pub fn new() -> Self {
         Self::until(Instant::now() + TIME)
     }
-    /// One that ends at `end` too: files opened together have a time
-    /// together.
-    pub fn until(end: Instant) -> Self {
+    /// One that ends once `cancel` says so, too.
+    pub fn unless(self, cancel: &Cancel) -> Self {
+        Self {
+            cancel: cancel.clone(),
+            ..self
+        }
+    }
+    pub(in crate::manage) fn until(until: Instant) -> Self {
         Self {
             steps: Cell::new(STEPS),
             read: Cell::new(READ),
             held: Cell::new(HELD),
-            until: end.min(Instant::now() + TIME),
+            until,
             ticks: Cell::new(0),
             spent: Cell::new(false),
+            cancel: Cancel::default(),
         }
     }
     /// A larger one for as long as `time`: for the EU's lists, and where
@@ -97,7 +123,7 @@ impl Budget {
     }
     /// Looks at the clock now, before something long.
     pub fn clock(&self) -> Option<()> {
-        if Instant::now() >= self.until {
+        if self.cancel.cancelled() || Instant::now() >= self.until {
             self.spent.set(true);
         }
         (!self.spent.get()).then_some(())
@@ -143,6 +169,11 @@ mod tests {
         assert_eq!(budget.each(0..5).count(), 0);
         let late = Budget::until(Instant::now());
         assert!(late.clock().is_none() && late.step().is_none());
+        let cancel = Cancel::default();
+        let unwanted = Budget::new().unless(&cancel);
+        assert!(unwanted.clock().is_some());
+        cancel.cancel();
+        assert!(unwanted.each(0..10_000).count() < TICKS);
         // The clock is seen without being asked for.
         let late = Budget::until(Instant::now());
         assert!(late.each(0..10_000).count() < TICKS);

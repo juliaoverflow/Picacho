@@ -69,7 +69,7 @@ pub(super) fn signatures(file: &[u8], budget: &Budget) -> Vec<PdfSignature> {
     memchr::memmem::find_iter(file, KEY)
         .take(MAX_SIGNATURES)
         .filter_map(|at| dictionary(file, at, budget))
-        .filter_map(|entries| signature(file, &entries))
+        .filter_map(|entries| signature(file, &entries, budget))
         .collect()
 }
 
@@ -134,7 +134,7 @@ pub(super) fn entry<'a>(entries: &'a Entries, name: &str) -> Option<&'a Value> {
     found.next().is_none().then_some(&first.1)
 }
 
-fn signature(file: &[u8], entries: &Entries) -> Option<PdfSignature> {
+fn signature(file: &[u8], entries: &Entries, budget: &Budget) -> Option<PdfSignature> {
     let contents = entry(entries, "Contents")?;
     let What::Text(bytes) = &contents.kind else {
         return None;
@@ -187,6 +187,7 @@ fn signature(file: &[u8], entries: &Entries) -> Option<PdfSignature> {
             return None;
         }
     }
+    budget.hold(bytes.len())?;
     Some(PdfSignature {
         kind,
         contents: bytes.clone(),

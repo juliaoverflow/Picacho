@@ -284,7 +284,18 @@ impl World {
         })
     }
 
+    /// What is said of `found` where judging it may take `budget`.
+    pub fn judged(&self, found: Vec<super::Found>, now: i64, budget: Budget) -> Report {
+        self.sources_with(now, budget, |sources| {
+            Report::of(std::sync::Arc::new(found), None, sources)
+        })
+    }
+
     fn sources<T>(&self, now: i64, then: impl FnOnce(&Sources<'_>) -> T) -> T {
+        self.sources_with(now, Budget::new(), then)
+    }
+
+    fn sources_with<T>(&self, now: i64, budget: Budget, then: impl FnOnce(&Sources<'_>) -> T) -> T {
         let lists = self.lists();
         then(&Sources {
             lists: &lists,
@@ -295,7 +306,7 @@ impl World {
             added: None,
             fetcher: Some(&self.answers),
             now,
-            budget: Budget::new(),
+            budget,
         })
     }
 }

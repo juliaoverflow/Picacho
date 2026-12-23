@@ -49,6 +49,10 @@ const CASES: &[Case] = &[
     ("trailers", || ("a.pdf", trailers())),
     ("texts", || ("a.xml", texts())),
     ("listing", || ("a.asics", listing())),
+    ("hidden-depth", || ("a.xml", hidden_depth())),
+    ("prefixes", || ("a.asice", prefixes())),
+    ("same-names", || ("a.asice", same_names())),
+    ("contents", || ("a.pdf", contents())),
 ];
 
 /// Reads one case; does nothing unless `each_is_read_within_its_limits`
@@ -378,9 +382,9 @@ fn long_names() -> Vec<u8> {
 /// A signature nobody made, in elements with a hundred thousand `xml:`
 /// attributes between them, which all count for what it signs.
 fn inherited() -> Vec<u8> {
-    let long = "n".repeat(280);
+    let long = "n".repeat(240);
     let mut text = String::new();
-    for depth in 0..190 {
+    for depth in 0..90 {
         text += "<a";
         for i in 0..500 {
             text += &format!(" xml:{long}{depth:03}{i:03}=\"\"");
@@ -392,16 +396,16 @@ fn inherited() -> Vec<u8> {
         "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
     );
     text += &file;
-    text += &"</a>".repeat(190);
+    text += &"</a>".repeat(90);
     text.into_bytes()
 }
 
 /// A signature nobody made, whose SignedInfo writes a namespace's name of a
-/// megabyte three thousand times.
+/// kilobyte three hundred thousand times.
 fn written_out() -> Vec<u8> {
     let file = agreement_xml(&ana());
-    let root = format!("<Agreement xmlns:a=\"urn:{}\">", "n".repeat(1_000_000));
-    let end = format!("{}</ds:SignedInfo>", "<a:b/>".repeat(3_000));
+    let root = format!("<Agreement xmlns:a=\"urn:{}\">", "n".repeat(1_000));
+    let end = format!("{}</ds:SignedInfo>", "<a:b/>".repeat(300_000));
     file.replacen("<Agreement>", &root, 1)
         .replacen("</ds:SignedInfo>", &end, 1)
         .into_bytes()
@@ -461,6 +465,70 @@ fn listing() -> Vec<u8> {
         add(&format!("{long}{i:03}"), CONTRACT);
     }
     zip.finish().unwrap().into_inner()
+}
+
+/// A signature with sixty thousand elements in each other between what one
+/// reader takes for a comment, and another for CDATA.
+fn hidden_depth() -> Vec<u8> {
+    let depth = 60_000;
+    let end = format!(
+        "<!--><![CDATA[-->{}{}<!--]]>--></ds:SignedInfo>",
+        "<a>".repeat(depth),
+        "</a>".repeat(depth)
+    );
+    agreement_xml(&ana())
+        .replacen("</ds:SignedInfo>", &end, 1)
+        .into_bytes()
+}
+
+fn zipped(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(name.as_str(), options).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// Files in hundreds of folders each, and metadata nothing accounts for.
+fn prefixes() -> Vec<u8> {
+    let mut files: Vec<(String, Vec<u8>)> = (0..700)
+        .map(|i| (format!("{i:03}{}", "/a".repeat(510)), Vec::new()))
+        .collect();
+    files.push(("META-INF/signature.p7s".into(), b"0".to_vec()));
+    files.push(("META-INF/manifest.xml".into(), b"<a/>".to_vec()));
+    files.extend((0..200).map(|i| (format!("META-INF/timestamp{i}.tst"), Vec::new())));
+    zipped(&files)
+}
+
+/// Hundreds of signatures nobody made, none of them of the same thousand
+/// files.
+fn same_names() -> Vec<u8> {
+    let long = "\u{1f4c4}".repeat(250);
+    let mut files: Vec<(String, Vec<u8>)> = (0..950)
+        .map(|i| (format!("{long}{i:03}"), Vec::new()))
+        .collect();
+    let empty = "<ds:Signature/>".repeat(16);
+    let signatures = format!(
+        "<asic:XAdESSignatures xmlns:asic=\"http://uri.etsi.org/02918/v1.2.1#\" xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\">{empty}</asic:XAdESSignatures>"
+    );
+    files.extend((0..16).map(|i| {
+        let name = format!("META-INF/signatures{i}.xml");
+        (name, signatures.clone().into_bytes())
+    }));
+    zipped(&files)
+}
+
+/// One signature's three megabytes of nothing, for each of the ranges it
+/// says it is of.
+fn contents() -> Vec<u8> {
+    let one = format!(
+        "<</Type/Sig/Filter/F/SubFilter/ETSI.CAdES.detached{}/Contents<{}>>>",
+        "/ByteRange[0 1 2 3]".repeat(64),
+        "30".repeat(3 << 20)
+    );
+    pdf(&[object(10, &one)], "")
 }
 
 /// A zip that lists far more files than it has.

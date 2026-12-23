@@ -303,15 +303,12 @@ fn a_container_names_the_files_signed_and_the_others() {
             (Integrity::Intact, Coverage::Whole),
             "{name}"
         );
-        assert_eq!(s.of, of, "{name}");
+        assert!(s.of.iter().eq(of.iter().copied()), "{name}");
         assert!(s.leaves.is_empty());
     }
     let more = ask("extended-more.asice");
     assert_eq!(more.coverage, Coverage::Part);
-    assert_eq!(
-        (&more.of[..], &more.leaves[..]),
-        (&both.map(str::to_owned)[..], &["note.txt".to_owned()][..])
-    );
+    assert!(more.of == both && more.leaves == ["note.txt"]);
     let changed = ask("extended-changed.asice");
     assert_eq!(changed.integrity, Integrity::Altered);
     assert!(changed.signer.is_empty());
@@ -377,10 +374,7 @@ fn a_signature_on_its_own_finds_its_file() {
             (Integrity::Intact, Coverage::Whole),
             "{name}"
         );
-        assert_eq!(
-            (s.signer.as_str(), &s.of[..]),
-            ("Bo", &["Contract 1.txt".to_owned()][..])
-        );
+        assert!(s.signer == "Bo" && s.of == ["Contract 1.txt"]);
         // Changed since, and not there.
         let changed = ("Contract 1.txt", b"The rent is 900 a month.\n".to_vec());
         let s = beside(&[(name, signature.clone()), changed])[0]

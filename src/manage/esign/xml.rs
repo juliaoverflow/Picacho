@@ -1,36 +1,27 @@
-//! XML from strangers, read for its signatures: bounded before it is
-//! parsed, no DTD (so no entities of its own, inside or out), and names as
+//! XML from strangers, read for its signatures: what parsing it may take is
+//! paid for before, and what it holds is bounded after, no DTD (so no entities of its own, inside or out), and names as
 //! they are written, which canonicalization needs and roxmltree leaves out.
 use crate::manage::smime::budget::Budget;
 use roxmltree::{Document, Node, ParsingOptions};
 
 /// How much XML is read: more for a trusted list than for an attachment.
-/// All of it is checked before the parser runs (`within`).
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
     pub bytes: usize,
     pub nodes: u32,
-    /// Namespace declarations in all of it: an element with one keeps a
-    /// list of all those above it.
-    pub namespaces: usize,
 }
 
 pub(super) const ATTACHMENT: Limits = Limits {
     bytes: 32 << 20,
     nodes: 1_000_000,
-    namespaces: 20_000,
 };
 pub(super) const TRUSTED_LIST: Limits = Limits {
     bytes: 32 << 20,
     nodes: 3_000_000,
-    namespaces: 20_000,
 };
 
-/// How deep elements may nest: what walks them recurses.
-const MAX_DEPTH: usize = 100;
-/// The most attributes of one element, declarations too: the parser
-/// compares each with every other.
-const MAX_ATTRIBUTES: usize = 200;
+/// How deep elements may nest: what writes them recurses.
+pub(super) const MAX_DEPTH: usize = 100;
 /// The most namespaces declared where any one element is.
 const MAX_IN_SCOPE: usize = 200;
 /// The longest name of an element or attribute, and of a namespace:
@@ -69,93 +60,55 @@ pub(super) fn text_of(bytes: &[u8], limits: Limits) -> Option<String> {
     (!damaged).then(|| text.into_owned())
 }
 
-/// Whether `text` is within `limits` and those above, told by its tags
-/// alone. Markup inside comments and CDATA is skipped. A tag that can't be
-/// read is refused here, as the parser would.
-fn within(text: &str, limits: Limits) -> bool {
+/// Pays for what the parser compares, told by counting marks wherever they
+/// are: in a comment or a text too, so that nothing in the file can hide
+/// one the parser finds.
+fn afford(text: &str, budget: &Budget) -> Option<()> {
     let bytes = text.as_bytes();
-    let mut at = 0;
-    let mut declared = 0;
-    // How many namespaces each element that is open declares.
-    let mut open: Vec<usize> = Vec::new();
-    let mut in_scope = 0;
-    while let Some(start) = memchr::memchr(b'<', &bytes[at..]).map(|i| at + i) {
-        let rest = &bytes[start..];
-        let skip = |end: &[u8]| {
-            memchr::memmem::find(rest, end).map_or(bytes.len(), |i| start + i + end.len())
+    budget.clock()?;
+    // Gone through here, by the parser, and by who asked.
+    budget.read(text.len().saturating_mul(4))?;
+    let mut marks = 0usize;
+    // An element's attributes are between its `<` and the next, which no
+    // value may have in it. Each is compared with every other.
+    for piece in bytes.split(|b| *b == b'<') {
+        let quoted = |at: &usize| {
+            let value = piece[at + 1..].iter().find(|b| !b.is_ascii_whitespace());
+            matches!(value, Some(b'"' | b'\''))
         };
-        if rest.starts_with(b"<!--") {
-            at = skip(b"-->");
-        } else if rest.starts_with(b"<![CDATA[") {
-            at = skip(b"]]>");
-        } else if rest.starts_with(b"<?") {
-            at = skip(b"?>");
-        } else if rest.starts_with(b"</") {
-            in_scope -= open.pop().unwrap_or(0);
-            at = start + 2;
-        } else {
-            let end = start + tag_end(rest);
-            let Some(namespaces) = declarations(&bytes[start..end]) else {
-                return false;
-            };
-            declared += namespaces;
-            if declared > limits.namespaces || in_scope + namespaces > MAX_IN_SCOPE {
-                return false;
-            }
-            if !bytes[..end].ends_with(b"/>") {
-                in_scope += namespaces;
-                open.push(namespaces);
-                if open.len() > MAX_DEPTH {
-                    return false;
-                }
-            }
-            at = end;
-        }
+        let attributes = memchr::memchr_iter(b'=', piece).filter(quoted).count();
+        budget.read(attributes.saturating_mul(attributes).saturating_mul(4))?;
+        marks += 1 + attributes;
     }
-    true
+    budget.hold(marks.saturating_mul(NODE))?;
+    // Each name's prefix is looked for among the namespaces declared, and
+    // an element with one keeps a list of all it is in.
+    let namespaces = memchr::memmem::find_iter(bytes, b"xmlns").count();
+    budget.read(marks.saturating_mul(namespaces).saturating_mul(2))?;
+    budget.hold(namespaces.saturating_mul(namespaces).saturating_mul(2))
 }
 
-/// How many namespaces a start tag declares; `None` where it isn't one, or
-/// has more attributes or longer names than it may.
-fn declarations(tag: &[u8]) -> Option<usize> {
-    let space = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
-    let name = |from: &[u8]| {
-        let end = from
-            .iter()
-            .position(|b| space(b) || matches!(b, b'=' | b'/' | b'>'))?;
-        (1..=MAX_NAME).contains(&end).then_some(end)
+/// Whether what was parsed is within the limits above. Nodes are in the
+/// order they are written in, each after the one it is in.
+fn within(doc: &Document<'_>, budget: &Budget) -> bool {
+    let mut depths: Vec<u8> = Vec::new();
+    let short = |name: &str| name.len() <= MAX_NAME;
+    let fits = |node: Node<'_, '_>| {
+        let namespaces = node.namespaces();
+        budget.read(1 + namespaces.len()).is_some()
+            && namespaces.len() <= MAX_IN_SCOPE
+            && short(node.tag_name().name())
+            && node.attributes().all(|a| short(a.name()))
+            && node
+                .namespaces()
+                .all(|n| n.name().is_none_or(short) && n.uri().len() <= MAX_NAMESPACE)
     };
-    let mut rest = &tag[1..];
-    rest = &rest[name(rest)?..];
-    let (mut attributes, mut namespaces) = (0, 0);
-    loop {
-        rest = &rest[rest.iter().take_while(|b| space(b)).count()..];
-        match rest.first()? {
-            b'>' => return Some(namespaces),
-            b'/' => return (rest == b"/>").then_some(namespaces),
-            _ => {}
-        }
-        attributes += 1;
-        if attributes > MAX_ATTRIBUTES {
-            return None;
-        }
-        let (called, after) = rest.split_at(name(rest)?);
-        let after = &after[after.iter().take_while(|b| space(b)).count()..];
-        let after = after.strip_prefix(b"=")?;
-        let after = &after[after.iter().take_while(|b| space(b)).count()..];
-        let (quote, value) = after.split_first()?;
-        if !matches!(quote, b'"' | b'\'') {
-            return None;
-        }
-        let length = memchr::memchr(*quote, value)?;
-        if called == b"xmlns" || called.starts_with(b"xmlns:") {
-            namespaces += 1;
-            if length > MAX_NAMESPACE {
-                return None;
-            }
-        }
-        rest = &value[length + 1..];
-    }
+    budget.each(doc.descendants()).all(|node| {
+        let above = node.parent().map_or(0, |p| depths[p.id().get_usize()]);
+        let depth = above + u8::from(node.is_element());
+        depths.push(depth);
+        usize::from(depth) <= MAX_DEPTH && (!node.is_element() || fits(node))
+    }) && !budget.spent()
 }
 
 /// The length of the tag `bytes` starts with, its `>` included.
@@ -178,20 +131,16 @@ const NODE: usize = 80;
 /// Parses `text`: `None` for one past the limits, with a DTD, or that isn't
 /// well-formed XML 1.0.
 pub(super) fn parse<'a>(text: &'a str, limits: Limits, budget: &Budget) -> Option<Document<'a>> {
-    budget.clock()?;
-    // Gone through before it is parsed, by the parser, and by who asked.
-    budget.read(text.len().saturating_mul(4))?;
-    let marks = memchr::memchr2_iter(b'<', b'=', text.as_bytes()).count();
-    budget.hold(marks.saturating_mul(NODE))?;
     // Canonical XML is defined for XML 1.0 alone.
     let declaration = text
         .trim_start_matches('\u{feff}')
         .strip_prefix("<?xml ")
         .and_then(|t| t.split_once("?>"))
         .map(|(d, _)| d);
-    if declaration.is_some_and(|d| d.contains("1.1")) || !within(text, limits) {
+    if declaration.is_some_and(|d| d.contains("1.1")) {
         return None;
     }
+    afford(text, budget)?;
     Document::parse_with_options(
         text,
         ParsingOptions {
@@ -201,6 +150,7 @@ pub(super) fn parse<'a>(text: &'a str, limits: Limits, budget: &Budget) -> Optio
         },
     )
     .ok()
+    .filter(|doc| within(doc, budget))
 }
 
 /// An element's start tag as written.
@@ -299,20 +249,33 @@ mod tests {
         assert!(parse(&wide, ATTACHMENT, &Budget::new()).is_some());
         let quoted = format!("<r><!--{0}--><![CDATA[{0}]]></r>", "<a>".repeat(500));
         assert!(parse(&quoted, ATTACHMENT, &Budget::new()).is_some());
+        // What a comment or CDATA ends with can be what one begins with.
+        for (from, to) in [
+            ("<!--><![CDATA[-->", "<!--]]>-->"),
+            ("<!---><!--x-->", "<!---->"),
+            ("<![CDATA[]><!--]]>", "<![CDATA[-->]]>"),
+        ] {
+            let hidden = |n| format!("<r>{from}{}{to}</r>", nested(n));
+            let read = |n| parse(&hidden(n), ATTACHMENT, &Budget::new()).is_some();
+            assert!(!read(MAX_DEPTH), "{from}");
+        }
         let fits = |text: &str| parse(text, ATTACHMENT, &Budget::new()).is_some();
-        let declared =
-            |n: usize| -> String { (0..n).map(|i| format!(" xmlns:n{i}='urn:{i}'")).collect() };
+        let from = |first: usize, n: usize| -> String {
+            (first..first + n)
+                .map(|i| format!(" xmlns:n{i}='urn:{i}'"))
+                .collect()
+        };
+        let declared = |n| from(0, n);
         assert!(fits(&format!("<r{}/>", declared(MAX_IN_SCOPE))));
         assert!(!fits(&format!("<r{}/>", declared(MAX_IN_SCOPE + 1))));
         // Together with those of the elements it is in, but not beside.
         let half = declared(MAX_IN_SCOPE / 2 + 1);
-        assert!(!fits(&format!("<r{half}><a{half}/></r>")));
+        let other = from(MAX_IN_SCOPE, MAX_IN_SCOPE / 2);
+        assert!(!fits(&format!("<r{half}><a{other}/></r>")));
         assert!(fits(&format!("<r><a{half}/><a{half}/></r>")));
-        let many = format!("<a{}/>", declared(100)).repeat(ATTACHMENT.namespaces / 100 + 1);
-        assert!(!fits(&format!("<r>{many}</r>")));
         let attributes = |n: usize| -> String { (0..n).map(|i| format!(" a{i} = '='")).collect() };
-        assert!(fits(&format!("<r{}/>", attributes(MAX_ATTRIBUTES))));
-        assert!(!fits(&format!("<r{}/>", attributes(MAX_ATTRIBUTES + 1))));
+        assert!(fits(&format!("<r{}/>", attributes(1_000))));
+        assert!(!fits(&format!("<r{}/>", attributes(100_000))));
         let long = "n".repeat(MAX_NAME);
         assert!(fits(&format!("<{long} {long}=\"\"/>")));
         assert!(!fits(&format!("<n{long}/>")) && !fits(&format!("<a n{long}=''/>")));

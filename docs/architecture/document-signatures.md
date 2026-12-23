@@ -15,7 +15,7 @@ Nothing is said of the signer, certificate or time of a signature that doesn't m
 | `Integrity::Unchecked` | It wasn't checked: SHA-1 or MD5, an algorithm, transform or SubFilter not read here, a damaged or missing part, or files outside this one. |
 | `Coverage` | The bytes (PDF), elements (XML) or files (containers, detached signatures) the matching digests were taken of. |
 | `of`, `leaves` | The files a signature in a container, or beside the file it is of, covers and doesn't. |
-| `Voucher::Device` | OpenSSL builds a chain to the authorities S/MIME trusts (`smime::trusted_builder`), at the time the certificate is judged at. |
+| `Voucher::Device` | OpenSSL builds a chain to the authorities S/MIME trusts (`smime::trusted_builder`), at the time the certificate is judged at, each allowed to name the signer and, where it names purposes, to issue for signing documents (`document::chain_in`). |
 | `Voucher::List` | A `CA/QC` service on its issuer's country's trusted list issued it, and the list says it is qualified. |
 | `Fault` | The certificate's own dates, key usage, purposes (`document::signs_documents`: a website's certificate signs no documents) and key length. |
 | `Revocation::Good` | An OCSP answer or a current CRL from the issuer of each certificate in the chain that was verified, up to the root or listed service it ends at, asked now or kept and still current. |
@@ -51,7 +51,7 @@ Freshness is a CRL's nextUpdate, and an OCSP answer's or seven days.
 The evidence comes from:
 
 - PDFs: the DSS, its VRI dictionaries, and Adobe's revocationInfoArchival attribute.
-  A document timestamp is over an object where the object ends inside its ByteRange; the DSS is read as each document timestamp found it, too.
+  A document timestamp is over an object where the object ends inside its ByteRange; only the DSS the file has now is read.
 - XAdES (`esign/xades.rs`): CertificateValues, RevocationValues, TimeStampValidationData and AnyValidationData; SignatureTimeStamp and ArchiveTimeStamp (the 1.4.1 namespace's), with or without Include.
 - CAdES (`smime/cades.rs`): the SignedData's certificates and crls, certificate-values and revocation-values, and archive-time-stamp-v3 with either ats-hash-index.
 - ASiC: an ASiCArchiveManifest's timestamp is over every file whose digest in it matches.
@@ -103,7 +103,8 @@ A CMS file with its content inside (`.p7m`) is unwrapped up to four times, DER o
 Anything but zeros and white space after the CMS value makes the file `Damaged`, as no signature is over it; in a PDF's `Contents`, which is never shown, it is passed over.
 A detached `.p7s` is of the one attachment it is named after, and a XAdES file of the one its reference names.
 No other is tried, and where another looks the same neither is taken: the signature would then be of another file than the reader thinks.
-Names are compared by what can be seen of them (`impersonation::file_name`): NFKC, without invisible characters and case, and letters of other alphabets as the Latin ones they look like.
+Names are compared by what can be seen of them (`impersonation::file_name`): NFKC, without invisible characters and case, letters of other alphabets as the Latin ones they look like, and `i`, `l`, `1` and `|` as one, as all dashes are.
+Each file a signature is of, or isn't, is on a line of its own, as a name can have a comma.
 The file is named under the headline, closed or open.
 `smime.p7s` and `smime.p7m` are S/MIME's own and left to it.
 
@@ -124,12 +125,13 @@ The United Kingdom's list is the last one the EU published, which the LOTL still
 
 ## Network
 
-Reading mail checks with what is on the device (`Backend::signed_documents`), and only attachments already downloaded.
-Encrypted mail's are taken when the message is decrypted to be read (`note_signed_files`), and kept in memory until they are looked at: decrypting it again could ask for a security key.
-At most 64 MB wait, and what was found is kept for the 32 messages opened last.
-Files of up to 10 MB each and 25 MB together are read when a message opens.
-A larger one that looks signed says it wasn't checked yet (`Unchecked::NotYet`), and is read when **Signature Details** is opened (`Backend::check_large_document`); in encrypted mail that decrypts it again, as opening it does.
-**Check Online** (`Backend::check_signed_document`) asks OCSP responders and CRL distribution points, then downloads the LOTL and the lists of the signer's issuer's and the timestamping authority's countries, unless kept ones are under a day old.
+Opening a message parses nothing in its files, which are from strangers.
+`Backend::seem_signed` only goes by their names and, for PDFs and XML already downloaded, a search for `/ByteRange` or `SignatureValue` (`read::seems_signed`); encrypted mail's are looked at while it is decrypted to be read (`note_signed_files`), and only which they are is remembered.
+Those show "Seems to be signed" and **Check Signature**, which reads the one file with what is on the device (`Backend::check_document`); encrypted mail is decrypted for it as for opening an attachment.
+A file that can't be loaded still only seems signed; one without a signature after all says so.
+Files are read one at a time, on a thread with a stack of its own (`mail::apart`), until done or stopped: by **Cancel**, or by leaving the message (`Cancel`, `SignedDocuments::left`).
+Results are kept until the app closes, for the 200 messages opened last.
+**Check Online** (`Backend::check_document_online`) asks OCSP responders and CRL distribution points, then downloads the LOTL and the lists of the signer's issuer's and the timestamping authority's countries, unless kept ones are under a day old.
 A certificate's first three addresses of each kind are asked, no address twice, and none after a minute (`esign/online.rs`).
 The revocation lists it downloads are kept in `crls-documents`, apart from S/MIME's `crls-fetched`, where the ones signed mail carries are kept too: who sends a document would choose what is said of its certificate.
 Requests go the account's way (`sync::proxy::scope`) through `smime::revocation::HttpFetcher`, which refuses local addresses.
@@ -138,8 +140,10 @@ Requests go the account's way (`sync::proxy::scope`) through `smime::revocation:
 
 Reading a file spends from one `Budget` (`smime/budget.rs`), handed to everything that reads it: steps (objects, elements, entries), bytes gone over, bytes kept, inflated or parsed into values, and six seconds.
 It is spent inside loops, as a small file can name one thing any number of times; once any of it runs out, all of it has, and the file "would take too long to check" (`Unchecked::TooMuch`), whatever was made out before.
-Judging the certificates has another one, and a message's files have fifteen seconds together.
-XML is held to limits before it is parsed (`xml::within`): how deep elements nest, their attributes, the namespaces declared where one is, and the length of names.
+Judging the certificates has another one, and looks at the clock for each signature.
+What parsing XML may take is paid for before (`xml::afford`), by counting marks wherever they are: a scanner that skips comments can be made to skip what the parser reads.
+How deep elements nest, the namespaces declared where one is and the length of names are checked on the parsed tree (`xml::within`), which the parser builds without recursing.
+Files' names are kept once for all the signatures of a container (`FileNames`).
 Nothing recurses without a limit on how deep, and a PDF without a signature isn't read further than looking for one.
 
 `hostile_tests.rs` reads files made to break this in a process of their own, with little memory.

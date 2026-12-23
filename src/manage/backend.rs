@@ -1523,7 +1523,6 @@ impl Backend {
         self.mail_keys.lock().unwrap().remove(id);
         self.za_folders.lock().unwrap().remove(id);
         self.readable.lock().unwrap().retain(|_, m| m.account != id);
-        self.forget_signed_files(id);
         // Message ids begin with their account's.
         let mine = format!("{id}:");
         self.readable_order
@@ -1811,7 +1810,6 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.mail_keys.lock().unwrap().remove(&a.id);
-        self.forget_signed_files(&a.id);
         self.readable
             .lock()
             .unwrap()
@@ -2823,7 +2821,6 @@ impl Backend {
                 .lock()
                 .unwrap()
                 .retain(|id, _| !gone.contains(id));
-            self.forget_deleted_signed_files(&[]);
         }
         self.store.save_mailbox_state(
             &a.id,

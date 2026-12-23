@@ -4,7 +4,7 @@
 //! Only whole subtrees are written, which is all the signatures read here
 //! select: a document or an element with everything in it, less the
 //! signatures the transforms take out (`skip`).
-use super::xml::{prefix, qualified_name, start_tag};
+use super::xml::{MAX_DEPTH, prefix, qualified_name, start_tag};
 use crate::manage::smime::budget::Budget;
 use roxmltree::Node;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -84,6 +84,7 @@ pub(super) fn write(
         out,
         budget,
         declared: HashMap::new(),
+        depth: 0,
     };
     if node.is_element() {
         return writer.element(node, true);
@@ -161,6 +162,7 @@ struct Writer<'w, 'n> {
     /// The namespaces declared by the elements open, for each prefix the
     /// innermost last.
     declared: HashMap<&'n str, Vec<&'n str>>,
+    depth: usize,
 }
 
 impl<'n> Writer<'_, 'n> {
@@ -197,6 +199,12 @@ impl<'n> Writer<'_, 'n> {
         }
     }
     fn element(&mut self, node: Node<'n, '_>, apex: bool) -> Result<()> {
+        // Deeper than a document may be (`xml::parse`), it wouldn't fit the
+        // stack.
+        if self.depth > MAX_DEPTH {
+            return Err(Error::other("too deep"));
+        }
+        self.depth += 1;
         self.spend(1 + node.attributes().len())?;
         let name = qualified_name(node);
         let source = node.document().input_text();
@@ -298,6 +306,7 @@ impl<'n> Writer<'_, 'n> {
                 uris.pop();
             }
         }
+        self.depth -= 1;
         Ok(())
     }
     /// An element taken from its document keeps the `xml:` attributes of

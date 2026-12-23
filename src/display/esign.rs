@@ -1,12 +1,12 @@
 //! Signatures on documents attached to the open message (`manage::esign`),
 //! under the attachment they are on: whose, and on request what was checked,
-//! a line each. Nothing shows for a document that isn't signed. Each message
-//! is looked through once, in the background, with what is on this device;
-//! issuers and the EU's trusted lists are asked only by Check Online.
+//! a line each. Opening a message only looks which files seem to be signed;
+//! Check Signature reads one, with what is on this device, and Check Online
+//! asks issuers and the EU's trusted lists.
 use super::*;
 use crate::manage::esign::{
-    self, Coverage, DocumentSignature, Doubt, Fault, Integrity, Qualified, Report, Revocation,
-    Unchecked, Voucher,
+    self, Cancel, Coverage, DocumentSignature, Doubt, Fault, FileNames, Integrity, Qualified,
+    Report, Revocation, Unchecked, Voucher,
 };
 
 /// Messages remembered; all are forgotten past it.
@@ -14,8 +14,11 @@ const MAX_CHECKED: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::display) enum DocumentAction {
-    /// Shows or hides what was checked of the open message's attachment (by
-    /// index).
+    /// Reads the signatures of the open message's attachment (by index).
+    Check(usize),
+    /// Stops the check of it, or the asking.
+    Cancel(usize),
+    /// Shows or hides what was checked.
     Details(usize),
     /// Asks its certificates' issuers and the EU's trusted lists.
     CheckOnline(usize),
@@ -27,6 +30,41 @@ pub(in crate::display) enum DocumentAction {
 #[derive(Default)]
 pub(in crate::display) struct SignedDocuments {
     messages: HashMap<String, Documents>,
+    /// What is being checked, or asked about: the message, its attachment,
+    /// and how to stop it.
+    running: Vec<(String, usize, Cancel)>,
+}
+
+impl SignedDocuments {
+    /// Stops what runs for any other message than the `open` one.
+    pub(in crate::display) fn left(&mut self, open: Option<&str>) {
+        self.stop(|id, _| Some(id) != open);
+    }
+    fn stop(&mut self, which: impl Fn(&str, usize) -> bool) {
+        self.running.retain(|(id, i, cancel)| {
+            let stop = which(id, *i);
+            if stop {
+                cancel.cancel();
+            }
+            !stop
+        });
+    }
+    fn runs(&self, m: &str, at: usize) -> bool {
+        self.running.iter().any(|(id, i, _)| id == m && *i == at)
+    }
+    /// Notes that it runs: nothing where it does already.
+    fn start(&mut self, m: &str, at: usize) -> Option<Cancel> {
+        let cancel = (!self.runs(m, at)).then(Cancel::default)?;
+        self.running.push((m.to_owned(), at, cancel.clone()));
+        Some(cancel)
+    }
+    /// Ends what `cancel` stops, and gives the message it is of; `None`
+    /// where it was stopped, or the message changed since (`read`).
+    fn finish(&mut self, m: &str, cancel: &Cancel, read: &Read) -> Option<&mut Documents> {
+        let at = self.running.iter().position(|(.., c)| c.is(cancel))?;
+        self.running.remove(at);
+        self.messages.get_mut(m).filter(|d| d.read == *read)
+    }
 }
 
 /// The lengths of a message's text and HTML, and its attachments' parts and
@@ -36,9 +74,10 @@ type Read = (usize, usize, Vec<(usize, usize)>);
 #[derive(Default)]
 struct Documents {
     read: Read,
+    /// Those that seem to be signed.
+    seem: Vec<usize>,
     reports: HashMap<usize, Report>,
     open: HashSet<usize>,
-    asking: HashSet<usize>,
 }
 
 fn read_of(m: &Mail) -> Read {
@@ -56,6 +95,8 @@ enum Tone {
     Plain,
     Doubt,
     Bad,
+    /// The name of one of the files the line before is about.
+    File,
 }
 
 fn day(at: i64) -> String {
@@ -80,7 +121,6 @@ fn when(at: i64) -> String {
 fn headline(s: &DocumentSignature) -> (Tone, String) {
     match s.integrity {
         Integrity::Altered => (Tone::Bad, t!("esign-altered").into()),
-        Integrity::Unchecked(Unchecked::NotYet) => (Tone::Plain, t!("esign-not-yet").into()),
         Integrity::Unchecked(_) => (Tone::Doubt, t!("esign-unchecked").into()),
         Integrity::Intact if s.revocation == Revocation::Revoked => {
             (Tone::Bad, t!("esign-with-revoked", who = s.signer.as_str()))
@@ -102,32 +142,42 @@ fn headline(s: &DocumentSignature) -> (Tone, String) {
     }
 }
 
-/// Files' names in a row: a container can hold a thousand.
-fn names(files: &[String]) -> String {
+/// `text`, and the files it is about on lines of their own: what divides
+/// names in one line can be part of a name. A container can hold a
+/// thousand, so not all.
+fn about(tone: Tone, text: impl Into<String>, files: &FileNames) -> Vec<(Tone, String)> {
     const MOST: usize = 10;
-    let shown = files.iter().take(MOST).cloned();
     let more = (files.len() > MOST).then(|| "…".to_owned());
-    shown.chain(more).collect::<Vec<_>>().join(", ")
+    let names = files.iter().take(MOST).map(str::to_owned).chain(more);
+    std::iter::once((tone, text.into()))
+        .chain(names.map(|name| (Tone::File, name)))
+        .collect()
 }
 
 /// How much of the file is signed, where it isn't all: said under the
 /// headline too, closed or open.
-fn shortfall(s: &DocumentSignature) -> Option<String> {
+fn shortfall(s: &DocumentSignature) -> Vec<(Tone, String)> {
     match s.coverage {
-        Coverage::AddedTo => Some(t!("esign-added-to").into()),
+        Coverage::AddedTo => vec![(Tone::Doubt, t!("esign-added-to").into())],
         Coverage::Part if !s.leaves.is_empty() => {
-            Some(t!("esign-covers-not", files = names(&s.leaves)))
+            about(Tone::Doubt, t!("esign-covers-not"), &s.leaves)
         }
-        Coverage::Part => Some(t!("esign-covers-part").into()),
-        Coverage::Whole | Coverage::Unknown => None,
+        Coverage::Part => vec![(Tone::Doubt, t!("esign-covers-part").into())],
+        Coverage::Whole | Coverage::Unknown => Vec::new(),
     }
 }
 
 /// The files a signature that matches is of, where they aren't the
 /// attachment it shows under: said closed or open.
-fn covered_files(s: &DocumentSignature) -> Option<String> {
-    (s.integrity == Integrity::Intact && !s.of.is_empty())
-        .then(|| t!("esign-covers-files", files = names(&s.of)))
+fn covered_files(s: &DocumentSignature) -> Vec<(Tone, String)> {
+    if s.integrity != Integrity::Intact || s.of.is_empty() {
+        return Vec::new();
+    }
+    let tone = match s.coverage {
+        Coverage::Whole => Tone::Good,
+        _ => Tone::Plain,
+    };
+    about(tone, t!("esign-covers-files"), &s.of)
 }
 
 /// What was checked, a line each. Of a signature that doesn't match, or
@@ -137,13 +187,11 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
     match s.integrity {
         Integrity::Intact => out.push((Tone::Good, t!("esign-intact").into())),
         Integrity::Altered => {
-            let text = if s.of.is_empty() {
-                t!("esign-not-matching").into()
-            } else {
-                t!("esign-not-matching-files", files = names(&s.of))
-            };
-            out.push((Tone::Bad, text));
-            return out;
+            if s.of.is_empty() {
+                out.push((Tone::Bad, t!("esign-not-matching").into()));
+                return out;
+            }
+            return about(Tone::Bad, t!("esign-not-matching-files"), &s.of);
         }
         Integrity::Unchecked(why) => {
             let why = match why {
@@ -154,25 +202,16 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
                 Unchecked::OtherFiles => t!("esign-why-files-missing"),
                 Unchecked::TooMuch => t!("esign-why-too-much"),
                 Unchecked::Ambiguous => t!("esign-why-ambiguous"),
-                Unchecked::NotYet => {
-                    out.push((Tone::Plain, t!("esign-why-not-yet").into()));
-                    return out;
-                }
             };
             out.push((Tone::Doubt, why.into()));
             return out;
         }
     }
-    if let Some(text) = covered_files(s) {
-        let tone = match s.coverage {
-            Coverage::Whole => Tone::Good,
-            _ => Tone::Plain,
-        };
-        out.push((tone, text));
-    } else if s.coverage == Coverage::Whole {
+    out.extend(covered_files(s));
+    if s.of.is_empty() && s.coverage == Coverage::Whole {
         out.push((Tone::Good, t!("esign-covers-whole").into()));
     }
-    out.extend(shortfall(s).map(|text| (Tone::Doubt, text)));
+    out.extend(shortfall(s));
     if !s.organization.is_empty() {
         out.push((
             Tone::Plain,
@@ -266,7 +305,7 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
 
 impl MailApp {
     pub(in crate::display) fn signed_documents_unchecked(&self, m: &Mail) -> bool {
-        esign::worth_checking(m)
+        esign::may_seem_signed(m)
             && self
                 .signed_documents
                 .messages
@@ -274,6 +313,7 @@ impl MailApp {
                 .is_none_or(|d| d.read != read_of(m))
     }
 
+    /// Looks which of a message's files seem to be signed.
     pub(in crate::display) fn check_signed_documents(&mut self, m: &Mail, cx: &mut Context<Self>) {
         if !self.signed_documents_unchecked(m) {
             return;
@@ -298,13 +338,7 @@ impl MailApp {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move {
-                    // A file from a stranger: whatever it does, reading goes on.
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        backend.signed_documents(&account, &m)
-                    }))
-                    .unwrap_or_default()
-                })
+                .spawn(async move { backend.seem_signed(&account, &m) })
                 .await;
             if found.is_empty() {
                 return;
@@ -313,7 +347,7 @@ impl MailApp {
                 if let Some(d) = this.signed_documents.messages.get_mut(&id)
                     && d.read == read
                 {
-                    d.reports = found.into_iter().collect();
+                    d.seem = found;
                     // A message's own window doesn't follow the app's view.
                     cx.refresh_windows();
                 }
@@ -334,95 +368,80 @@ impl MailApp {
             return;
         };
         match action {
+            DocumentAction::Check(i) => self.check_document(i, cx),
+            DocumentAction::Cancel(i) => {
+                self.signed_documents.stop(|m, at| m == id && at == i);
+                cx.notify();
+            }
             DocumentAction::Details(i) => {
                 if !d.open.remove(&i) {
                     d.open.insert(i);
-                    self.check_large_document(i, cx);
                 }
                 cx.notify();
             }
             DocumentAction::OpenContent(i) => self.open_signed_content(i, cx),
             DocumentAction::CheckOnline(i) => {
+                let read = d.read.clone();
                 let Some(report) = d.reports.get(&i).cloned() else {
                     return;
                 };
-                if !d.asking.insert(i) {
+                let Some(cancel) = self.signed_documents.start(&id, i) else {
                     return;
-                }
-                cx.notify();
-                let read = d.read.clone();
+                };
                 // Message ids begin with their account's: what it asks goes
                 // its way (Settings → Network).
                 let account = id.split(':').next().unwrap_or_default().to_owned();
+                let stop = cancel.clone();
                 self.task(
                     cx,
-                    move |b| {
-                        let _route = crate::sync::proxy::scope(&account);
-                        b.check_signed_document(&report)
-                    },
+                    move |b| b.check_document_online(&account, &report, &stop),
                     move |this, result, cx| {
-                        let Some(d) = this.signed_documents.messages.get_mut(&id) else {
+                        let Some(d) = this.signed_documents.finish(&id, &cancel, &read) else {
                             return;
                         };
-                        d.asking.remove(&i);
                         match result {
-                            Ok(report) if d.read == read => {
+                            Ok(report) => {
                                 d.reports.insert(i, report);
                             }
-                            Ok(_) => {}
                             Err(_) => this.notice(t!("esign-check-failed"), true, cx),
                         }
-                        cx.notify();
                     },
                 );
+                cx.notify();
             }
         }
     }
 
-    /// Reads the open message's attachment `i` where it was too large to be
-    /// read before anyone asked.
-    fn check_large_document(&mut self, i: usize, cx: &mut Context<Self>) {
+    /// Reads the signatures of the open message's attachment `i`.
+    fn check_document(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(m) = self.selected_mail() else {
             return;
         };
         let Some(account) = self.account_of(&m) else {
             return;
         };
-        let Some(d) = self.signed_documents.messages.get_mut(&m.id) else {
+        let Some(cancel) = self.signed_documents.start(&m.id, i) else {
             return;
         };
-        if !d.reports.get(&i).is_some_and(Report::not_yet) || !d.asking.insert(i) {
-            return;
-        }
-        let (id, read) = (m.id.clone(), d.read.clone());
+        let (id, read, stop) = (m.id.clone(), read_of(&m), cancel.clone());
         self.task(
             cx,
-            move |b| {
-                // A file from a stranger, as when the message was opened.
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    b.check_large_document(&account, &m, i)
-                }))
-                .map_err(|_| anyhow::anyhow!("unread"))
-            },
+            move |b| b.check_document(&account, &m, i, &stop),
             move |this, result, cx| {
-                let Some(d) = this.signed_documents.messages.get_mut(&id) else {
+                let Some(d) = this.signed_documents.finish(&id, &cancel, &read) else {
                     return;
                 };
-                d.asking.remove(&i);
                 match result {
-                    // It only looked signed.
-                    Ok(report) if d.read == read && report.signatures.is_empty() => {
-                        d.reports.remove(&i);
-                    }
-                    Ok(report) if d.read == read => {
+                    Ok(report) => {
                         d.reports.insert(i, report);
+                        d.open.insert(i);
                     }
-                    Ok(_) => {}
-                    Err(_) => this.notice(t!("esign-check-failed"), true, cx),
+                    // It still seems signed, and can be tried again.
+                    Err(_) => this.notice(t!("esign-read-failed"), true, cx),
                 }
-                cx.notify();
             },
         );
+        cx.notify();
     }
 
     /// Opens the file the open message's attachment `i` holds, as an
@@ -464,18 +483,36 @@ impl MailApp {
         i: usize,
     ) -> Vec<(String, u32)> {
         let c = self.colors();
-        self.report_on(m, i)
-            .into_iter()
-            .flat_map(|(_, r)| &r.signatures)
+        let Some((_, report)) = self.report_on(m, i) else {
+            let seems = self.seems_signed(m, i);
+            return seems
+                .then(|| (t!("esign-seems").into(), c.muted))
+                .into_iter()
+                .collect();
+        };
+        if report.signatures.is_empty() {
+            return vec![(t!("esign-none").into(), c.muted)];
+        }
+        let line = |(tone, text): (Tone, String)| match tone {
+            Tone::File => (format!("•  {text}"), c.muted),
+            _ => (text, tone_color(tone, c)),
+        };
+        report
+            .signatures
+            .iter()
             .flat_map(|s| {
-                let (tone, text) = headline(s);
-                let more = shortfall(s).map(|text| (text, tone_color(Tone::Doubt, c)));
-                let files = covered_files(s).map(|text| (text, c.muted));
-                std::iter::once((text, tone_color(tone, c)))
-                    .chain(files)
-                    .chain(more)
+                std::iter::once(headline(s))
+                    .chain(covered_files(s))
+                    .chain(shortfall(s))
             })
+            .map(line)
             .collect()
+    }
+
+    /// Whether attachment `i` of `m` looked signed when it was opened.
+    fn seems_signed(&self, m: &Mail, i: usize) -> bool {
+        let documents = self.signed_documents.messages.get(&m.id);
+        documents.is_some_and(|d| d.read == read_of(m) && d.seem.contains(&i))
     }
 
     fn report_on(&self, m: &Mail, i: usize) -> Option<(&Documents, &Report)> {
@@ -484,82 +521,110 @@ impl MailApp {
         Some((d, d.reports.get(&i)?))
     }
 
-    /// The signatures on the open message's attachment `i`, under its row.
+    /// The signatures on the open message's attachment `i`, under its row,
+    /// or that it seems to have some.
     pub(in crate::display) fn document_signatures(
         &self,
         m: &Mail,
         i: usize,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let (d, report) = self.report_on(m, i)?;
         let c = self.colors();
-        let open = d.open.contains(&i);
-        let asking = d.asking.contains(&i);
-        let signatures = report.signatures.iter().map(|s| {
-            let (tone, text) = headline(s);
-            let color = tone_color(tone, c);
+        let running = self.signed_documents.runs(&m.id, i);
+        let checked = self.report_on(m, i);
+        if checked.is_none() && !self.seems_signed(m, i) {
+            return None;
+        }
+        let open = checked.is_some_and(|(d, _)| d.open.contains(&i));
+        let signatures: Vec<Div> = match checked {
+            None => vec![self.signature_headline((Tone::Plain, t!("esign-seems").into()))],
+            Some((_, r)) if r.signatures.is_empty() => {
+                vec![self.signature_headline((Tone::Plain, t!("esign-none").into()))]
+            }
+            Some((_, r)) => {
+                let each = r.signatures.iter();
+                each.map(|s| self.signature_lines(s, open)).collect()
+            }
+        };
+        let button = |name: &str, label: &'static str, action| {
+            self.button(
+                format!("document-{name}-{i}"),
+                label,
+                "",
+                Action::Document(action),
+                false,
+                cx,
+            )
+        };
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        if checked.is_none() && !running {
+            buttons.push(
+                button("read", t!("esign-read"), DocumentAction::Check(i)).into_any_element(),
+            );
+        }
+        if let Some((_, report)) = checked.filter(|(_, r)| !r.signatures.is_empty()) {
+            let details = if open {
+                t!("esign-hide")
+            } else {
+                t!("esign-show")
+            };
+            buttons.push(button("details", details, DocumentAction::Details(i)).into_any_element());
+            if let Some(name) = report.holds.clone() {
+                let el = self
+                    .button(
+                        format!("document-open-{i}"),
+                        t!("esign-open-content"),
+                        "external",
+                        Action::Document(DocumentAction::OpenContent(i)),
+                        false,
+                        cx,
+                    )
+                    .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx));
+                buttons.push(el.into_any_element());
+            }
+            // Nothing online says more of a signature that doesn't match.
+            let worth_asking = report
+                .signatures
+                .iter()
+                .any(|s| s.integrity == Integrity::Intact);
+            if open && worth_asking && !running {
+                let check = if report.asked {
+                    t!("esign-check-again")
+                } else {
+                    t!("esign-check")
+                };
+                buttons.push(
+                    button("check", check, DocumentAction::CheckOnline(i)).into_any_element(),
+                );
+                buttons.push(
+                    div()
+                        .min_w_0()
+                        .text_color(rgb(c.muted))
+                        .child(t!("esign-check-hint"))
+                        .into_any_element(),
+                );
+            }
+        }
+        if running {
+            buttons.push(spinner(13., c.muted).into_any_element());
+            buttons.push(
+                div()
+                    .text_color(rgb(c.muted))
+                    .child(t!("esign-checking"))
+                    .into_any_element(),
+            );
+            buttons.push(
+                button("cancel", t!("esign-cancel"), DocumentAction::Cancel(i)).into_any_element(),
+            );
+        }
+        let row = (!buttons.is_empty()).then(|| {
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .child(icon_el(tone_icon(tone), 15., color).mt(px(2.)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(text),
-                        ),
-                )
-                .children(
-                    covered_files(s)
-                        .filter(|_| !open)
-                        .map(|text| div().pl(px(23.)).text_color(rgb(c.muted)).child(text)),
-                )
-                .children(shortfall(s).filter(|_| !open).map(|text| {
-                    div()
-                        .pl(px(23.))
-                        .text_color(rgb(tone_color(Tone::Doubt, c)))
-                        .child(text)
-                }))
-                .when(open, |el| {
-                    el.children(lines(s).into_iter().map(|(tone, text)| {
-                        div()
-                            .pl(px(23.))
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .child(icon_el(line_icon(tone), 13., tone_color(tone, c)).mt(px(3.)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(rgb(c.muted))
-                                    .child(text),
-                            )
-                    }))
-                })
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .children(buttons)
         });
-        let details = if open {
-            t!("esign-hide")
-        } else {
-            t!("esign-show")
-        };
-        let check = if report.asked {
-            t!("esign-check-again")
-        } else {
-            t!("esign-check")
-        };
-        // Nothing online says more of a signature that doesn't match.
-        let worth_asking = report
-            .signatures
-            .iter()
-            .any(|s| s.integrity == Integrity::Intact);
         Some(
             div()
                 .id(SharedString::from(format!("document-signatures-{i}")))
@@ -575,58 +640,54 @@ impl MailApp {
                 .bg(rgb(c.raised))
                 .text_size(c.ts(12.))
                 .children(signatures)
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(self.button(
-                            format!("document-details-{i}"),
-                            details,
-                            "",
-                            Action::Document(DocumentAction::Details(i)),
-                            false,
-                            cx,
-                        ))
-                        .children(report.holds.as_ref().map(|name| {
-                            self.button(
-                                format!("document-open-{i}"),
-                                t!("esign-open-content"),
-                                "external",
-                                Action::Document(DocumentAction::OpenContent(i)),
-                                false,
-                                cx,
-                            )
-                            .tooltip({
-                                let name = name.clone();
-                                move |w, cx| Tooltip::new(name.clone()).build(w, cx)
-                            })
-                        }))
-                        .when(open && (worth_asking || asking), |el| {
-                            if asking {
-                                return el.child(spinner(13., c.muted)).child(
-                                    div().text_color(rgb(c.muted)).child(t!("esign-checking")),
-                                );
-                            }
-                            el.child(self.button(
-                                format!("document-check-{i}"),
-                                check,
-                                "",
-                                Action::Document(DocumentAction::CheckOnline(i)),
-                                false,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_color(rgb(c.muted))
-                                    .child(t!("esign-check-hint")),
-                            )
-                        }),
-                )
+                .children(row)
                 .into_any_element(),
         )
+    }
+
+    fn signature_headline(&self, (tone, text): (Tone, String)) -> Div {
+        let color = tone_color(tone, self.colors());
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(icon_el(tone_icon(tone), 15., color).mt(px(2.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(text),
+            )
+    }
+
+    fn signature_lines(&self, s: &DocumentSignature, open: bool) -> Div {
+        let c = self.colors();
+        let lines = if open {
+            lines(s)
+        } else {
+            [covered_files(s), shortfall(s)].concat()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.signature_headline(headline(s)))
+            .children(lines.into_iter().map(|(tone, text)| {
+                let color = match tone {
+                    Tone::Doubt if !open => c.warning,
+                    _ => c.muted,
+                };
+                div()
+                    .pl(px(if tone == Tone::File { 44. } else { 23. }))
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .when(open || tone == Tone::File, |el| {
+                        el.child(icon_el(line_icon(tone), 13., tone_color(tone, c)).mt(px(3.)))
+                    })
+                    .child(div().flex_1().min_w_0().text_color(rgb(color)).child(text))
+            }))
     }
 
     /// The dev driver's `signedfile`: the open message's first attachment
@@ -664,7 +725,7 @@ impl MailApp {
 fn tone_color(tone: Tone, c: Colors) -> u32 {
     match tone {
         Tone::Good => c.success,
-        Tone::Plain => c.muted,
+        Tone::Plain | Tone::File => c.muted,
         Tone::Doubt => c.warning,
         Tone::Bad => c.danger,
     }
@@ -672,7 +733,7 @@ fn tone_color(tone: Tone, c: Colors) -> u32 {
 
 fn tone_icon(tone: Tone) -> &'static str {
     match tone {
-        Tone::Good | Tone::Plain => "shield",
+        Tone::Good | Tone::Plain | Tone::File => "shield",
         Tone::Doubt | Tone::Bad => "warning",
     }
 }
@@ -681,6 +742,7 @@ fn line_icon(tone: Tone) -> &'static str {
     match tone {
         Tone::Good => "check",
         Tone::Plain => "info",
+        Tone::File => "paperclip",
         Tone::Doubt | Tone::Bad => "warning",
     }
 }

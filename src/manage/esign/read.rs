@@ -2,6 +2,7 @@
 //! a PDF, an XML file, a container (`asic`), a CMS file with what it signs
 //! inside (`.p7m`), or a signature on its own (`.p7s`, XAdES) of another of
 //! the attachments.
+use super::names::FileNames;
 use super::xmldsig::{self, Files, XmlSignature};
 use super::{Coverage, Found, Integrity, Unchecked, asic, pdf, pdf_file, xml};
 use crate::manage::impersonation;
@@ -9,71 +10,38 @@ use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document::{self, Outcome};
 use crate::manage::smime::evidence::{Answer, Evidence, Stamps};
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// How many CMS files may be in each other (`.pdf.p7m.p7m`).
 const MAX_NESTED: usize = 4;
-
-/// What there is of an attachment.
-pub(super) enum Content {
-    Bytes(Vec<u8>),
-    /// Too large to be read unasked, and whether it looks signed
-    /// (`marked`).
-    Large(bool),
-    /// It isn't here, or is larger than is ever read.
-    Missing,
-}
-
-impl Content {
-    /// How many bytes it keeps.
-    pub fn held(&self) -> usize {
-        match self {
-            Self::Bytes(bytes) => bytes.len(),
-            Self::Large(_) | Self::Missing => 0,
-        }
-    }
-}
 
 /// An attachment, read when it is first needed.
 pub(super) struct Attached<'a> {
     pub name: &'a str,
     pub mime: &'a str,
-    load: Box<dyn Fn() -> Content + 'a>,
-    content: OnceCell<Content>,
-    /// It was needed, and is too large.
-    wanted: Cell<bool>,
+    load: Box<dyn Fn() -> Option<Vec<u8>> + 'a>,
+    bytes: OnceCell<Option<Vec<u8>>>,
 }
 
 impl<'a> Attached<'a> {
-    pub fn new(name: &'a str, mime: &'a str, load: impl Fn() -> Content + 'a) -> Self {
+    /// `load` gives nothing for one that isn't here, or is too large.
+    pub fn new(name: &'a str, mime: &'a str, load: impl Fn() -> Option<Vec<u8>> + 'a) -> Self {
         Self {
             name,
             mime,
             load: Box::new(load),
-            content: OnceCell::new(),
-            wanted: Cell::new(false),
+            bytes: OnceCell::new(),
         }
     }
-    /// One whose whole content is had, or isn't here.
     #[cfg(test)]
     pub fn whole(name: &'a str, load: impl Fn() -> Option<Vec<u8>> + 'a) -> Self {
-        Self::new(name, "", move || {
-            load().map_or(Content::Missing, Content::Bytes)
-        })
-    }
-    fn content(&self) -> &Content {
-        self.content.get_or_init(&self.load)
+        Self::new(name, "", load)
     }
     /// Its bytes, where they are had.
-    fn bytes(&self) -> Option<&[u8]> {
-        match self.content() {
-            Content::Bytes(bytes) => Some(bytes),
-            Content::Large(_) => {
-                self.wanted.set(true);
-                None
-            }
-            Content::Missing => None,
-        }
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.bytes.get_or_init(&self.load).as_deref()
     }
 }
 
@@ -143,22 +111,28 @@ pub(super) fn may_be_signed(mime: &str, name: &str) -> bool {
     kind(mime, name).is_some()
 }
 
-/// Whether an attachment of a kind that may be signed looks it, told by
-/// going through its bytes once.
-pub(super) fn marked(mime: &str, name: &str, bytes: &[u8]) -> bool {
-    let has = |what: &[u8]| memchr::memmem::find(bytes, what).is_some();
+/// Whether an attachment seems to be signed, by its name or by a word its
+/// `bytes` must have somewhere: a look anyone's file may be given unasked,
+/// as nothing in it is followed. Reading it (`read`) says whether it is.
+pub(super) fn seems_signed(
+    mime: &str,
+    name: &str,
+    bytes: impl FnOnce() -> Option<Vec<u8>>,
+) -> bool {
     match kind(mime, name) {
         None => false,
         Some(Kind::Container | Kind::Cms) => true,
-        Some(Kind::Document) if pdf::is_pdf(bytes) => has(pdf::KEY),
-        // Two bytes to a character: not looked into.
-        Some(Kind::Document) => {
-            has(b"SignatureValue")
-                || bytes.starts_with(b"\xff\xfe")
-                || bytes.starts_with(b"\xfe\xff")
-        }
+        Some(Kind::Document) => bytes().is_some_and(|bytes| {
+            let has = |word: &[u8]| memchr::memmem::find(&bytes, word).is_some();
+            // UTF-16 has a byte of nothing beside each letter.
+            let wide: Vec<u8> = VALUE.iter().flat_map(|b| [*b, 0]).collect();
+            has(pdf::KEY) || has(VALUE) || has(&wide[..wide.len() - 1])
+        }),
     }
 }
+
+/// The element every XML signature has.
+const VALUE: &[u8] = b"SignatureValue";
 
 /// Reads and checks the signatures of the attachment at `at`; none for one
 /// without. One that takes more than `budget` isn't checked at all.
@@ -167,12 +141,9 @@ pub(super) fn read(files: &[Attached<'_>], at: usize, budget: &Budget) -> Read {
     let Some(kind) = kind(file.mime, file.name) else {
         return Read::default();
     };
-    let bytes = match file.content() {
-        Content::Bytes(bytes) => bytes.as_slice(),
-        Content::Large(true) => return Read::unchecked(Unchecked::NotYet),
-        Content::Large(false) | Content::Missing => return Read::default(),
+    let Some(bytes) = file.bytes() else {
+        return Read::default();
     };
-    files.iter().for_each(|f| f.wanted.set(false));
     let read = match kind {
         Kind::Container if bytes.is_empty() => Read::default(),
         Kind::Container => asic::signatures(bytes, budget),
@@ -183,15 +154,13 @@ pub(super) fn read(files: &[Attached<'_>], at: usize, budget: &Budget) -> Read {
     if budget.spent() {
         return Read::unchecked(Unchecked::TooMuch);
     }
-    if files.iter().any(|f| f.wanted.get()) {
-        return Read::unchecked(Unchecked::NotYet);
-    }
     read
 }
 
 fn xml(files: &[Attached<'_>], at: usize, bytes: &[u8], budget: &Budget) -> Vec<Found> {
     let Some(text) = xml::text_of(bytes, xml::ATTACHMENT) else {
-        return Vec::new();
+        // Too large, or not in the encoding it names.
+        return vec![Found::unchecked(Unchecked::Unsupported)];
     };
     if !xmldsig::may_be_signed(&text) {
         return Vec::new();
@@ -201,17 +170,17 @@ fn xml(files: &[Attached<'_>], at: usize, bytes: &[u8], budget: &Budget) -> Vec<
         // limits).
         return vec![Found::unchecked(Unchecked::Unsupported)];
     };
-    let beside = Beside { files, at };
+    let beside = Beside::new(files, at);
+    let names: Arc<[String]> = files
+        .iter()
+        .map(|f| crate::sync::apart::clean_name(f.name))
+        .collect();
     xmldsig::signatures(&doc, &beside, budget)
         .into_iter()
-        .map(|s| {
-            let of = s
-                .files
-                .iter()
-                .map(|i| crate::sync::apart::clean_name(files[*i].name))
-                .collect();
+        .map(|mut s| {
+            let of = std::mem::take(&mut s.files);
             Found {
-                of,
+                of: FileNames::of(&names, of),
                 ..Found::from(s)
             }
         })
@@ -226,8 +195,8 @@ impl From<XmlSignature> for Found {
             certificate: s.certificate,
             claimed: s.claimed,
             evidence: s.evidence,
-            of: Vec::new(),
-            leaves: Vec::new(),
+            of: FileNames::default(),
+            leaves: FileNames::default(),
         }
     }
 }
@@ -237,6 +206,9 @@ impl From<XmlSignature> for Found {
 struct Beside<'a> {
     files: &'a [Attached<'a>],
     at: usize,
+    /// What each looks like, with which it is and how its name reads;
+    /// `None` where two look the same.
+    looks: HashMap<String, Option<(usize, String)>>,
 }
 
 impl Files for Beside<'_> {
@@ -257,19 +229,26 @@ impl Files for Beside<'_> {
     }
 }
 
-impl Beside<'_> {
+impl<'a> Beside<'a> {
+    fn new(files: &'a [Attached<'a>], at: usize) -> Self {
+        let mut looks = HashMap::new();
+        for (i, file) in files.iter().enumerate().filter(|(i, _)| *i != at) {
+            let name = impersonation::file_name(file.name);
+            looks
+                .entry(name.look)
+                .and_modify(|one| *one = None)
+                .or_insert(Some((i, name.text)));
+        }
+        Self { files, at, looks }
+    }
     /// The one attachment beside it called `name`, whatever can't be seen of
     /// either name. With another that looks the same, who reads that a
     /// signature is of `name` can't tell which it is. No other is tried, as
     /// what it is of would then not be what it says it is of.
     fn only(&self, name: &str) -> Option<usize> {
         let name = impersonation::file_name(name);
-        let mut alike = (0..self.files.len())
-            .filter(|i| *i != self.at)
-            .map(|i| (i, impersonation::file_name(self.files[i].name)))
-            .filter(|(_, other)| other.look == name.look);
-        let (file, found) = alike.next()?;
-        (alike.next().is_none() && found.text == name.text).then_some(file)
+        let (file, text) = self.looks.get(&name.look)?.as_ref()?;
+        (*text == name.text).then_some(*file)
     }
 }
 
@@ -371,7 +350,7 @@ fn held_name(name: &str) -> String {
 
 /// A CMS signature on its own: of the attachment it is named after.
 fn detached(files: &[Attached<'_>], at: usize, bytes: &[u8], budget: &Budget) -> Vec<Found> {
-    let beside = Beside { files, at };
+    let beside = Beside::new(files, at);
     let Some((file, content)) = beside.named(None) else {
         return vec![Found::unchecked(Unchecked::OtherFiles)];
     };
@@ -380,7 +359,7 @@ fn detached(files: &[Attached<'_>], at: usize, bytes: &[u8], budget: &Budget) ->
         .unwrap_or_default()
         .into_iter()
         .map(|s| Found {
-            of: vec![name.clone()],
+            of: FileNames::from_iter([name.as_str()]),
             ..Found::of_cms(s, Evidence::default(), 0)
         })
         .collect()
@@ -484,8 +463,8 @@ impl Found {
             certificate: None,
             claimed: None,
             evidence: Evidence::default(),
-            of: Vec::new(),
-            leaves: Vec::new(),
+            of: FileNames::default(),
+            leaves: FileNames::default(),
         }
     }
 }

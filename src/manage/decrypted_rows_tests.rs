@@ -123,17 +123,18 @@ fn a_hidden_label_shows_only_decrypted() -> Result<()> {
     Ok(())
 }
 
-/// A signed document in encrypted mail is checked from what reading the
-/// message decrypted: with the keys gone since, as with a security key not
-/// touched again, it still is.
+/// Which documents in encrypted mail seem to be signed is told from what
+/// reading the message decrypted, with the keys gone since, as with a
+/// security key not touched again. Checking one decrypts it as opening it
+/// does.
 #[test]
-fn a_document_in_encrypted_mail_is_checked_without_decrypting_again() -> Result<()> {
-    use crate::manage::esign::{Coverage, Integrity};
+fn signed_documents_in_encrypted_mail_are_noticed_when_it_is_read() -> Result<()> {
+    use crate::manage::esign::{Cancel, Coverage, Integrity};
     let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
     let (b, mut a, path) = smtp_account(&fixture)?;
     a.provider = Provider::Pop3;
     let (ring, _) = keyring_for(&["Ana <ana@example.com>"])?;
-    b.set_keyring(ring)?;
+    b.set_keyring(ring.clone())?;
     let file = |name: &str| {
         std::fs::read(format!(
             "{}/tests/fixtures/esign/later/{name}",
@@ -155,7 +156,7 @@ fn a_document_in_encrypted_mail_is_checked_without_decrypting_again() -> Result<
     fixture.finish();
     let sent = b.store.messages(&a.id, Folder::Sent, 10)?.remove(0);
     // Nothing is known of one that hasn't been opened.
-    assert!(b.signed_documents(&a, &sent).is_empty());
+    assert!(b.seem_signed(&a, &sent).is_empty());
     let read = b.read(&a, &sent)?;
     b.set_keyring(crate::manage::openpgp::Keyring::default())?;
     let place = |name: &str| {
@@ -164,25 +165,30 @@ fn a_document_in_encrypted_mail_is_checked_without_decrypting_again() -> Result<
             .position(|x| x.name == name)
             .unwrap()
     };
+    let signed = [place("Contract 1.txt.p7s"), place("form-filled.pdf")];
     for _ in 0..2 {
-        let found = b.signed_documents(&a, &read);
-        let of = |name: &str| {
-            let (_, report) = found.iter().find(|(i, _)| *i == place(name)).unwrap();
-            let s = &report.signatures[0];
-            assert_eq!((s.integrity, s.signer.as_str()), (Integrity::Intact, "Bo"));
-            s.clone()
-        };
-        assert_eq!(found.len(), 2);
-        assert_eq!(of("Contract 1.txt.p7s").of, ["Contract 1.txt"]);
-        assert!(matches!(of("form-filled.pdf").coverage, Coverage::AddedTo));
+        let mut seem = b.seem_signed(&a, &read);
+        seem.sort_unstable();
+        let mut expected = signed;
+        expected.sort_unstable();
+        assert_eq!(seem, expected);
     }
-    // Deleted here, and elsewhere: nothing of it is kept.
-    b.note_signed_files(&read, b"");
-    b.store.delete_ids(&a.id, std::slice::from_ref(&read.id))?;
-    assert!(!b.signed_files().lock().unwrap().is_empty());
-    b.tidy_opened_attachments();
-    assert!(b.signed_files().lock().unwrap().is_empty());
-    assert!(b.signed_documents(&a, &read).is_empty());
+    // One that can't be decrypted isn't one without a signature.
+    let cancel = Cancel::default();
+    assert!(b.check_document(&a, &read, signed[0], &cancel).is_err());
+    b.set_keyring(ring)?;
+    let check = |i| -> Result<_> {
+        let s = b
+            .check_document(&a, &read, i, &cancel)?
+            .signatures
+            .remove(0);
+        assert_eq!((s.integrity, s.signer.as_str()), (Integrity::Intact, "Bo"));
+        Ok(s)
+    };
+    assert_eq!(check(signed[0])?.of, ["Contract 1.txt"]);
+    assert_eq!(check(signed[1])?.coverage, Coverage::AddedTo);
+    cancel.cancel();
+    assert!(b.check_document(&a, &read, signed[0], &cancel).is_err());
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
