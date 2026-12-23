@@ -1139,5 +1139,28 @@ Pinal Accounts' key grants were read in a layout it doesn't send, and the confir
 `grant.rs` now follows `vault.svelte.js` and `za.js`, as `dev`'s `pinal_za.rs` did, and opens the vectors za.js made (`opens_what_za_js_seals`).
 
 Not verified here: a sign-in with a real zero-access Pinal account.
-Known not to work: `grant::retire` after a key rotation. Pinal Accounts wants `below` and a signed-in browser session; Picacho sends `version` and its access token. The old keys stay, and the rotation is tried again.
+`grant::retire` after a key rotation didn't work then; see the next entry.
 The browser build doesn't compile (745 errors in the first pass; `web/README.md`).
+
+## Server snoozing, unobtrusive signatures, PACC, OBJECTID+ and `issuemail` (December 23, 2026)
+
+Pinal key rotation: Picacho sends `{below}` with its access token once a whole pass finds nothing sealed to an older key.
+Pinal Accounts takes that from an app listed as holding the mail keys (its `server/key-app.js`, on the local branch `feat/retire-mail-keys-from-picacho`).
+Its test signs tokens with its own keys and tries eleven that must be refused; Picacho's runs a rotation against its fake server, with mail sealed to the old key turning up between the passes.
+Until that branch is deployed, Pinal Accounts answers 401 as before and the old keys stay.
+
+IMAP `SNOOZE`: `live_imap_snooze` ran against Picacho Server at `043a0a2` with `imap.snooze` on (IMAP4rev2, UIDONLY and QRESYNC in use): snoozed, given another time in the Snoozed folder, brought back by the server unread, snoozed again and unsnoozed.
+Fakes cover a server that makes the folder itself, one that refuses, one without SNOOZE, mail moved out by hand, an undone change of time, and mail the server never woke.
+
+Sieve `snooze`: the same server's `SieveScript/validate` takes two scripts typed in the form Picacho writes, and refuses the time Picacho's own check refuses.
+Picacho's own output is checked by its tests, not by a server.
+The filter form and the setup screen naming the servers were looked at in light and dark.
+
+Unobtrusive signatures: the draft's five test messages (Appendix A of -03) are read as signed, with the keys of draft-bre-openpgp-samples and RFC 9216's CA; changed, or put elsewhere, they're unsigned.
+
+PACC is tested on the draft's example and on documents that break its schema; `issuemail` on RFC 9495's examples; OBJECTID+ against a fake server.
+
+Not verified here: a rotation with a real zero-access account; PACC, `issuemail` and OBJECTID+ against real domains and servers (none known has them yet); macOS, Windows and iOS builds; Picacho run on an Android device.
+
+`cargo test -q --locked --no-fail-fast` on Linux: 5664 passed, 63 ignored in the main suite; `cargo ndk -t arm64-v8a clippy --lib --locked` is clean.
+`another_seed_samples_again_and_the_same_seed_repeats` had failed once: its model's weights were drawn afresh each run, and 11 of 2000 such models gave one answer whatever the seed. They come from a fixed seed now.
