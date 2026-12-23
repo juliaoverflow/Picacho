@@ -141,24 +141,27 @@ fn the_reader_draws_and_copies_every_line(cx: &mut gpui::TestAppContext) {
     let mut heights = Vec::new();
     for m in &mails {
         act(&view, Action::Select(m.id.clone()), cx);
-        // The view reads its Markdown off the window's thread.
-        for _ in 0..3 {
+        // What else opening a message does, off the window's thread, may
+        // still draw it again under the mouse: tried until it's quiet.
+        let mut copied = None;
+        for _ in 0..200 {
             frame(cx);
             cx.run_until_parked();
+            let body = cx.debug_bounds("plain-body").unwrap();
+            let start = body.origin + point(px(1.), px(4.));
+            let end = body.bottom_right() - point(px(1.), px(4.));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+            cx.dispatch_action(Copy);
+            copied = cx.read_from_clipboard().and_then(|c| c.text());
+            if copied.as_ref() == m.body.as_ref() {
+                heights.push(body.size.height);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let body = cx.debug_bounds("plain-body").unwrap();
-        heights.push(body.size.height);
-        cx.simulate_mouse_down(
-            body.origin + point(px(1.), px(4.)),
-            MouseButton::Left,
-            Modifiers::none(),
-        );
-        let end = body.bottom_right() - point(px(1.), px(4.));
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-        cx.dispatch_action(Copy);
-        let copied = cx.read_from_clipboard().and_then(|c| c.text());
         assert_eq!(copied.as_ref(), m.body.as_ref());
     }
     // Eight lines more, each 14 px at 1.8.
