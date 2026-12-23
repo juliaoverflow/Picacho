@@ -21,7 +21,7 @@ impl MailApp {
         let Some(menu) = &self.menu else {
             return div().into_any_element();
         };
-        let height = f32::from(window.viewport_size().height);
+        let height = f32::from(window::content_size(window).height);
         let wide = Self::mobile_split(window);
         let any_checks = menu.entries.iter().any(|e| {
             matches!(
@@ -194,7 +194,7 @@ impl MailApp {
         let confirm = self.links.confirm.as_ref()?;
         let c = self.colors();
         let wide = Self::mobile_split(window);
-        let height = f32::from(window.viewport_size().height);
+        let height = f32::from(window::content_size(window).height);
         let parsed = url::Url::parse(&confirm.url).ok();
         let mut dangers: Vec<String> = parsed
             .as_ref()
@@ -450,7 +450,7 @@ impl MailApp {
         modal: &Modal,
         window: &Window,
     ) -> Stateful<Div> {
-        let size = window.viewport_size();
+        let size = window::content_size(window);
         let tall = matches!(
             modal,
             Modal::Connect
@@ -478,7 +478,7 @@ impl MailApp {
     /// How wide a dialog's sheet is: the screen's width, or `SHEET_WIDTH`
     /// where the list sits beside the reader.
     pub(in crate::display::ui) fn mobile_sheet_width(window: &Window) -> f32 {
-        let width = f32::from(window.viewport_size().width);
+        let width = f32::from(window::content_size(window).width);
         if Self::mobile_split(window) {
             width.min(SHEET_WIDTH)
         } else {

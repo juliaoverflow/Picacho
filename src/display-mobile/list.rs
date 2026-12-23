@@ -832,7 +832,7 @@ impl MailApp {
     /// How far a row must be swiped to act: a good part of its width (the
     /// list's, beside the reader on a wide screen), never less than `COMMIT`.
     fn swipe_reach(w: &Window) -> f32 {
-        let width = f32::from(w.viewport_size().width);
+        let width = f32::from(window::content_size(w).width);
         let row = if Self::mobile_split(w) {
             width.min(420.)
         } else {
