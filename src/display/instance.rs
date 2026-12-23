@@ -410,22 +410,33 @@ enum Holder {
 }
 
 fn holder(path: &Path) -> Holder {
-    let Ok(stream) = connect_and_say(path, WHO) else {
-        return Holder::Nobody;
-    };
-    if stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .is_err()
-    {
-        return Holder::Lasting;
+    // One stopping hangs up without an answer, its socket gone a moment
+    // later; one from before `WHO` does so each time.
+    for _ in 0..5 {
+        let Ok(stream) = connect_and_say(path, WHO) else {
+            return Holder::Nobody;
+        };
+        if stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .is_err()
+        {
+            return Holder::Lasting;
+        }
+        let mut answer = String::new();
+        let read = BufReader::new(stream.take(32)).read_line(&mut answer);
+        if answer.trim() == PASSING {
+            return Holder::Passing;
+        }
+        let hung_up = match read {
+            Ok(n) => n == 0,
+            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        };
+        if !hung_up {
+            return Holder::Lasting;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    let mut answer = String::new();
-    let _ = BufReader::new(stream.take(32)).read_line(&mut answer);
-    if answer.trim() == PASSING {
-        Holder::Passing
-    } else {
-        Holder::Lasting
-    }
+    Holder::Lasting
 }
 
 /// For the background process: listens for launches unless a Picacho
@@ -2705,6 +2716,44 @@ for line in sys.argv[2:]:
         assert!(starts_command(b"0123abcd cli {"));
         assert!(!starts_command(b"open mailto:x"));
         assert!(!starts_command(b"key open cli "));
+    }
+
+    /// One that hangs up without an answer is asked again: stopping, it's
+    /// gone then, and isn't taken for one that stays.
+    #[cfg(unix)]
+    #[test]
+    fn one_hanging_up_is_asked_again() {
+        for stops in [true, false] {
+            let dir = test_dir(if stops { "hangs-up" } else { "from-before" });
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = socket_path(&dir);
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let asked = {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for n in 1.. {
+                        let (stream, _) = listener.accept().unwrap();
+                        let _ = read_message(&stream);
+                        if stops {
+                            let _ = std::fs::remove_file(&path);
+                        }
+                        drop(stream);
+                        if stops || n == 5 {
+                            return n;
+                        }
+                    }
+                    0
+                })
+            };
+            let wanted = if stops {
+                Holder::Nobody
+            } else {
+                Holder::Lasting
+            };
+            assert_eq!(holder(&path), wanted);
+            assert_eq!(asked.join().unwrap(), if stops { 1 } else { 5 });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// The background process starting while the command line answers by

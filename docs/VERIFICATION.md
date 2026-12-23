@@ -1120,10 +1120,12 @@ Twelve of the new tests ran on `712e13e2` too, and all fail there: detaching ove
 Other places that delete an original after copying it were read.
 Mail moved to a service that makes it anew was deleted for good, and archiving to Local Folders took a message for kept by its Message-ID alone; each has a test that failed first.
 
-Two tests that failed now and then had causes in the code.
+Three tests that failed now and then had causes in the code.
 `a_disconnected_directory_leaves_no_one_behind`: a directory's watch stopped while keeping a change ended without a goodbye.
 `serving_can_be_stopped`: the instance lock was closed but not let go of, so a program being started at that moment held it on.
-Both passed 60 times in a row after.
+`the_background_waits_for_the_command_line_to_finish`: a background process asking the command line's Picacho as that stopped got no answer, took it for one that stays, and didn't start.
+The first two passed 60 times in a row after, and all three 200 times, 40 at once.
+The third's own failure, once in a full run, wasn't seen again on the old code either: its fix has a test of that moment.
 
 `cargo ndk check` passes for `arm64-v8a`; `SaveFile.java` compiles by itself.
 
