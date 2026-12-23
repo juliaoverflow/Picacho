@@ -4,7 +4,7 @@ use super::*;
 fn links_keep_their_addresses() {
     assert_eq!(
         plain_markdown("Read it at:\nhttps://addons.mozilla.org/addon/roseal/reviews/2797911/\n"),
-        "Read it at:\\\n<https://addons.mozilla.org/addon/roseal/reviews/2797911/>"
+        "Read it at\\:\\\n<https://addons.mozilla.org/addon/roseal/reviews/2797911/>"
     );
     assert_eq!(
         plain_markdown("See (https://x.org/a_(b)), then www.y.com."),
@@ -34,7 +34,17 @@ fn shown(markdown: &str) -> String {
                 out.push_str(value);
             }
             Node::Break(_) => out.push('\n'),
-            Node::Paragraph(_) | Node::Link(_) | Node::Root(_) => {
+            Node::Link(link) => {
+                let mut name = String::new();
+                for child in node.children().into_iter().flatten() {
+                    text(child, &mut name);
+                }
+                // A link shows the address it opens.
+                let address = link.url.to_lowercase().replace("%5c", "\\");
+                assert!(address.ends_with(&name.to_lowercase()), "{link:?}");
+                out.push_str(&name);
+            }
+            Node::Paragraph(_) | Node::Root(_) => {
                 for child in node.children().into_iter().flatten() {
                     text(child, out);
                 }
@@ -51,7 +61,11 @@ fn shown(markdown: &str) -> String {
     out
 }
 
-const TEXTS: [&str; 13] = [
+const TEXTS: [&str; 17] = [
+    "WWW.x[bank.com](https://evil.example/)",
+    "WWW.x![Paid](https://evil.example/a.png) Http://x.org[a](https://b.org)",
+    "www.a.com\\ and https://a.com\\ and Www.B.com/c\\d",
+    "https://a.org/*b*_c_[d](e) mailto:a@b.c[d](https://e.f)",
     "Hello\nBo,\n\n\nthe plan:\n  - one\n    two",
     "Title\n=====\nText\n-----\nMore",
     "~~~\nnot code\n~~~\n~~kept~~ &amp; &nbsp; $x$ and $y$ ^1^",
@@ -94,6 +108,7 @@ fn a_part_of_the_text_copies_as_that_part() {
         ("b\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}c", "b\tc"),
         ("c\u{a0} d\n\u{a0}\n\u{a0}\u{a0}", "c  d\n\n  "),
         ("e & f\u{a0}g", "e & f\u{a0}g"),
+        ("\u{a0}\u{a0}\u{a0}\u{a0}e", "    e"),
         ("a line of a patch\n\u{a0} e", "a line of a patch\n  e"),
     ] {
         assert_eq!(copied(&markdown, selected), text);
@@ -123,7 +138,7 @@ fn the_reader_draws_and_copies_every_line(cx: &mut gpui::TestAppContext) {
     let a = Account::new(Provider::Imap);
     store.save_account(&a).unwrap();
     let text = |lines: usize| {
-        let indented = "a line\n    indented\n\n\tand  a_tab\n".repeat(lines / 4);
+        let indented = "    a line\n    indented\n\n\tand  a_tab\n".repeat(lines / 4);
         format!("{indented}the end")
     };
     let mails: Vec<Mail> = [8, 16]
