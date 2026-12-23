@@ -307,59 +307,62 @@ impl Backend {
             ldap::Listened::Unsuited => return Ok(Ended::Unsuited),
             ldap::Listened::BrokenOff => return Ok(Ended::BrokenOff),
         };
-        let news = read.cards != known;
-        let mut state = read.state.clone();
-        self.keep_directory_read(read, same)?;
-        drop((known, reading));
-        *since = Some(Instant::now());
-        if news {
-            changed();
-        }
-        let mut progress = Instant::now();
-        loop {
-            let changes = match listening.next(|| hold.stopped()) {
-                Ok(changes) => changes,
-                Err(e) => {
-                    listening.close();
-                    if let Some(required) = e.downcast_ref::<ldap::RefreshRequired>() {
-                        let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
-                        if self.directory_listened_to(of).is_some()
-                            && self.directory_state() == state
-                        {
-                            self.keep_directory_state(&required.state(state))?;
-                        }
-                    }
-                    return Err(e);
-                }
-            };
-            if changes.only_progress() && progress.elapsed() < PROGRESS_KEPT {
-                continue;
-            }
-            let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
-            if self.directory_listened_to(of).is_none() {
-                listening.close();
-                return Ok(Ended::Stopped);
-            }
-            let known = self.directory_cards();
-            let read = if self.directory_state() == state {
-                listening.apply(&changes, &known, &state)?
-            } else {
-                None
-            };
-            let Some(read) = read else {
-                listening.close();
-                return Ok(Ended::Behind);
-            };
-            progress = Instant::now();
-            state = read.state.clone();
-            if read.cards == known {
-                self.keep_directory_state(&state)?;
-            } else {
-                self.keep_directory_read(read, same)?;
-                drop(known);
+        // Said goodbye to however it ends: stopped while a change is being
+        // kept, too.
+        let ended = (|| {
+            let news = read.cards != known;
+            let mut state = read.state.clone();
+            self.keep_directory_read(read, same)?;
+            drop((known, reading));
+            *since = Some(Instant::now());
+            if news {
                 changed();
             }
-        }
+            let mut progress = Instant::now();
+            loop {
+                let changes = match listening.next(|| hold.stopped()) {
+                    Ok(changes) => changes,
+                    Err(e) => {
+                        if let Some(required) = e.downcast_ref::<ldap::RefreshRequired>() {
+                            let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            if self.directory_listened_to(of).is_some()
+                                && self.directory_state() == state
+                            {
+                                self.keep_directory_state(&required.state(state))?;
+                            }
+                        }
+                        return Err(e);
+                    }
+                };
+                if changes.only_progress() && progress.elapsed() < PROGRESS_KEPT {
+                    continue;
+                }
+                let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if self.directory_listened_to(of).is_none() {
+                    return Ok(Ended::Stopped);
+                }
+                let known = self.directory_cards();
+                let read = if self.directory_state() == state {
+                    listening.apply(&changes, &known, &state)?
+                } else {
+                    None
+                };
+                let Some(read) = read else {
+                    return Ok(Ended::Behind);
+                };
+                progress = Instant::now();
+                state = read.state.clone();
+                if read.cards == known {
+                    self.keep_directory_state(&state)?;
+                } else {
+                    self.keep_directory_read(read, same)?;
+                    drop(known);
+                    changed();
+                }
+            }
+        })();
+        listening.close();
+        ended
     }
 }
 

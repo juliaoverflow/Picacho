@@ -1701,7 +1701,11 @@ impl Drop for Serving {
         // The socket goes before the lock: a Picacho that takes the lock
         // makes a socket of its own there, which mustn't be removed.
         release(&self.path);
-        drop(self.lock.take());
+        // Let go of, not only closed: a program being started at this moment
+        // has the file too, and would hold the lock until it runs.
+        if let Some(lock) = self.lock.take() {
+            let _ = lock.unlock();
+        }
     }
 }
 
@@ -2217,6 +2221,8 @@ for line in sys.argv[2:]:
         let serving = listener.serve(|| true, None);
         assert!(running(&dir));
         assert!(lock(&dir).unwrap().is_none(), "held while served");
+        // As a program being started has it, until it runs.
+        let _copy = serving.lock.as_ref().unwrap().try_clone().unwrap();
         serving.stop();
         assert!(!running(&dir));
         assert!(lock(&dir).unwrap().is_some(), "let go of once stopped");
