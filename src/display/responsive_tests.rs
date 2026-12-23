@@ -466,6 +466,22 @@ fn setup_offers_the_issuer_the_domain_names(cx: &mut TestAppContext) {
     let a = view.read_with(cx, |this, cx| this.setup_account(cx));
     assert!(a.oauth);
     assert_eq!(a.sso.as_ref().unwrap().issuer, ISSUER);
+    // The server settings show it too, with what it is.
+    act(&view, Action::ToggleSetupSso, cx);
+    assert!(cx.debug_bounds("setup-issuer-found").is_none());
+    act(&view, Action::Manual, cx);
+    frame(cx);
+    assert!(cx.debug_bounds("setup-issuer-found").is_some());
+    // A mailbox at a public provider has no organization.
+    view.update_in(cx, |this, w, cx| {
+        this.manual = false;
+        this.setup_sso = false;
+        MailApp::set(&this.form[SSO_ISSUER], "", w, cx);
+        MailApp::set(&this.form[EMAIL], "ana@Yahoo.com", w, cx);
+        this.offer_issuer("ana@Yahoo.com".into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), "");
+        MailApp::set(&this.form[EMAIL], ANA, w, cx);
+    });
     // What the domain's mail configuration says stands.
     let theirs = crate::sync::discover::Settings {
         sso: Some(crate::manage::model::Sso {

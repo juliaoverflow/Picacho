@@ -315,6 +315,7 @@ impl MailApp {
                             Action::ToggleSetupSso,
                             cx,
                         ))
+                        .children(self.found_issuer_line(cx))
                         .when(self.setup_sso, |d| {
                             d.child(self.field(t!("ui-sign-in-service-issuer-url"), SSO_ISSUER))
                                 .child(self.field(
@@ -371,6 +372,7 @@ impl MailApp {
                     Action::ToggleSetupSso,
                     cx,
                 ))
+                .children(self.found_issuer_line(cx))
                 .when(self.setup_sso, |d| {
                     d.child(self.field(t!("ui-sign-in-service-issuer-url"), SSO_ISSUER))
                         .child(
@@ -408,15 +410,10 @@ impl MailApp {
                 cx,
             ));
         }
-        let offered = !self.manual
-            && imap_or_pop
-            && self.service == Service::Other
-            && self
-                .setup_issuer_for
-                .as_ref()
-                .is_some_and(|email| *email == Self::value(&self.form[EMAIL], cx).trim());
-        if offered {
-            let issuer = Self::value(&self.form[SSO_ISSUER], cx);
+        let offered = self
+            .found_issuer(cx)
+            .filter(|_| !self.manual && imap_or_pop && self.service == Service::Other);
+        if let Some(issuer) = offered {
             content = content.child(self.switch_setting(
                 t!("ui-sign-in-with-your-organization"),
                 &t!(
@@ -486,6 +483,22 @@ impl MailApp {
             )));
         }
         content.into_any_element()
+    }
+    /// In a form with a field for the issuer: that the address's domain
+    /// named the one in it.
+    fn found_issuer_line(&self, cx: &App) -> Option<Div> {
+        let issuer = self.found_issuer(cx)?;
+        let c = self.colors();
+        Some(
+            div()
+                .debug_selector(|| "setup-issuer-found".into())
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(t!(
+                    "ui-uses-your-organizations-sign-in-service",
+                    issuer = issuer
+                )),
+        )
     }
     /// Picacho's mark, name and tagline, as About shows them.
     pub(crate) fn about_heading(&self) -> Div {

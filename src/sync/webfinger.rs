@@ -68,6 +68,8 @@ fn ask(origin: &str, email: &str) -> Result<Option<String>> {
         .https_only(!cfg!(test))
         .dns_resolver(Arc::new(super::public_net::PublicOnly))
         .redirect(super::public_net::public_redirects(MAX_REQUESTS))
+        // It would name the address to whoever the domain redirects to.
+        .referer(false)
         .user_agent(super::PUBLIC_USER_AGENT)
         .build()?
         .get(url)
@@ -120,7 +122,8 @@ fn names(name: &str, email: &str) -> bool {
 }
 
 /// OpenID Connect Discovery §3: an issuer is an https URL without query or
-/// fragment. Not one with a user name, which could pass for its host when
+/// fragment. Written as its parser reads it, so that the server shown is
+/// the one asked (`https://a.example\@b.example` is a.example's). Not one with a user name, which could pass for its host when
 /// shown, nor one that isn't a server on the internet by its name.
 fn sound(issuer: &str) -> bool {
     let Ok(url) = url::Url::parse(issuer) else {
@@ -135,6 +138,7 @@ fn sound(issuer: &str) -> bool {
         && url.password().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
+        && url.as_str().trim_end_matches('/') == issuer.trim_end_matches('/')
         && !super::public_net::names_local_address(&url)
 }
 
@@ -238,6 +242,8 @@ mod tests {
             "https://login.example.com/#x",
             "https://accounts.google.com@evil.example",
             "https://a:b@login.example.com",
+            "https://evil.example\\@accounts.google.com",
+            "https://login.example.com\\realms",
             "https://localhost",
             "https://intranet",
             "https://127.0.0.1",
@@ -279,7 +285,10 @@ mod tests {
                 .starts_with("/.well-known/webfinger?resource=acct%3Aana%40")
         );
         assert_eq!(asked[0].header("accept"), Some("application/jrd+json"));
-        assert_eq!(there.join().unwrap()[0].path, "/example.com/wf");
+        let there = there.join().unwrap();
+        assert_eq!(there[0].path, "/example.com/wf");
+        // Whoever it leads to isn't told the address by the way.
+        assert_eq!(there[0].header("referer"), None);
     }
 
     /// Anything else than an answer is none, and ends.

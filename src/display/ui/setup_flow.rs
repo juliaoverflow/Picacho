@@ -270,11 +270,22 @@ impl MailApp {
             Provider::Ews => self.setup_sso,
             _ => false,
         };
+        // A public provider's mailbox has no organization to ask about.
+        let organization = discover::domain(email)
+            .is_some_and(|d| !crate::manage::receipts::FREE_MAIL.contains(&d.as_str()));
         wanted
+            && organization
             && self.step == Step::Credentials
             && !self.connecting
             && Self::value(&self.form[EMAIL], cx).trim() == email
             && Self::value(&self.form[SSO_ISSUER], cx).trim().is_empty()
+    }
+    /// The issuer the domain of the address in the form named, if one did.
+    pub(super) fn found_issuer(&self, cx: &App) -> Option<String> {
+        let email = Self::value(&self.form[EMAIL], cx);
+        (self.setup_issuer_for.as_deref()? == email.trim())
+            .then(|| Self::value(&self.form[SSO_ISSUER], cx).trim().to_owned())
+            .filter(|issuer| !issuer.is_empty())
     }
     /// Offers `issuer` for `email`: turned off, as many organizations' mail
     /// servers still want a password, but in Exchange's form, where the
