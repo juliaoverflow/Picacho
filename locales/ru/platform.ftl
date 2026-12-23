@@ -31,6 +31,8 @@ android-saving-isnt-available-yet = Сохранение пока недосту
 
 android-couldnt-save-the-file = Не удалось сохранить файл
 
+android-saved-file-couldnt-be-checked = Не удалось прочитать сохранённый файл для проверки.
+
 android-could-not-open-the-browser = Не удалось открыть браузер
 
 android-proton-wants-to-check-that-its = Proton хочет убедиться, что это вы, но проверку не удалось показать.

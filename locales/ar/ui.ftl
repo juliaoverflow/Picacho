@@ -281,6 +281,7 @@ ui-attachments-detached = { $count ->
     }
 
 ui-attachments-signature-removed = أُزيل توقيع الرسالة معها، لأنه لم يعد مطابقًا.
+ui-attachments-original-in-trash = الرسالة الأصلية في المهملات.
 ui-couldnt-remove-attachments = تعذّرت إزالة المرفقات: { $e }
 ui-signed-in-with-kerberos = تم تسجيل الدخول بـ Kerberos
 ui-signed-in-with-basic-sign-in = تم تسجيل الدخول بتسجيل الدخول الأساسي (Basic)

@@ -1061,7 +1061,7 @@ sync-mime-formatted-version-differs = { $name } no es igual en la versión de te
 
 sync-mime-line-endings-cant-be-kept = Al quitarlo cambiaría otro archivo de este mensaje, así que no se quitó nada.
 
-sync-mime-saved-file-is-incomplete = El mensaje tiene más de este archivo de lo que se pudo guardar, así que se dejó ahí. Guarda winmail.dat en su lugar.
+sync-mime-saved-file-is-incomplete = Al archivo guardado le faltaría algo, así que este se queda en el mensaje. Aun así puedes guardarlo o eliminarlo.
 
 # src/sync/models.rs
 

@@ -15,6 +15,7 @@ android-keys-the-passkeys-answer-couldnt-be-read = לא ניתן היה לקרו
 android-keys-the-passkeys-answer-was-incomplete = התשובה של ה-passkey הייתה חלקית.
 android-saving-isnt-available-yet = השמירה עדיין אינה זמינה
 android-couldnt-save-the-file = לא ניתן לשמור את הקובץ
+android-saved-file-couldnt-be-checked = לא ניתן היה לקרוא שוב את הקובץ שנשמר כדי לבדוק אותו.
 android-could-not-open-the-browser = לא ניתן לפתוח את הדפדפן
 android-proton-wants-to-check-that-its = Proton רוצה לוודא שזה אתם, אבל לא ניתן היה להציג את הבדיקה שלו.
 android-sign-in-cancelled = הכניסה בוטלה.

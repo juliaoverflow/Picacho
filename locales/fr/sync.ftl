@@ -1060,7 +1060,7 @@ sync-mime-formatted-version-differs = { $name } n'est pas identique dans la vers
 
 sync-mime-line-endings-cant-be-kept = La suppression modifierait un autre fichier de ce message ; rien n'a donc été supprimé.
 
-sync-mime-saved-file-is-incomplete = Le message contient plus de ce fichier que ce qui a pu être enregistré ; il y a donc été laissé. Enregistrez plutôt winmail.dat.
+sync-mime-saved-file-is-incomplete = Il manquerait quelque chose au fichier enregistré ; celui-ci reste donc dans le message. Vous pouvez tout de même l'enregistrer ou le supprimer.
 
 sync-models-couldnt-reach-the-model-download = Impossible de joindre le téléchargement du modèle
 

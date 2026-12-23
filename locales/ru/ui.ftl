@@ -450,6 +450,8 @@ ui-attachments-detached = Отсоединено вложений в { $place }:
 
 ui-attachments-signature-removed = Подпись сообщения удалена вместе с ними, поскольку больше не соответствовала.
 
+ui-attachments-original-in-trash = Исходное сообщение находится в корзине.
+
 ui-couldnt-remove-attachments = Не удалось удалить вложения: { $e }
 
 ui-signed-in-with-kerberos = Вход выполнен через Kerberos

@@ -17,6 +17,7 @@ android-keys-the-passkeys-answer-couldnt-be-read = 無法讀取密碼金鑰的�
 android-keys-the-passkeys-answer-was-incomplete = 密碼金鑰的回應不完整。
 android-saving-isnt-available-yet = 尚無法儲存
 android-couldnt-save-the-file = 無法儲存檔案
+android-saved-file-couldnt-be-checked = 無法重新讀取已儲存的檔案進行檢查。
 android-could-not-open-the-browser = 無法開啟瀏覽器
 android-proton-wants-to-check-that-its = Proton 想確認是你本人，但無法顯示其驗證畫面。
 android-sign-in-cancelled = 已取消登入。

@@ -33,6 +33,11 @@ pub(crate) struct Fake {
     pub next: u64,
     /// Requests made to the batch endpoint.
     pub batches: usize,
+    /// A message whose Message-ID is there already isn't added: the one
+    /// there is answered.
+    pub keeps_one: bool,
+    /// How many more messages are added before it fails.
+    pub adds: Option<usize>,
     /// Sources read (`format=raw`), and files read by attachment id.
     pub raws: usize,
     pub attachment_reads: usize,
@@ -406,6 +411,25 @@ impl Fake {
             ("POST", p) if p == format!("{base}/messages") => {
                 let v = r.json();
                 let raw = b64url_decode(v["raw"].as_str().unwrap()).unwrap();
+                let message_id = |raw: &[u8]| {
+                    use mailparse::MailHeaderMap as _;
+                    let (headers, _) = mailparse::parse_headers(raw).unwrap();
+                    headers.get_first_value("Message-ID")
+                };
+                if self.keeps_one
+                    && let Some(there) = self
+                        .messages
+                        .iter()
+                        .find(|m| message_id(&m.raw) == message_id(&raw))
+                {
+                    return ok(json!({"id": there.id}));
+                }
+                if let Some(left) = &mut self.adds {
+                    if *left == 0 {
+                        return answer(400, json!({"error": {"code": 400, "message": "no"}}));
+                    }
+                    *left -= 1;
+                }
                 let id = self.id("i");
                 self.messages.push(FakeMessage {
                     id: id.clone(),

@@ -175,6 +175,9 @@ pub mod proton_extras;
 pub mod proton_security;
 #[path = "removal.rs"]
 mod removal;
+#[path = "saving.rs"]
+pub mod saving;
+pub use saving::ChosenFile;
 #[path = "reply_files.rs"]
 pub mod reply_files;
 #[path = "sender_pictures.rs"]

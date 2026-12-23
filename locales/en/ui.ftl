@@ -471,6 +471,8 @@ ui-attachments-detached = { $count ->
 
 ui-attachments-signature-removed = The message's signature was removed with them, since it no longer matched.
 
+ui-attachments-original-in-trash = The original message is in Trash.
+
 ui-couldnt-remove-attachments = Couldn't remove the attachments: { $e }
 
 ui-signed-in-with-kerberos = Signed in with Kerberos

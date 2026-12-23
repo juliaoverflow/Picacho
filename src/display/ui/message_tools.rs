@@ -415,7 +415,7 @@ impl MailApp {
             this.task(
                 cx,
                 move |b| {
-                    let written = b.attachment_to(&account, &m, a.part, target.path())?;
+                    let written = b.save_attachment(&account, &m, a.part, &target.chosen())?;
                     crate::manage::backend::opened::mark_from_internet(target.path());
                     target.commit()?;
                     // Remembered only where the file stays.
@@ -612,6 +612,11 @@ impl MailApp {
                         };
                         let text = if done.unsigned {
                             format!("{text} {}", t!("ui-attachments-signature-removed"))
+                        } else {
+                            text
+                        };
+                        let text = if done.in_trash {
+                            format!("{text} {}", t!("ui-attachments-original-in-trash"))
                         } else {
                             text
                         };

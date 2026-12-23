@@ -453,6 +453,22 @@ manage-detach-message-changed = メッセージが変更されました。開き
 
 manage-detach-saved-copy-differs = 保存したコピーが添付ファイルと一致しません。
 
+manage-saving-file-appeared = 「{ $path }」は選んだときにはありませんでしたが、今はあります。別の名前を選んでください。
+
+manage-saving-file-changed = 「{ $path }」は置き換えを選んだ後に変更されました。別の名前を選んでください。
+
+manage-detach-the-copy-wasnt-kept-whole = 添付ファイルなしのコピーが完全に保存されなかったため、何も削除していません。
+
+manage-detach-the-copy-is-left-beside = 添付ファイルなしのコピーを追加しましたが、完全ではありません。元のメッセージは残ります。コピーはご自身で削除してください。
+
+manage-detach-copy-differs = サーバーにあるコピーが送信したものと異なります。
+
+manage-detach-copy-not-found = 添付ファイルなしのコピーがサーバーで見つからないため、元のメッセージを残しました。
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } は添付ファイルなしではこのメッセージを完全に保存できないため、削除できません。
+
+manage-detach-move-it-out-of-trash = 添付ファイルを削除するには、このメッセージをゴミ箱から出してください。
+
 manage-detach-drafts-attachments-are-changed-in-the = 下書きの添付ファイルは作成画面で変更します。削除するには下書きを開いてください。
 
 manage-detach-this-message-is-too-large-to = このメッセージは大きすぎて（200 MB 超）、Picacho が添付ファイルなしで書き直すことはできません。
@@ -470,10 +486,6 @@ manage-detach-remove-attachments = 添付ファイルの削除
 manage-detach-the-server-kept-the-original-message = サーバーが添付ファイルなしのコピーではなく元のメッセージを保持したため、何も削除されませんでした。
 
 manage-detach-the-copy-without-attachments-was-added = 添付ファイルなしのコピーは追加されましたが、元のメッセージを削除できませんでした。現在、両方がサーバー上にあります。元のメッセージはご自身で削除してください。
-
-manage-detach-the-original-message-was-put-back = 添付ファイルなしのコピーを追加できなかったため、元のメッセージを元の状態に戻しました。
-
-manage-detach-the-original-couldnt-be-put-back = 添付ファイルなしのコピーを追加できず、元のメッセージも戻せませんでした。ダウンロード済みであれば、このコンピューター上のメッセージのコピーに残っているので、そこから添付ファイルを保存してください。
 
 manage-detach-this-message-isnt-from-this-account = このメッセージはこのアカウントのものではありません。アカウントを確認してから、もう一度お試しください。
 

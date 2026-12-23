@@ -31,6 +31,8 @@ android-saving-isnt-available-yet = Saving isn't available yet
 
 android-couldnt-save-the-file = Couldn't save the file
 
+android-saved-file-couldnt-be-checked = The saved file couldn't be read back to check it.
+
 android-could-not-open-the-browser = Couldn't open the browser
 
 android-proton-wants-to-check-that-its = Proton wants to check that it's you, but its check couldn't be shown.

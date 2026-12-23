@@ -1144,7 +1144,7 @@ sync-mime-formatted-version-differs = { $name } isn't the same in the text and t
 
 sync-mime-line-endings-cant-be-kept = A file in this message would be changed by removing another, so nothing was removed.
 
-sync-mime-saved-file-is-incomplete = The message has more of this file than could be saved, so it was left there. Save winmail.dat instead.
+sync-mime-saved-file-is-incomplete = The saved file wouldn't have everything this one has, so it stays in the message. You can still save or delete it.
 
 # src/sync/models.rs
 

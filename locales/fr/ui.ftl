@@ -476,6 +476,8 @@ ui-attachments-detached =
 
 ui-attachments-signature-removed = La signature du message a été supprimée avec elles, car elle ne correspondait plus.
 
+ui-attachments-original-in-trash = Le message d'origine est dans la corbeille.
+
 ui-couldnt-remove-attachments = Impossible de supprimer les pièces jointes : { $e }
 
 ui-signed-in-with-kerberos = Connecté avec Kerberos

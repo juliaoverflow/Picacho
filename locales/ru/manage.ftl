@@ -462,6 +462,22 @@ manage-detach-message-changed = Сообщение изменилось. Отк�
 
 manage-detach-saved-copy-differs = Сохранённая копия не совпадает с вложением.
 
+manage-saving-file-appeared = Файла «{ $path }» не было, когда вы его выбрали, а теперь он есть. Выберите другое имя.
+
+manage-saving-file-changed = Файл «{ $path }» изменился с тех пор, как вы решили его заменить. Выберите другое имя.
+
+manage-detach-the-copy-wasnt-kept-whole = Копия без вложений сохранилась не полностью, поэтому ничего не удалено.
+
+manage-detach-the-copy-is-left-beside = Копия без вложений добавлена, но она неполная. Оригинал остаётся; удалите копию сами.
+
+manage-detach-copy-differs = Копия на сервере не совпадает с отправленной.
+
+manage-detach-copy-not-found = Копия без вложений не найдена на сервере, поэтому оригинал остаётся.
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } не сохранит это сообщение полностью без вложений, поэтому удалить их нельзя.
+
+manage-detach-move-it-out-of-trash = Переместите это сообщение из корзины, чтобы удалить его вложения.
+
 manage-detach-drafts-attachments-are-changed-in-the = Вложения черновика меняются в редакторе. Откройте черновик, чтобы удалить их.
 
 manage-detach-this-message-is-too-large-to = Это сообщение слишком велико (более 200 МБ), чтобы Picacho мог переписать его без вложений.
@@ -479,10 +495,6 @@ manage-detach-remove-attachments = удалить вложения
 manage-detach-the-server-kept-the-original-message = Сервер оставил исходное сообщение вместо копии без вложений, поэтому ничего не удалено.
 
 manage-detach-the-copy-without-attachments-was-added = Копия без вложений добавлена, но исходное сообщение удалить не удалось: теперь на сервере есть оба. Удалите оригинал самостоятельно.
-
-manage-detach-the-original-message-was-put-back = Копию без вложений не удалось добавить; исходное сообщение возвращено в прежнем виде.
-
-manage-detach-the-original-couldnt-be-put-back = Копию без вложений не удалось добавить, а оригинал не удалось вернуть. Он по-прежнему есть в копии сообщения на этом компьютере, если она была загружена: сохраните оттуда его вложения.
 
 manage-detach-this-message-isnt-from-this-account = Это сообщение не из этой учётной записи. Проверьте учётную запись и повторите попытку.
 

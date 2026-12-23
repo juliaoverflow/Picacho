@@ -243,6 +243,7 @@ ui-attachments-deleted = 已删除 { $shown } 个附件，发布 { $size }
 ui-attachments-deleted-small = 已删除 { $shown } 个附件
 ui-attachments-detached = 已将 { $shown } 个附件分离到 { $place }
 ui-attachments-signature-removed = 由于签章已不相符，邮件的签章也一并移除。
+ui-attachments-original-in-trash = 原邮件在废纸篓中。
 ui-couldnt-remove-attachments = 无法移除附件：{ $e }
 ui-signed-in-with-kerberos = 已使用 Kerberos 登录
 ui-signed-in-with-basic-sign-in = 已使用基本登录

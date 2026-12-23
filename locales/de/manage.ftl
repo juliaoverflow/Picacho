@@ -502,6 +502,22 @@ manage-detach-message-changed = Die Nachricht hat sich geändert. Öffnen Sie si
 
 manage-detach-saved-copy-differs = Die gesicherte Kopie stimmt nicht mit dem Anhang überein.
 
+manage-saving-file-appeared = „{ $path }“ war bei der Auswahl noch nicht da. Wählen Sie einen anderen Namen.
+
+manage-saving-file-changed = „{ $path }“ hat sich geändert, seit Sie es ersetzen wollten. Wählen Sie einen anderen Namen.
+
+manage-detach-the-copy-wasnt-kept-whole = Die Kopie ohne Anhänge blieb nicht vollständig, daher wurde nichts entfernt.
+
+manage-detach-the-copy-is-left-beside = Eine Kopie ohne Anhänge wurde hinzugefügt, ist aber nicht vollständig. Das Original bleibt; löschen Sie die Kopie selbst.
+
+manage-detach-copy-differs = Die Kopie auf dem Server ist nicht, was gesendet wurde.
+
+manage-detach-copy-not-found = Die Kopie ohne Anhänge war auf dem Server nicht zu finden, daher bleibt das Original.
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } würde diese Nachricht ohne ihre Anhänge nicht vollständig behalten, daher lassen sie sich nicht entfernen.
+
+manage-detach-move-it-out-of-trash = Verschieben Sie diese Nachricht aus dem Papierkorb, um ihre Anhänge zu entfernen.
+
 manage-detach-drafts-attachments-are-changed-in-the = Die Anhänge eines Entwurfs werden beim Verfassen geändert. Öffnen Sie den Entwurf, um sie zu entfernen.
 
 manage-detach-this-message-is-too-large-to = Diese Nachricht ist zu groß (über 200 MB), als dass Picacho sie ohne ihre Anhänge neu schreiben könnte.
@@ -519,10 +535,6 @@ manage-detach-remove-attachments = Anhänge entfernen
 manage-detach-the-server-kept-the-original-message = Der Server hat die Originalnachricht statt der Kopie ohne Anhänge behalten, daher wurde nichts entfernt.
 
 manage-detach-the-copy-without-attachments-was-added = Die Kopie ohne Anhänge wurde hinzugefügt, aber das Original konnte nicht entfernt werden: Beide sind jetzt auf dem Server. Löschen Sie das Original selbst.
-
-manage-detach-the-original-message-was-put-back = Die Kopie ohne Anhänge konnte nicht hinzugefügt werden; die Originalnachricht wurde unverändert zurückgelegt.
-
-manage-detach-the-original-couldnt-be-put-back = Die Kopie ohne Anhänge konnte nicht hinzugefügt werden, und das Original konnte nicht zurückgelegt werden. Es ist noch in der Kopie der Nachricht auf diesem Computer, falls sie heruntergeladen wurde: Sichern Sie ihre Anhänge von dort.
 
 manage-detach-this-message-isnt-from-this-account = Diese Nachricht stammt nicht aus diesem Konto. Prüfen Sie das Konto und versuchen Sie es erneut.
 

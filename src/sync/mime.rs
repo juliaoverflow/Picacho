@@ -16,6 +16,7 @@ pub(crate) mod reaction;
 pub(crate) mod removal;
 mod repack;
 pub(crate) mod sender_fields;
+pub(crate) mod stored;
 pub(crate) mod strip;
 pub(crate) mod tnef;
 pub(crate) mod tnef_items;

@@ -31,6 +31,8 @@ android-saving-isnt-available-yet = Speichern ist noch nicht verfügbar
 
 android-couldnt-save-the-file = Die Datei konnte nicht gespeichert werden
 
+android-saved-file-couldnt-be-checked = Die gesicherte Datei konnte zur Prüfung nicht gelesen werden.
+
 android-could-not-open-the-browser = Der Browser konnte nicht geöffnet werden
 
 android-proton-wants-to-check-that-its = Proton möchte prüfen, dass Sie es sind, aber die Prüfung konnte nicht angezeigt werden.

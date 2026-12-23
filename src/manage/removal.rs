@@ -86,8 +86,11 @@ pub(super) fn find(
             holds: holds.with_context(|| t!("manage-detach-inside-a-language-version"))?,
         })
     };
-    // Nothing was listed yet, or all of it was picked.
-    if every && (listed.is_empty() || current || apart && !rewritten) {
+    // Nothing was listed yet, or all of it was picked. All of what was
+    // listed by its parts is what that named, and nothing it didn't.
+    let by_parts = every && !listed.is_empty() && !current && apart && !rewritten;
+    ensure!(!by_parts || only_listed(&files, plain, listed)?, changed());
+    if every && (listed.is_empty() || current || by_parts) {
         let found: Vec<Found> = (0..files.len())
             .filter(|&i| files[i].1.is_some())
             .map(at)
@@ -159,6 +162,45 @@ pub(super) fn find(
         .collect()
 }
 
+/// Whether each of the `files` in `plain` is one of those `listed` by its
+/// parts, or came out of one (winmail.dat, a Mac file). Names are all such
+/// a listing has to go by: one listed stands for one part.
+fn only_listed(
+    files: &[(Attachment, Option<Hash>)],
+    plain: &[u8],
+    listed: &[Attachment],
+) -> Result<bool> {
+    let parsed = mailparse::parse_mail(plain)?;
+    let mut leaves = Vec::new();
+    crate::sync::mime::collect_leaves(&parsed, &mut leaves);
+    let mut names: Vec<&str> = listed.iter().map(|x| x.name.as_str()).collect();
+    let mut known = std::collections::HashSet::new();
+    Ok(files
+        .iter()
+        // Those in a language version aren't taken out.
+        .filter(|(_, holds)| holds.is_some())
+        .all(|(x, _)| {
+            let outer = crate::sync::mime::outer_part(x.part);
+            if known.contains(&outer) {
+                return true;
+            }
+            let own = leaves.get(outer).and_then(|leaf| {
+                let disposition = leaf.get_content_disposition();
+                let name = disposition.params.get("filename");
+                name.or_else(|| leaf.ctype.params.get("name")).cloned()
+            });
+            let nested = crate::sync::mime::is_nested(x.part);
+            let at = names
+                .iter()
+                .position(|n| own.as_deref() == Some(*n) || !nested && *n == x.name);
+            at.map(|at| {
+                names.swap_remove(at);
+                known.insert(outer);
+            })
+            .is_some()
+        }))
+}
+
 /// Remembers what message `key` listed before it was rewritten in place.
 pub(super) fn rewritten(key: &str, files: Vec<(Attachment, Option<Hash>)>) {
     let files: Option<Vec<Found>> = files
@@ -181,24 +223,58 @@ pub(super) fn rewritten(key: &str, files: Vec<(Attachment, Option<Hash>)>) {
     });
 }
 
-/// Where `names` are saved: a file for one, or each in a folder.
-pub(super) fn paths<'n>(
+/// One file being detached: written, then read back from the disk.
+struct Detaching<'d> {
+    found: &'d Found,
+    write: &'d mut dyn FnMut(&Found, &mut std::fs::File) -> Result<()>,
+}
+impl saving::Contents<()> for Detaching<'_> {
+    fn write(&mut self, file: &mut std::fs::File) -> Result<()> {
+        (self.write)(self.found, file)
+    }
+    fn check(&self, path: &Path) -> Result<()> {
+        on_disk(path, &self.found.holds)
+    }
+}
+
+/// Saves the files `found` in `plain` where the person chose, each as
+/// `write` gives it and never over another (`saving`): their places. Not
+/// one is, where a file saved wouldn't be all there is of it.
+pub(super) fn save(
+    found: &[Found],
+    plain: &[u8],
     to: &DetachTo,
-    names: impl ExactSizeIterator<Item = &'n str>,
+    write: &mut dyn FnMut(&Found, &mut std::fs::File) -> Result<()>,
 ) -> Result<Vec<PathBuf>> {
-    Ok(match to {
-        DetachTo::File(path) => {
-            ensure!(
-                names.len() == 1,
-                t!("manage-detach-choose-a-folder-for-several-attachments")
-            );
-            vec![path.clone()]
-        }
+    let parts: Vec<usize> = found.iter().map(|x| x.attachment.part).collect();
+    crate::sync::mime::removal::whole(&mailparse::parse_mail(plain)?, &parts)?;
+    match to {
+        DetachTo::File(_) => ensure!(
+            found.len() == 1,
+            t!("manage-detach-choose-a-folder-for-several-attachments")
+        ),
         DetachTo::Folder(dir) => {
             ensure!(dir.is_dir(), t!("manage-detach-the-folder-isnt-there"));
-            crate::manage::attachments::file_names(names, dir)
         }
-    })
+    }
+    found
+        .iter()
+        .map(|x| {
+            let mut contents = Detaching { found: x, write };
+            let path = match to {
+                DetachTo::File(chosen) => {
+                    saving::save_as(chosen, &mut contents).map(|()| chosen.path().to_owned())
+                }
+                DetachTo::Folder(dir) => {
+                    saving::save_in(dir, &x.attachment.name, &mut contents).map(|(path, ())| path)
+                }
+            }
+            .map_err(|e| not_saved(std::slice::from_ref(x), e))?;
+            // Saved as any attachment saved is: marked as from the internet.
+            opened::mark_from_internet(&path);
+            Ok(path)
+        })
+        .collect()
 }
 
 pub(super) fn not_saved(files: &[Found], e: anyhow::Error) -> anyhow::Error {

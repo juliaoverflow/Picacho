@@ -15,6 +15,7 @@
 //! or is dropped removes its staging and, on Android, the empty document
 //! the picker made.
 use super::*;
+use crate::manage::backend::ChosenFile;
 #[cfg(any(target_os = "android", test))]
 use std::path::Component;
 use std::path::{Path, PathBuf};
@@ -193,6 +194,9 @@ fn remove_staging(dir: PathBuf, then: impl FnOnce() + Send + 'static) {
 /// A file to save an export to: written at `path()`, then `commit`ted.
 pub(super) struct SaveTarget {
     path: PathBuf,
+    /// The file chosen, and what was there then.
+    #[cfg(not(target_os = "android"))]
+    chosen: ChosenFile,
     /// The document picked and the folder staging it, until committed.
     #[cfg(target_os = "android")]
     staged: Option<(PathBuf, crate::android::SaveDocument)>,
@@ -204,7 +208,10 @@ pub(super) struct SaveTarget {
 impl SaveTarget {
     #[cfg(not(target_os = "android"))]
     fn file(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            chosen: ChosenFile::now(path.clone()),
+            path,
+        }
     }
 
     /// Asks where (the system's document picker), and stages it. Blocks
@@ -234,16 +241,36 @@ impl SaveTarget {
         &self.path
     }
 
+    /// `path`, as an attachment is saved to it: never over a file but the
+    /// one the person agreed to replace.
+    pub(super) fn chosen(&self) -> ChosenFile {
+        #[cfg(target_os = "android")]
+        return ChosenFile::now(self.path.clone());
+        #[cfg(not(target_os = "android"))]
+        self.chosen.clone()
+    }
+
     /// Once written: puts it where the person chose (on Android, copied
     /// into the document picked, all of it, and the staging removed).
     /// Blocks: off the window's thread. Committing again does nothing.
     pub(super) fn commit(&mut self) -> anyhow::Result<()> {
+        self.commit_with(false)
+    }
+
+    /// `commit`; `read_back`: on Android the document is read again and
+    /// must hold what was saved, as nothing else will once this returns.
+    fn commit_with(&mut self, read_back: bool) -> anyhow::Result<()> {
+        #[cfg(not(target_os = "android"))]
+        let _ = read_back;
         #[cfg(target_os = "android")]
         {
             let Some((_, document)) = &self.staged else {
                 return Ok(());
             };
             document.write_from(&self.path)?;
+            if read_back {
+                document.holds(&self.path)?;
+            }
             if let Some(name) = document.name() {
                 self.shown = name;
             }
@@ -337,13 +364,24 @@ impl FolderTarget {
         files: &[PathBuf],
         replace: bool,
     ) -> anyhow::Result<Vec<String>> {
+        self.publish_with(files, replace, false)
+    }
+
+    /// `publish`, reading each document back as `SaveTarget::commit_with`
+    /// does.
+    fn publish_with(
+        &mut self,
+        files: &[PathBuf],
+        replace: bool,
+        read_back: bool,
+    ) -> anyhow::Result<Vec<String>> {
         #[cfg(target_os = "android")]
         {
-            self.publish_android(files, replace)
+            self.publish_android(files, replace, read_back)
         }
         #[cfg(not(target_os = "android"))]
         {
-            let _ = replace;
+            let _ = (replace, read_back);
             Ok(files.iter().map(|f| f.display().to_string()).collect())
         }
     }
@@ -363,7 +401,12 @@ impl FolderTarget {
     }
 
     #[cfg(target_os = "android")]
-    fn publish_android(&mut self, files: &[PathBuf], replace: bool) -> anyhow::Result<Vec<String>> {
+    fn publish_android(
+        &mut self,
+        files: &[PathBuf],
+        replace: bool,
+        read_back: bool,
+    ) -> anyhow::Result<Vec<String>> {
         use crate::android::SaveFolder;
         use anyhow::Context as _;
         use std::collections::HashMap;
@@ -403,7 +446,11 @@ impl FolderTarget {
                 }
                 None => {
                     let document = at.new_file(leaf)?;
-                    if let Err(e) = document.write_from(file) {
+                    let written = document.write_from(file).and_then(|()| match read_back {
+                        true => document.holds(file),
+                        false => Ok(()),
+                    });
+                    if let Err(e) = written {
                         document.discard();
                         return Err(e);
                     }
@@ -455,7 +502,7 @@ impl DetachDest {
     pub(super) fn to(&self) -> crate::manage::backend::DetachTo {
         use crate::manage::backend::DetachTo;
         match self {
-            Self::File(target) => DetachTo::File(target.path().to_path_buf()),
+            Self::File(target) => DetachTo::File(target.chosen()),
             Self::Folder(folder) => DetachTo::Folder(folder.dir().to_path_buf()),
         }
     }
@@ -465,10 +512,10 @@ impl DetachDest {
     pub(super) fn publish(&mut self, saved: &[PathBuf]) -> anyhow::Result<Vec<String>> {
         match self {
             Self::File(target) => {
-                target.commit()?;
+                target.commit_with(true)?;
                 Ok(vec![target.shown()])
             }
-            Self::Folder(folder) => folder.publish(saved, false),
+            Self::Folder(folder) => folder.publish_with(saved, false, true),
         }
     }
 

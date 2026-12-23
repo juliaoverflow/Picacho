@@ -150,3 +150,47 @@ fn a_server_gets_crlf_unless_a_file_would_change() {
         assert!(for_a_server(message(&[text, binary]).into_bytes()).is_err());
     }
 }
+
+/// A contact made of an Outlook item leaves out what a card has no place
+/// for: saved, it isn't taken out after.
+#[test]
+fn a_converted_item_isnt_detached() {
+    use crate::sync::mime::tnef::tests::embedded;
+    let contact = Tnef::new(1252)
+        .attribute(1, 0x0007_8008, b"IPM.Contact\0")
+        .message(&[
+            text_property(0x3001, "Ana"),
+            text_property(0x3A1C, "+41 31 000 00 00"),
+            // PidTagManagerName.
+            text_property(0x3A4E, "Bo Berg"),
+        ])
+        .build();
+    let stream = Tnef::new(1252)
+        .plain_file(b"a.txt", b"first")
+        .object(&[embedded(&contact)])
+        .build();
+    let raw = message(&[
+        "Content-Type: text/plain\r\n\r\nHi",
+        &format!(
+            "Content-Type: application/ms-tnef; name=winmail.dat\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+            base64(&stream)
+        ),
+    ]);
+    let parsed = mailparse::parse_mail(raw.as_bytes()).unwrap();
+    for (part, holds) in contents(&parsed) {
+        if !is_nested(part) {
+            continue;
+        }
+        let first = holds == hash(b"first");
+        for saved_as in [None, Some("saved".to_owned())] {
+            let detached = saved_as.is_some();
+            let pick = Pick {
+                part,
+                holds,
+                saved_as,
+            };
+            let out = remove(raw.as_bytes(), &[pick], &when());
+            assert_eq!(out.is_ok(), first || !detached);
+        }
+    }
+}

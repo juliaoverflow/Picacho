@@ -720,7 +720,7 @@ type Publish<'a> = &'a mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>;
 /// inode (a file replaced by another, as editors and syncing tools do, is
 /// another file even with the same size and time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     size: u64,
     modified: Option<std::time::SystemTime>,
     #[cfg(unix)]
@@ -729,7 +729,7 @@ struct FileStamp {
 
 impl FileStamp {
     /// The file at `path` itself, never a link's target.
-    fn of(path: &Path) -> std::io::Result<Self> {
+    pub(super) fn of(path: &Path) -> std::io::Result<Self> {
         let meta = std::fs::symlink_metadata(path)?;
         Ok(Self {
             size: meta.len(),
@@ -740,37 +740,6 @@ impl FileStamp {
                 (meta.dev(), meta.ino())
             },
         })
-    }
-}
-
-/// Writes `bytes` to the file at `path` (one the person chose for a
-/// detached attachment), synced, checked to hold all of them; a file left
-/// half-written by a failure is removed. With `fresh`, the file must be
-/// new: never one already there, nor through a link left in its place.
-fn write_whole(path: &Path, bytes: &[u8], fresh: bool) -> Result<()> {
-    let written = (|| -> std::io::Result<u64> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true);
-        if fresh {
-            options.create_new(true);
-        } else {
-            options.create(true).truncate(true);
-        }
-        let mut file = options.open(path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(file.metadata()?.len())
-    })();
-    match written {
-        Ok(len) if len == bytes.len() as u64 => Ok(()),
-        Ok(_) => {
-            let _ = std::fs::remove_file(path);
-            bail!(t!("local-folders-couldnt-write", path = path.display()))
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(path);
-            Err(e).with_context(|| t!("local-folders-couldnt-write", path = path.display()))
-        }
     }
 }
 
@@ -1658,20 +1627,11 @@ impl Backend {
         let mut saved = Vec::new();
         let mut places = Vec::new();
         if let Some((to, publish)) = detach {
-            let names = found.iter().map(|x| x.attachment.name.as_str());
             let parsed = mailparse::parse_mail(&plain)?;
-            // A file of the person's choosing replaces what they chose; one
-            // named in a folder is always a new file.
-            let fresh = matches!(to, DetachTo::Folder(_));
-            for (x, path) in found.iter().zip(removal::paths(to, names)?) {
-                crate::sync::mime::part_bytes(&parsed, x.attachment.part)
-                    .and_then(|bytes| write_whole(&path, &bytes, fresh))
-                    .and_then(|()| removal::on_disk(&path, &x.holds))
-                    .map_err(|e| removal::not_saved(std::slice::from_ref(x), e))?;
-                // Saved as any attachment saved is: marked as from the internet.
-                super::opened::mark_from_internet(&path);
-                saved.push(path);
-            }
+            saved = removal::save(&found, &plain, to, &mut |x, file| {
+                let bytes = crate::sync::mime::part_bytes(&parsed, x.attachment.part)?;
+                Ok(file.write_all(&bytes)?)
+            })?;
             places = removal::published(&found, &saved, publish)?;
         }
         let opened = plain != raw;
@@ -1713,6 +1673,7 @@ impl Backend {
             freed,
             saved,
             unsigned: stripped.unsigned,
+            in_trash: false,
         })
     }
 

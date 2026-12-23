@@ -12,6 +12,7 @@ const HEADER: usize = 26;
 const ENTRY: usize = 12;
 
 const DATA_FORK: u32 = 1;
+const RESOURCE_FORK: u32 = 2;
 const REAL_NAME: u32 = 3;
 const FINDER_INFO: u32 = 9;
 
@@ -20,6 +21,8 @@ pub(super) struct AppleFile<'a> {
     data: Option<&'a [u8]>,
     name: Option<&'a [u8]>,
     finder: Option<&'a [u8]>,
+    /// It has a resource fork with something in it, as it says.
+    pub resources: bool,
 }
 
 impl<'a> AppleFile<'a> {
@@ -40,6 +43,7 @@ impl<'a> AppleFile<'a> {
             data: None,
             name: None,
             finder: None,
+            resources: false,
         };
         for i in 0..count {
             let at = HEADER + i * ENTRY;
@@ -47,6 +51,10 @@ impl<'a> AppleFile<'a> {
                 DATA_FORK => &mut out.data,
                 REAL_NAME => &mut out.name,
                 FINDER_INFO => &mut out.finder,
+                RESOURCE_FORK => {
+                    out.resources |= number(at + 8)? > 0;
+                    continue;
+                }
                 _ => continue,
             };
             let start = usize::try_from(number(at + 4)?).ok()?;

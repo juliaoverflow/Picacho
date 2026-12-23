@@ -19,6 +19,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.SyncFailedException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -263,6 +265,32 @@ public final class SaveFile extends Activity {
             // Closing (where a cloud provider uploads) fails here too.
             Log.w(TAG, "could not save a file", e);
             return -1;
+        }
+    }
+
+    /**
+     * The SHA-256 of what the document {@code uri} holds now, in hex, or
+     * null where it can't be read back.
+     */
+    public static String digest(Context context, String uri) {
+        try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(uri))) {
+            if (in == null) {
+                return null;
+            }
+            MessageDigest sum = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[256 * 1024];
+            int n;
+            while ((n = in.read(buffer)) > 0) {
+                sum.update(buffer, 0, n);
+            }
+            StringBuilder out = new StringBuilder(64);
+            for (byte b : sum.digest()) {
+                out.append(String.format(Locale.ROOT, "%02x", b));
+            }
+            return out.toString();
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
+            Log.w(TAG, "could not read a saved file back", e);
+            return null;
         }
     }
 

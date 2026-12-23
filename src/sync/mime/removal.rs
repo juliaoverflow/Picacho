@@ -77,6 +77,29 @@ fn packed(leaf: &ParsedMail<'_>) -> Vec<(usize, Hash)> {
         .collect()
 }
 
+/// Refuses `parts` to be taken out for being saved, where a file saved
+/// isn't all there is of one: a converted Outlook item, a Mac file with a
+/// resource fork.
+pub(crate) fn whole(parsed: &ParsedMail<'_>, parts: &[usize]) -> Result<()> {
+    let mut leaves = Vec::new();
+    collect_leaves(parsed, &mut leaves);
+    let forks = mac::Forks::of(parsed);
+    for part in parts {
+        let whole = leaves.get(outer_part(*part)).is_some_and(|leaf| {
+            if !is_nested(*part) {
+                return !forks.has_resources(leaf, &leaves);
+            }
+            as_read(leaf, |l| {
+                !tnef::is_tnef(l)
+                    || l.get_body_raw()
+                        .is_ok_and(|bytes| tnef::is_whole(&bytes, *part % NESTED))
+            })
+        });
+        ensure!(whole, t!("sync-mime-saved-file-is-incomplete"));
+    }
+    Ok(())
+}
+
 /// `raw` without the files `picks`, each replaced by a note, once it's
 /// shown that they and nothing else are gone.
 pub(crate) fn remove(
@@ -93,20 +116,12 @@ pub(crate) fn remove(
             t!("sync-mime-the-attachment-is-no-longer-in")
         );
     }
-    let mut leaves = Vec::new();
-    collect_leaves(&parsed, &mut leaves);
-    for pick in picks.iter().filter(|p| p.saved_as.is_some()) {
-        // What was saved isn't all there is of it.
-        let whole = !is_nested(pick.part)
-            || leaves.get(outer_part(pick.part)).is_some_and(|leaf| {
-                as_read(leaf, |l| {
-                    !tnef::is_tnef(l)
-                        || l.get_body_raw()
-                            .is_ok_and(|bytes| tnef::is_whole(&bytes, pick.part % NESTED))
-                })
-            });
-        ensure!(whole, t!("sync-mime-saved-file-is-incomplete"));
-    }
+    let saved: Vec<usize> = picks
+        .iter()
+        .filter(|p| p.saved_as.is_some())
+        .map(|p| p.part)
+        .collect();
+    whole(&parsed, &saved)?;
     let removals: Vec<strip::Removal> = picks
         .iter()
         .map(|pick| strip::Removal {

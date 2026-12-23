@@ -209,17 +209,26 @@ pub(super) fn links(bytes: &[u8], ctype: &ParsedContentType) -> Vec<(String, Str
         .collect()
 }
 
-/// Whether `unpack` gives all there is of the file it lists at `file`: an
-/// attached message may have something in it that can't be read.
+/// Whether `unpack` gives all there is of the file it lists at `file`. A
+/// message or an Outlook item attached is written anew as a file, which
+/// leaves out what that has no place for; so is a Mac file's resource fork.
 pub(super) fn is_whole(bytes: &[u8], file: usize) -> bool {
     let Some(stream) = read(bytes) else {
         return false;
     };
     let encoding = stream.encoding();
     let all = stream.attachments.iter().take(MAX_FILES).enumerate();
-    all.filter_map(|(i, attached)| attached.file(i, encoding))
+    all.filter_map(|(i, attached)| Some((attached, attached.file(i, encoding)?)))
         .nth(file)
-        .is_some_and(|(_, whole)| whole)
+        .is_some_and(|(attached, (given, whole))| {
+            whole
+                && attached.message().is_none()
+                && !attached
+                    .bytes()
+                    .filter(|bytes| bytes.len() != given.data.len())
+                    .and_then(macbinary::read)
+                    .is_some_and(|mac| mac.resources > 0)
+        })
 }
 
 /// The stream `bytes` without the files `unpack` lists at the places

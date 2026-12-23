@@ -1042,7 +1042,7 @@ sync-mime-formatted-version-differs = { $name } различается в тек
 
 sync-mime-line-endings-cant-be-kept = При удалении изменился бы другой файл этого сообщения, поэтому ничего не удалено.
 
-sync-mime-saved-file-is-incomplete = В сообщении больше данных этого файла, чем удалось сохранить, поэтому он оставлен там. Сохраните вместо него winmail.dat.
+sync-mime-saved-file-is-incomplete = В сохранённом файле чего-то не хватало бы, поэтому этот остаётся в сообщении. Его всё равно можно сохранить или удалить.
 
 sync-models-couldnt-reach-the-model-download = Не удалось связаться с источником загрузки модели
 

@@ -511,6 +511,22 @@ manage-detach-message-changed = Le message a changé. Rouvrez-le et choisissez d
 
 manage-detach-saved-copy-differs = La copie enregistrée ne correspond pas à la pièce jointe.
 
+manage-saving-file-appeared = « { $path } » n'existait pas quand vous l'avez choisi, et existe maintenant. Choisissez un autre nom.
+
+manage-saving-file-changed = « { $path } » a changé depuis que vous avez choisi de le remplacer. Choisissez un autre nom.
+
+manage-detach-the-copy-wasnt-kept-whole = La copie sans pièces jointes n'a pas été gardée entière ; rien n'a donc été retiré.
+
+manage-detach-the-copy-is-left-beside = Une copie sans pièces jointes a été ajoutée, mais elle est incomplète. L'original reste ; supprimez la copie vous-même.
+
+manage-detach-copy-differs = La copie du serveur n'est pas ce qui a été envoyé.
+
+manage-detach-copy-not-found = La copie sans pièces jointes est introuvable sur le serveur ; l'original reste donc.
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } ne garderait pas ce message entier sans ses pièces jointes ; elles ne peuvent donc pas être retirées.
+
+manage-detach-move-it-out-of-trash = Sortez ce message de la corbeille pour retirer ses pièces jointes.
+
 manage-detach-drafts-attachments-are-changed-in-the = Les pièces jointes d'un brouillon se modifient dans le compositeur. Ouvrez le brouillon pour les retirer.
 
 manage-detach-this-message-is-too-large-to = Ce message est trop volumineux (plus de 200 Mo) pour que Picacho le réécrive sans ses pièces jointes.
@@ -528,10 +544,6 @@ manage-detach-remove-attachments = retirer les pièces jointes
 manage-detach-the-server-kept-the-original-message = Le serveur a conservé le message d'origine au lieu de la copie sans pièces jointes ; rien n'a donc été retiré.
 
 manage-detach-the-copy-without-attachments-was-added = La copie sans pièces jointes a été ajoutée, mais l'original n'a pas pu être supprimé : les deux sont maintenant sur le serveur. Supprimez l'original vous-même.
-
-manage-detach-the-original-message-was-put-back = La copie sans pièces jointes n'a pas pu être ajoutée ; le message d'origine a été remis tel qu'il était.
-
-manage-detach-the-original-couldnt-be-put-back = La copie sans pièces jointes n'a pas pu être ajoutée, et l'original n'a pas pu être remis. Il est toujours dans la copie du message sur cet ordinateur, s'il a été téléchargé : enregistrez-en les pièces jointes à partir de là.
 
 manage-detach-this-message-isnt-from-this-account = Ce message ne provient pas de ce compte. Vérifiez le compte et réessayez.
 

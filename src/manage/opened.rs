@@ -36,11 +36,11 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 /// A file being written, hashed (SHA-256) as it is.
-struct Hashing {
-    file: std::io::BufWriter<std::fs::File>,
+struct Hashing<'f> {
+    file: std::io::BufWriter<&'f mut std::fs::File>,
     hasher: sha2::Sha256,
 }
-impl std::io::Write for Hashing {
+impl std::io::Write for Hashing<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let n = self.file.write(bytes)?;
         self.hasher.update(&bytes[..n]);
@@ -153,10 +153,7 @@ impl Backend {
         Ok(())
     }
 
-    /// Writes `m`'s attachment `part` to the file `path`. One downloading
-    /// apart from its message from an IMAP or JMAP server or Microsoft
-    /// Graph goes to the file as it downloads and is never held whole in
-    /// memory; others as `attachment` gives them. A file left half-written by a failure is removed.
+    /// `attachment_into` the new file `path`, removed again on a failure.
     pub fn attachment_to(
         &self,
         a: &Account,
@@ -164,9 +161,36 @@ impl Backend {
         part: usize,
         path: &Path,
     ) -> Result<Written> {
+        let to = ChosenFile::now(path.to_path_buf());
+        self.save_attachment(a, m, part, &to)
+    }
+
+    /// Saves `m`'s attachment `part` as the file chosen.
+    pub fn save_attachment(
+        &self,
+        a: &Account,
+        m: &Mail,
+        part: usize,
+        to: &ChosenFile,
+    ) -> Result<Written> {
+        let mut contents = |file: &mut std::fs::File| self.attachment_into(a, m, part, file);
+        saving::save_as(to, &mut contents)
+    }
+
+    /// Writes `m`'s attachment `part` to `file`. One downloading apart from
+    /// its message from an IMAP or JMAP server or Microsoft Graph goes to
+    /// the file as it downloads and is never held whole in memory; others
+    /// as `attachment` gives them.
+    pub(crate) fn attachment_into(
+        &self,
+        a: &Account,
+        m: &Mail,
+        part: usize,
+        file: &mut std::fs::File,
+    ) -> Result<Written> {
         use std::io::Write as _;
         let mut out = Hashing {
-            file: std::io::BufWriter::new(std::fs::File::create(path)?),
+            file: std::io::BufWriter::new(file),
             hasher: sha2::Sha256::new(),
         };
         let mut write = || -> Result<u64> {
@@ -205,18 +229,8 @@ impl Backend {
             out.write_all(&bytes)?;
             Ok(bytes.len() as u64)
         };
-        let written = write().and_then(|size| {
-            out.flush()?;
-            Ok(size)
-        });
-        let size = match written {
-            Ok(size) => size,
-            Err(e) => {
-                drop(out);
-                let _ = std::fs::remove_file(path);
-                return Err(e);
-            }
-        };
+        let size = write()?;
+        out.flush()?;
         let sha256 = out
             .hasher
             .finalize()

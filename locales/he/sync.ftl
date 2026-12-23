@@ -634,7 +634,7 @@ sync-mime-formatted-version-differs = { $name } אינו זהה בגרסת הט�
 
 sync-mime-line-endings-cant-be-kept = ההסרה הייתה משנה קובץ אחר בהודעה הזו, ולכן דבר לא הוסר.
 
-sync-mime-saved-file-is-incomplete = בהודעה יש מהקובץ הזה יותר ממה שהיה אפשר לשמור, ולכן הוא נשאר בה. שמרו את winmail.dat במקומו.
+sync-mime-saved-file-is-incomplete = בקובץ שיישמר יחסר משהו, ולכן הקובץ הזה נשאר בהודעה. עדיין אפשר לשמור או למחוק אותו.
 
 sync-models-couldnt-reach-the-model-download = לא ניתן להגיע להורדת המודל
 sync-models-the-model-download-answered = הורדת המודל השיבה { $status }

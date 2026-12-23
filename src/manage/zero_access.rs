@@ -1450,16 +1450,26 @@ impl Backend {
         raw: &[u8],
         flags: &[String],
     ) -> Result<String> {
+        self.append_za_as(s, mb, raw, flags, &crypto::blob_id())
+    }
+    /// `append_za`, sealed under `blob_id`, which opens it again.
+    fn append_za_as(
+        &self,
+        s: &ZaSession,
+        mb: &RemoteMailbox,
+        raw: &[u8],
+        flags: &[String],
+        blob_id: &str,
+    ) -> Result<String> {
         ensure!(
             raw.len() <= MAX_MESSAGE,
             t!("zero-access-message-too-large")
         );
         let index = Index::of(raw);
-        let blob_id = crypto::blob_id();
         // To the mailbox's folder key where there's one to seal to.
         let (key, public) = self.za_target(s, mb.seal_to.as_ref())?;
         let sealed =
-            crypto::seal_message(&public, s.server_account, &blob_id, raw, &index.to_json())?;
+            crypto::seal_message(&public, s.server_account, blob_id, raw, &index.to_json())?;
         let (msgid, refs) = index.hashes(s.server_account);
         let received = index
             .meta()
@@ -1468,7 +1478,7 @@ impl Backend {
             .unwrap_or_else(|| chrono::Utc::now().timestamp());
         let appended = s.api.append(&api::Append {
             mailbox: &mb.id,
-            blob_id: &blob_id,
+            blob_id,
             key: &key,
             ek: &sealed.ek,
             idx: &sealed.idx,
@@ -2142,10 +2152,9 @@ impl Backend {
         Ok(out)
     }
 
-    /// A message stored again as `raw` (attachments taken out), sealed, in
-    /// the same mailbox with the same flags, the original deleted: the
-    /// copy's server id.
-    pub(super) fn replace_za(&self, a: &Account, m: &Mail, raw: &[u8]) -> Result<String> {
+    /// Adds `raw`, a copy of `m` without its attachments, where `m` is,
+    /// with its flags; its id, once what was stored opens as what was sent.
+    pub(super) fn copy_za(&self, a: &Account, m: &Mail, raw: &[u8]) -> Result<String> {
         let id = za_id(a, m).with_context(|| t!("zero-access-not-from-this-account"))?;
         let row = self
             .store
@@ -2163,8 +2172,19 @@ impl Backend {
                 )
             })?;
         let flags = Flags::parse(&row.flags);
-        let copy = self.append_za(&s, mb, raw, &flags.0)?;
-        s.api.delete(id)?;
+        let blob = crypto::blob_id();
+        let copy = self.append_za_as(&s, mb, raw, &flags.0, &blob)?;
+        let stored = s
+            .api
+            .blob(&copy)
+            .and_then(|sealed| self.za_open_message(&s, &blob, &sealed));
+        if !stored.is_ok_and(|stored| stored == raw) {
+            // The copy's id: never the original's, which stays.
+            if copy != id {
+                let _ = s.api.delete(&copy);
+            }
+            bail!(t!("manage-detach-copy-differs"));
+        }
         self.store.save_za_rows(
             &a.id,
             &[ZaRow {

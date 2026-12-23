@@ -1360,6 +1360,45 @@ impl SaveDocument {
         }
     }
 
+    /// Whether it holds what `source` does, read again from where it was
+    /// put; an error where it doesn't, or can't be read. Blocks: off the UI
+    /// thread.
+    pub fn holds(&self, source: &Path) -> anyhow::Result<()> {
+        use sha2::Digest as _;
+        let mut hasher = sha2::Sha256::new();
+        let mut file = std::fs::File::open(source)?;
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            match std::io::Read::read(&mut file, &mut buffer)? {
+                0 => break,
+                n => hasher.update(&buffer[..n]),
+            }
+        }
+        let wanted: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let there = call_java("SaveFile.digest", |env, java| {
+            let uri = env.new_string(&self.uri)?;
+            let digest = env
+                .call_static_method(
+                    &java.save_file,
+                    jni_str!("digest"),
+                    jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Object(java.context.as_obj()), JValue::Object(&uri)],
+                )?
+                .l()?;
+            Ok(rust_string(env, digest))
+        })
+        .flatten();
+        anyhow::ensure!(
+            there.as_deref() == Some(wanted.as_str()),
+            t!("android-saved-file-couldnt-be-checked")
+        );
+        Ok(())
+    }
+
     /// The name it is shown by (the picker's provider may have changed
     /// the one suggested).
     pub fn name(&self) -> Option<String> {

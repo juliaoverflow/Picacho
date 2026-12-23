@@ -12,6 +12,8 @@ pub(super) struct MacBinary<'a> {
     pub(super) name: String,
     pub(super) kind: [u8; 4],
     pub(super) data: &'a [u8],
+    /// How long its resource fork is.
+    pub(super) resources: usize,
 }
 
 /// The file in `bytes`; `None` where it isn't MacBinary, or has no data fork.
@@ -45,6 +47,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<MacBinary<'_>> {
         name: mac_name(&header[2..2 + named]),
         kind: header[65..69].try_into().ok()?,
         data,
+        resources,
     })
 }
 

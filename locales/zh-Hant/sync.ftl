@@ -807,7 +807,7 @@ sync-mime-formatted-version-differs = { $name } 在純文字版本和帶格式�
 
 sync-mime-line-endings-cant-be-kept = 移除會改動這封郵件中的另一個檔案，因此未移除任何內容。
 
-sync-mime-saved-file-is-incomplete = 此檔案有部分內容無法儲存，因此仍保留在郵件中。請改為儲存 winmail.dat。
+sync-mime-saved-file-is-incomplete = 儲存的檔案會缺少部分內容，因此此檔案保留在郵件中。你仍可單獨儲存或刪除它。
 
 ## src/sync/models.rs
 

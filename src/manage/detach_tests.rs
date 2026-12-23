@@ -54,6 +54,26 @@ fn server(
     capabilities: &'static str,
     appended: u32,
 ) -> Result<(Vec<u8>, u16, Seen, std::thread::JoinHandle<()>)> {
+    server_that(capabilities, Appends::Says(appended))
+}
+
+/// What a server says of where an APPEND went.
+#[derive(Clone, Copy, PartialEq)]
+enum Appends {
+    /// APPENDUID with this UID.
+    Says(u32),
+    /// Nothing, and a search finds the copy as UID 60.
+    Finds,
+    /// `Finds`, but what's there is another message.
+    FindsAnother,
+    /// Nothing, nor does a search find any.
+    Loses,
+}
+
+fn server_that(
+    capabilities: &'static str,
+    appends: Appends,
+) -> Result<(Vec<u8>, u16, Seen, std::thread::JoinHandle<()>)> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
@@ -72,11 +92,34 @@ fn server(
                 } else if upper.starts_with("SELECT") {
                     p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 77] stable\r\n* OK [UIDNEXT 8] next\r\n* FLAGS (\\Seen \\Flagged \\Deleted \\Answered)\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged \\Deleted \\Answered \\*)] ok\r\n");
                 } else if upper.starts_with("UID SEARCH") {
-                    p.send("* SEARCH 7\r\n");
+                    // "8:*" names the last message at least.
+                    let found = match appends {
+                        Appends::Finds | Appends::FindsAnother if upper.contains(":*") => "60",
+                        _ => "7",
+                    };
+                    p.send(&format!("* SEARCH {found}\r\n"));
+                } else if upper.starts_with("UID FETCH 60 ") {
+                    let copy = match appends {
+                        Appends::FindsAnother => RAW.to_vec(),
+                        _ => log
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .rev()
+                            .find_map(|(_, l)| l.first().cloned())
+                            .unwrap(),
+                    };
+                    p.send(&format!("* 2 FETCH (UID 60 BODY[] {{{}}}\r\n", copy.len()));
+                    p.send_bytes(&copy);
+                    p.send(")\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \"/\" INBOX\r\n* LIST (\\Trash) \"/\" \"[Gmail]/Trash\"\r\n");
                 } else if upper.starts_with("APPEND") || upper.starts_with("UID REPLACE") {
                     assert_eq!(literals.len(), 1, "{command}");
-                    p.send(&format!("{tag} OK [APPENDUID 77 {appended}] Saved\r\n"));
-                    continue;
+                    if let Appends::Says(uid) = appends {
+                        p.send(&format!("{tag} OK [APPENDUID 77 {uid}] Saved\r\n"));
+                        continue;
+                    }
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
                     break;
@@ -230,6 +273,56 @@ fn imap_original_kept_by_the_server_is_never_removed() -> Result<()> {
     Ok(())
 }
 
+/// A server that doesn't say where the copy went: the original goes only
+/// once the copy is found and is what was sent.
+#[test]
+fn imap_copies_that_arent_found_keep_the_original() -> Result<()> {
+    for appends in [Appends::Finds, Appends::FindsAnother, Appends::Loses] {
+        let (cert, port, seen, handle) =
+            server_that("* CAPABILITY IMAP4rev1 UIDPLUS\r\n", appends)?;
+        let (b, mut a, path) = backend(&cert)?;
+        a.incoming_port = port;
+        let old = format!("{}:INBOX:77:7", a.id);
+        let m = cached(&b, &a, &old, 7)?;
+        let done = b.delete_attachments(&a, &m, &[]);
+        b.disconnect(&a.id);
+        handle.join().unwrap();
+        let found = appends == Appends::Finds;
+        assert_eq!(done.is_ok(), found, "{done:?}");
+        let erased = commands(&seen).iter().any(|c| c.contains("\\Deleted"));
+        assert_eq!(erased, found);
+        assert_eq!(b.store.raw(&old)?.is_none(), found);
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
+/// Gmail over IMAP answering with the original's UID kept it instead of
+/// the copy: refused, the original never moved or deleted.
+#[test]
+fn gmail_imap_never_moves_the_original_it_keeps() -> Result<()> {
+    let (cert, port, seen, handle) =
+        server("* CAPABILITY IMAP4rev1 UIDPLUS MOVE X-GM-EXT-1\r\n", 7)?;
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let old = format!("{}:INBOX:77:7", a.id);
+    let m = cached(&b, &a, &old, 7)?;
+    assert!(b.delete_attachments(&a, &m, &[]).is_err());
+    b.disconnect(&a.id);
+    handle.join().unwrap();
+    let all = commands(&seen);
+    assert!(
+        !all.iter()
+            .any(|c| c.contains("MOVE ") || c.contains("EXPUNGE") || c.contains("\\Deleted")),
+        "{all:?}"
+    );
+    assert_eq!(b.store.raw(&old)?.as_deref(), Some(RAW));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// A POP3 account's mail lives here: detaching saves the attachment into
 /// the folder chosen, then rewrites the saved source in place (same id),
 /// its note saying where the file went. A folder that isn't there saves
@@ -305,7 +398,7 @@ fn detach_publishes_before_removing() -> Result<()> {
         &a,
         &m,
         std::slice::from_ref(&photo),
-        &DetachTo::File(staged.clone()),
+        &DetachTo::File(ChosenFile::now(staged.clone())),
         &mut |_| anyhow::bail!("the document couldn't be written"),
     );
     assert!(failed.is_err());
@@ -316,7 +409,7 @@ fn detach_publishes_before_removing() -> Result<()> {
         &a,
         &m,
         std::slice::from_ref(&photo),
-        &DetachTo::File(staged.clone()),
+        &DetachTo::File(ChosenFile::now(staged.clone())),
         &mut |_| Ok(Vec::new()),
     );
     assert!(short.is_err());
@@ -327,7 +420,7 @@ fn detach_publishes_before_removing() -> Result<()> {
         &a,
         &m,
         std::slice::from_ref(&photo),
-        &DetachTo::File(staged.clone()),
+        &DetachTo::File(ChosenFile::now(staged.clone())),
         &mut |saved| {
             published = saved.to_vec();
             Ok(vec!["Downloads/photo (1).png".to_owned()])
@@ -657,5 +750,142 @@ fn a_cleartext_signature_goes_with_what_it_covered() -> Result<()> {
     assert!(!body.contains("PGP"), "{body}");
     let lines: Vec<&str> = body.lines().filter(|l| !l.is_empty()).collect();
     assert_eq!(lines, ["Before", "Hello", "- dashed", "Bye", "After"]);
+    Ok(())
+}
+
+/// Two files of one name detached to the same new file, chosen before
+/// either was there: the second never takes the first's place.
+#[test]
+fn a_detached_file_is_never_written_over() -> Result<()> {
+    let pop = Pop::new();
+    let mail = |text: &str| {
+        mixed(&[
+            "Content-Type: text/plain\r\n\r\nHi",
+            &format!("Content-Type: application/pdf; name=invoice.pdf\r\n\r\n{text}"),
+        ])
+    };
+    let one = pop.put("pop:pop:1", &mail("first"));
+    let two = pop.put("pop:pop:2", &mail("second"));
+    let to = DetachTo::File(ChosenFile::now(pop.dir.join("invoice.pdf")));
+    pop.b.detach_attachments(&pop.a, &one, &[], &to)?;
+    assert!(pop.b.detach_attachments(&pop.a, &two, &[], &to).is_err());
+    assert_eq!(std::fs::read(pop.dir.join("invoice.pdf"))?, b"first");
+    assert_eq!(pop.raw("pop:pop:2"), mail("second"));
+    Ok(())
+}
+
+/// Files of one name detached into one folder at once, each from its own
+/// message: every one is there.
+#[test]
+fn files_detached_together_each_get_a_name() -> Result<()> {
+    const AT_ONCE: usize = 8;
+    let pop = Pop::new();
+    for round in 0..12 {
+        let out = pop.dir.join(format!("out{round}"));
+        std::fs::create_dir_all(&out)?;
+        let mails: Vec<Mail> = (0..AT_ONCE)
+            .map(|n| {
+                let file = format!(
+                    "Content-Type: application/pdf; name=invoice.pdf\r\n\r\nfile {round} {n}"
+                );
+                pop.put(&format!("pop:pop:{round}-{n}"), &mixed(&[&file]))
+            })
+            .collect();
+        let to = DetachTo::Folder(out.clone());
+        let start = std::sync::Barrier::new(AT_ONCE);
+        std::thread::scope(|s| {
+            for m in &mails {
+                s.spawn(|| {
+                    start.wait();
+                    pop.b.detach_attachments(&pop.a, m, &[], &to).unwrap();
+                });
+            }
+        });
+        let mut saved: Vec<String> = std::fs::read_dir(&out)?
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect();
+        saved.sort();
+        let wanted: Vec<String> = (0..AT_ONCE).map(|n| format!("file {round} {n}")).collect();
+        assert_eq!(saved, wanted);
+    }
+    Ok(())
+}
+
+/// A link left where a file would go isn't written through.
+#[cfg(unix)]
+#[test]
+fn a_detached_file_isnt_written_through_a_link() -> Result<()> {
+    let pop = Pop::new();
+    let raw = mixed(&["Content-Type: application/pdf; name=a.pdf\r\n\r\nfile"]);
+    let m = pop.put("pop:pop:1", &raw);
+    let elsewhere = pop.dir.join("elsewhere");
+    std::os::unix::fs::symlink(&elsewhere, pop.dir.join("out/a.pdf"))?;
+    let done = pop.detach(&m, &["a.pdf"])?;
+    assert!(!elsewhere.exists());
+    assert_eq!(done.saved, [pop.dir.join("out/a (2).pdf")]);
+    Ok(())
+}
+
+/// "All" of a message listed by its parts is what that listing named: a
+/// file it didn't know of (in the text) isn't taken with them.
+#[test]
+fn a_file_not_listed_isnt_removed_with_all() -> Result<()> {
+    let pop = Pop::new();
+    let text = format!("Content-Type: text/plain\r\n\r\nHello\r\n\r\n{CAT}\r\nBye");
+    let raw = mixed(&[
+        &text,
+        "Content-Type: application/pdf; name=x.pdf\r\n\r\n%PDF",
+    ]);
+    let m = pop.put("pop:pop:1", &raw);
+    let mut listed = m.clone();
+    let mut pdf = m.attachments()[1].clone();
+    pdf.part = 10_000;
+    pdf.section = "2".into();
+    listed.set_attachments(vec![pdf.clone()]);
+    for picked in [&[][..], &[pdf]] {
+        assert!(pop.b.delete_attachments(&pop.a, &listed, picked).is_err());
+        assert_eq!(pop.raw("pop:pop:1"), raw);
+    }
+    Ok(())
+}
+
+/// The resource fork of a Mac file isn't saved with it: it isn't taken out
+/// after either, unless it's deleted.
+#[test]
+fn a_file_with_a_resource_fork_isnt_detached() -> Result<()> {
+    use crate::sync::mime::mac::tests::{apple_header, hqx_file};
+    let base64 = |b: &[u8]| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(b)
+    };
+    let double = |entries: &[(u32, &[u8])]| {
+        format!(
+            "Content-Type: multipart/appledouble; boundary=mac\r\n\r\n--mac\r\nContent-Type: application/applefile\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--mac\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\n%PDF\r\n--mac--",
+            base64(&apple_header(entries))
+        )
+    };
+    let info = [0u8; 32];
+    for (part, name, whole) in [
+        (double(&[(9, &info), (2, b"icons")]), "a.pdf", false),
+        (double(&[(9, &info), (2, b"")]), "a.pdf", true),
+        (
+            format!(
+                "Content-Type: application/mac-binhex40; name=\"a.hqx\"\r\n\r\n{}",
+                String::from_utf8(hqx_file(b"a.txt", b"TEXT", b"text"))?
+            ),
+            "a.txt",
+            true,
+        ),
+    ] {
+        let pop = Pop::new();
+        let raw = mixed(&[&part]);
+        let m = pop.put("pop:pop:1", &raw);
+        assert_eq!(pop.detach(&m, &[name]).is_ok(), whole, "{part}");
+        if !whole {
+            assert_eq!(pop.raw("pop:pop:1"), raw);
+            assert_eq!(std::fs::read_dir(pop.dir.join("out"))?.count(), 0);
+            pop.delete(&m, &[name])?;
+        }
+    }
     Ok(())
 }

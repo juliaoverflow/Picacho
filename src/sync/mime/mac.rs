@@ -224,6 +224,14 @@ impl Forks {
         let header = *self.headers.get(&address(data))?;
         leaves.iter().copied().find(|l| address(l) == header)
     }
+    /// Whether the file `leaf` stands for, of `leaves`, has a resource fork
+    /// with something in it, which isn't in what's given for it.
+    pub(super) fn has_resources(&self, leaf: &ParsedMail<'_>, leaves: &[&ParsedMail<'_>]) -> bool {
+        if let Some(decoded) = uuencode::decoded_part(leaf) {
+            return mailparse::parse_mail(&decoded).is_ok_and(|part| resources_in(&part));
+        }
+        self.header_of(leaf, leaves).is_some_and(resources_in) || resources_in(leaf)
+    }
     /// The source of the part that stands in for `leaf`, where one does.
     pub(crate) fn stand_in(&self, leaf: &ParsedMail<'_>) -> Option<Vec<u8>> {
         if let Some(decoded) = uuencode::decoded_part(leaf) {
@@ -274,6 +282,20 @@ fn unwrapped_part(leaf: &ParsedMail<'_>, binhex: bool) -> Option<Vec<u8>> {
     // Put before the data where it is, not copied beside it.
     file.data.splice(0..0, out);
     Some(file.data)
+}
+
+fn resources_in(leaf: &ParsedMail<'_>) -> bool {
+    let mime = &leaf.ctype.mimetype;
+    let has: fn(&[u8]) -> bool = if is_applefile(mime) {
+        |bytes| AppleFile::read(bytes).is_some_and(|f| f.resources)
+    } else if is_macbinary(mime) {
+        |bytes| macbinary::read(bytes).is_some_and(|f| f.resources > 0)
+    } else if is_binhex(mime, &name_of(leaf).unwrap_or_default()) {
+        binhex::has_resources
+    } else {
+        return false;
+    };
+    leaf.get_body_raw().is_ok_and(|bytes| has(&bytes))
 }
 
 /// The file a leaf holds in BinHex, AppleSingle or MacBinary.

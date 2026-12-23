@@ -31,6 +31,8 @@ android-saving-isnt-available-yet = 保存はまだ利用できません
 
 android-couldnt-save-the-file = ファイルを保存できませんでした
 
+android-saved-file-couldnt-be-checked = 保存したファイルを読み直して確認できませんでした。
+
 android-could-not-open-the-browser = ブラウザーを開けませんでした
 
 android-proton-wants-to-check-that-its = Proton が本人確認を求めていますが、確認画面を表示できませんでした。

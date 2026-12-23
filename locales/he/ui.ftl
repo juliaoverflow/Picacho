@@ -272,6 +272,7 @@ ui-attachments-detached =
        *[other] { $shown } קבצים מצורפים נותקו אל { $place }
     }
 ui-attachments-signature-removed = חתימת ההודעה הוסרה יחד איתם, מכיוון שכבר לא התאימה.
+ui-attachments-original-in-trash = ההודעה המקורית נמצאת באשפה.
 ui-couldnt-remove-attachments = לא ניתן להסיר את הקבצים המצורפים: { $e }
 ui-signed-in-with-kerberos = נכנסתם עם Kerberos
 ui-signed-in-with-basic-sign-in = נכנסתם עם כניסת Basic

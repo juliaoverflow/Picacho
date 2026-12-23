@@ -50,6 +50,8 @@ pub(crate) struct Fake {
     pub events: Vec<Value>,
     pub contacts: Vec<Value>,
     pub people: Vec<Value>,
+    /// Messages made from their parts lose their files.
+    pub drops_files: bool,
     /// Files given with each message made from its parts: (id, how many).
     pub attachments: Vec<(String, usize)>,
     /// Drafts sent (`/send`): their source and deferred delivery time.
@@ -74,6 +76,67 @@ pub(crate) struct Fake {
 }
 
 const ROOT: &str = "root";
+
+/// The MIME Graph gives for a message made from its parts (JSON): what it
+/// was given and no more.
+fn made_from_parts(v: &Value, files: bool) -> Vec<u8> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let person = |v: &Value| {
+        let v = &v["emailAddress"];
+        format!("\"{}\" <{}>", text(&v["name"]), text(&v["address"]))
+    };
+    let mut out = String::new();
+    let mut field = |name: &str, value: String| {
+        if !value.is_empty() {
+            out.push_str(&format!("{name}: {value}\r\n"));
+        }
+    };
+    field("From", person(&v["from"]));
+    for (name, key) in [("To", "toRecipients"), ("Cc", "ccRecipients")] {
+        let people = v[key].as_array().into_iter().flatten().map(person);
+        field(name, people.collect::<Vec<_>>().join(", "));
+    }
+    field("Subject", text(&v["subject"]));
+    field("Message-ID", text(&v["internetMessageId"]));
+    for p in v["singleValueExtendedProperties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if p["id"] == "SystemTime 0x0039"
+            && let Ok(at) = chrono::DateTime::parse_from_rfc3339(&text(&p["value"]))
+        {
+            field("Date", at.to_rfc2822());
+        }
+    }
+    let kind = match text(&v["body"]["contentType"]).as_str() {
+        "html" => "html",
+        _ => "plain",
+    };
+    let body = format!(
+        "Content-Type: text/{kind}; charset=utf-8\r\n\r\n{}\r\n",
+        text(&v["body"]["content"])
+    );
+    out.push_str("MIME-Version: 1.0\r\n");
+    if v["attachments"].as_array().is_none_or(Vec::is_empty) {
+        return (out + &body).into_bytes();
+    }
+    out.push_str(&format!(
+        "Content-Type: multipart/mixed; boundary=made\r\n\r\n--made\r\n{body}"
+    ));
+    for f in v["attachments"].as_array().into_iter().flatten() {
+        if files {
+            out.push_str(&format!(
+                "--made\r\nContent-Type: {}; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+                text(&f["contentType"]),
+                text(&f["contentBytes"]),
+                name = text(&f["name"]),
+            ));
+        }
+    }
+    out.push_str("--made--\r\n");
+    out.into_bytes()
+}
 
 impl Fake {
     pub fn new() -> Self {
@@ -455,19 +518,12 @@ impl Fake {
                                     .is_some_and(|f| f & 8 == 0)
                         });
                     let subject = v["subject"].as_str().unwrap_or_default().to_owned();
-                    let raw = format!(
-                        "From: {}\r\nSubject: {subject}\r\nMessage-ID: {}\r\n\r\n{}\r\n",
-                        v["from"]["emailAddress"]["address"]
-                            .as_str()
-                            .unwrap_or_default(),
-                        v["internetMessageId"].as_str().unwrap_or_default(),
-                        v["body"]["content"].as_str().unwrap_or_default()
-                    );
+                    let raw = made_from_parts(&v, !self.drops_files);
                     let id = self.id("AAMk");
                     self.messages.push(FakeMessage {
                         id: id.clone(),
                         folder,
-                        raw: raw.into_bytes(),
+                        raw,
                         subject,
                         read: v["isRead"].as_bool().unwrap_or(false),
                         flagged: v["flag"]["flagStatus"] == "flagged",

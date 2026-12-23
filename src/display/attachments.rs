@@ -654,7 +654,7 @@ impl MailApp {
                 cx,
                 move |b| {
                     let remember = target.lasting().is_some();
-                    b.save_library_attachment(&account, &item, target.path(), remember)?;
+                    b.save_library_attachment(&account, &item, &target.chosen(), remember)?;
                     target.commit()
                 },
                 |this, result, cx| match result {

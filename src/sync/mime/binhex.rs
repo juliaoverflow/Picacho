@@ -152,7 +152,9 @@ impl<'a> Bytes<'a> {
 /// damage there loses nothing kept.
 pub(super) fn decode(text: &[u8]) -> Option<File> {
     let mut bytes = Bytes::new(body(text)?);
-    let (name, kind, data) = header(&mut bytes)?;
+    let Header {
+        name, kind, data, ..
+    } = header(&mut bytes)?;
     // The length is the sender's word: room is made as the bytes come.
     let mut out = Vec::with_capacity(data.min(text.len()));
     for _ in 0..data {
@@ -169,11 +171,25 @@ pub(super) fn decode(text: &[u8]) -> Option<File> {
 /// How long the data fork of the BinHex file in `text` is, as its header
 /// says; `None` where `decode` would give nothing for it.
 pub(super) fn size(text: &[u8]) -> Option<usize> {
-    header(&mut Bytes::new(body(text)?)).map(|(_, _, data)| data)
+    header(&mut Bytes::new(body(text)?)).map(|h| h.data)
 }
 
-/// The header: the file's name, type and the length of its data fork.
-fn header(bytes: &mut Bytes<'_>) -> Option<(Vec<u8>, [u8; 4], usize)> {
+/// Whether the BinHex file in `text` has a resource fork with something in
+/// it, as its header says.
+pub(super) fn has_resources(text: &[u8]) -> bool {
+    body(text)
+        .and_then(|text| header(&mut Bytes::new(text)))
+        .is_some_and(|h| h.resources > 0)
+}
+
+/// The file's name and type, and how long its forks are.
+struct Header {
+    name: Vec<u8>,
+    kind: [u8; 4],
+    data: usize,
+    resources: u32,
+}
+fn header(bytes: &mut Bytes<'_>) -> Option<Header> {
     let length = bytes.summed()?;
     if length == 0 {
         return None;
@@ -184,9 +200,14 @@ fn header(bytes: &mut Bytes<'_>) -> Option<(Vec<u8>, [u8; 4], usize)> {
     let _creator = bytes.number()?;
     let _flags = (bytes.summed()?, bytes.summed()?);
     let data = usize::try_from(bytes.number()?).ok()?;
-    let _resources = bytes.number()?;
+    let resources = bytes.number()?;
     bytes.checks()?;
-    (data > 0 && data <= MAX_DATA).then_some((name, kind, data))
+    (data > 0 && data <= MAX_DATA).then_some(Header {
+        name,
+        kind,
+        data,
+        resources,
+    })
 }
 
 /// A BinHex file, for tests: written as RFC 1741 Appendix A says.

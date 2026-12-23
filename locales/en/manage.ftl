@@ -588,6 +588,22 @@ manage-detach-message-changed = The message has changed. Open it again and choos
 
 manage-detach-saved-copy-differs = The saved copy doesn't match the attachment.
 
+manage-saving-file-appeared = “{ $path }” wasn't there when you chose it, and is now. Choose another name.
+
+manage-saving-file-changed = “{ $path }” has changed since you chose to replace it. Choose another name.
+
+manage-detach-the-copy-wasnt-kept-whole = The copy without attachments wasn't kept whole, so nothing was removed.
+
+manage-detach-the-copy-is-left-beside = A copy without attachments was added, but it isn't complete. The original stays; delete the copy yourself.
+
+manage-detach-copy-differs = The copy the server has isn't what was sent.
+
+manage-detach-copy-not-found = The copy without attachments couldn't be found on the server, so the original stays.
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } wouldn't keep this message whole without its attachments, so they can't be removed.
+
+manage-detach-move-it-out-of-trash = Move this message out of Trash to remove its attachments.
+
 manage-detach-drafts-attachments-are-changed-in-the = A draft's attachments are changed in the composer. Open the draft to remove them.
 
 manage-detach-this-message-is-too-large-to = This message is too large (over 200 MB) for Picacho to rewrite without its attachments.
@@ -606,10 +622,6 @@ manage-detach-the-server-kept-the-original-message = The server kept the origina
 
 manage-detach-the-copy-without-attachments-was-added = The copy without attachments was added, but the original couldn't be removed: both are on the server now. Delete the original yourself.
 manage-detach-tuta-copy-not-filed-yet = Tuta is still adding the copy without attachments, so the original was kept. Delete it once the copy shows up.
-
-manage-detach-the-original-message-was-put-back = The copy without attachments couldn't be added; the original message was put back as it was.
-
-manage-detach-the-original-couldnt-be-put-back = The copy without attachments couldn't be added, and the original couldn't be put back. It's still in this computer's copy of the message, if it was downloaded: save its attachments from there.
 
 manage-detach-this-message-isnt-from-this-account = This message isn't from this account. Check the account and try again.
 

@@ -17,6 +17,7 @@ android-keys-the-passkeys-answer-couldnt-be-read = تعذّرت قراءة اس�
 android-keys-the-passkeys-answer-was-incomplete = كانت استجابة مفتاح المرور ناقصة.
 android-saving-isnt-available-yet = الحفظ غير متاح بعد
 android-couldnt-save-the-file = تعذّر حفظ الملف
+android-saved-file-couldnt-be-checked = تعذّرت إعادة قراءة الملف المحفوظ للتحقق منه.
 android-could-not-open-the-browser = تعذّر فتح المتصفح
 android-proton-wants-to-check-that-its = يريد Proton التحقق من أنك أنت، لكن تعذّر عرض التحقق.
 android-sign-in-cancelled = أُلغي تسجيل الدخول.

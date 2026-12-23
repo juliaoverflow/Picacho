@@ -478,6 +478,22 @@ manage-detach-message-changed = A mensagem mudou. Abra-a novamente e escolha os 
 
 manage-detach-saved-copy-differs = A cópia salva não corresponde ao anexo.
 
+manage-saving-file-appeared = “{ $path }” não existia quando você o escolheu, e agora existe. Escolha outro nome.
+
+manage-saving-file-changed = “{ $path }” mudou desde que você escolheu substituí-lo. Escolha outro nome.
+
+manage-detach-the-copy-wasnt-kept-whole = A cópia sem anexos não foi mantida inteira, então nada foi removido.
+
+manage-detach-the-copy-is-left-beside = Uma cópia sem anexos foi adicionada, mas não está completa. O original fica; exclua a cópia você mesmo.
+
+manage-detach-copy-differs = A cópia no servidor não é o que foi enviado.
+
+manage-detach-copy-not-found = A cópia sem anexos não foi encontrada no servidor, então o original fica.
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } não manteria esta mensagem inteira sem os anexos, então eles não podem ser removidos.
+
+manage-detach-move-it-out-of-trash = Tire esta mensagem da lixeira para remover os anexos.
+
 manage-detach-drafts-attachments-are-changed-in-the = Os anexos de um rascunho são alterados no editor. Abra o rascunho para removê-los.
 
 manage-detach-this-message-is-too-large-to = Esta mensagem é grande demais (mais de 200 MB) para o Picacho reescrevê-la sem os anexos.
@@ -495,10 +511,6 @@ manage-detach-remove-attachments = remover anexos
 manage-detach-the-server-kept-the-original-message = O servidor manteve a mensagem original em vez da cópia sem anexos, então nada foi removido.
 
 manage-detach-the-copy-without-attachments-was-added = A cópia sem anexos foi adicionada, mas não foi possível remover o original: os dois estão no servidor agora. Exclua o original você mesmo.
-
-manage-detach-the-original-message-was-put-back = Não foi possível adicionar a cópia sem anexos; a mensagem original foi recolocada como estava.
-
-manage-detach-the-original-couldnt-be-put-back = Não foi possível adicionar a cópia sem anexos, nem recolocar o original. Ele ainda está na cópia da mensagem deste computador, se foi baixada: salve os anexos de lá.
 
 manage-detach-this-message-isnt-from-this-account = Esta mensagem não é desta conta. Verifique a conta e tente de novo.
 

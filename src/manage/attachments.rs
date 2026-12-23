@@ -5,6 +5,7 @@
 //! (`display/attachments.rs`); and what is shared with one person, for
 //! the reader's contact panel (`display/contact_panel.rs`): their mail,
 //! its attachments and the events they are invited to.
+use crate::manage::backend::saving;
 use crate::manage::{backend::Backend, model::*};
 use crate::sync::{carddav::Card, ical::Event};
 use anyhow::{Context as _, Result};
@@ -281,31 +282,29 @@ pub fn involves(m: &Mail, address: &str) -> bool {
             .any(|list| crate::manage::categories::addresses_in(list).any(|a| a == address))
 }
 
-/// Where each of `names` is saved in `dir`: its safe name, numbered
-/// ("report (2).pdf") apart from the others and from files there already.
-pub fn file_names<'a>(names: impl IntoIterator<Item = &'a str>, dir: &Path) -> Vec<PathBuf> {
-    let mut taken: HashSet<String> = HashSet::new();
-    names
+/// Where a file called `name` may be saved in `dir`: its safe name,
+/// numbered ("report (2).pdf") apart from files there, or from number
+/// `from` on.
+pub fn free_name(name: &str, dir: &Path, from: usize) -> PathBuf {
+    let safe = crate::manage::backend::opened::safe_file_name(name);
+    let (stem, ext) = match safe.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
+        _ => (safe.clone(), String::new()),
+    };
+    // Names compared without case: "Report.pdf" beside "report.pdf" would
+    // be one file once copied to macOS's or Windows' disks.
+    let taken: HashSet<String> = std::fs::read_dir(dir)
         .into_iter()
-        .map(|name| {
-            let safe = crate::manage::backend::opened::safe_file_name(name);
-            let (stem, ext) = match safe.rsplit_once('.') {
-                Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
-                _ => (safe.clone(), String::new()),
-            };
-            let mut candidate = safe;
-            let mut n = 1;
-            // Names compared without case: on macOS's and Windows' disks
-            // "Report.pdf" is "report.pdf", and would replace it.
-            while taken.contains(&candidate.to_lowercase()) || dir.join(&candidate).exists() {
-                taken.insert(candidate.to_lowercase());
-                n += 1;
-                candidate = format!("{stem} ({n}){ext}");
-            }
-            taken.insert(candidate.to_lowercase());
-            dir.join(candidate)
-        })
-        .collect()
+        .flatten()
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().to_lowercase())
+        .collect();
+    let numbered = |n: usize| match n {
+        0 | 1 => safe.clone(),
+        _ => format!("{stem} ({n}){ext}"),
+    };
+    let free = (from.max(1)..).find(|&n| !taken.contains(&numbered(n).to_lowercase()));
+    dir.join(numbered(free.unwrap_or(from)))
 }
 
 /// How saving several attachments went.
@@ -487,12 +486,13 @@ impl Backend {
         &self,
         a: &Account,
         item: &Item,
-        path: &Path,
+        to: &saving::ChosenFile,
         remember: bool,
     ) -> Result<()> {
         let m = self.attachments_ready(a, &item.mail)?;
         let part = same_part(&m, item.attachment())?;
-        let written = self.attachment_to(a, &m, part, path)?;
+        let written = self.save_attachment(a, &m, part, to)?;
+        let path = to.path();
         crate::manage::backend::opened::mark_from_internet(path);
         if remember {
             self.note_saved_attachment(&m, part, path, &written);
@@ -523,10 +523,9 @@ impl Backend {
     /// leaves the others to be saved.
     /// `remember`: as `save_library_attachment`.
     pub fn save_attachments(&self, items: &[(Account, Item)], dir: &Path, remember: bool) -> Saved {
-        let paths = file_names(items.iter().map(|(_, i)| i.attachment().name.as_str()), dir);
         let mut ready: HashMap<String, Result<Mail, String>> = HashMap::new();
         let mut out = Saved::default();
-        for ((account, item), path) in items.iter().zip(paths) {
+        for (account, item) in items {
             let name = item.attachment().name.clone();
             let m = ready
                 .entry(item.mail.id.clone())
@@ -537,15 +536,17 @@ impl Backend {
                 .clone();
             let result = m.map_err(anyhow::Error::msg).and_then(|m| {
                 let part = same_part(&m, item.attachment())?;
-                let written = self.attachment_to(account, &m, part, &path)?;
+                let mut contents =
+                    |file: &mut std::fs::File| self.attachment_into(account, &m, part, file);
+                let (path, written) = saving::save_in(dir, &name, &mut contents)?;
                 crate::manage::backend::opened::mark_from_internet(&path);
                 if remember {
                     self.note_saved_attachment(&m, part, &path, &written);
                 }
-                Ok(())
+                Ok(path)
             });
             match result {
-                Ok(()) => {
+                Ok(path) => {
                     out.saved += 1;
                     out.written.push(path);
                 }
@@ -741,16 +742,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("picacho-names-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("report.pdf"), b"there already").unwrap();
-        let paths = file_names(
-            [
-                "report.pdf",
-                "Report.pdf",
-                "../notes",
-                ".hidden.txt",
-                "notes",
-            ],
-            &dir,
-        );
+        let paths = [
+            "report.pdf",
+            "Report.pdf",
+            "../notes",
+            ".hidden.txt",
+            "notes",
+        ]
+        .map(|name| {
+            let path = free_name(name, &dir, 1);
+            std::fs::write(&path, b"saved").unwrap();
+            path
+        });
         let names: Vec<String> = paths
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())

@@ -58,6 +58,8 @@ struct Made {
     random: Random,
     words: Vec<String>,
     files: Vec<Vec<u8>>,
+    /// Those of a file with a resource fork, which isn't detached.
+    forked: Vec<Vec<u8>>,
 }
 impl Made {
     fn word(&mut self) -> String {
@@ -161,7 +163,11 @@ impl Made {
                         String::from_utf8(hqx).unwrap()
                     )
                 } else {
-                    let header = apple_header(&[(3, name.as_bytes()), (2, b"resources")]);
+                    let resources = self.random.one(&[&b""[..], b"resources"]);
+                    if !resources.is_empty() {
+                        self.forked.push(bytes.clone());
+                    }
+                    let header = apple_header(&[(3, name.as_bytes()), (2, resources)]);
                     format!(
                         "Content-Type: multipart/appledouble; boundary=mac\r\n\r\n--mac\r\nContent-Type: application/applefile\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--mac\r\nContent-Type: application/octet-stream; name=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--mac--",
                         base64(&header),
@@ -241,20 +247,6 @@ fn a_listing_by_parts_is_found_by_names_of_one() -> Result<()> {
     Ok(())
 }
 
-/// Files detached into a folder get names of their own there.
-#[test]
-fn detached_files_get_names_of_their_own_in_the_folder() -> Result<()> {
-    let pop = Pop::new();
-    std::fs::write(pop.dir.join("a.pdf"), b"there already")?;
-    let to = DetachTo::Folder(pop.dir.clone());
-    let names = paths(&to, ["a.pdf", "../a.pdf", "a.pdf"].into_iter())?;
-    assert!(names.iter().all(|p| p.parent() == Some(pop.dir.as_path())));
-    let unique: std::collections::HashSet<_> = names.iter().collect();
-    assert_eq!(unique.len(), 3);
-    assert!(!names.contains(&pop.dir.join("a.pdf")));
-    Ok(())
-}
-
 /// A saved file is read back before what it was saved from goes.
 #[test]
 fn a_saved_copy_is_checked() -> Result<()> {
@@ -316,6 +308,7 @@ fn whatever_isnt_chosen_is_kept() -> Result<()> {
             random: Random(seed * 0x9E37_79B9),
             words: Vec::new(),
             files: Vec::new(),
+            forked: Vec::new(),
         };
         let raw = made.message();
         let id = format!("pop:pop:{seed}");
@@ -399,6 +392,7 @@ fn whatever_isnt_chosen_is_kept() -> Result<()> {
                                 .count()
                         };
                         x.name != "winmail.dat"
+                            && !(detach && made.forked.contains(bytes))
                             && (current
                                 || !x.name.starts_with("attachment")
                                     && count(files) == count(&now.1))

@@ -931,7 +931,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
             &second,
             &[],
             &[],
-            &DetachTo::File(file.clone()),
+            &DetachTo::File(ChosenFile::now(file.clone())),
             &mut |saved| shown(saved),
         )
         .is_err()
@@ -946,7 +946,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
         &second,
         &all,
         &[pdf],
-        &DetachTo::File(file.clone()),
+        &DetachTo::File(ChosenFile::now(file.clone())),
         &mut |saved| shown(saved),
     )?;
     assert!(std::fs::read(&file)?.starts_with(b"%PDF-1.4"));

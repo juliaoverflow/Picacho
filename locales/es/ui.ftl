@@ -457,6 +457,8 @@ ui-attachments-detached = { $count ->
 
 ui-attachments-signature-removed = La firma del mensaje se quitó con ellos, ya que dejó de coincidir.
 
+ui-attachments-original-in-trash = El mensaje original está en la papelera.
+
 ui-couldnt-remove-attachments = No se pudieron quitar los adjuntos: { $e }
 
 ui-signed-in-with-kerberos = Sesión iniciada con Kerberos

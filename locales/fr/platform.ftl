@@ -32,6 +32,8 @@ android-saving-isnt-available-yet = L'enregistrement n'est pas encore disponible
 
 android-couldnt-save-the-file = Impossible d'enregistrer le fichier
 
+android-saved-file-couldnt-be-checked = Le fichier enregistré n'a pas pu être relu pour vérification.
+
 android-could-not-open-the-browser = Impossible d'ouvrir le navigateur
 
 android-proton-wants-to-check-that-its = Proton veut vérifier que c'est bien vous, mais sa vérification n'a pas pu être affichée.

@@ -5,7 +5,7 @@ use crate::sync::gmail::tests::{Fake, serve};
 
 /// A backend signed in with a token the fake takes, and a Gmail account
 /// that uses the API at the fake's address.
-fn setup(port: u16) -> Result<(Backend, Account, std::path::PathBuf)> {
+pub(super) fn setup(port: u16) -> Result<(Backend, Account, std::path::PathBuf)> {
     let path = std::env::temp_dir().join(format!("picacho-gmail-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {

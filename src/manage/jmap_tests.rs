@@ -6967,10 +6967,10 @@ fn jmap_redirect_sends_the_message_as_it_is_with_its_own_envelope() -> Result<()
 
 /// Delete Attachment over JMAP: the copy without the attachment is
 /// imported into every mailbox the original is in, with its keywords and
-/// its arrival date, and only then is the original destroyed. The copy is
-/// listed here at once with its source.
+/// its arrival date, and only then does the original go to Trash, out of
+/// all of them. The copy is listed here at once with its source.
 #[test]
-fn jmap_attachments_are_deleted_by_importing_a_copy_then_destroying_the_original() -> Result<()> {
+fn jmap_attachments_are_deleted_by_importing_a_copy_then_binning_the_original() -> Result<()> {
     const RAW: &[u8] = b"From: Ana <ana@example.org>\r\nTo: qa@example.com\r\nSubject: The plan\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\nMessage-ID: <plan@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nThe plan is attached.\r\n--b\r\nContent-Type: application/pdf; name=plan.pdf\r\nContent-Disposition: attachment; filename=plan.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJcfsj6IK\r\n--b--\r\n";
     let mut fixture = Server::default();
     fixture.blobs.insert("B-plan".into(), RAW.to_vec());
@@ -7002,13 +7002,11 @@ fn jmap_attachments_are_deleted_by_importing_a_copy_then_destroying_the_original
         .iter()
         .position(|c| c == "Email/import")
         .expect("imported");
-    let destroy = s
-        .calls
-        .iter()
-        .rposition(|c| c == "Email/set")
-        .expect("destroyed");
-    assert!(import < destroy, "{:?}", s.calls);
-    assert!(!s.emails.iter().any(|e| e.id == "plan"));
+    let moved = s.calls.iter().rposition(|c| c == "Email/set");
+    assert!(Some(import) < moved, "{:?}", s.calls);
+    let original = s.emails.iter().find(|e| e.id == "plan").expect("kept");
+    assert_eq!(original.mailboxes, ["t"]);
+    assert_eq!(s.blobs[&original.blob], RAW);
     let copy = s
         .emails
         .iter()
@@ -7025,7 +7023,7 @@ fn jmap_attachments_are_deleted_by_importing_a_copy_then_destroying_the_original
     assert!(uploaded.contains("text/x-moz-deleted"));
     assert!(!uploaded.contains("JVBERi0x"));
     drop(s);
-    assert!(b.store.message(&old)?.is_none());
+    assert_eq!(b.store.message(&old)?.unwrap().folder, Folder::Trash);
     let row = b.store.message(&new)?.expect("the copy's row");
     assert!(row.attachments().is_empty());
     assert!(row.starred && !row.unread);

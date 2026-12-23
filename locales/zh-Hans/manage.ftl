@@ -484,6 +484,22 @@ manage-detach-message-changed = 邮件已更改。请重新打开邮件，再次
 
 manage-detach-saved-copy-differs = 保存的副本与附件不一致。
 
+manage-saving-file-appeared = 选择“{ $path }”时它还不存在，现在已存在。请选择其他名称。
+
+manage-saving-file-changed = “{ $path }”在你选择替换后已更改。请选择其他名称。
+
+manage-detach-the-copy-wasnt-kept-whole = 不含附件的副本未能完整保存，因此未移除任何内容。
+
+manage-detach-the-copy-is-left-beside = 已添加不含附件的副本，但它不完整。原邮件保留；请自行删除该副本。
+
+manage-detach-copy-differs = 服务器上的副本与发送的内容不一致。
+
+manage-detach-copy-not-found = 在服务器上找不到不含附件的副本，因此保留原邮件。
+
+manage-detach-service-wouldnt-keep-it-whole = { $service } 无法在不含附件的情况下完整保存这封邮件，因此无法移除附件。
+
+manage-detach-move-it-out-of-trash = 请先将这封邮件移出废纸篓，再移除附件。
+
 manage-detach-drafts-attachments-are-changed-in-the = 草稿的附件要在撰写窗口中变更。请打开草稿以移除附件。
 
 manage-detach-this-message-is-too-large-to = 此邮件太大（超过 200 MB），Picacho 无法在不含附件的情况下重写。
@@ -501,10 +517,6 @@ manage-detach-remove-attachments = 移除附件
 manage-detach-the-server-kept-the-original-message = 服务器保留了原始邮件，而不是不含附件的副本，因此未移除任何内容。
 
 manage-detach-the-copy-without-attachments-was-added = 不含附件的副本已添加，但无法移除原始邮件：两者现在都在服务器上。请自行删除原始邮件。
-
-manage-detach-the-original-message-was-put-back = 无法添加不含附件的副本；原始邮件已还原为原样。
-
-manage-detach-the-original-couldnt-be-put-back = 无法添加不含附件的副本，也无法还原原始邮件。如果已下载，它仍在这部设备的邮件副本中：请从该处保存其附件。
 
 manage-detach-this-message-isnt-from-this-account = 此邮件不是来自这个账号。请确认账号后重试。
 

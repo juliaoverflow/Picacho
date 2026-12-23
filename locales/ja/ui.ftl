@@ -446,6 +446,8 @@ ui-attachments-detached = { $shown } 件の添付ファイルを { $place } に�
 
 ui-attachments-signature-removed = 署名が一致しなくなったため、メッセージの署名も一緒に削除されました。
 
+ui-attachments-original-in-trash = 元のメッセージはゴミ箱にあります。
+
 ui-couldnt-remove-attachments = 添付ファイルを削除できませんでした: { $e }
 
 ui-signed-in-with-kerberos = Kerberos でサインインしました
