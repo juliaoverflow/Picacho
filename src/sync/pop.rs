@@ -661,7 +661,7 @@ pub(crate) fn pop_login(
 ) -> Result<PopSession<native_tls::TlsStream<Wire>>> {
     // The account's, for what is noted of the server too.
     let _route = super::proxy::scope(&a.id);
-    let s = pop_login_inner(a, password, tls)?;
+    let s = sasl::signing_in(|| pop_login_inner(a, password, tls))?;
     // What it can do once signed in, for Settings → Developer → Sync Diagnostics.
     let mechanisms: Vec<&str> = s
         .caps

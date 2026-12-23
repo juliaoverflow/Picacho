@@ -17,6 +17,7 @@ trust-hint-settings = para confiar nele, veja Ajustes → Rede → Certificados
 trust-exception-mismatch = { $host }:{ $port } apresentou um certificado diferente do que você aceitou para ele (SHA-256 { $found }). Se o certificado do servidor foi substituído, examine-o novamente em Ajustes → Rede → Certificados.
 trust-exception-unverifiable-with-client-certificate = Seu certificado de cliente só vai para um servidor verificado antes, e o certificado de { $host }, aceito por uma exceção, não pode ser verificado por si só (está expirado ou não é autoassinado); não conectado. Peça um certificado que possa ser verificado ou adicione a autoridade que o emitiu em Ajustes → Rede → Certificados.
 trust-no-certificate = O servidor não apresentou certificado.
+trust-encrypted-hello-refused = { $host } recusou a conexão que oculta o nome dele (Encrypted Client Hello).
 trust-certificate-changed = { $host } apresentou um certificado diferente em uma segunda conexão; tente novamente
 trust-unknown-destination = O Picacho não conseguiu identificar para qual servidor é esta conexão
 trust-handshake-failed = Não foi possível estabelecer a conexão segura: { $error }

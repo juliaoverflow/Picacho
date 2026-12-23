@@ -922,7 +922,7 @@ fn kerberos_signs_in_to_a_directory_bound_to_its_tls_channel() -> Result<()> {
         kerberos.bindings = Some(
             [
                 b"tls-server-end-point:".as_slice(),
-                &crate::sync::sasl::binding(&tls),
+                crate::sync::sasl::binding(&tls).end_point(),
             ]
             .concat(),
         );

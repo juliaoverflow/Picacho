@@ -688,6 +688,8 @@ pub struct MailApp {
     pub(super) label_input: Entity<InputState>,
     /// The Redirect dialog, and redirects waiting out their Undo delay.
     pub(super) redirect: redirect::RedirectDialog,
+    /// The Report Abuse dialog.
+    pub(super) abuse_report: report_cards::abuse_report::AbuseDialog,
     /// The Send Patches dialog.
     pub(super) patch_series: patch_series::PatchSeriesDialog,
     /// Ask Your Inbox: the question, its answer, the model server's

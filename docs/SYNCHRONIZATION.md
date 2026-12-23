@@ -715,8 +715,30 @@ an encrypted lookup has 10 seconds, 4 per try.
 DNS over TLS (RFC 7858) goes to port 853 unless the custom service names another, with the certificate checked against the service's name (RFC 8310 §8.1's strict profile: a failed check fails the lookup, nothing is asked in the clear).
 Web clients' lookups (`dns::Resolver`) also ask for the name's HTTPS record (RFC 9460, `sync/dns_svcb.rs`) for up to 3 seconds:
 AliasMode is followed up to 8 times (a target with no records of its own is reached at its addresses), ServiceMode records are taken by priority (at most 4), and their targets' addresses, else their `ipv4hint`/`ipv6hint`, come before the name's own, which follow as the fallback (§3).
-A record with a `port` other than 443, an `alpn` without `h2` or `http/1.1` under `no-default-alpn`, or a `mandatory` key other than `alpn`, `no-default-alpn`, `port` and the hints is passed over, since reqwest's resolver is given the name alone;
-`ech` isn't used. IP addresses, local names and Tor skip the record. Full SEARCH responses and headers are intentionally capped by the wire budget: an unusually large mailbox can report an error while keeping cached mail.
+A record with a `port` other than the address's own, an `alpn` without `h2` or `http/1.1` under `no-default-alpn`, or a `mandatory` key other than `alpn`, `no-default-alpn`, `port`, the hints and an `ech` that can be used is passed over;
+one whose `ech` can't be read rules out every record (§2.2). IP addresses, local names and Tor skip the record.
+
+Encrypted ClientHello (ECH, RFC 9849, `sync/trust/ech.rs`) hides the server's name on web connections, with the configurations HTTPS records give (`ech`, RFC 9848), where the TLS library has it: OpenSSL 4.0 or later, so Linux, the BSDs and Android.
+Elsewhere connections are made as they were.
+
+- Each https connection is planned before it's made: the record for its own port (`_8443._https.<name>` for another than 443, RFC 9460 §9.1), then one endpoint after another, each with its own configuration and a connection of its own.
+  With `ech` on every endpoint, the name's own addresses aren't fallen back to (RFC 9848 §5.1); with it on some, the others are tried only while no ClientHello went out.
+- Without a configuration, or with none that can be used, the ClientHello carries a dummy one (GREASE, RFC 9849 §6.2).
+- A server that refuses must first show a certificate for the configuration's public name that verifies by the system's authorities and those trusted in Settings; a server's exception never counts.
+  With new configurations (`retry_configs`), one more connection uses them, and if that fails too it's an error.
+  With none, the server has turned ECH off, and one more connection goes without it (§6.1.6), for that connection only: the next one tries ECH again.
+  Anything else (a certificate that doesn't verify, a reset, a timeout) is an error, never a connection that shows the name.
+- The cost of that one exception: whoever holds a certificate for the public name that this computer trusts, such as a company's or antivirus's inspection root, can turn ECH off and see the server's name.
+  Without it, every site that publishes ECH would be out of reach behind such inspection.
+- A connection offering ECH takes TLS 1.3 only, as the hidden ClientHello may offer nothing older (§6.1). A server that speaks only TLS 1.2 though its record offers ECH is an error.
+- ECH is used whether or not DNS is encrypted. RFC 9849 §10.2 finds forged records no worse than forged addresses, and says hiding the name is worth less where lookups show it; the lookup and the connection may also cross different networks.
+  With encrypted DNS, a failed lookup of the record (SERVFAIL, a timeout, a lost connection) fails the connection (RFC 9460 §3.1), since someone in between could have caused it to have the name shown.
+- Through a proxy, records and ECH aren't used: the proxy is told the name anyway, and RFC 9460 §3.2 has clients leave the records alone there.
+- What comes after the first connection hides the name as well: the verifying handshake while exceptions exist, the one that reads a chain for DANE, a JMAP WebSocket's own connection, and Settings' look at a web server's certificate.
+- Mail protocols don't use it: RFC 9460 §2.4.3 has each protocol define how it uses these records, and none does for IMAP, POP3, SMTP, ManageSieve or LDAP.
+  Connections made by other libraries (Proton's and Tuta's, the encrypted DNS service's own) don't use it either.
+
+Full SEARCH responses and headers are intentionally capped by the wire budget: an unusually large mailbox can report an error while keeping cached mail.
 With ESEARCH, full searches come back as compact sets; without it, mailboxes over 500,000 messages are searched in UID windows, so no reply outgrows the wire budget.
 QRESYNC (ENABLEd per connection) reports removals with SELECT's VANISHED (EARLIER);
 without it (Gmail) removals still cost one full SEARCH. With `UTF8=ACCEPT` names travel in UTF-8 on the wire and are kept in modified UTF-7 in the cache.
@@ -1612,7 +1634,15 @@ A Google account's calendars and contacts go through Google's Calendar and Peopl
 IMAP:
 
 - `SASL-IR` (RFC 4959): AUTHENTICATE carries the first message.
-- SCRAM's `-PLUS` forms (RFC 5802, 5929) are preferred where offered, with the tls-server-end-point binding (the certificate's hash). The same goes for SMTP, POP3 and ManageSieve. A server that doesn't offer `-PLUS` gets `n,,`, not `y,,`, since TLS-ending proxies would otherwise refuse the sign-in.
+- SCRAM's and GS2-KRB5's `-PLUS` forms (RFC 5802, 5801) are preferred where offered, bound to the TLS connection (`sync/sasl_binding.rs`). The same goes for SMTP, POP3 and ManageSieve.
+  Over TLS 1.3 the binding is `tls-exporter` (RFC 9266: 32 bytes exported under `EXPORTER-Channel-Binding`), else `tls-server-end-point` (RFC 5929: the certificate's hash).
+  TLS 1.2 never has `tls-exporter`, since RFC 9266 §4.2 rules it out where renegotiation is enabled, which it is; nor do Windows, macOS and iOS, whose TLS can't export it here.
+  Servers don't say which bindings they take, so where the first sign-in with `tls-exporter` fails, another connection signs in with `tls-server-end-point`, unless the server said the password or user was wrong (`e=invalid-proof`, `e=unknown-user`).
+  What worked is remembered for a day, while Picacho runs; until then a wrong password counts as two failed sign-ins on servers that don't say why.
+  A refused binding never leads to a sign-in without one.
+  A second sign-in on one connection (after `UNAUTHENTICATE`) uses `tls-server-end-point`, as `tls-exporter` is for one only (§4.1).
+  A server that doesn't offer `-PLUS` gets `n,,`, not `y,,`, since TLS-ending proxies would otherwise refuse the sign-in; one that took a `-PLUS` sign-in before gets `y,,`, which it must refuse if someone in between hid its `-PLUS` mechanisms.
+  NTLM's and Kerberos' Extended Protection (Exchange, LDAP) stay with `tls-server-end-point`, which is what those servers expect.
 - Commands with literals of any bytes go through `stream::Literals`. The session sends the command up to its first synchronizing literal (`{n}`), and each later piece when the server answers `+` (imap-next). After a refusal nothing more is sent.
 - `REPLACE` (RFC 8508): a draft's new version replaces its copy (`UID REPLACE`). The `APPENDUID` gives the new UID, and the old copy is not expunged separately.
 - `MULTIAPPEND` (RFC 3502): imports go 50 messages or 4 MB per APPEND, and are listed at once from `APPENDUID`'s set. A refused batch is retried one message at a time.
@@ -1876,6 +1906,10 @@ More recent additions:
   SMTP TLS reports (RFC 8460, `application/tlsrpt+gzip`/`+json`, or a generic type named `….json.gz`) and DMARC aggregate reports (RFC 9990, in its `urn:ietf:params:xml:ns:dmarc-2.0` namespace or RFC 7489's none, with `np`, `testing`, `discovery_method`, the envelope's domains, reason comments and the `pass` disposition;
   `….xml.gz` or XML, and RFC 7489 reporters' `….zip`, matched by their reporters' `receiver!domain!begin!end` file names or "Report Domain:" subjects) and feedback reports (ARF, RFC 5965: `multipart/report; report-type=feedback-report` with a `message/feedback-report` part, its kinds including RFC 6430's `not-spam` and RFC 6591's `auth-failure`, whose DMARC failures say what wasn't aligned, RFC 9991's `Identity-Alignment`, with `DKIM-Domain`/`-Selector`/`-Identity`, `SPF-DNS` and `Delivery-Result`, and RFC 6692's `Source-Port` beside `Source-IP`, at most four parts deep in a forward;
   64 KiB of fields, 500 fields, 20 of each repeated one, 255 characters each, and the reported copy's From, To, Subject, Date and Message-ID) are shown above the message as tables, read once per message from its downloaded source (inflated to 16 MB at most, XML without DTDs and to 1,000,000 nodes, the 50 largest rows kept with totals over all), the DKIM selectors a DMARC report saw signing for one of your domains kept (`dkim_selectors:<domain>`) for its health check;
+  Report Abuse (`manage/abuse_reports.rs`, written by `sync/arf/compose.rs`) sends such a report by hand, as RFC 6650 §5 asks of ones nobody arranged: to `abuse@` the registered domain of the account's own address (not at the big free providers, where Spam tells them), of a DKIM signature that verified, or of the envelope sender where SPF passed and the receiving server noted it, each only if the domain takes mail;
+  never to an address the message gives.
+  It says `Feedback-Type: abuse` with `Original-Mail-From`, `Original-Rcpt-To`, `Arrival-Date`, `Source-IP`, `Authentication-Results` (Picacho's own checks) and `Reported-Domain` where known, the same in plain English, and the message whole or its header block alone (RFC 5965 §2 (d) allows either and recommends the first), or the headers where a line is too long to attach;
+  it goes from the account's own address, so replies arrive, through its usual way of sending, once per confirmation and never by a rule, command or agent;
   a JMAP server's S/MIME verdict (RFC 9219 `smimeStatus`, `smimeErrors`, `smimeStatusAtDelivery`, `smimeVerifiedAt`) is kept and shown in the details (the verdict at delivery where it differs, and when it was last checked), and requests reading mail name the `smimeverify` capability;
   parts a server converted (RFC 4141 §8 `Content-Previous`, with `Content-Features`) are listed in the details.
   Search: `is:signed` (a Content-Type of multipart/signed or signed-data) and `is:verified` (JMAP's `hasVerifiedSmime`, RFC 9219 §4.2, where the server verifies;
@@ -2012,6 +2046,30 @@ Another form of a value (a later line of the same property and ALTID) goes with 
 Parameter values written are caret-escaped (RFC 6868). A line added to a card that has PIDs gets one of Picacho's (`fields::PidMaker`): its source is the CLIENTPIDMAP entry for `PICACHO_CLIENT` (added after the card's highest source id where missing), its local id past every one used with that source;
 CLIENTPIDMAP lines are never removed. JMAP cards map these properties to JSContact by RFC 9555 (`sync/jscal/card_fields.rs`): labels as `contexts`/`features`/`pref`, ALTID names as `localizations`, `cryptoKeys`, `media` logo and sound, `keywords`, a `titles` role, GEO and TZ as an address's `coordinates`/`timeZone` (an address of their own where none has them), `preferredLanguages`, `calendars`, `schedulingAddresses`, `personalInfo`, `directories`, GENDER in `vCardProps`, and JSPROP as top-level vendor properties (`domain:name`);
 only what changed is patched. Google (People's `genders`, `calendarUrls`, `occupations`, `skills`, `interests`, `locales`, typed fields), Microsoft Graph (phone and address slots by label, `categories`, `profession`) and EWS (the same, `PhysicalAddresses`, `Profession`) keep what they have fields for natively and the rest as `fields::Extras` JSON, at most 16 KB: Google's `clientData` key `picacho.card` (other apps' entries kept as read, `Card::service_data`), and Exchange's named property `PicachoCard` in PS_PUBLIC_STRINGS (Graph's `singleValueExtendedProperties`, EWS's `ExtendedProperty`, read with the contact's MIME).
+
+## S/MIME signature and encryption algorithms
+
+Which algorithms go in signed and encrypted mail, beside the RSA and ECDH that S/MIME has had.
+The code is described in `docs/architecture/smime-algorithms.md`.
+
+- Ed25519 signatures (RFC 8419) and ML-DSA-44, 65 and 87 signatures (RFC 9882) use the pure modes, with no context string.
+  Signed attributes are always sent, the digest is SHA-512 (RFC 8419 §3.1 requires it, RFC 9882 §3.3 has everyone support it), and neither algorithm identifier has parameters; `micalg` is `sha-512`.
+  ML-DSA signatures also carry CMSAlgorithmProtection (RFC 6211), as RFC 9882 §4 recommends.
+- Received ones are checked with signed attributes or without.
+  Refused: a signature algorithm that isn't the key's or has parameters, Ed25519 with a digest other than SHA-512, a CMSAlgorithmProtection naming other algorithms, and a content type, digest or protection attribute given twice.
+  ML-DSA is taken with any SHA-2, SHA-3 or SHAKE digest RFC 9882 Table 1 lists, even one shorter than its parameter set calls for (RFC 9882 §3.3 leaves that to the receiver); without signed attributes its digest algorithm is ignored, as that section requires.
+  A NULL parameter on SHA-512 is taken (RFC 5754 §2).
+- X25519 recipients (RFC 8418) get a KeyAgreeRecipientInfo each, with an ephemeral key of its own, HKDF with SHA-256 and AES-256 key wrap, and no ukm (§3.2 makes it optional; Bouncy Castle 1.86 leaves it out as HKDF's salt, against §2.2, and couldn't read a message with one).
+  X448 ones get HKDF with SHA-512.
+  Read: HKDF with SHA-256, SHA-384 or SHA-512 and the ANSI X9.63 KDF, AES-128, 192 and 256 key wrap, with a ukm or without. An all-zero shared secret is refused (§2).
+- ML-KEM-512, 768 and 1024 recipients (RFC 9936) get a KEMRecipientInfo (RFC 9629) each, with HKDF with SHA-256 and AES-256 key wrap. The content is always AES-256.
+- Key usage, where a certificate gives it: keyEncipherment for ML-KEM (RFC 9629 §3), keyAgreement for X25519 (RFC 8410 §5), digitalSignature or nonRepudiation for signing.
+- A message that can't be opened says only that: a wrong key, a changed ML-KEM ciphertext (which gives another secret, not an error), a key that doesn't unwrap and bad padding aren't told apart.
+- Someone's ML-KEM certificate is used before any other of theirs that is current; then the one valid longest.
+  An unvouched-for certificate is never learned beside one already kept for encrypting to that address.
+  A vouched-for signer's SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3) for another kind removes a kept ML-KEM one only when the message was signed after that certificate began and after they last asked for it.
+- Your own signatures name your ML-KEM certificate in SMIMEEncryptionKeyPreference where you have one, and carry your other encryption certificate as well, for those who can't use the first.
+- SMIMECapabilities lists Ed25519 and, where the OpenSSL linked has it, ML-DSA; X25519 (RFC 8418 §8, with either key wrap) and ML-KEM (RFC 9936 §2.4) only when the message carries a certificate of yours of that kind.
 
 ## Reference implementation review
 

@@ -160,6 +160,10 @@ It covers the mail, calendar and web servers Picacho connects to, the images in 
 Names only your network knows (`localhost`, names without a dot, `.local`, `.home.arpa`, `.internal`) are still asked of the system;
 any other name a public service can't answer fails rather than going to the system.
 A custom service's own name is looked up once with the system's resolver, and its certificate is checked.
+
+On Linux and Android, with OpenSSL 4 or later, web connections also hide the server's name from the network where the server publishes how (Encrypted Client Hello): JMAP, calendars, contacts, pictures in mail and the like, not mail servers over IMAP, POP3 or SMTP, nor connections through a proxy.
+It works without encrypted DNS too, but then the lookup shows the name.
+A company's or antivirus's inspection certificate trusted on this computer can turn it off.
 Where a web server's name has an HTTPS record (RFC 9460), such as a site behind a CDN, Picacho connects to the addresses it names first.
 Through Tor, Tor looks names up and this setting doesn't apply. Like the proxy, it belongs to this computer.
 

@@ -180,6 +180,8 @@ A check that can't be made then (offline, or Tuta not answering) is made again w
 
 
 Passwords sign in with the strongest method the server offers. IMAP, POP3 and SMTP use SCRAM-SHA-256 or SCRAM-SHA-1 where offered: the password never crosses the wire, and the server has to prove it knows the password too.
+Where the server takes it (the `-PLUS` methods), the sign-in is also bound to the TLS connection, so it can't be passed on by someone in between.
+The first time, a server may be asked twice, once for each kind of binding, so a wrong password can count as two tries.
 Otherwise IMAP uses `LOGIN` and POP3 `USER`/`PASS`, SMTP uses `PLAIN` or `LOGIN`, all inside TLS.
 An IMAP server that refuses `LOGIN` gets `PLAIN` or `LOGIN`, then NTLM (NTLMv2 only, bound to the TLS connection and to the server, as Exchange's IMAP takes it), then CRAM-MD5, which is used only where nothing else is offered.
 A public IMAP server offering anonymous access (SASL ANONYMOUS) is signed in to anonymously when the account's user name is `anonymous`: its password field is sent as the trace the server may log (an address, or anything;

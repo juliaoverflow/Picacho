@@ -509,11 +509,10 @@ impl Session {
         };
         let binding = match &conn {
             Conn::Tls(tls) => {
-                let hash = super::sasl::binding(tls);
-                if hash.is_empty() {
-                    hash
-                } else {
-                    [b"tls-server-end-point:".as_slice(), &hash].concat()
+                let binding = super::sasl::binding(tls);
+                match binding.end_point() {
+                    [] => Vec::new(),
+                    hash => [b"tls-server-end-point:".as_slice(), hash].concat(),
                 }
             }
             Conn::Plain(_) => Vec::new(),
@@ -614,7 +613,7 @@ impl Session {
                 secret: String::new(),
                 host: self.host.clone(),
                 port: 0,
-                binding: Vec::new(),
+                binding: super::sasl::Binding::default(),
                 service: "ldap",
             },
         )

@@ -13,6 +13,28 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Report Abuse.** A message's menu, under Sender, can report it to someone
+  who can act on it: your own mail provider, or a domain that provably sent
+  the message (its signature or server checks out, whatever the From line
+  says). You see who gets the report and what is in it before anything is
+  sent, and can send the headers without the text.
+- **Web servers' names are hidden from the network.** Where a server
+  publishes how (Encrypted Client Hello), Picacho's web connections, such as
+  JMAP, calendars, contacts and pictures in mail, no longer show its name to
+  whoever watches the connection. Works on Linux and Android with OpenSSL 4
+  or later; choose Encrypted DNS as well, since lookups show the name
+  otherwise.
+- **Sign-ins tied to the connection over TLS 1.3.** Where a mail server takes
+  SCRAM with channel binding, Picacho binds the sign-in to that very
+  connection (tls-exporter, RFC 9266), and to the server's certificate where
+  a server only knows that. A server that refuses both never gets an unbound
+  sign-in instead.
+- **S/MIME with Ed25519, X25519 and post-quantum certificates.** Certificates
+  with Ed25519 and ML-DSA keys sign mail, and those with X25519 and ML-KEM
+  keys encrypt it. Import one of each for your address: each does its part,
+  and your signed mail tells others which to encrypt to. Mail goes to
+  someone's ML-KEM certificate when you have one, and as before otherwise.
+  Settings → Encryption names each certificate's key.
 - **Blocklist warnings in Sync Diagnostics.** Run Checks and Domain health
   now have a DNSBL row: it turns red when Spamhaus, SpamCop or PSBL lists
   your domain, its mail servers or your outgoing server, and shows the
@@ -3049,6 +3071,10 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Separate elliptic-curve encryption certificates are kept.** When someone
+  signed with one certificate and was written to at another, the second was
+  ignored if its key was elliptic-curve, and Picacho said there was no
+  certificate for them.
 - **Merge Conversations is in the menu of selected messages.** It was offered only where it couldn't show; now it's under Conversation when several selected messages are in different conversations of one account.
 
 - **Some marketing mail no longer crashes Picacho when opened.** HTML

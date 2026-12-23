@@ -9,18 +9,18 @@ use openssl::x509::extension::{
 };
 use openssl::x509::{X509Builder, X509Extension, X509NameBuilder};
 
-fn rsa(bits: u32) -> PKey<Private> {
+pub(super) fn rsa(bits: u32) -> PKey<Private> {
     PKey::from_rsa(openssl::rsa::Rsa::generate(bits).unwrap()).unwrap()
 }
 
-fn ec() -> PKey<Private> {
+pub(super) fn ec() -> PKey<Private> {
     let group = openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1).unwrap();
     PKey::from_ec_key(openssl::ec::EcKey::generate(&group).unwrap()).unwrap()
 }
 
 /// A certificate for `cn` and `key`, issued by `issuer` (itself when
 /// None), with the extensions `extensions` makes.
-fn issue(
+pub(super) fn issue(
     cn: &str,
     key: &PKey<Private>,
     issuer: Option<(&X509, &PKey<Private>)>,
@@ -51,7 +51,7 @@ fn issue(
     b.build()
 }
 
-fn authority(key: &PKey<Private>) -> X509 {
+pub(super) fn authority(key: &PKey<Private>) -> X509 {
     issue("Picacho RFC 8550 CA", key, None, |_| {
         vec![
             BasicConstraints::new().critical().ca().build().unwrap(),
@@ -65,7 +65,7 @@ fn authority(key: &PKey<Private>) -> X509 {
     })
 }
 
-fn store(roots: &[&X509]) -> openssl::x509::store::X509Store {
+pub(super) fn store(roots: &[&X509]) -> openssl::x509::store::X509Store {
     let mut b = X509StoreBuilder::new().unwrap();
     for root in roots {
         b.add_cert((*root).clone()).unwrap();
@@ -83,7 +83,7 @@ fn mailbox_oid() -> Asn1Object {
 }
 
 /// `content` signed by `cert` and `key`, as a message from `from`.
-fn signed_by(cert: &X509, chain: &[X509], key: &PKey<Private>, from: &str) -> Vec<u8> {
+pub(super) fn signed_by(cert: &X509, chain: &[X509], key: &PKey<Private>, from: &str) -> Vec<u8> {
     let content = b"Content-Type: text/plain; charset=utf-8\r\n\r\nHello.\r\n";
     let mut raw =
         format!("From: {from}\r\nTo: ana@example.org\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n")
@@ -399,7 +399,7 @@ pub(crate) fn carrying_crls(signed: &[u8], crls: &[&[u8]]) -> Vec<u8> {
     let with = der::SignedData::parse(&der).unwrap().with_crls(crls);
     let mut out = head;
     out.extend_from_slice(b"MIME-Version: 1.0\r\n");
-    out.extend(multipart_signed(&content, &with));
+    out.extend(multipart_signed(&content, &with, "sha-256"));
     out
 }
 
@@ -602,7 +602,7 @@ fn identity(
     (cert, key)
 }
 
-fn pem_pair(cert: &X509, chain: &X509, key: &PKey<Private>) -> (String, String) {
+pub(super) fn pem_pair(cert: &X509, chain: &X509, key: &PKey<Private>) -> (String, String) {
     let mut pem = String::from_utf8(cert.to_pem().unwrap()).unwrap();
     pem.push_str(&String::from_utf8(chain.to_pem().unwrap()).unwrap());
     let key = String::from_utf8(key.private_key_to_pem_pkcs8().unwrap()).unwrap();
@@ -778,7 +778,7 @@ fn the_certificate_a_signer_prefers_is_kept_for_encrypting() {
 }
 
 /// `certs`, with an identity of Bo's own to send from.
-fn with_own_identity(certs: &Certificates) -> Certificates {
+pub(super) fn with_own_identity(certs: &Certificates) -> Certificates {
     let mut writer = certs.clone();
     let key = rsa(2048);
     let cert = issue("Bo", &key, None, |b| {

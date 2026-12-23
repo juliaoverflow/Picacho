@@ -582,7 +582,11 @@ pub fn discover(module_path: &str, pin: &str, known: &Known) -> Result<Vec<Token
     let all = certificates(&session);
     let mut out = Vec::new();
     for (id, cert) in &all {
-        if super::emails(cert).is_empty() || id.is_empty() {
+        // Ed25519, X25519, ML-DSA and ML-KEM keys on tokens aren't used.
+        if super::emails(cert).is_empty()
+            || id.is_empty()
+            || !super::keys::Algorithm::of(cert).on_tokens()
+        {
             continue;
         }
         let keys = session
@@ -1036,9 +1040,17 @@ fn hash_of(oid: &str) -> Option<Hash> {
     })
 }
 
-/// RFC 5753 §3.1.2: the content key of a KeyAgreeRecipientInfo for `cert`,
-/// if it has one for it.
-fn agreed_key(
+/// A key agreement scheme's key derivation: ANSI X9.63's (RFC 5753 §7.1.4),
+/// or HKDF (RFC 8418 §7).
+#[derive(Clone, Copy)]
+enum Kdf {
+    X963(Hash),
+    Hkdf(Hash),
+}
+
+/// RFC 5753 §3.1.2 and RFC 8418 §3.2: the content key of a
+/// KeyAgreeRecipientInfo for `cert`, if it has one for it.
+pub(super) fn agreed_key(
     info: &der::Tlv<'_>,
     cert_der: &[u8],
     cert: &X509,
@@ -1052,8 +1064,13 @@ fn agreed_key(
     let mut o = originator.children().map_err(bad)?;
     let public = o.read_tag(0xa1).map_err(bad)?;
     let mut p = public.children().map_err(bad)?;
-    p.read_tag(der::SEQUENCE).map_err(bad)?;
-    let bits = p.read_tag(0x03).map_err(bad)?.value;
+    let originator_algorithm = p
+        .read_tag(der::SEQUENCE)
+        .and_then(|a| a.children())
+        .and_then(|mut a| a.read_tag(der::OID))
+        .map_err(bad)?
+        .value;
+    let bits = p.read_tag(der::BIT_STRING).map_err(bad)?.value;
     let point = bits.get(1..).context("an empty public key")?;
     let ukm = f.optional(der::CONTEXT_0 + 1).map_err(bad)?.and_then(|u| {
         u.children()
@@ -1068,11 +1085,14 @@ fn agreed_key(
         .children()
         .map_err(bad)?;
     let scheme = dotted(algorithm.read_tag(der::OID).map_err(bad)?.value);
-    let hash = match scheme.as_str() {
-        "1.3.133.16.840.63.0.2" => Hash::Sha1,
-        "1.3.132.1.11.1" => Hash::Sha256,
-        "1.3.132.1.11.2" => Hash::Sha384,
-        "1.3.132.1.11.3" => Hash::Sha512,
+    let kdf = match scheme.as_str() {
+        "1.3.133.16.840.63.0.2" => Kdf::X963(Hash::Sha1),
+        "1.3.132.1.11.1" => Kdf::X963(Hash::Sha256),
+        "1.3.132.1.11.2" => Kdf::X963(Hash::Sha384),
+        "1.3.132.1.11.3" => Kdf::X963(Hash::Sha512),
+        "1.2.840.113549.1.9.16.3.19" => Kdf::Hkdf(Hash::Sha256),
+        "1.2.840.113549.1.9.16.3.20" => Kdf::Hkdf(Hash::Sha384),
+        "1.2.840.113549.1.9.16.3.21" => Kdf::Hkdf(Hash::Sha512),
         other => bail!("unknown key agreement {other}"),
     };
     let wrap = algorithm.read_tag(der::SEQUENCE).map_err(bad)?;
@@ -1113,35 +1133,21 @@ fn agreed_key(
         if !named {
             continue;
         }
-        let wrapped = key.read_tag(der::OCTET_STRING).map_err(bad)?.value;
-        let z = zeroize::Zeroizing::new(ops.ecdh(point)?);
-        // ECC-CMS-SharedInfo: the wrap algorithm (parameters absent for
-        // AES), the UKM, and the key's length in bits.
-        let key_info = der::encode(der::SEQUENCE, &[&der::oid(wrap_oid.value)]);
-        let mut shared = vec![key_info];
-        if let Some(ukm) = ukm {
-            shared.push(der::encode(
-                der::CONTEXT_0,
-                &[&der::encode(der::OCTET_STRING, &[ukm])],
-            ));
-        }
-        shared.push(der::encode(
-            0xa2,
-            &[&der::encode(der::OCTET_STRING, &[&key_bits.to_be_bytes()])],
-        ));
-        let parts: Vec<&[u8]> = shared.iter().map(Vec::as_slice).collect();
-        let shared_info = der::encode(der::SEQUENCE, &parts);
-        let kek = zeroize::Zeroizing::new(x963_kdf(hash, &z, &shared_info, key_bits as usize / 8)?);
-        let aes = openssl::aes::AesKey::new_decrypt(&kek)
-            .map_err(|_| anyhow::anyhow!("a bad key-encryption key"))?;
+        // RFC 8418 §3.2: the ephemeral key is on the certificate's curve.
+        let algorithm = super::keys::Algorithm::of(cert);
         ensure!(
-            wrapped.len() >= 24 && wrapped.len() % 8 == 0,
-            "a wrapped key of the wrong length"
+            !algorithm.montgomery() || originator_algorithm == algorithm.oid(),
+            "an ephemeral key of another kind"
         );
-        let mut out = Zeroizing::new(vec![0u8; wrapped.len() - 8]);
-        openssl::aes::unwrap_key(&aes, None, &mut out, wrapped)
-            .map_err(|_| anyhow::anyhow!("the key couldn't be unwrapped"))?;
-        return Ok(Some(out));
+        let wrapped = key.read_tag(der::OCTET_STRING).map_err(bad)?.value;
+        let z = Zeroizing::new(ops.ecdh(point)?);
+        let shared_info = super::x25519::shared_info(wrap_oid.value, ukm, key_bits);
+        let len = key_bits as usize / 8;
+        let kek = match kdf {
+            Kdf::X963(hash) => Zeroizing::new(x963_kdf(hash, &z, &shared_info, len)?),
+            Kdf::Hkdf(hash) => super::x25519::hkdf(hash, &z, ukm, &shared_info, len)?,
+        };
+        return super::x25519::unwrap(&kek, wrapped).map(Some);
     }
     Ok(None)
 }
@@ -1338,7 +1344,9 @@ pub(super) mod tests {
                 })
                 .unwrap();
             let mut raw = b"From: ana@example.org\r\nTo: bo@example.org\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n".to_vec();
-            raw.extend_from_slice(&super::super::multipart_signed(content, &signature));
+            raw.extend_from_slice(&super::super::multipart_signed(
+                content, &signature, "sha-256",
+            ));
             let (_, verdict, _) =
                 super::super::open(&raw, &super::super::Certificates::default()).unwrap();
             // Self-signed: matches, though no authority vouches for it.

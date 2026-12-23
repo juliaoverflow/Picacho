@@ -61,7 +61,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::marker::PhantomData;
-use std::net::{IpAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -905,6 +905,11 @@ impl Route {
             Via::Account(account) => Some(account.to_string()),
             Via::Unscoped | Via::Pinned(_) => None,
         }
+    }
+    /// A route by `settings`, whatever the process's are.
+    #[cfg(test)]
+    pub(crate) fn with_settings(settings: Settings) -> Self {
+        Self(Via::Pinned(Arc::new(Active::new(settings, Some(None)))))
     }
     /// Whether this is some account's.
     pub(crate) fn scoped(&self) -> bool {
@@ -1777,17 +1782,20 @@ pub(crate) fn http_client() -> reqwest::blocking::ClientBuilder {
 }
 
 /// `http_client` for `route`'s requests.
+pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
+    crate::sync::trust::ech::client(bare_http_client_for(route.clone()), route)
+}
+
+/// `http_client_for` without its TLS settings, for `trust::http`'s own.
 #[allow(
     clippy::disallowed_methods,
     reason = "the client every proxied web client starts from"
 )]
-pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
-    crate::sync::trust::add_web_roots(
-        reqwest::blocking::Client::builder()
-            .proxy(reqwest_proxy_for(route))
-            .dns_resolver(Arc::new(crate::sync::dns::Resolver))
-            .user_agent(crate::sync::USER_AGENT),
-    )
+pub(crate) fn bare_http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .proxy(reqwest_proxy_for(route))
+        .dns_resolver(Arc::new(crate::sync::dns::Resolver))
+        .user_agent(crate::sync::USER_AGENT)
 }
 
 /// Web clients kept for one use (`kept_client`): by trust settings'
@@ -2028,6 +2036,24 @@ pub(crate) fn connect_for(
 ) -> Result<TcpStream, ConnectError> {
     let active = current().active_for(route, Some(host));
     connect_with(&active, service, host, port, patience, false).map(|(s, _)| s)
+}
+
+/// Connects straight to the first of `host`'s `addresses` that answers: a web
+/// server's that no proxy is used for, whose way was planned
+/// (`trust::ech`). Blocks.
+pub(crate) fn connect_to(
+    host: &str,
+    addresses: Vec<SocketAddr>,
+    patience: Patience,
+) -> Result<TcpStream, ConnectError> {
+    let port = addresses.first().map_or(0, SocketAddr::port);
+    eyeballs::direct_to(addresses, Instant::now() + patience.total, patience.each).map_err(|kind| {
+        ConnectError {
+            host: host.to_owned(),
+            port,
+            kind,
+        }
+    })
 }
 
 /// `connect` to a server another server named (a stranger's choice): never

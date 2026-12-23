@@ -2710,6 +2710,7 @@ sync-dns-tls-address-invalid = Это не адрес DNS поверх TLS.
 sync-dns-encrypted-unavailable = Не удаётся использовать сервис зашифрованного DNS.
 
 sync-dns-encrypted-timed-out = Сервис зашифрованного DNS не ответил вовремя.
+sync-dns-service-records-unavailable = Сервис зашифрованного DNS не смог узнать, как подключиться к { $host }.
 
 sync-oauth-signed-request-needs-key = Этот вход принимает только подписанные запросы. Укажите закрытый ключ приложения вместо секрета клиента.
 

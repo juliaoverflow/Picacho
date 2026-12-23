@@ -254,8 +254,13 @@ impl reqwest::dns::Resolve for PublicOnly {
         let host = name.as_str().to_owned();
         let proxy = crate::sync::proxy::is_proxy_host(&host);
         Box::pin(async move {
-            let found =
-                tokio::task::spawn_blocking(move || crate::sync::dns::lookup(&host, 0)).await??;
+            let found = match crate::sync::trust::ech::planned(&host) {
+                Some(addresses) => addresses,
+                None => {
+                    tokio::task::spawn_blocking(move || crate::sync::dns::lookup(&host, 0))
+                        .await??
+                }
+            };
             let public: Vec<std::net::SocketAddr> = found
                 .into_iter()
                 .filter(|a| cfg!(test) || proxy || public_ip(a.ip()))

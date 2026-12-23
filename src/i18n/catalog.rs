@@ -88,6 +88,7 @@ macro_rules! files {
         files!(
             $code:
             // (the list below is kept sorted, and is locales/en's)
+            "abuse-report.ftl",
             "accounts.ftl",
             "announce.ftl",
             "app-config.ftl",

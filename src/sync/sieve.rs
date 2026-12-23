@@ -1638,7 +1638,7 @@ fn scripts(session: &mut Secured) -> Result<Vec<(String, bool)>> {
 /// What the account's filter server has: Picacho's rules, and the script
 /// that runs now if it isn't Picacho's.
 pub fn load(endpoint: &Endpoint, secret: &str, tls: &native_tls::TlsConnector) -> Result<State> {
-    let (mut session, opened) = open(endpoint, secret, tls)?;
+    let (mut session, opened) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     let extensions = opened.extensions;
     let listed = scripts(&mut session)?;
     let own = if listed.iter().any(|(n, _)| n == SCRIPT) {
@@ -1710,7 +1710,7 @@ pub fn save(
     filters: &Filters,
     addresses: &[String],
 ) -> Result<State> {
-    let (mut session, opened) = open(endpoint, secret, tls)?;
+    let (mut session, opened) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     let extensions = opened.extensions;
     let text = script(filters, &extensions, addresses)?;
     let listed = scripts(&mut session)?;
@@ -1813,7 +1813,7 @@ pub fn check(
     filters: &Filters,
     addresses: &[String],
 ) -> Result<Checked> {
-    let (mut session, opened) = open(endpoint, secret, tls)?;
+    let (mut session, opened) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     let text = script(filters, &opened.extensions, addresses)?;
     let (_, reply) = session.command(&format!("CHECKSCRIPT {{{}+}}\r\n{text}", text.len()))?;
     let _ = session.command("LOGOUT");

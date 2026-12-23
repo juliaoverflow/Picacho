@@ -6,7 +6,8 @@
 //! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`, `tutadrive`, `tutakeys`,
 //! `rscroll <y|end>`, `sscroll <y|end>` (Settings), `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
 //! `eml <path>` (opens a message file at the top of the list), `invite <path>`
-//! (a message or calendar file's calendar as the open message's card) and
+//! (a message or calendar file's calendar as the open message's card),
+//! `abuse [free|nobody|long]` (Report Abuse for a made-up message) and
 //! `travelevent <minutes>` (an event today at 14:00 with that travel time,
 //! kept in this profile's calendar). End a line with
 //! ` &` to run the next one without waiting. Capturing its own window needs no
@@ -370,6 +371,31 @@ fn run(
                     let _ = store.set_preference(key, &json);
                 }
             }
+        }
+        Some("abuse") => {
+            let mut a = crate::manage::model::Account::new(Provider::Imap);
+            let kind = words.get(1).copied().unwrap_or_default();
+            a.email = match kind {
+                "free" | "nobody" => "ana@gmail.com",
+                _ => "ana@harbor.example",
+            }
+            .into();
+            let mut raw = b"Return-Path: <bounce@mailer.example.net>\r\nReceived: from out.example.net (out.example.net [192.0.2.25]) by mx.harbor.example with ESMTPS; Mon, 21 Dec 2026 09:14:03 +0000\r\nFrom: Prizes <win@prizes.example.org>\r\nTo: ana@harbor.example\r\nSubject: You have won\r\n\r\nClaim it now.\r\n".to_vec();
+            if kind == "long" {
+                raw.extend([b'x'; 2000]);
+            }
+            let mut details = crate::sync::mime::details(&raw, false);
+            if kind != "nobody" {
+                details.dkim = Some("pass".into());
+                details.signed_by = vec!["prizes.example.org".into(), "example.net".into()];
+                details.spf = Some("pass".into());
+                details.mailed_by = Some("mailer.example.net".into());
+                details.dmarc = Some("pass".into());
+            }
+            let m = Mail::default();
+            let plan =
+                crate::manage::backend::abuse_reports::plan(&a, &m, &raw, &details, |_| true);
+            this.show_abuse_plan(m, plan);
         }
         Some("eml") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {

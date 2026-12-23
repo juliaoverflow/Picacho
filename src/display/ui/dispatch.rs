@@ -124,6 +124,7 @@ impl MailApp {
             Action::Forward => self.new_compose(3, w, cx),
             Action::Redirect(id) => self.open_redirect(id, w, cx),
             Action::SendRedirect => self.send_redirect(w, cx),
+            Action::AbuseReport(action) => self.abuse_action(action, w, cx),
             Action::RedirectSuggestion(i) => self.accept_redirect_suggestion(i, w, cx),
             Action::Refresh => self.refresh_now(cx),
             Action::Select(id) => {

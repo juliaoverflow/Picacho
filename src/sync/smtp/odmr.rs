@@ -65,7 +65,7 @@ pub(crate) fn retrieve(
             t!("sync-smtp-thats-not-a-domain-name")
         );
     }
-    let (mut session, limits) = open(endpoint, secret, tls)?;
+    let (mut session, limits) = crate::sync::sasl::signing_in(|| open(endpoint, secret, tls))?;
     // RFC 2645 §4.1: ATRN only after signing in.
     ensure!(
         limits.atrn,

@@ -366,6 +366,7 @@ impl MailApp {
             Modal::Erase(Erase::Mailbox(..)) => t!("ui-empty-trash-2"),
             Modal::NewLabel(_) => t!("ui-new-label-2"),
             Modal::Redirect => t!("redirect-title"),
+            Modal::AbuseReport => t!("abuse-report-title"),
             Modal::MailboxSharing => t!("mailbox-sharing-title"),
             Modal::Outbox => t!("outbox-title"),
             Modal::AskInbox => t!("ask-inbox-ask-your-inbox"),
@@ -407,6 +408,7 @@ impl MailApp {
             Modal::Erase(erase) => self.erase_modal(erase),
             Modal::NewLabel(target) => self.new_label_modal(target),
             Modal::Redirect => self.redirect_modal(cx),
+            Modal::AbuseReport => self.abuse_report_modal(cx),
             Modal::MailboxSharing => self.mailbox_sharing_modal(cx),
             Modal::Outbox => self.outbox_modal(cx),
             Modal::AskInbox => self.ask_inbox_modal(cx),
@@ -449,7 +451,9 @@ impl MailApp {
                 Modal::Connect => 680.,
                 Modal::AvatarPresets(_) => 560.,
                 Modal::Snooze(_) | Modal::FollowUp(_) => 600.,
-                Modal::Redirect | Modal::Local(local_folders::LocalModal::Archive) => 460.,
+                Modal::Redirect
+                | Modal::AbuseReport
+                | Modal::Local(local_folders::LocalModal::Archive) => 460.,
                 Modal::MailboxSharing | Modal::Outbox => 560.,
                 Modal::AskInbox | Modal::PatchSeries => 640.,
                 Modal::Local(_) => 400.,
@@ -768,6 +772,8 @@ impl MailApp {
                     true,
                     cx,
                 ));
+        } else if *modal == Modal::AbuseReport {
+            footer = self.abuse_report_footer(footer, cx);
         } else if let Modal::Local(m) = modal {
             footer = self.local_modal_footer(footer, m, cx);
         } else if *modal == Modal::MailboxSharing {

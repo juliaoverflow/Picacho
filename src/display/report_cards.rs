@@ -7,6 +7,10 @@
 //! (`Backend::reports`).
 use super::*;
 use crate::sync::arf::Kind;
+
+/// Reporting a message as abuse, which makes such a report.
+#[path = "abuse_report.rs"]
+pub(super) mod abuse_report;
 use crate::sync::dmarc_report::{DmarcReport, Outcome};
 
 /// The most rows a report's table shows; the rest are counted below it.

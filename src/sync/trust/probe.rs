@@ -160,28 +160,59 @@ pub(super) fn probe_with(
         starttls(&mut wire, upgrade)?;
         Ok(wire)
     };
+    // A web server is looked at as web clients connect to it: its name
+    // hidden where its records say how.
+    let web = upgrade.service(port) == crate::sync::proxy::Service::Web;
+    let hidden = web
+        .then(|| {
+            super::ech::connect_blocking(&host, port, tls, |stream| fetch_hidden(&host, stream))
+        })
+        .flatten();
+    let hides = hidden.is_some();
     let Fetched {
         chain,
         version,
         cipher,
-    } = fetch_chain(&host, open()?)?;
+    } = match hidden {
+        Some(fetched) => fetched?,
+        None => fetch_chain(&host, open()?)?,
+    };
     let problems = diagnose(active, &host, &chain);
-    let acceptance = match open() {
-        // Not noted as a problem: it is being looked at.
-        Ok(wire) => super::connect_with(active, tls, &host, port, upgrade, wire, false)
-            .map(|(_, excepted)| {
-                if excepted {
-                    Acceptance::Exception
-                } else {
-                    Acceptance::Verified
-                }
+    let accepted = |excepted: bool| {
+        if excepted {
+            Acceptance::Exception
+        } else {
+            Acceptance::Verified
+        }
+    };
+    let refused = |e: super::TlsError| match e {
+        // The hint points at the page already open.
+        super::TlsError::Handshake { error, .. } => error,
+        e => e.to_string(),
+    };
+    // Not noted as a problem: it is being looked at.
+    let again = hides
+        .then(|| {
+            super::ech::connect_blocking(&host, port, tls, |stream| {
+                super::connect_with(active, tls, &host, port, upgrade, stream, false)
             })
-            .map_err(|e| match e {
-                // The hint points at the page already open.
-                super::TlsError::Handshake { error, .. } => error,
-                e => e.to_string(),
+        })
+        .flatten();
+    let acceptance = match again {
+        Some(made) => made
+            .map(|(_, e)| accepted(e))
+            .map_err(|e| match e.downcast() {
+                Ok(e) => refused(e),
+                Err(e) => format!("{e:#}"),
             }),
-        Err(e) => Err(format!("{e:#}")),
+        // Its records changed in between: not shown its name after all.
+        None if hides => Err(t!("trust-no-certificate").to_owned()),
+        None => match open() {
+            Ok(wire) => super::connect_with(active, tls, &host, port, upgrade, wire, false)
+                .map(|(_, e)| accepted(e))
+                .map_err(refused),
+            Err(e) => Err(format!("{e:#}")),
+        },
     };
     // Looked at: the problem is in front of the person now.
     if acceptance.is_ok() {
@@ -263,6 +294,43 @@ where
         chain,
         version,
         cipher,
+    })
+}
+
+/// `fetch_chain` with the connectors that hide a server's name (`ech`).
+#[allow(clippy::disallowed_methods, reason = "trust::connect's own handshake")]
+fn fetch_hidden(host: &str, stream: std::net::TcpStream) -> Result<Fetched, super::TlsError> {
+    let failed = |error: String| super::TlsError::Handshake {
+        error,
+        certificate: false,
+    };
+    let secured = super::unverified()
+        .map_err(|e| failed(e.to_string()))?
+        .connect(host, stream)
+        .map_err(|e| failed(t!("trust-handshake-failed", error = e.to_string())))?;
+    let mut chain: Vec<(Vec<u8>, CertInfo)> = Vec::new();
+    for der in super::peer_chain(&secured).into_iter().take(MAX_CHAIN) {
+        match CertInfo::parse(&der) {
+            Ok(info) => chain.push((der, info)),
+            Err(e) if chain.is_empty() => return Err(failed(e.to_string())),
+            Err(_) => {}
+        }
+    }
+    if chain.is_empty() {
+        return Err(super::TlsError::NoCertificate);
+    }
+    Ok(Fetched {
+        chain,
+        version: secured
+            .negotiated_protocol()
+            .ok()
+            .flatten()
+            .map(|v| crate::sync::health::version_name(v).to_owned()),
+        cipher: secured
+            .negotiated_cipher()
+            .ok()
+            .flatten()
+            .map(|c| crate::sync::health::clip(&c, 96)),
     })
 }
 

@@ -2621,6 +2621,8 @@ sync-dns-encrypted-unavailable = The encrypted DNS service can't be used.
 
 sync-dns-encrypted-timed-out = The encrypted DNS service didn't answer in time.
 
+sync-dns-service-records-unavailable = The encrypted DNS service couldn't look up how to reach { $host }.
+
 sync-oauth-signed-request-needs-key = This sign-in only takes signed requests. Give the app's private key in place of its client secret.
 
 sync-oauth-exchange-not-an-access-token = The sign-in server didn't give an access token for this server.

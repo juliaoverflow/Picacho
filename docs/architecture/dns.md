@@ -8,4 +8,5 @@ Over HTTPS it's hickory's DoH (`https-ring`, Mozilla's roots through `webpki-roo
 over TLS it's hickory's DoT on port 853 by default (RFC 7858), the certificate checked against the service's name (RFC 8310's strict profile).
 Local names (`stays_local`) still go to the system, and nothing falls back to it.
 `dns::Resolver` also reads a name's HTTPS records (RFC 9460, `sync/dns_svcb.rs`, through `record_resolver`, the system's configuration when encrypted DNS is off): AliasMode followed up to 8 times, ServiceMode endpoints by priority, their addresses (else their hints) before the name's own.
-Records that move the port, offer neither HTTP/2 nor HTTP/1.1, or make an unknown key mandatory are passed over, as reqwest's resolver sees only the name.
+Records that move the port, offer neither HTTP/2 nor HTTP/1.1, or make an unknown key mandatory are passed over.
+Where the TLS library has Encrypted ClientHello, `trust/ech.rs` asks first (`svcb::ways`, by the address's port), and the resolvers of web clients (`dns::Resolver`, `public_net::PublicOnly`, mail images') give the addresses it planned (`trust::ech::planned`); see [certificate trust](certificate-trust.md).

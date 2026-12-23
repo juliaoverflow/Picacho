@@ -111,6 +111,13 @@ pub(crate) fn imap_login_interruptible(
     s: &Secret,
     tls: &native_tls::TlsConnector,
 ) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
+    sasl::signing_in(|| imap_login_once(a, s, tls))
+}
+fn imap_login_once(
+    a: &Account,
+    s: &Secret,
+    tls: &native_tls::TlsConnector,
+) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
     // The account's network (its own settings, if any), for the connection
     // and everything signing in asks for (Kerberos).
     let _route = super::proxy::scope(&a.id);
@@ -545,7 +552,7 @@ pub(crate) fn sign_in_session(
         .iter()
         .map(str::to_ascii_uppercase)
         .collect();
-    let binding = session.get_ref().binding();
+    let binding = session.get_ref().binding().for_another_sign_in();
     // The server signed in to, a login referral's where one was followed:
     // NTLM's target, not the account's setting.
     let (host, port) = session.get_ref().server();
@@ -4125,6 +4132,145 @@ mod scram_tests {
         let (port, cert, server) = imap_server(ScramServer::new("pencil"), true, Ending::Challenge);
         assert!(sign_in(port, &cert, "wrong").is_err());
         server.join().unwrap();
+    }
+
+    /// Signs in to a server that offers SCRAM-SHA-256-PLUS alone and takes
+    /// `takes`, over TLS up to `newest`: the bindings given it, one a
+    /// connection, each checked against the server's own end.
+    fn bound_sign_in(
+        takes: &'static str,
+        newest: native_tls::Protocol,
+        password: &str,
+    ) -> (Result<()>, Vec<String>) {
+        use openssl::ssl::{SslAcceptor, SslMethod};
+        // The usual test acceptor speaks TLS 1.2 at most.
+        let made =
+            crate::sync::trust::tests::make("localhost", &["localhost"], false, None, -1, 30);
+        let cert = made.pem();
+        let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        acceptor.set_private_key(&made.key).unwrap();
+        acceptor.set_certificate(&made.cert).unwrap();
+        let acceptor = acceptor.build();
+        // Its signature is SHA-256's, so the binding is too (RFC 5929 §4.1).
+        let end_point = crate::sync::ews::tls_server_end_point(&made.der());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let (done, stop) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let mut given = Vec::new();
+            loop {
+                let socket = match listener.accept() {
+                    Ok((socket, _)) => socket,
+                    Err(_) if stop.try_recv().is_ok() => return given,
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                let tls = acceptor.accept(socket).unwrap();
+                let mut exported = [0; 32];
+                tls.ssl()
+                    .export_keying_material(&mut exported, "EXPORTER-Channel-Binding", Some(b""))
+                    .unwrap();
+                let mut r = BufReader::new(tls);
+                let read = |r: &mut BufReader<_>| {
+                    let mut line = String::new();
+                    let _ = r.read_line(&mut line);
+                    line.trim_end().to_owned()
+                };
+                write!(
+                    r.get_mut(),
+                    "* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=SCRAM-SHA-256-PLUS AUTH=PLAIN] ready\r\n"
+                )
+                .unwrap();
+                let command = read(&mut r);
+                let words: Vec<&str> = command.split(' ').collect();
+                assert_eq!(words[1..3], ["AUTHENTICATE", "SCRAM-SHA-256-PLUS"]);
+                let first = String::from_utf8(STANDARD.decode(words[3]).unwrap()).unwrap();
+                let (header, bare) = first.split_once(",,").unwrap();
+                let kind = header.strip_prefix("p=").unwrap().to_owned();
+                given.push(kind.clone());
+                if kind != takes {
+                    write!(r.get_mut(), "{} NO unsupported\r\n", words[0]).unwrap();
+                    continue;
+                }
+                let mut scram = ScramServer::new("pencil");
+                let challenge = scram.first(format!("n,,{bare}").as_bytes());
+                write!(r.get_mut(), "+ {}\r\n", STANDARD.encode(challenge)).unwrap();
+                let last = STANDARD.decode(read(&mut r)).unwrap();
+                let ours = if kind == "tls-exporter" {
+                    &exported[..]
+                } else {
+                    &end_point
+                };
+                let bound = [header.as_bytes(), b",,", ours].concat();
+                let bound = format!("c={},", STANDARD.encode(bound));
+                assert!(last.starts_with(bound.as_bytes()), "another connection's");
+                let Some(proof) = scram.last(&last) else {
+                    write!(r.get_mut(), "{} NO wrong\r\n", words[0]).unwrap();
+                    continue;
+                };
+                write!(r.get_mut(), "+ {}\r\n", STANDARD.encode(proof)).unwrap();
+                read(&mut r);
+                write!(r.get_mut(), "{} OK signed in\r\n", words[0]).unwrap();
+                loop {
+                    let line = read(&mut r);
+                    let Some((tag, command)) = line.split_once(' ') else {
+                        break;
+                    };
+                    if command.eq_ignore_ascii_case("CAPABILITY") {
+                        write!(r.get_mut(), "* CAPABILITY IMAP4rev1\r\n").unwrap();
+                    }
+                    let _ = write!(r.get_mut(), "{tag} OK done\r\n");
+                }
+            }
+        });
+        let mut a = Account::new(Provider::Imap);
+        a.email = "user@example.com".into();
+        a.incoming_host = "localhost".into();
+        a.incoming_port = port;
+        let tls = native_tls::TlsConnector::builder()
+            .add_root_certificate(native_tls::Certificate::from_pem(&cert).unwrap())
+            .max_protocol_version(Some(newest))
+            .build()
+            .unwrap();
+        let secret = Secret {
+            password: password.into(),
+            ..Default::default()
+        };
+        let signed_in = imap_login(&a, &secret, &tls).map(drop);
+        done.send(()).unwrap();
+        (signed_in, server.join().unwrap())
+    }
+
+    /// RFC 9266 over TLS 1.3, `tls-server-end-point` over 1.2, and the other
+    /// on a new connection where the server doesn't know the first; never
+    /// AUTH=PLAIN, which the server offers too.
+    #[test]
+    fn sign_ins_are_bound_as_the_server_takes_them() {
+        use native_tls::Protocol::{Tlsv12, Tlsv13};
+        let (exporter, end_point) = ("tls-exporter", "tls-server-end-point");
+        // Secure Transport and SChannel can't export.
+        let exports = cfg!(not(any(windows, target_vendor = "apple")));
+        let first = if exports { exporter } else { end_point };
+        let (result, given) = bound_sign_in(first, Tlsv13, "pencil");
+        result.unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(given, [first]);
+        let (result, given) = bound_sign_in(end_point, Tlsv12, "pencil");
+        result.unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(given, [end_point]);
+        if exports {
+            let (result, given) = bound_sign_in(end_point, Tlsv13, "pencil");
+            result.unwrap_or_else(|e| panic!("{e:#}"));
+            assert_eq!(given, [exporter, end_point]);
+            let (result, given) = bound_sign_in("tls-unique", Tlsv13, "pencil");
+            assert!(result.is_err());
+            assert_eq!(given, [exporter, end_point]);
+        }
+        let (result, _) = bound_sign_in(end_point, Tlsv12, "wrong");
+        assert!(result.is_err());
     }
 }
 

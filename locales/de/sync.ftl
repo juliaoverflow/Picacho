@@ -2702,6 +2702,7 @@ sync-dns-tls-address-invalid = Das ist keine Adresse für DNS über TLS.
 sync-dns-encrypted-unavailable = Der verschlüsselte DNS-Dienst kann nicht verwendet werden.
 
 sync-dns-encrypted-timed-out = Der verschlüsselte DNS-Dienst hat nicht rechtzeitig geantwortet.
+sync-dns-service-records-unavailable = Der verschlüsselte DNS-Dienst konnte nicht ermitteln, wie { $host } zu erreichen ist.
 
 sync-oauth-signed-request-needs-key = Diese Anmeldung nimmt nur signierte Anfragen an. Geben Sie statt des Client-Geheimnisses den privaten Schlüssel der App an.
 

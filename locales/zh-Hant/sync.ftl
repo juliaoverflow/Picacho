@@ -2234,6 +2234,7 @@ sync-dns-tls-address-invalid = 這不是 DNS over TLS 位址。
 sync-dns-encrypted-unavailable = 無法使用加密 DNS 服務。
 
 sync-dns-encrypted-timed-out = 加密 DNS 服務未及時回應。
+sync-dns-service-records-unavailable = 加密 DNS 服務無法查詢如何連線至 { $host }。
 
 sync-oauth-signed-request-needs-key = 此登入只接受簽署的要求。請用應用程式的私密金鑰代替用戶端密碼。
 

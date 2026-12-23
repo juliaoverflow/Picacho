@@ -1816,6 +1816,7 @@ sync-dns-tls-address-invalid = זו לא כתובת DNS על גבי TLS.
 sync-dns-encrypted-unavailable = אי אפשר להשתמש בשירות ה-DNS המוצפן.
 
 sync-dns-encrypted-timed-out = שירות ה-DNS המוצפן לא ענה בזמן.
+sync-dns-service-records-unavailable = שירות ה-DNS המוצפן לא הצליח לברר איך להגיע אל { $host }.
 
 sync-oauth-signed-request-needs-key = הכניסה הזו מקבלת רק בקשות חתומות. יש לתת את המפתח הפרטי של האפליקציה במקום סוד הלקוח.
 

@@ -23,6 +23,8 @@ pub(super) enum Action {
     Redirect(String),
     /// Redirects as the Redirect dialog says.
     SendRedirect,
+    /// The Report Abuse dialog's.
+    AbuseReport(report_cards::abuse_report::AbuseAction),
     /// Takes the Redirect dialog's suggested address at this index.
     RedirectSuggestion(usize),
     Refresh,

@@ -5,7 +5,7 @@
 //! them encrypted.
 use super::{
     Certificates, Signature, Signer, SignerResult, Verdict, X509, address_key, constraints, der,
-    emails, fingerprint, profile,
+    emails, fingerprint, profile, profile::Purpose,
 };
 use anyhow::{Result, bail};
 use openssl::x509::store::X509StoreRef;
@@ -67,11 +67,12 @@ fn names(preference: &Preference<'_>, cert: &X509) -> bool {
 
 /// The certificate `signer` wants mail encrypted to, where it isn't its
 /// own: the one its SMIMEEncryptionKeyPreference names among `message`
-/// and `known`; without that attribute, where the signer's key can't
+/// and `known`; without that attribute, or where the one named has a key
+/// this OpenSSL can't encrypt to (ML-KEM's), and the signer's own can't
 /// encrypt, one `message` carries for the same subject, from the same
-/// issuer, that can (RFC 8551 §2.5.3 lets a receiver look for one). It
-/// must be meant for encrypting mail, within its dates, and name an
-/// address; for a `vouched` signer, its own chain must verify for
+/// issuer, that can (RFC 8551 §2.5.3 lets a receiver look for one), an
+/// ML-KEM one first. It must be meant for encrypting mail, within its dates,
+/// and name an address; for a `vouched` signer, its own chain must verify for
 /// encrypting (RFC 8550 §4.2) without a key too short to trust.
 fn encryption_choice(
     signer_info: &der::Tlv<'_>,
@@ -83,25 +84,29 @@ fn encryption_choice(
 ) -> Option<X509> {
     let signer_der = signer.to_der().ok()?;
     let other = |c: &&X509| c.to_der().ok().is_some_and(|d| d != signer_der);
-    let candidate = match preference(signer_info) {
-        Some(preferred) => message
-            .iter()
-            .chain(known)
-            .find(|c| names(&preferred, c))
-            .filter(other)?,
-        None if !profile::encrypts(signer) => {
+    let named = preference(signer_info)
+        .and_then(|preferred| message.iter().chain(known).find(|c| names(&preferred, c)));
+    let unusable = |c: &X509| profile::for_encrypting(c) && !profile::encrypts(c);
+    let candidate = match named {
+        Some(named) if !unusable(named) => Some(named).filter(other)?,
+        None if preference(signer_info).is_some() => return None,
+        _ if !profile::encrypts(signer) => {
             let same = |a: &openssl::x509::X509NameRef, b: &openssl::x509::X509NameRef| {
                 a.to_der().ok().is_some_and(|a| b.to_der().ok() == Some(a))
             };
             let theirs = emails(signer);
-            message.iter().filter(other).find(|c| {
-                same(c.subject_name(), signer.subject_name())
-                    && same(c.issuer_name(), signer.issuer_name())
-                    && profile::encrypts(c)
-                    && emails(c).iter().any(|e| theirs.contains(e))
-            })?
+            message
+                .iter()
+                .filter(other)
+                .filter(|c| {
+                    same(c.subject_name(), signer.subject_name())
+                        && same(c.issuer_name(), signer.issuer_name())
+                        && profile::encrypts(c)
+                        && emails(c).iter().any(|e| theirs.contains(e))
+                })
+                .min_by_key(|c| profile::purpose(c) != Purpose::EncryptingPostQuantum)?
         }
-        None => return None,
+        _ => return None,
     };
     let usable = profile::encrypts(candidate)
         && !emails(candidate).is_empty()
@@ -198,28 +203,27 @@ pub fn learn(
     keep(certs, signer, vouched, from)
 }
 
-/// `learn`'s rules for one certificate. A certificate for signing only and
-/// one for encrypting are kept side by side: each replaces, or is held
-/// back by, only those for the same use (`profile::encrypts`).
+/// `learn`'s rules for one certificate. A certificate for signing only, one
+/// for encrypting and an ML-KEM one are kept side by side: each replaces
+/// only those for the same purpose (`profile::purpose`).
 fn keep(certs: &mut Certificates, cert: &X509, vouched: bool, from: &str) -> Result<bool> {
     let addresses = emails(cert);
     let from = address_key(from);
     if from.is_empty() || !addresses.contains(&from) {
         return Ok(false);
     }
-    let encrypts = profile::encrypts(cert);
-    let same_use = |c: &X509| {
-        profile::encrypts(c) == encrypts && emails(c).iter().any(|e| addresses.contains(e))
-    };
+    let shares_address = |c: &X509| emails(c).iter().any(|e| addresses.contains(e));
     if vouched {
         let fp = fingerprint(cert);
         if certs.others().iter().any(|c| fingerprint(c) == fp) {
             return Ok(false);
         }
         // Vouched for: it takes the place of any kept for its addresses.
-        certs
-            .others
-            .retain(|pem| X509::from_pem(pem.as_bytes()).map_or(true, |c| !same_use(&c)));
+        certs.others.retain(|pem| {
+            X509::from_pem(pem.as_bytes()).map_or(true, |c| {
+                !(profile::purpose(&c) == profile::purpose(cert) && shares_address(&c))
+            })
+        });
         certs.others.push(String::from_utf8(cert.to_pem()?)?);
         return Ok(true);
     }
@@ -229,16 +233,74 @@ fn keep(certs: &mut Certificates, cert: &X509, vouched: bool, from: &str) -> Res
     if addresses.iter().any(|a| *a != from) {
         return Ok(false);
     }
+    // Any kept for encrypting holds back any other, of whatever kind: a
+    // stranger's ML-KEM certificate for the address would be written to
+    // before the one kept (`Certificates::cert_for`).
+    let encrypts = profile::for_encrypting(cert);
     let known = certs
         .identities()
         .into_iter()
         .map(|(c, _, _)| c)
         .chain(certs.others())
-        .any(|c| same_use(&c));
+        .any(|c| profile::for_encrypting(&c) == encrypts && shares_address(&c));
     if known {
         return Ok(false);
     }
     certs.add_other(cert)
+}
+
+/// Mail goes to an ML-KEM certificate kept for an address before any other,
+/// so one its holder no longer uses has to go: where a vouched-for signer
+/// wants mail encrypted to `chosen`, one of another kind, in a message
+/// written after the ML-KEM one was made and after they last asked for it.
+/// Not on an older message's word: opening one, or being sent one again,
+/// would take mail back to a weaker key.
+fn drop_given_up(
+    certs: &mut Certificates,
+    signer: &X509,
+    chosen: &X509,
+    verdict: &Verdict,
+) -> bool {
+    if profile::purpose(chosen) != Purpose::Encrypting {
+        return false;
+    }
+    let signer = fingerprint(signer);
+    let Some(written) = verdict
+        .capabilities
+        .iter()
+        .find(|c| c.fingerprint == signer)
+        .map(|c| c.signing_time)
+        .filter(|t| *t <= chrono::Utc::now().timestamp() + super::capabilities::MAX_CLOCK_SKEW)
+    else {
+        return false;
+    };
+    let addresses = emails(chosen);
+    let given_up: Vec<String> = certs
+        .others()
+        .iter()
+        .filter(|c| {
+            let fp = fingerprint(c);
+            let asked_for = certs
+                .capabilities
+                .iter()
+                .find(|k| k.fingerprint == fp)
+                .map_or(0, |k| k.signing_time);
+            profile::purpose(c) == Purpose::EncryptingPostQuantum
+                && emails(c).iter().any(|e| addresses.contains(e))
+                && written > asked_for.max(super::unix(c.not_before()))
+        })
+        .map(fingerprint)
+        .collect();
+    // Not `Certificates::remove`, which would take an identity of yours with
+    // the same certificate, key and all, on reading your own mail.
+    certs.others.retain(|pem| {
+        X509::from_pem(pem.as_bytes()).map_or(true, |c| !given_up.contains(&fingerprint(&c)))
+    });
+    certs
+        .capabilities
+        .retain(|c| !given_up.contains(&c.fingerprint));
+    certs.forget_unused_issuers();
+    !given_up.is_empty()
 }
 
 /// Keeps what a signed message tells of its signer (`signer`, the
@@ -268,6 +330,9 @@ pub fn learn_from_message(
     });
     if let (Some(chosen), Some(vouched)) = (chosen, vouched(&verdict.signature)) {
         changed |= keep(certs, &chosen, vouched, address).unwrap_or(false);
+        if vouched {
+            changed |= drop_given_up(certs, signer, &chosen, verdict);
+        }
     }
     if let Some(cert) = certs.encryption_certificate(address) {
         changed |= certs.learn_issuer(&cert, &verdict.carried);

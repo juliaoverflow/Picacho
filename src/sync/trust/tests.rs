@@ -19,15 +19,15 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
-struct Made {
-    cert: X509,
-    key: PKey<Private>,
+pub(in crate::sync) struct Made {
+    pub(in crate::sync) cert: X509,
+    pub(in crate::sync) key: PKey<Private>,
 }
 impl Made {
-    fn der(&self) -> Vec<u8> {
+    pub(in crate::sync) fn der(&self) -> Vec<u8> {
         self.cert.to_der().unwrap()
     }
-    fn pem(&self) -> Vec<u8> {
+    pub(in crate::sync) fn pem(&self) -> Vec<u8> {
         self.cert.to_pem().unwrap()
     }
     fn sha256(&self) -> [u8; 32] {
@@ -38,7 +38,14 @@ impl Made {
 /// A certificate: an authority (`ca`) or a server's for `names` (DNS
 /// names, or IP addresses), signed by `issuer` or itself, valid from
 /// `from` until `until` days from now.
-fn make(cn: &str, names: &[&str], ca: bool, issuer: Option<&Made>, from: i64, until: i64) -> Made {
+pub(in crate::sync) fn make(
+    cn: &str,
+    names: &[&str],
+    ca: bool,
+    issuer: Option<&Made>,
+    from: i64,
+    until: i64,
+) -> Made {
     let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
     let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
     let mut name = X509NameBuilder::new().unwrap();
@@ -228,7 +235,7 @@ impl Drop for Server {
     }
 }
 
-fn active(settings: Settings) -> Arc<Active> {
+pub(super) fn active(settings: Settings) -> Arc<Active> {
     Arc::new(Active::new(settings))
 }
 

@@ -2647,6 +2647,7 @@ sync-dns-tls-address-invalid = DNS over TLS のアドレスではありません
 sync-dns-encrypted-unavailable = 暗号化 DNS サービスを使用できません。
 
 sync-dns-encrypted-timed-out = 暗号化 DNS サービスが時間内に応答しませんでした。
+sync-dns-service-records-unavailable = 暗号化 DNS サービスは { $host } への接続方法を調べられませんでした。
 
 sync-oauth-signed-request-needs-key = このサインインは署名付きリクエストのみ受け付けます。クライアントシークレットの代わりにアプリの秘密鍵を入力してください。
 

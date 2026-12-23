@@ -2753,6 +2753,7 @@ sync-dns-tls-address-invalid = Esa no es una dirección de DNS sobre TLS.
 sync-dns-encrypted-unavailable = No se puede usar el servicio de DNS cifrado.
 
 sync-dns-encrypted-timed-out = El servicio de DNS cifrado no respondió a tiempo.
+sync-dns-service-records-unavailable = El servicio de DNS cifrado no pudo averiguar cómo llegar a { $host }.
 
 sync-oauth-signed-request-needs-key = Este inicio de sesión solo acepta solicitudes firmadas. Indica la clave privada de la app en lugar de su secreto de cliente.
 

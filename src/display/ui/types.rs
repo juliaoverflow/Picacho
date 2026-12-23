@@ -430,6 +430,9 @@ pub(super) enum Modal {
     AttachmentPreview,
     /// Where to redirect a message (`redirect`), sent on as it is.
     Redirect,
+    /// Whom a message is reported to as abuse, and what is sent
+    /// (`abuse_report`).
+    AbuseReport,
     /// Naming a local folder, or archiving a mailbox into Local Folders.
     Local(local_folders::LocalModal),
     /// Who a server folder is shared with (`mailbox_sharing`).

@@ -31,7 +31,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   The fake (`sync/ews/tests.rs`) checks NTLMv2 answers against its password and serves `manage/ews_tests.rs`.
 - [Exchange ActiveSync (`Account::activesync`, an Exchange account whose `ews_url` is `/Microsoft-Server-ActiveSync`)](architecture/exchange-activesync.md): `sync/ews/activesync.rs`, `sync/ews/activesync/wbxml.rs`, `manage/activesync.rs`
 - [Proxies (Settings → Network)](architecture/proxies.md): `sync/proxy/`, `proxy/eyeballs.rs` (Happy Eyeballs), `proxy/tunnel.rs`, `proxy/pac.rs`
-- [Name lookups (Settings → Network → Encrypted DNS)](architecture/dns.md): `sync/dns.rs`, `sync/dns_svcb.rs`, `display/network.rs`, `auth.rs`
+- [Name lookups (Settings → Network → Encrypted DNS)](architecture/dns.md): `sync/dns.rs`, `sync/dns_svcb.rs`, `sync/trust/ech.rs`, `display/network.rs`, `auth.rs`
 - [OAuth beyond the browser (`sync/oauth/`)](architecture/oauth.md): `sync/oauth/`, `jose.rs`, `dpop.rs`
 - [Certificate trust (Settings → Network → Certificates)](architecture/certificate-trust.md): `sync/trust/`, `manage/smime.rs`, `trust/http.rs`
 - [IMAP extensions and the session stream (COMPRESS, IDLE waits)](architecture/imap-extensions.md): `sync/imap.rs`, `sync/stream.rs`, `sync/imap_session.rs`
@@ -66,9 +66,12 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   DuckDuckGo's Duck Addresses go through `sync/forwarding.rs`'s REST client, kept here since its API can't list them (`ForwardingService::lists_aliases`).
   iCloud Hide My Email has no API for other apps (only Apple's own, behind an Apple ID session), so it isn't offered.
 - Reports that arrive as mail are read by `sync/dsn.rs` (delivery, RFC 3464), `sync/tls_rpt.rs` (TLS-RPT, RFC 8460), `sync/dmarc_report.rs` (DMARC aggregate, RFC 9990, and RFC 7489's) and `sync/arf.rs` (feedback reports, ARF, RFC 5965 with RFC 6430, RFC 6591, RFC 6692 and RFC 9991), once per message in `Backend::reports` (`manage/message_reports.rs`), and drawn above the text by `display/report_cards.rs`.
+- Report Abuse sends such a report: `manage/abuse_reports.rs` (whom to, from Picacho's own sender checks), `sync/arf/compose.rs` (RFC 5965's parts, as `Draft::abuse_report`) and `display/abuse_report.rs` (the dialog).
+- Sign-ins' TLS channel bindings (`tls-exporter`, `tls-server-end-point`) and which one a server takes: `sync/sasl_binding.rs`, used by `sync/sasl.rs`; sign-ins run in `sasl::signing_in`.
 - OpenPGP key discovery (WKD, keys.openpgp.org, Autocrypt) is `sync/keys.rs`; S/MIME is `manage/smime.rs`, on the OpenSSL already linked for TLS. Both are read in `Backend::plaintext_of` and written in `smtp::protected`; sealed drafts are `Backend::draft_upload` and `draft_from`.
   S/MIME certificate handling (RFC 8550, RFC 9598): addresses and comparing them in `smime/address.rs`, key usage and weak keys in `smime/profile.rs`, signingCertificate attributes in `smime/ess.rs`, CRLs carried in mail in `smime/revocation.rs` (kept by `Backend::keep_carried_crls`).
   Name constraints over SmtpUTF8Mailbox, which OpenSSL misreads, are checked in `smime/constraints.rs` (through a libcrypto verify callback); keeping correspondents' certificates, with SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3), is `smime/learning.rs`.
+- [S/MIME with Ed25519, X25519, ML-DSA and ML-KEM](architecture/smime-algorithms.md): `smime/keys.rs`, `smime/signatures.rs`, `smime/x25519.rs`
 - Reduce motion: `display/motion.rs` reads the system's setting and feeds `App::set_reduce_motion`, which GPUI's animations follow; spinners read `STILL`. The system's contrast setting (`system_prefers_contrast`; on Linux and the BSDs the desktop portal, then KDE's `kdeglobals` in `display/desktop_contrast.rs` or GNOME's gsettings) feeds emails' `prefers-contrast`.
 - [Inbox categories (Primary, Promotions, Social…)](architecture/inbox-categories.md): `manage/categories.rs`, `display/categories.rs`, `manage/gmail.rs`
 - [The message list's order](architecture/list-sort.md): `display/list_sort.rs`, `display/thread.rs`, `display/listed.rs`

@@ -1744,6 +1744,7 @@ sync-dns-tls-address-invalid = هذا ليس عنوان DNS عبر TLS.
 sync-dns-encrypted-unavailable = لا يمكن استخدام خدمة DNS المشفّر.
 
 sync-dns-encrypted-timed-out = لم تستجب خدمة DNS المشفّر في الوقت المحدد.
+sync-dns-service-records-unavailable = تعذّر على خدمة DNS المشفّر معرفة كيفية الوصول إلى { $host }.
 
 sync-oauth-signed-request-needs-key = تسجيل الدخول هذا يقبل الطلبات الموقّعة فقط. أدخل المفتاح الخاص للتطبيق بدل سرّ العميل.
 

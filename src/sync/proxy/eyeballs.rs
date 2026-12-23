@@ -57,23 +57,48 @@ pub(super) fn direct(
     each: Duration,
     public_only: bool,
 ) -> Result<TcpStream, Failure> {
-    let broken = || Failure::Unreachable(io::ErrorKind::Other.into());
-    let runtime = crate::sync::shared_runtime().ok_or_else(broken)?;
     let limits = Limits {
         deadline: deadline.into(),
         each,
         public_only,
     };
-    let (done, result) = std::sync::mpsc::channel();
     let host = host.to_owned();
-    runtime.spawn(async move {
-        let (events, inbox) = mpsc::unbounded_channel();
-        let answers = events.clone();
-        // Not stopped when the race ends: late answers still fill the
-        // resolver's cache (§5).
+    // Not stopped when the race ends: late answers still fill the
+    // resolver's cache (§5).
+    run(limits, move |answers| {
         dns::lookup_each(&host, port, move |answer| {
             let _ = answers.send(Event::Answer(answer));
         });
+    })
+}
+
+/// `direct`, to the first of `addresses` that answers.
+pub(super) fn direct_to(
+    addresses: Vec<SocketAddr>,
+    deadline: std::time::Instant,
+    each: Duration,
+) -> Result<TcpStream, Failure> {
+    let limits = Limits {
+        deadline: deadline.into(),
+        each,
+        public_only: false,
+    };
+    run(limits, move |answers| {
+        let _ = answers.send(Event::Answer(Answer::Both(addresses)));
+    })
+}
+
+/// The race over the answers `look_up` sends.
+fn run(
+    limits: Limits,
+    look_up: impl FnOnce(mpsc::UnboundedSender<Event<tokio::net::TcpStream>>) + Send + 'static,
+) -> Result<TcpStream, Failure> {
+    let broken = || Failure::Unreachable(io::ErrorKind::Other.into());
+    let runtime = crate::sync::shared_runtime().ok_or_else(broken)?;
+    let (done, result) = std::sync::mpsc::channel();
+    runtime.spawn(async move {
+        let (events, inbox) = mpsc::unbounded_channel();
+        look_up(events.clone());
         let won = race(
             limits,
             events,

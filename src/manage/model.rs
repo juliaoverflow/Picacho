@@ -2867,6 +2867,10 @@ pub struct Draft {
     /// for any other message.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reaction: String,
+    /// An abuse report (`manage::abuse_reports`): sent as its three parts,
+    /// `body` unused. Never kept with a draft: it is sent as it's confirmed.
+    #[serde(skip)]
+    pub abuse_report: Option<Box<crate::sync::arf::compose::AbuseReport>>,
     /// Proton and Tuta: recipients it can't be sent to encrypted otherwise
     /// read it with this password, on the service's site (Proton's
     /// Encrypt-Outside, Tuta's mailbox for outside recipients). Never kept

@@ -5,9 +5,10 @@
 //!
 //! - SCRAM-SHA-256 and SCRAM-SHA-1 (RFC 5802, 7677): the password never
 //!   crosses the wire, and the server proves it knows it too. Their -PLUS
-//!   forms also bind the exchange to the TLS connection (RFC 5929's
-//!   tls-server-end-point: a hash of the server's certificate), so a
-//!   machine in the middle with a certificate of its own can't relay it.
+//!   forms also bind the exchange to the TLS connection (`sasl_binding`:
+//!   RFC 9266's tls-exporter, or RFC 5929's tls-server-end-point, a hash
+//!   of the server's certificate), so a machine in the middle with a
+//!   certificate of its own can't relay it.
 //! - PLAIN (RFC 4616) and LOGIN: the password, inside TLS.
 //! - CRAM-MD5 (RFC 2195): a keyed hash of a challenge; only where nothing
 //!   better is offered, since it needs the server to keep the password.
@@ -33,6 +34,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
+
+#[path = "sasl_binding.rs"]
+mod channel;
+pub(crate) use channel::{Binding, signing_in};
 
 /// SCRAM iteration counts above this are refused: a hostile server could
 /// otherwise make signing in take minutes.
@@ -196,22 +201,19 @@ pub(crate) struct Credentials {
     pub(crate) secret: String,
     pub(crate) host: String,
     pub(crate) port: u16,
-    /// The TLS connection's tls-server-end-point binding (RFC 5929), for
-    /// SCRAM-PLUS; empty where unknown.
-    pub(crate) binding: Vec<u8>,
+    /// The TLS connection's channel bindings, for the -PLUS mechanisms and
+    /// NTLM; empty where unknown.
+    pub(crate) binding: Binding,
     /// The service's GSS-API name (`imap`, `pop`, `smtp`, `sieve`), for
     /// GSSAPI's `service@host`.
     pub(crate) service: &'static str,
 }
 
-/// The tls-server-end-point binding of a TLS stream, or empty.
+/// The channel bindings of a TLS stream.
 pub(crate) fn binding<S: std::io::Read + std::io::Write>(
     tls: &native_tls::TlsStream<S>,
-) -> Vec<u8> {
-    tls.tls_server_end_point()
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+) -> Binding {
+    Binding::of(tls)
 }
 
 enum State {
@@ -222,7 +224,7 @@ enum State {
     ScramFirst {
         bare: String,
         nonce: String,
-        /// The GS2 header sent ("n,," or "p=tls-server-end-point,,").
+        /// The GS2 header sent ("n,," or "p=tls-exporter,,").
         header: String,
     },
     /// SCRAM: the proof was sent; the server's signature is expected.
@@ -257,6 +259,8 @@ pub(crate) struct Exchange {
     nonce: Option<String>,
     /// GSSAPI's context, given in tests instead of the system's Kerberos.
     gss: Option<Box<dyn crate::sync::gss::Context>>,
+    /// The channel binding given, once a -PLUS mechanism has started.
+    bound: Option<channel::Kind>,
     /// Challenges answered so far (see `MAX_STEPS`).
     steps: u32,
     /// The identity to act as, when not the signed-in user's own (a shared
@@ -281,6 +285,7 @@ impl Exchange {
             state: State::Start,
             nonce: None,
             gss: None,
+            bound: None,
             steps: 0,
             authzid: String::new(),
         }
@@ -303,6 +308,31 @@ impl Exchange {
     pub(crate) fn mechanism(&self) -> Mechanism {
         self.mechanism
     }
+    /// Whom the exchange is with, for what is known of its bindings.
+    fn server(&self) -> channel::Server {
+        channel::server(&self.credentials.host, self.credentials.port)
+    }
+    /// SCRAM's and GS2's gs2-cbind-flag (RFC 5802 §7, RFC 5801 §4), choosing
+    /// the channel binding for a -PLUS mechanism.
+    fn cbind_flag(&mut self) -> Result<String> {
+        let server = self.server();
+        if self.mechanism.plus() {
+            let kind = self
+                .credentials
+                .binding
+                .choose(&server)
+                .with_context(|| t!("sync-sasl-the-connections-channel-binding-isnt-known"))?;
+            self.bound = Some(kind);
+            return Ok(format!("p={}", kind.name()));
+        }
+        let hidden = !self.credentials.binding.is_empty() && channel::known(&server).is_some();
+        Ok(if hidden { "y" } else { "n" }.to_owned())
+    }
+    /// The channel binding's data; empty without one.
+    fn bound_data(&self) -> &[u8] {
+        self.bound
+            .map_or(&[], |kind| self.credentials.binding.data(kind))
+    }
     /// The first message, for mechanisms where the client speaks first.
     /// An error is the sign-in's: a step that fails leaves the exchange
     /// failed, never done (a server answering success at once would
@@ -324,17 +354,23 @@ impl Exchange {
             !self.authzid.chars().any(char::is_control),
             t!("manage-model-the-act-as-name-cant-contain")
         );
+        // Failed until the step succeeds: an error on the way (`?`) leaves
+        // it so, and `finish` refuses it.
+        let state = std::mem::replace(&mut self.state, State::Failed);
+        let flag = match state {
+            State::Start if self.mechanism.gs2() || self.mechanism.scram().is_some() => {
+                self.cbind_flag()?
+            }
+            _ => String::new(),
+        };
         let Credentials {
             user,
             secret,
             host,
             port,
-            binding: _,
+            binding,
             service,
         } = &self.credentials;
-        // Failed until the step succeeds: an error on the way (`?`) leaves
-        // it so, and `finish` refuses it.
-        let state = std::mem::replace(&mut self.state, State::Failed);
         let (answer, next) = match (self.mechanism, state) {
             (Mechanism::Plain, State::Start) => (
                 format!("{}\0{user}\0{secret}", self.authzid).into_bytes(),
@@ -392,13 +428,9 @@ impl Exchange {
             (Mechanism::Ntlm, State::NtlmNegotiated) => {
                 let challenge = crate::sync::ews::ntlm::parse_challenge(challenge)?;
                 let identity = crate::sync::ews::ntlm::Identity::new(user, secret);
-                let bindings = (!self.credentials.binding.is_empty()).then(|| {
-                    [
-                        b"tls-server-end-point:".as_slice(),
-                        &self.credentials.binding,
-                    ]
-                    .concat()
-                });
+                let end_point = binding.end_point();
+                let bindings = (!end_point.is_empty())
+                    .then(|| [b"tls-server-end-point:".as_slice(), end_point].concat());
                 let answer = crate::sync::ews::ntlm::authenticate(
                     &identity,
                     &challenge,
@@ -416,19 +448,8 @@ impl Exchange {
                 } else {
                     format!("a={}", saslname(&self.authzid))
                 };
-                let header = if m.plus() {
-                    ensure!(
-                        !self.credentials.binding.is_empty(),
-                        t!("sync-sasl-the-connections-channel-binding-isnt-known")
-                    );
-                    format!("p=tls-server-end-point,{authzid},")
-                } else {
-                    format!("n,{authzid},")
-                };
-                let mut bindings = header.clone().into_bytes();
-                if m.plus() {
-                    bindings.extend_from_slice(&self.credentials.binding);
-                }
+                let header = format!("{flag},{authzid},");
+                let bindings = [header.as_bytes(), self.bound_data()].concat();
                 let mut context = match self.gss.take() {
                     Some(context) => context,
                     None => crate::sync::gss::start_bound(&format!("{service}@{host}"), bindings)?,
@@ -532,17 +553,7 @@ impl Exchange {
                 } else {
                     format!("a={}", saslname(&self.authzid))
                 };
-                let header = if m.plus() {
-                    ensure!(
-                        !self.credentials.binding.is_empty(),
-                        t!("sync-sasl-the-connections-channel-binding-isnt-known")
-                    );
-                    format!("p=tls-server-end-point,{authzid},")
-                } else {
-                    // Not "y,,": servers behind a TLS-ending proxy offer no
-                    // -PLUS and would refuse a client that says it could.
-                    format!("n,{authzid},")
-                };
+                let header = format!("{flag},{authzid},");
                 (
                     format!("{header}{bare}").into_bytes(),
                     State::ScramFirst {
@@ -561,10 +572,7 @@ impl Exchange {
                 },
             ) if m.scram().is_some() => {
                 let hash = m.scram().expect("a SCRAM mechanism");
-                let mut binding = header.into_bytes();
-                if m.plus() {
-                    binding.extend_from_slice(&self.credentials.binding);
-                }
+                let binding = [header.as_bytes(), self.bound_data()].concat();
                 let (answer, signature) =
                     scram_proof(hash, secret, &bare, &nonce, challenge, &binding)?;
                 (answer.into_bytes(), State::ScramFinal { signature })
@@ -574,6 +582,7 @@ impl Exchange {
                     .with_context(|| t!("sync-sasl-the-servers-scram-reply-isnt-text"))?;
                 let fields = scram_fields(text);
                 if let Some(error) = fields.iter().find(|(k, _)| *k == 'e') {
+                    channel::refused(error.1);
                     bail!(t!(
                         "sync-sasl-the-server-refused-the-sign-in",
                         error = error.1
@@ -628,7 +637,12 @@ impl Exchange {
             self.step(data)?;
         }
         match &self.state {
-            State::Done => Ok(()),
+            State::Done => {
+                if let Some(kind) = self.bound {
+                    channel::taken(self.server(), kind);
+                }
+                Ok(())
+            }
             State::ScramFinal { .. } => bail!(t!("sync-sasl-the-server-didnt-prove-it-knows")),
             _ if self.unfinished_gss() => {
                 bail!(t!("sync-sasl-the-server-accepted-the-kerberos-sign"))
@@ -782,6 +796,7 @@ fn scram_proof(
     let fields = scram_fields(server_first);
     let get = |key: char| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
     if let Some(error) = get('e') {
+        channel::refused(error);
         bail!(t!(
             "sync-sasl-the-server-refused-the-sign-in-2",
             error = error
@@ -972,7 +987,7 @@ mod tests {
             secret: secret.into(),
             host: "mail.example.com".into(),
             port: 993,
-            binding: Vec::new(),
+            binding: Binding::default(),
             service: "imap",
         }
     }
@@ -1081,7 +1096,7 @@ mod tests {
         // The same exchange as RFC 7677's, bound to a certificate hash: the
         // header names the binding, and c= carries header and hash.
         let mut c = credentials("user", "pencil");
-        c.binding = vec![0xAB; 32];
+        c.binding = Binding::for_tests(&[], &[0xAB; 32]);
         let mut x = Exchange::new(Mechanism::ScramSha256Plus, c);
         x.nonce = Some("rOprNGfwEbeRWgbNEkqO".into());
         assert_eq!(
@@ -1133,7 +1148,7 @@ mod tests {
         );
         // With channel binding the header is the binding's, with `a=`.
         let mut c = credentials("user", "pencil");
-        c.binding = vec![7; 32];
+        c.binding = Binding::for_tests(&[], &[7; 32]);
         let mut x = Exchange::new(Mechanism::ScramSha256Plus, c).acting_as("shared");
         x.nonce = Some("abc".into());
         assert_eq!(
@@ -1222,7 +1237,7 @@ mod tests {
     #[test]
     fn ntlm_answers_its_challenge_bound_to_the_channel() -> Result<()> {
         let mut c = credentials("CORP\\ana", "secret");
-        c.binding = vec![7; 32];
+        c.binding = Binding::for_tests(&[], &[7; 32]);
         let mut x = Exchange::new(Mechanism::Ntlm, c);
         let negotiate = x.initial()?.unwrap();
         assert!(negotiate.starts_with(b"NTLMSSP\0\x01\0\0\0"));
@@ -1349,7 +1364,7 @@ mod tests {
         x.finish(None)?;
         // With a binding and an authorization identity: their header.
         let mut c = credentials("ana", "");
-        c.binding = vec![9; 32];
+        c.binding = Binding::for_tests(&[], &[9; 32]);
         let mut x = Exchange::new(Mechanism::Gs2Krb5Plus, c).acting_as("shared");
         x.gss = Some(Box::new(Framed(framed.clone(), true)));
         assert_eq!(

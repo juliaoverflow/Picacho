@@ -496,21 +496,25 @@ async fn found<E>(
         .collect()
 }
 
-/// Web clients' lookups (`proxy::http_client_for`), through `lookup`,
-/// with the endpoints a name's HTTPS records name first (`svcb`).
+/// Web clients' lookups (`proxy::http_client_for`): where the connection was
+/// planned (`trust::ech`), the addresses it is to use, else through
+/// `lookup`, with the endpoints a name's HTTPS records name first (`svcb`).
 pub(crate) struct Resolver;
 impl reqwest::dns::Resolve for Resolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let found = tokio::task::spawn_blocking(move || svcb::lookup_web(&host)).await??;
+            let found = match crate::sync::trust::ech::planned(&host) {
+                Some(addresses) => addresses,
+                None => tokio::task::spawn_blocking(move || svcb::lookup_web(&host)).await??,
+            };
             Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
         })
     }
 }
 
 #[path = "dns_svcb.rs"]
-mod svcb;
+pub(crate) mod svcb;
 
 #[cfg(test)]
 #[path = "dns_tests.rs"]

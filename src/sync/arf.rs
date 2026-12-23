@@ -6,7 +6,11 @@
 //! and the source port from RFC 6692).
 //! Postmasters get these through feedback loops; the reader shows what one
 //! says above its text, with the reported message's headers.
+//!
+//! `compose` writes one, for a message the person reports (RFC 6650).
 use mailparse::ParsedMail;
+
+pub(crate) mod compose;
 
 /// The longest any text read from a report is kept.
 const MAX_TEXT: usize = 255;
@@ -197,7 +201,15 @@ pub(crate) fn parse_fields(body: &[u8]) -> Option<FeedbackReport> {
             }
             "user-agent" => report.user_agent = text(v),
             "reporting-mta" => report.reporting_mta = text(value(v)),
-            "source-ip" => report.source_ip = text(v),
+            // §3.2: an address literal, `IPv6:` before an IPv6 address.
+            "source-ip" => {
+                let ip = v.trim();
+                let bare = ip
+                    .get(..5)
+                    .filter(|tag| tag.eq_ignore_ascii_case("IPv6:"))
+                    .map_or(ip, |_| &ip[5..]);
+                report.source_ip = text(bare.to_owned());
+            }
             "source-port" => report.source_port = v.trim().parse().ok(),
             "arrival-date" | "received-date" => report.arrival_date = text(v),
             "incidents" => report.incidents = v.trim().parse().ok(),

@@ -460,6 +460,9 @@ fn build_message(
     if !d.reaction.is_empty() {
         return reaction::message(builder, &d.reaction);
     }
+    if let Some(report) = &d.abuse_report {
+        return crate::sync::arf::compose::message(builder, report);
+    }
     // Plain text as format=flowed (RFC 3676): long paragraphs reflow on
     // narrow screens instead of breaking mid-sentence.
     // A formatted body's `file:` pictures read as their alt text there:
@@ -1310,9 +1313,9 @@ impl std::error::Error for BurlRefused {}
 /// A stream whose reads may be told to wait longer than usual.
 trait Patience {
     fn wait_for(&mut self, wait: Option<Duration>);
-    /// The TLS channel binding (SCRAM-PLUS), where the stream is TLS.
-    fn binding(&self) -> Vec<u8> {
-        Vec::new()
+    /// The TLS channel bindings (SCRAM-PLUS), where the stream is TLS.
+    fn binding(&self) -> sasl::Binding {
+        sasl::Binding::default()
     }
     /// More of a transfer the caller bounds itself arrived (`odmr`): the
     /// stream's own budget for one reply starts again.
@@ -1333,7 +1336,7 @@ impl Patience for native_tls::TlsStream<Wire> {
     fn received(&mut self) {
         self.get_mut().replenish()
     }
-    fn binding(&self) -> Vec<u8> {
+    fn binding(&self) -> sasl::Binding {
         sasl::binding(self)
     }
 }
@@ -1831,7 +1834,7 @@ pub(crate) fn check_server(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<()> {
-    let (mut session, _) = open(endpoint, secret, tls)?;
+    let (mut session, _) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     let _ = session.command("QUIT");
     Ok(())
 }
@@ -2377,7 +2380,7 @@ pub(crate) fn request_queue_run(
                 .all(|c| c.is_ascii_alphanumeric() || "-.@#".contains(c)),
         t!("sync-smtp-thats-not-a-domain-name")
     );
-    let (mut session, limits) = open(endpoint, secret, tls)?;
+    let (mut session, limits) = sasl::signing_in(|| open(endpoint, secret, tls))?;
     ensure!(
         limits.etrn,
         t!(

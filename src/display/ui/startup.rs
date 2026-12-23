@@ -1277,6 +1277,7 @@ impl MailApp {
             draft_synced: HashMap::new(),
             label_input,
             redirect,
+            abuse_report: Default::default(),
             patch_series,
             ask_inbox,
             mailbox_acl,

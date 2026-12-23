@@ -66,6 +66,8 @@ pub mod retention;
 #[path = "server_thread.rs"]
 pub mod server_thread;
 pub use remote_search::ServerResults;
+#[path = "abuse_reports.rs"]
+pub mod abuse_reports;
 #[path = "android_bridge.rs"]
 pub mod android_bridge;
 #[path = "archive.rs"]
@@ -7452,7 +7454,7 @@ impl Backend {
             .unwrap_or_default();
         let ring = self.keyring();
         if d.smime || !ring.has_own() {
-            return Ok(self.certificates().has_own(&me).then_some((me, true)));
+            return Ok(self.certificates().can_seal_to(&me).then_some((me, true)));
         }
         Ok(ring.own_public(&me).is_some().then_some((me, false)))
     }

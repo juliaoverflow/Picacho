@@ -37,10 +37,11 @@
 //! own (`set_managed_authorities`): trusted beside the profile's, shown in
 //! Settings, never saved in the database nor removable there.
 mod cert;
+pub(crate) mod ech;
 mod http;
 mod probe;
 #[cfg(test)]
-mod tests;
+pub(in crate::sync) mod tests;
 
 pub use cert::{CertInfo, normalize_host, read_certificates, valid_host};
 pub(crate) use http::{
@@ -585,6 +586,7 @@ pub fn smime_roots() -> Vec<openssl::x509::X509> {
 fn base_builder() -> native_tls::TlsConnectorBuilder {
     let mut builder = native_tls::TlsConnector::builder();
     builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
+    builder.encrypted_hello(ech::hello);
     builder
 }
 
@@ -711,6 +713,9 @@ pub enum TlsError {
         port: u16,
         bogus: bool,
     },
+    /// The server refused Encrypted ClientHello, and nothing it said could
+    /// be acted on (`ech`).
+    EncryptedHello { host: String },
 }
 
 impl std::fmt::Display for TlsError {
@@ -730,6 +735,9 @@ impl std::fmt::Display for TlsError {
                 found = found.as_str()
             )),
             Self::NoCertificate => f.write_str(t!("trust-no-certificate")),
+            Self::EncryptedHello { host } => {
+                f.write_str(&t!("trust-encrypted-hello-refused", host = host.as_str()))
+            }
             Self::Dane { host, port, bogus } => f.write_str(&if *bogus {
                 t!(
                     "trust-dane-records-bogus",
@@ -1041,6 +1049,19 @@ impl Tls {
         S: Read + Write + std::fmt::Debug + 'static,
     {
         connect_as(&self.base, self.client(), host, port, upgrade, stream)
+    }
+    /// `connect` to a web server not reached through reqwest (a WebSocket),
+    /// over a connection of its own made as a web client's would be: hiding
+    /// the server's name where its records say how (`ech`). `None` where
+    /// they don't: the caller then connects as to any server. Blocks.
+    pub(crate) fn connect_hidden(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Option<Result<native_tls::TlsStream<std::net::TcpStream>>> {
+        ech::connect_blocking(host, port, &self.base, |stream| {
+            self.connect(host, port, Upgrade::None, stream)
+        })
     }
 }
 

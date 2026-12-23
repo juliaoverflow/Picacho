@@ -355,6 +355,7 @@ impl MailApp {
                 }
                 entries.extend(self.control_entries(m));
                 entries.extend(self.block_entry(m));
+                entries.extend(self.abuse_report_entry(m));
                 if !m.from.is_empty() {
                     entries.push(Entry::Separator);
                     entries.extend(self.sender_picture_entries(m));

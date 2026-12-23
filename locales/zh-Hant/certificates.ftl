@@ -21,6 +21,7 @@ trust-hint-settings = 若要信任它，請前往「設定 → 網路 → 憑證
 trust-exception-mismatch = { $host }:{ $port } 顯示的憑證與你先前為它信任的憑證不同（SHA-256 { $found }）。如果伺服器的憑證已更換，請在「設定 → 網路 → 憑證」中重新檢查。
 trust-exception-unverifiable-with-client-certificate = 你的用戶端憑證只會傳送給事先通過驗證的伺服器，而 { $host } 的憑證是以例外方式信任，無法單獨驗證（已過期，或不是自行簽署）；因此未連線。請索取可通過驗證的憑證，或在「設定 → 網路 → 憑證」中新增簽發該憑證的機構。
 trust-no-certificate = 伺服器未提供任何憑證。
+trust-encrypted-hello-refused = { $host } 拒絕了隱藏其名稱的連線（Encrypted Client Hello）。
 trust-certificate-changed = { $host } 在第二次連線時顯示了不同的憑證；請再試一次
 trust-unknown-destination = Picacho 無法判斷這個連線是要連到哪個伺服器
 trust-handshake-failed = 無法建立安全連線：{ $error }

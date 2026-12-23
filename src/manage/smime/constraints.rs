@@ -22,6 +22,8 @@ use x509_parser::extensions::GeneralName;
 /// X509_V_ERR_EXCLUDED_VIOLATION.
 const PERMITTED_VIOLATION: c_int = 47;
 const EXCLUDED_VIOLATION: c_int = 48;
+/// x509_vfy.h's X509_V_ERR_INVALID_PURPOSE.
+const INVALID_PURPOSE: c_int = 26;
 
 // Not in openssl-sys; libcrypto, which openssl-sys links, has them.
 unsafe extern "C" {
@@ -34,22 +36,41 @@ unsafe extern "C" {
     fn X509_STORE_CTX_set_default(ctx: *mut c_void, name: *const c_char) -> c_int;
 }
 
-/// Lets through a name constraint violation at the certificate being
-/// verified (depth 0), and nothing else: `within` checks those names.
-unsafe extern "C" fn constraints_checked_later(ok: c_int, ctx: *mut c_void) -> c_int {
-    if ok == 0 {
-        // SAFETY: OpenSSL calls this with the context being verified.
-        let (error, depth) = unsafe {
-            (
-                X509_STORE_CTX_get_error(ctx),
-                X509_STORE_CTX_get_error_depth(ctx),
-            )
-        };
-        if depth == 0 && matches!(error, PERMITTED_VIOLATION | EXCLUDED_VIOLATION) {
-            return 1;
-        }
+/// Whether the error OpenSSL stopped at is one of `errors`, at the
+/// certificate being verified (depth 0) and not one above it.
+///
+/// # Safety
+/// `ctx` is the X509_STORE_CTX a verify callback was called with.
+unsafe fn at_the_certificate(ctx: *mut c_void, errors: &[c_int]) -> bool {
+    // SAFETY: as the caller promises.
+    unsafe {
+        X509_STORE_CTX_get_error_depth(ctx) == 0 && errors.contains(&X509_STORE_CTX_get_error(ctx))
     }
-    ok
+}
+
+/// Lets through a name constraint violation at the certificate being
+/// verified, and nothing else: `within` checks those names.
+unsafe extern "C" fn constraints_checked_later(ok: c_int, ctx: *mut c_void) -> c_int {
+    // SAFETY: OpenSSL calls this with the context being verified.
+    let later = unsafe { at_the_certificate(ctx, &[PERMITTED_VIOLATION, EXCLUDED_VIOLATION]) };
+    c_int::from(ok != 0 || later)
+}
+
+/// Lets through the certificate's own purpose: OpenSSL's signing one isn't
+/// asked for, and its encrypting one wants keyEncipherment, where RFC 8410
+/// §5 and RFC 5753 have an X25519 or EC certificate say keyAgreement.
+/// `verified_chain` checked it.
+unsafe extern "C" fn purpose_checked_here(ok: c_int, ctx: *mut c_void) -> c_int {
+    // SAFETY: OpenSSL calls this with the context being verified.
+    let ours = unsafe { at_the_certificate(ctx, &[INVALID_PURPOSE]) };
+    c_int::from(ok != 0 || ours)
+}
+
+/// Both of the above.
+unsafe extern "C" fn constraints_and_purpose(ok: c_int, ctx: *mut c_void) -> c_int {
+    let checked = [PERMITTED_VIOLATION, EXCLUDED_VIOLATION, INVALID_PURPOSE];
+    // SAFETY: OpenSSL calls this with the context being verified.
+    c_int::from(ok != 0 || unsafe { at_the_certificate(ctx, &checked) })
 }
 
 /// What a certificate is verified for, as CMS_verify and CMS_encrypt do.
@@ -62,8 +83,10 @@ pub(super) enum Purpose {
 impl Purpose {
     fn name(self) -> &'static std::ffi::CStr {
         match self {
-            Self::Sign => c"smime_sign",
-            Self::Encrypt => c"smime_encrypt",
+            // OpenSSL 3.0 has no "smime_encrypt" to look up. Above
+            // the certificate itself, whose own purpose isn't left to
+            // OpenSSL (`purpose_checked_here`), the two ask the same.
+            Self::Sign | Self::Encrypt => c"smime_sign",
         }
     }
 }
@@ -97,8 +120,16 @@ pub(super) fn verify_with<T>(
                 {
                     return Err(ErrorStack::get());
                 }
-                if international {
-                    X509_STORE_CTX_set_verify_cb(raw, Some(constraints_checked_later));
+                let encrypting = matches!(purpose, Some(Purpose::Encrypt));
+                let lenient: Option<unsafe extern "C" fn(c_int, *mut c_void) -> c_int> =
+                    match (international, encrypting) {
+                        (true, true) => Some(constraints_and_purpose),
+                        (true, false) => Some(constraints_checked_later),
+                        (false, true) => Some(purpose_checked_here),
+                        (false, false) => None,
+                    };
+                if lenient.is_some() {
+                    X509_STORE_CTX_set_verify_cb(raw, lenient);
                 }
             }
             then(c)
@@ -108,13 +139,17 @@ pub(super) fn verify_with<T>(
 
 /// `cert`'s chain, verified against `store` for `purpose` with its names
 /// within every authority's constraints (RFC 5280 §4.2.1.10, RFC 9598 §6);
-/// `None` where it doesn't verify.
+/// `None` where it doesn't verify. For encrypting, `cert`'s own key usage
+/// is checked by `profile::for_encrypting`.
 pub(super) fn verified_chain(
     store: &X509StoreRef,
     cert: &X509,
     untrusted: &[X509],
     purpose: Purpose,
 ) -> Option<Vec<X509>> {
+    if matches!(purpose, Purpose::Encrypt) && !super::profile::for_encrypting(cert) {
+        return None;
+    }
     let chain = verify_with(store, cert, untrusted, Some(purpose), |c| {
         let ok = c.verify_cert()?;
         Ok(ok.then(|| {
