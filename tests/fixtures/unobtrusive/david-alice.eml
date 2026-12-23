@@ -1,0 +1,35 @@
+Content-Type: multipart/mixed; boundary="a21"
+MIME-Version: 1.0
+From: David Deluxe <david@openpgp.example>
+To: Alice Lovelace <alice@openpgp.example>
+Subject: Checking in
+Date: Fri, 02 May 2025 13:01:07 -0400
+Message-ID: <uosig-1@openpgp.example>
+
+--a21
+Sig: t=p; b=wpIGABsIAAAAKSIhBkGZ2eqmaCp41aU09iv3YiKlTk3rx4Xb
+ 5qbFs0WGAm/iBQJoFPpTAAAACgkQQZnZ6qZoKnhDIRA9tgkt50eA1ckzilm
+ 9KndQt3t4iYlab66bvtP+kP9D7zaNzvC1vE+B6jPY1gUBOQMyF5CK3yC/xZ
+ Ol2ww+x8Y3PZ7OpZ1dPUlshDL5gA7ZAw==
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+From: David Deluxe <david@openpgp.example>
+To: Alice Lovelace <alice@openpgp.example>
+Subject: Checking in
+Date: Fri, 02 May 2025 13:01:07 -0400
+Message-ID: <uosig-1@openpgp.example>
+Content-Type: text/plain; charset="us-ascii"; hp="clear"
+
+Alice!
+
+So good to see you earlier.
+
+I hope you will have a chance to check out
+our new website: https://openpgp.example/
+and tell me what you think.
+
+All the best,
+
+David
+
+--a21--

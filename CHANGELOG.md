@@ -21,6 +21,9 @@ same version in `Cargo.toml`.
   a filter can keep mail out of the way until a time of day, on the days you
   choose. With a folder too, the mail comes back there. Scripts written by
   hand can use it as well.
+- **Signatures that other apps don't show as an attachment.** Picacho reads
+  OpenPGP and S/MIME mail signed the new "unobtrusive" way. A signature that
+  doesn't check out counts as none, so such mail shows as unsigned.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you

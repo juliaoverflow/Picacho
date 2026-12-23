@@ -1,0 +1,54 @@
+Content-Type: multipart/mixed; boundary="0cd"
+MIME-Version: 1.0
+From: Alice Lovelace <alice@openpgp.example>
+To: David Deluxe <david@openpgp.example>
+Subject: Re: Checking in
+Date: Thu, 08 May 2025 18:41:05 -0400
+Message-ID: <uosig-3@openpgp.example>
+In-Reply-To: <uosig-2@openpgp.example>
+References: <uosig-2@openpgp.example>
+
+--0cd
+Sig: t=p; b=wnUEABYKAB0WIQTrhbtfozp14V6UTmPyMVUMT0fjjgUCaB0z
+ AQAKCRDyMVUMT0fjjtCJAQCLvEeDH/grJ9szJTEPumRz0lvQm1f3GHNuTnS
+ W9+SV/wD/YpPK4oMy2Cbrzo9JagpO4uxXkbCWQIHI9HFlwkz8Hg0=
+Sig: t=p; b=wogGABsIAAAAKSIhBuRqR5oGQqpTb/U1uxxDl7NeiBI/TgFl
+ Z9LvdROjBBHyBYJp1PpIAAAAAMXUEJmS8XYBIAZAiRxhUsVSePxF7QMK9CA
+ V/4u2hOAfg/z5Tg/p9B8TB9ydm81DI/+ltru4grSnvFL2JKYMrdOxVMY40u
+ NugvrgF+YyAGHahkMN
+MIME-Version: 1.0
+From: Alice Lovelace <alice@openpgp.example>
+To: David Deluxe <david@openpgp.example>
+Subject: Re: Checking in
+Date: Thu, 08 May 2025 18:41:05 -0400
+Message-ID: <uosig-3@openpgp.example>
+In-Reply-To: <uosig-2@openpgp.example>
+References: <uosig-2@openpgp.example>
+Content-Type: multipart/alternative; boundary="97a"; hp="clear"
+
+--97a
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+Hey David,
+
+Also, please spell my name correctly in the
+website's acknowledgements section.
+
+Kind regards,
+Alice
+
+--97a
+Content-Type: text/html; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+<html><head></head><body><p>Hey David,</p>
+<p>Also, please spell my name correctly in the
+website's acknowledgements section.</p>
+<p>Kind regards,
+Alice</p></body></html>
+--97a--
+
+--0cd--

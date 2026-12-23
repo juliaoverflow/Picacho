@@ -251,6 +251,7 @@ pub mod typeset;
 /// desktop's UnifiedPush distributor, over D-Bus.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod unified_push;
+pub(crate) mod unobtrusive;
 /// The optional encrypted database: its key and the keychain entry it's in.
 pub mod vault;
 /// The database's key wrapped by security keys (their hmac-secret).

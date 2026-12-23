@@ -38,6 +38,8 @@ Keys, certificates, signing, encrypting, reading protected mail.
     Some certificates, usually short-lived ones, say that their authority publishes no revocation (RFC 9608): nothing is looked up for those, **Check sender** says so, and they pass a rule that wants revocation checked.
     One that says so and still names a place to check, or belongs to an authority, isn't valid: it neither signs nor encrypts.
   - Reading: PGP/MIME (`multipart/encrypted`, `multipart/signed`) and S/MIME (`application/pkcs7-mime` enveloped or signed data, `multipart/signed` with `pkcs7-signature`) mail is decrypted with your keys, its readable content held in memory only, as Pinal Mail's is.
+    Unobtrusive signatures (`multipart/mixed` whose one part starts with `Sig` fields) are read too, OpenPGP and S/MIME.
+    One that doesn't check out, or whose key you don't have, isn't mentioned: the mail shows as unsigned. Picacho doesn't sign mail this way.
     Mail GnuPG encrypts in LibrePGP's format (OCB) opens too. Mail you send never uses it.
     Keys only GnuPG makes work too: version 5 keys (Ed448 and X448 among them) and GnuPG 2.5's Kyber keys, with X25519, X448 or Brainpool P-256 and P-384.
     Signatures by them are checked, mail to them opens, and mail you send is encrypted to one where its owner has no other key here.

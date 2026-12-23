@@ -1467,7 +1467,7 @@ pub fn open_checking_revocation(
 const MAX_LAYERS: usize = 4;
 
 /// `open`, with signatures checked against `store`.
-fn open_with(raw: &[u8], certs: &Certificates, store: &X509StoreRef) -> Option<Opened> {
+pub(crate) fn open_with(raw: &[u8], certs: &Certificates, store: &X509StoreRef) -> Option<Opened> {
     open_checked(raw, certs, store, None)
 }
 
@@ -1491,16 +1491,18 @@ fn open_checked(
     );
     let is_signed = outer_kind.starts_with("multipart/signed;application/")
         && outer_kind.contains("pkcs7-signature");
-    if !is_enveloped && !is_signed {
-        return None;
-    }
-    let (_, outer) = split(raw);
-    let mut current = raw.to_vec();
+    let known = certs.known();
     let mut verdict = Verdict::default();
     let mut signer = None;
+    let mut current = raw.to_vec();
+    if !is_enveloped && !is_signed {
+        (current, signer) = open_unobtrusive(raw, store, crls, &known, &mut verdict)?;
+    }
+    let (_, outer) = split(raw);
     let mut compressed = false;
-    let known = certs.known();
-    for _ in 0..MAX_LAYERS {
+    // What an unobtrusive signature is over isn't a layer (§4.1.1).
+    let layers = if signer.is_some() { 0 } else { MAX_LAYERS };
+    for _ in 0..layers {
         let (k, _) = kind(&current)?;
         let (content, found) = if matches!(
             k.as_str(),
@@ -1621,6 +1623,46 @@ fn open_checked(
         readable.extend_from_slice(&current);
     }
     Some((readable, verdict, signer))
+}
+
+/// The part `raw`'s unobtrusive signatures are over (`unobtrusive`), and the
+/// certificate of one that is good and made for its From address, noted in
+/// `verdict`. `None` where none is: it's unsigned mail.
+fn open_unobtrusive(
+    raw: &[u8],
+    store: &X509StoreRef,
+    crls: Option<&X509StoreRef>,
+    known: &[X509],
+    verdict: &mut Verdict,
+) -> Option<(Vec<u8>, Option<X509>)> {
+    let found = crate::manage::unobtrusive::find(raw)?;
+    for signature in found.cms.iter().take(MAX_SIGNERS) {
+        let Some(der) = CmsContentInfo::from_der(signature)
+            .and_then(|cms| cms.to_der())
+            .ok()
+        else {
+            continue;
+        };
+        // §5.7: the signature is detached.
+        let detached = der::SignedData::parse(&der).is_ok_and(|s| matches!(s.content(), Ok(None)));
+        if !detached {
+            continue;
+        }
+        let Some((_, signers)) = check_signers(&der, Some(&found.signed), store, crls, known)
+        else {
+            continue;
+        };
+        let (signature, cert) = overall(&signers, raw);
+        if !matches!(signature, Signature::Good(_)) || cert.is_none() {
+            continue;
+        }
+        verdict.capabilities = capabilities::of_signers(&der, &signers);
+        note_certificates(verdict, &der, &signers, store, known);
+        verdict.signature = signature;
+        verdict.signers = signers.into_iter().map(|(s, _)| s).collect();
+        return Some((found.signed, cert));
+    }
+    None
 }
 
 /// Decrypts a DER EnvelopedData (RFC 5652 §6) or AuthEnvelopedData (RFC

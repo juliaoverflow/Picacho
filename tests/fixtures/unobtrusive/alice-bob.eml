@@ -1,0 +1,52 @@
+Content-Type: multipart/mixed; boundary="5d6"
+MIME-Version: 1.0
+From: Alice Lovelace <alice@openpgp.example>
+To: Bob Babbage <bob@openpgp.example>
+Subject: This is a Test
+Date: Thu, 01 May 2025 22:16:15 -0400
+Message-ID: <uosig-0@openpgp.example>
+
+--5d6
+Sig: t=p; b=wnUEABYKAB0WIQTrhbtfozp14V6UTmPyMVUMT0fjjgUCaBQq
+ 7wAKCRDyMVUMT0fjjr+3AP4nGDsaptk9I6EePoXftyevyH6luB2aSAzrD8o
+ xQVNWDQD/VQ/s85C3v6SAxtFDcBsn2H32Hd/yW5BsDx62gmpL7Aw=
+MIME-Version: 1.0
+From: Alice Lovelace <alice@openpgp.example>
+To: Bob Babbage <bob@openpgp.example>
+Subject: This is a Test
+Date: Thu, 01 May 2025 22:16:15 -0400
+Message-ID: <uosig-0@openpgp.example>
+Content-Type: multipart/alternative; boundary="913"; hp="clear"
+
+--913
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+Hi Bob,
+
+This is Alice.  I need you to:
+
+- read this message
+- reply to it
+- delete it promptly.
+
+Thanks,
+Alice
+--913
+Content-Type: text/html; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+<html><head></head><body><p>Hi Bob,</p>
+<p>This is Alice.  I need you to:</p>
+<ul>
+<li>read this message</li>
+<li>reply to it</li>
+<li>delete it promptly.</li>
+</ul>
+<p>Thanks,
+Alice</p></body></html>
+--913--
+
+--5d6--

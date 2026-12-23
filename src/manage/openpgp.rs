@@ -36,7 +36,7 @@ pub mod v5;
 mod v6;
 pub use autocrypt::{Peer, Recommendation, key_fingerprint, peer_preference_key, usable_key_for};
 /// RFC 9788 §4.4.2's From comparison, shared with S/MIME.
-pub(crate) use protected::from_mismatch;
+pub(crate) use protected::{from_mismatch, same_address};
 use usable::Encrypts;
 
 /// The keychain entry holding the keyring.
@@ -1427,9 +1427,18 @@ fn check(
 /// where one is inside another (see `nested`). Returns the readable
 /// message, with its outer headers, and what was found; `None` when the
 /// message has no OpenPGP protection, can't be decrypted, or has more
-/// layers than `nested::MAX_NESTING`.
+/// layers than `nested::MAX_NESTING`. An unobtrusive signature is found
+/// only where one is good.
 pub fn open(raw: &[u8], ring: &Keyring) -> Option<(Vec<u8>, Verdict)> {
-    let (readable, mut verdict) = nested::open_layers(raw, ring, &mut 0)?;
+    let unobtrusive =
+        crate::manage::unobtrusive::find(raw).filter(|found| !found.openpgp.is_empty());
+    let layers = |ring: &Keyring| {
+        unobtrusive
+            .as_ref()
+            .and_then(|found| open_unobtrusive(raw, found, ring))
+            .or_else(|| nested::open_layers(raw, ring, &mut 0))
+    };
+    let (readable, mut verdict) = layers(ring)?;
     // A good signature counts only if it holds without the keys that came
     // in mail alone and were never checked: a message can carry its own
     // Autocrypt key for the address it forges.
@@ -1442,13 +1451,48 @@ pub fn open(raw: &[u8], ring: &Keyring) -> Option<(Vec<u8>, Verdict)> {
         && unconfirmed_named(ring, who)
         && let Some(confirmed) = ring.without_unconfirmed()
         && !matches!(
-            nested::open_layers(raw, &confirmed, &mut 0).map(|(_, v)| v.signature),
+            layers(&confirmed).map(|(_, v)| v.signature),
             Some(Signature::Good(_))
         )
     {
         verdict.signature = Signature::Unconfirmed(who.clone());
     }
     Some((readable, verdict))
+}
+
+/// `raw` as the part its unobtrusive signatures are over, where one of them
+/// was made by a key for its From address (§6.2, §6.3 of the draft). `None`
+/// otherwise: it's unsigned mail.
+fn open_unobtrusive(
+    raw: &[u8],
+    found: &crate::manage::unobtrusive::Unobtrusive,
+    ring: &Keyring,
+) -> Option<(Vec<u8>, Verdict)> {
+    use pgp::packet::{Packet, PacketParser, SignatureType};
+    let from = from_address(raw)?;
+    let public = ring.public_keys();
+    let signature = found
+        .openpgp
+        .iter()
+        .flat_map(|bytes| PacketParser::new(&bytes[..]))
+        .take(signers::MAX_SIGNATURES)
+        .filter_map(|packet| match packet {
+            Ok(Packet::Signature(s))
+                if matches!(s.typ(), Some(SignatureType::Binary | SignatureType::Text)) =>
+            {
+                Some(s)
+            }
+            _ => None,
+        })
+        .map(|s| signers::verdict(&s, &public, Some(&from), |v| v.verifies(&s, &found.signed)))
+        .find(|verdict| matches!(verdict, Signature::Good(_)))?;
+    Some((
+        shown(&outer_headers(raw), &found.signed),
+        Verdict {
+            signature,
+            ..Verdict::default()
+        },
+    ))
 }
 
 /// One PGP/MIME layer of `open`: the OpenPGP message inside it unwrapped

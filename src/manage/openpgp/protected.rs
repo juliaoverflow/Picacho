@@ -339,7 +339,7 @@ fn first_address(head: &str, name: &str) -> Option<String> {
 /// RFC 9788 §4.4.5: whether two addr-specs match: the domains as ASCII
 /// (IDNA A-labels) compared case-insensitively, then the local parts,
 /// case-insensitively.
-fn same_address(a: Option<&str>, b: Option<&str>) -> bool {
+pub(crate) fn same_address(a: Option<&str>, b: Option<&str>) -> bool {
     let ascii = |address: &str| -> Option<(String, String)> {
         let (local, domain) = address.trim().rsplit_once('@')?;
         let domain = idna::domain_to_ascii(domain).ok()?;

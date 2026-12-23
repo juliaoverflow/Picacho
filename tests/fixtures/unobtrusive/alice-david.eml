@@ -1,0 +1,66 @@
+Content-Type: multipart/mixed; boundary="3e4"
+MIME-Version: 1.0
+From: Alice Lovelace <alice@openpgp.example>
+To: David Deluxe <david@openpgp.example>
+Subject: Re: Checking in
+Date: Fri, 02 May 2025 17:03:35 -0400
+Message-ID: <uosig-2@openpgp.example>
+In-Reply-To: <uosig-1@openpgp.example>
+References: <uosig-1@openpgp.example>
+
+--3e4
+Sig: t=p; b=wnUEABYKAB0WIQTrhbtfozp14V6UTmPyMVUMT0fjjgUCaBUz
+ JwAKCRDyMVUMT0fjjmnRAQDKnIfyPyvE2lVlVOQl+H99TK+VFCvBaTZyTAV
+ xnKgJ1gEAjVDQ3idx4Z4wSN+pLhWS1LdpVbWdH7mW58gS0GBz5AM=
+MIME-Version: 1.0
+From: Alice Lovelace <alice@openpgp.example>
+To: David Deluxe <david@openpgp.example>
+Subject: Re: Checking in
+Date: Fri, 02 May 2025 17:03:35 -0400
+Message-ID: <uosig-2@openpgp.example>
+In-Reply-To: <uosig-1@openpgp.example>
+References: <uosig-1@openpgp.example>
+Content-Type: multipart/mixed; boundary="d64"; hp="clear"
+
+--d64
+Content-Type: multipart/alternative; boundary="f4f"
+MIME-Version: 1.0
+
+--f4f
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+Hi David,
+
+I think the attached logo might look good
+on the website.
+
+Thanks,
+Alice
+
+--f4f
+Content-Type: text/html; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+<html><head></head><body><p>Hi David,</p>
+<p>I think the attached logo might look good
+on the website.</p>
+<p>Thanks,
+Alice</p></body></html>
+--f4f--
+
+--d64
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-Disposition: inline; filename="logo.png"
+
+iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAAcElEQVR42uVTOxbA
+MAgS739nO3TpRw20dqpbfARQEjOywiwYnCtkDKnbcLk66sqlT+zt9cidkE+6KwkZ
+sgrzfcqVMpL2jo0447gYDpeArk+OnJHkIhAfTPRicihAf5YJrw7vjv0ZWRWM/uli
+vdPf1QZ2kDD9xppd8wAAAABJRU5ErkJggg==
+
+--d64--
+
+--3e4--
