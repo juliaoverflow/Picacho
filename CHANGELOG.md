@@ -16,7 +16,8 @@ same version in `Cargo.toml`.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you
-  turn it on.
+  turn it on. For Exchange it asks once you turn on **Sign in with your
+  organization**, and fills the service in.
 - **Complain to senders that ask for it.** Some senders name an address for
   complaints (CFBL-Address, RFC 9477). Where the message's signatures prove
   it's theirs, Report Abuse offers it. By default the sender gets only the

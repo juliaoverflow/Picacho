@@ -123,24 +123,29 @@ impl MailApp {
             })
             .collect();
         let mut subscriptions = vec![];
-        for state in &form {
-            subscriptions.push(cx.subscribe_in(state, window, |this, _, event, w, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let action = if let Some(Modal::Reconnect(id)) = &this.modal {
-                        Action::SubmitReconnect(id.clone())
-                    } else if let Some(Modal::PassSignIn(id)) = &this.modal {
-                        Action::SubmitPassSignIn(id.clone())
-                    } else if this.pass_form_active() {
-                        // Signing in to Proton Pass, in Forwarding settings.
-                        Action::ConnectForwarding
-                    } else if this.step == Step::Email {
-                        Action::Discover
-                    } else {
-                        Action::SubmitAccount
-                    };
-                    this.handle(action, w, cx);
-                }
-            }));
+        for (i, state) in form.iter().enumerate() {
+            subscriptions.push(
+                cx.subscribe_in(state, window, move |this, _, event, w, cx| {
+                    if i == EMAIL && matches!(event, InputEvent::Blur) {
+                        this.find_exchange_issuer(w, cx);
+                    }
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        let action = if let Some(Modal::Reconnect(id)) = &this.modal {
+                            Action::SubmitReconnect(id.clone())
+                        } else if let Some(Modal::PassSignIn(id)) = &this.modal {
+                            Action::SubmitPassSignIn(id.clone())
+                        } else if this.pass_form_active() {
+                            // Signing in to Proton Pass, in Forwarding settings.
+                            Action::ConnectForwarding
+                        } else if this.step == Step::Email {
+                            Action::Discover
+                        } else {
+                            Action::SubmitAccount
+                        };
+                        this.handle(action, w, cx);
+                    }
+                }),
+            );
         }
         subscriptions.extend([cx.subscribe_in(&search, window, |this, _, event, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {

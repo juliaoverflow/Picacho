@@ -972,7 +972,8 @@ That is the flow Picacho takes:
   Once the form shows, `https://<domain>/.well-known/webfinger` is asked for `resource=acct:<address>` and `rel=http://openid.net/specs/connect/1.0/issuer`, 5 seconds at most, 64 KiB, three requests with redirects, HTTPS and the internet only, never again over HTTP.
   The answer counts if its `subject` or one of its `aliases` is the address, as an `acct:` or `mailto:` URI; one without either is refused, though RFC 7033 only recommends `subject`.
   The first link of that relation whose `href` is sound is taken: https, a public host name, no user name, query or fragment (Discovery §3), 512 bytes at most.
-  It is only offered, with its address shown and the password still asked for. Turned on, it signs in as any issuer does, its metadata checked as above. A late answer never replaces an issuer that's there, nor reaches a form for another address.
+  Exchange's form has no lookup before it: its domain is asked once the person turns the organization's sign-in on, with no issuer typed and none in the policy, and the answer goes in the issuer's field (`MailApp::find_exchange_issuer`).
+  Elsewhere it is only offered, with its address shown and the password still asked for. Turned on, it signs in as any issuer does, its metadata checked as above. A late answer never replaces an issuer that's there, nor reaches a form for another address.
 
 `sh scripts/keycloak-sso.sh` (with `KEYCLOAK_HOME` set to an unpacked Keycloak 26) sets up a local Keycloak with two realms.
 `mail` is what Picacho signs in to, and it sends everyone to `corp`, a SAML 2.0 identity provider.

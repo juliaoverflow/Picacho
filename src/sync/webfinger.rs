@@ -302,4 +302,14 @@ mod tests {
         assert_eq!(ask(&origin, ANA).unwrap(), None);
         assert_eq!(asked.join().unwrap().len(), MAX_REQUESTS);
     }
+
+    /// GitLab answers for any name, so for one that is nobody's; and
+    /// example.com has no answer. Run by hand: it asks the internet.
+    #[test]
+    #[ignore = "asks gitlab.com and example.com"]
+    fn a_real_domain_answers() {
+        let nobody = "picacho-nobody-7f3a@gitlab.com";
+        assert_eq!(issuer(nobody).as_deref(), Some("https://gitlab.com"));
+        assert_eq!(issuer("nobody@example.com"), None);
+    }
 }
