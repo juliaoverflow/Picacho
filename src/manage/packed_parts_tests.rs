@@ -28,7 +28,7 @@ fn packed_parts_of_a_large_message_open() -> Result<()> {
         .build();
     let header =
         crate::sync::mime::mac::tests::apple_header(&[(3, b"photo.jpg"), (2, b"resources")]);
-    let hqx = crate::sync::mime::mac::tests::hqx(b"Letter", b"TEXT", b"Dear Bo");
+    let hqx = crate::sync::mime::mac::tests::hqx_file(b"Letter", b"TEXT", b"Dear Bo");
     let parts: std::collections::HashMap<&str, Vec<u8>> = [
         ("1", TEXT_WITH_FILE.as_bytes().to_vec()),
         ("2", base64(&winmail)),
