@@ -15,7 +15,7 @@
 //! one after it.
 use super::{Revocation, Sources, Stamp, named, trusted_list};
 use crate::manage::smime::document;
-use crate::manage::smime::evidence::{Answer, Evidence, Recorder, SLACK, Stamps, Word};
+use crate::manage::smime::evidence::{Answer, Evidence, Origin, Recorder, SLACK, Stamps, Word};
 use crate::manage::smime::no_rev_avail;
 use crate::manage::smime::revocation::{self, RevocationFetcher, Status};
 use openssl::x509::X509;
@@ -295,7 +295,7 @@ impl<'a> Proof<'a> {
                 break;
             }
             let by = self.shown(*stamps);
-            let words = answer.words(certificate, issuer, &self.pool);
+            let words = answer.words(certificate, issuer, &self.pool, Origin::File);
             out.words.extend(words.into_iter().map(|word| Heard {
                 word,
                 by,
@@ -334,7 +334,7 @@ impl<'a> Proof<'a> {
             );
             let words = heard
                 .iter()
-                .flat_map(|answer| answer.words(certificate, issuer, &self.pool));
+                .flat_map(|answer| answer.words(certificate, issuer, &self.pool, Origin::Issuer));
             out.words = words
                 .map(|word| Heard {
                     word,

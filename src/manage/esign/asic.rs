@@ -75,7 +75,7 @@ fn open(bytes: &[u8], budget: &Budget) -> Result<Container, Unchecked> {
             continue;
         }
         // Two that show, or are kept, under one name can't be told apart.
-        if !shown.insert(crate::sync::apart::clean_name(&name).to_lowercase()) {
+        if !shown.insert(crate::manage::impersonation::file_name(&name).look) {
             return Err(Unchecked::Damaged);
         }
         let most = left.min(MAX_FILE);
@@ -170,12 +170,18 @@ impl Container {
             .filter(|i| self.meta(*i).is_none())
             .collect()
     }
-    /// `found`, of the files at `of`.
-    fn found(&self, mut found: Found, of: &[usize]) -> Found {
+    /// `found`, of the files at `of`; `loose` are those in META-INF that
+    /// aren't what their names say.
+    fn found(&self, mut found: Found, of: &[usize], loose: &[usize]) -> Found {
         let name = |i: &usize| crate::sync::apart::clean_name(&self.0[*i].0);
         let data = self.data();
         found.of = data.iter().filter(|i| of.contains(i)).map(name).collect();
-        found.leaves = data.iter().filter(|i| !of.contains(i)).map(name).collect();
+        found.leaves = data
+            .iter()
+            .filter(|i| !of.contains(i))
+            .chain(loose)
+            .map(name)
+            .collect();
         if found.integrity == Integrity::Intact {
             found.coverage = if found.of.is_empty() {
                 Coverage::Unknown
@@ -225,10 +231,11 @@ fn manifest(container: &Container, bytes: &[u8], budget: &Budget) -> Option<Mani
         of: Vec::new(),
         whole: Ok(()),
     };
-    for reference in budget
-        .each(xml::children(root, ASIC, "DataObjectReference"))
-        .take(MAX_ENTRIES + 1)
-    {
+    let references = || xml::children(root, ASIC, "DataObjectReference");
+    if references().nth(MAX_ENTRIES).is_some() {
+        out.whole = Err(Integrity::Unchecked(Unchecked::Unsupported));
+    }
+    for reference in budget.each(references()).take(MAX_ENTRIES) {
         let check = || -> Result<usize, Integrity> {
             let damaged = Integrity::Unchecked(Unchecked::Damaged);
             let uri = reference.attribute("URI").ok_or(damaged)?;
@@ -276,35 +283,99 @@ pub(super) fn signatures(bytes: &[u8], budget: &Budget) -> Read {
             return Read::unchecked(Unchecked::Unsupported);
         }
     }
-    let mut out = xades(&container, budget);
-    out.extend(cades(&container, budget));
-    out.into()
+    let mut known = HashSet::new();
+    let mut out = xades(&container, &mut known, budget);
+    out.extend(cades(&container, &mut known, budget));
+    let loose: Vec<usize> = (0..container.0.len())
+        .filter(|i| container.meta(*i).is_some() && !known.contains(i))
+        .filter(|i| container.0[*i].0 != "mimetype" && !container.lists(*i, budget))
+        .collect();
+    let found: Vec<Found> = out
+        .into_iter()
+        .map(|(found, of)| container.found(found, &of, &loose))
+        .collect();
+    found.into()
 }
 
+impl Container {
+    /// Whether file `i` is META-INF/manifest.xml as OpenDocument has it
+    /// (part 3, §3): the files there are and their types, and nothing else
+    /// anyone could read.
+    fn lists(&self, i: usize, budget: &Budget) -> bool {
+        const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+        let (name, data) = &self.0[i];
+        // Each file, and the folders it is in.
+        let mut there: HashSet<&str> = HashSet::from(["/"]);
+        for (name, _) in &self.0 {
+            there.insert(name);
+            there.extend(name.match_indices('/').map(|(at, _)| &name[..=at]));
+        }
+        let read = || {
+            let text = xml::text_of(data, ATTACHMENT)?;
+            let doc = xml::parse(&text, ATTACHMENT, budget)?;
+            let kind = |c: char| c.is_ascii_alphanumeric() || "/.+-_".contains(c);
+            let plain = |n: roxmltree::Node<'_, '_>| {
+                let entry = n.has_tag_name((MANIFEST, "file-entry"));
+                n.is_root()
+                    || n.is_comment()
+                    || (n.is_text() && n.text().is_none_or(|t| t.trim().is_empty()))
+                    || ((entry || n.has_tag_name((MANIFEST, "manifest")))
+                        && n.attributes().all(|a| match a.name() {
+                            "media-type" => entry && a.value().chars().all(kind),
+                            "full-path" => entry && there.contains(a.value()),
+                            "version" => a.value().chars().all(|c| matches!(c, '0'..='9' | '.')),
+                            _ => false,
+                        }))
+            };
+            Some(budget.each(doc.descendants()).all(plain))
+        };
+        name == "META-INF/manifest.xml" && read().unwrap_or(false)
+    }
+}
+
+/// A signature, and the files it is of.
+type Signed = (Found, Vec<usize>);
+
 /// §4.3.3.2 (4) (c) and §4.4.3.2: META-INF/*signatures*.xml.
-fn xades(container: &Container, budget: &Budget) -> Vec<Found> {
+fn xades(container: &Container, known: &mut HashSet<usize>, budget: &Budget) -> Vec<Signed> {
     let mut out = Vec::new();
     for file in container.of_kind(Meta::Signatures) {
         let Some(text) = xml::text_of(&container.0[file].1, ATTACHMENT) else {
-            out.push(Found::unchecked(Unchecked::Damaged));
+            out.push((Found::unchecked(Unchecked::Damaged), Vec::new()));
             continue;
         };
         let Some(doc): Option<Document> = xml::parse(&text, ATTACHMENT, budget) else {
-            out.push(Found::unchecked(Unchecked::Unsupported));
+            out.push((Found::unchecked(Unchecked::Unsupported), Vec::new()));
             continue;
         };
-        for signature in xmldsig::signatures(&doc, container, budget) {
+        let signatures = xmldsig::signatures(&doc, container, budget);
+        // Nothing but signatures that match: what else there is in it could
+        // be read as part of the container.
+        let clean = |s: &xmldsig::XmlSignature| {
+            s.integrity == Integrity::Intact && s.coverage == Coverage::Whole
+        };
+        if !signatures.is_empty() && signatures.iter().all(clean) {
+            known.insert(file);
+        }
+        for signature in signatures {
             let of = signature.files.clone();
-            out.push(container.found(signature.into(), &of));
+            out.push((signature.into(), of));
         }
     }
     out
 }
 
+/// Whether there are signatures, and all match: only then is what holds
+/// them accounted for.
+fn match_all(signed: &[Signed]) -> bool {
+    let intact = |(found, _): &Signed| found.integrity == Integrity::Intact;
+    !signed.is_empty() && signed.iter().all(intact)
+}
+
 /// §4.3.3.2 (4) (b) and §4.4.4.2: META-INF/*signature*.p7s, of the one file
 /// there is or of a manifest that lists the files; and archive manifests
 /// (annex A.7), whose timestamps are of all they list.
-fn cades(container: &Container, budget: &Budget) -> Vec<Found> {
+fn cades(container: &Container, known: &mut HashSet<usize>, budget: &Budget) -> Vec<Signed> {
     let manifests = |kind: Meta| -> Vec<(usize, Option<Manifest>)> {
         container
             .of_kind(kind)
@@ -322,6 +393,9 @@ fn cades(container: &Container, budget: &Budget) -> Vec<Found> {
                 .whole
                 .ok()
                 .and_then(|()| document::timestamp(token, &container.0[i].1, budget));
+            if read.is_some() {
+                known.extend([i, manifest.signed_by]);
+            }
             Some((manifest, read))
         })
         .collect();
@@ -339,7 +413,7 @@ fn cades(container: &Container, budget: &Budget) -> Vec<Found> {
 
     let signed = |file: usize, signed: &[u8], of: &[usize], whole: Result<(), Integrity>| {
         let Some(signers) = document::signers(&container.0[file].1, Some(signed), budget) else {
-            return vec![Found::unchecked(Unchecked::Damaged)];
+            return vec![(Found::unchecked(Unchecked::Damaged), Vec::new())];
         };
         let within = within(file);
         let each = signers.into_iter().map(|signer| {
@@ -352,9 +426,9 @@ fn cades(container: &Container, budget: &Budget) -> Vec<Found> {
                     ..Found::unchecked(Unchecked::Damaged)
                 };
             }
-            container.found(found, of)
+            (found, of.to_vec())
         });
-        each.collect()
+        each.collect::<Vec<Signed>>()
     };
     let mut out = Vec::new();
     let mut listed = false;
@@ -362,18 +436,22 @@ fn cades(container: &Container, budget: &Budget) -> Vec<Found> {
     for (i, manifest) in manifests(Meta::Manifest) {
         listed = true;
         let Some(manifest) = manifest else {
-            out.push(Found::unchecked(Unchecked::Damaged));
+            out.push((Found::unchecked(Unchecked::Damaged), Vec::new()));
             continue;
         };
         // One signed by a timestamp alone has no signer.
         if container.meta(manifest.signed_by) == Some(Meta::Signature) {
             signatures.retain(|i| *i != manifest.signed_by);
-            out.extend(signed(
+            let by = signed(
                 manifest.signed_by,
                 &container.0[i].1,
                 &manifest.of,
                 manifest.whole,
-            ));
+            );
+            if match_all(&by) {
+                known.extend([i, manifest.signed_by]);
+            }
+            out.extend(by);
         }
     }
     if !listed
@@ -381,13 +459,17 @@ fn cades(container: &Container, budget: &Budget) -> Vec<Found> {
         && let Some(file) = container.find("META-INF/signature.p7s")
     {
         signatures.retain(|i| *i != file);
-        out.extend(signed(file, &container.0[*data].1, &[*data], Ok(())));
+        let by = signed(file, &container.0[*data].1, &[*data], Ok(()));
+        if match_all(&by) {
+            known.insert(file);
+        }
+        out.extend(by);
     }
     // Those nothing says what they are of.
     out.extend(
         signatures
             .iter()
-            .map(|_| Found::unchecked(Unchecked::OtherFiles)),
+            .map(|_| (Found::unchecked(Unchecked::OtherFiles), Vec::new())),
     );
     out
 }

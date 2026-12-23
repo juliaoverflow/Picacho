@@ -260,13 +260,13 @@ impl World {
 
     /// The same of a file of any kind.
     pub fn ask_of(&self, name: &str, file: &[u8], now: i64) -> Report {
-        let files = [Attached::new(name, "", || Some(file.to_vec()))];
+        let files = [Attached::whole(name, || Some(file.to_vec()))];
         self.sources(now, |sources| examine(&files, 0, sources).unwrap())
     }
 
     /// The same, `None` where it isn't signed.
     pub fn look(&self, name: &str, file: &[u8], now: i64) -> Option<Report> {
-        let files = [Attached::new(name, "", || Some(file.to_vec()))];
+        let files = [Attached::whole(name, || Some(file.to_vec()))];
         self.sources(now, |sources| examine(&files, 0, sources))
     }
 

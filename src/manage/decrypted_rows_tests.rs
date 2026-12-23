@@ -174,7 +174,7 @@ fn a_document_in_encrypted_mail_is_checked_without_decrypting_again() -> Result<
         };
         assert_eq!(found.len(), 2);
         assert_eq!(of("Contract 1.txt.p7s").of, ["Contract 1.txt"]);
-        assert!(matches!(of("form-filled.pdf").coverage, Coverage::AddedTo(later) if later.filled));
+        assert!(matches!(of("form-filled.pdf").coverage, Coverage::AddedTo));
     }
     // Deleted here, and elsewhere: nothing of it is kept.
     b.note_signed_files(&read, b"");

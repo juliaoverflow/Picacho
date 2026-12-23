@@ -35,6 +35,16 @@ pub(crate) enum Answer {
     Ocsp(Arc<[u8]>),
 }
 
+/// Where an answer is from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// Its issuer's address, just asked, or asked before and kept.
+    Issuer,
+    /// A stranger's file or mail: one signed with SHA-1 could be made by
+    /// anyone with the means.
+    File,
+}
+
 /// What an answer says of a certificate, once it is known to be from its
 /// issuer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,10 +109,10 @@ impl Answer {
     /// What it says of `cert`, `issuer`'s; nothing where it isn't signed
     /// by who may, isn't about `cert`, or can't be told to be. `carried`
     /// may have the certificate of who signed it.
-    pub fn words(&self, cert: &X509, issuer: &X509, carried: &[X509]) -> Vec<Word> {
+    pub fn words(&self, cert: &X509, issuer: &X509, carried: &[X509], from: Origin) -> Vec<Word> {
         match self {
-            Self::List(list, _) => of_list(cert, issuer, list).into_iter().collect(),
-            Self::Ocsp(answer) => of_ocsp(cert, issuer, answer, carried).unwrap_or_default(),
+            Self::List(list, _) => of_list(cert, issuer, list, from).into_iter().collect(),
+            Self::Ocsp(answer) => of_ocsp(cert, issuer, answer, carried, from).unwrap_or_default(),
         }
     }
 }
@@ -136,9 +146,9 @@ fn signed_with<'a>(signed: &Tlv<'a>) -> Option<&'a [u8]> {
     Some(algorithm.read_tag(der::OID).ok()?.value)
 }
 
-fn of_list(cert: &X509, issuer: &X509, list: &X509Crl) -> Option<Word> {
+fn of_list(cert: &X509, issuer: &X509, list: &X509Crl, from: Origin) -> Option<Word> {
     let der = list.to_der().ok()?;
-    if weak_signature(signed_with(&der::single(&der).ok()?)?)
+    if (from == Origin::File && weak_signature(signed_with(&der::single(&der).ok()?)?))
         || !revocation::issued_by(list, issuer)
     {
         return None;
@@ -186,8 +196,14 @@ pub(super) fn list_reaches(cert: &X509Ref, list: &openssl::x509::X509CrlRef) -> 
 
 /// The same for an OCSP answer that says `cert` is good.
 pub(super) fn answer_reaches(cert: &X509Ref, issuer: &X509Ref, answer: &[u8]) -> bool {
-    of_ocsp(&cert.to_owned(), &issuer.to_owned(), answer, &[])
-        .is_some_and(|words| words.iter().any(|w| w.revoked.is_none()))
+    of_ocsp(
+        &cert.to_owned(),
+        &issuer.to_owned(),
+        answer,
+        &[],
+        Origin::Issuer,
+    )
+    .is_some_and(|words| words.iter().any(|w| w.revoked.is_none()))
 }
 
 /// A list's expiredCertsOnCRL (2.5.29.60): it still names certificates
@@ -231,7 +247,13 @@ fn names(id: &Tlv<'_>, cert: &X509Ref, issuer: &X509Ref) -> Option<bool> {
     )
 }
 
-fn of_ocsp(cert: &X509, issuer: &X509, answer: &[u8], carried: &[X509]) -> Option<Vec<Word>> {
+fn of_ocsp(
+    cert: &X509,
+    issuer: &X509,
+    answer: &[u8],
+    carried: &[X509],
+    from: Origin,
+) -> Option<Vec<Word>> {
     let mut response = der::single(answer).ok()?.children().ok()?;
     if response.read_tag(ENUMERATED).ok()?.value != [0] {
         return None;
@@ -242,7 +264,7 @@ fn of_ocsp(cert: &X509, issuer: &X509, answer: &[u8], carried: &[X509]) -> Optio
         return None;
     }
     let basic = der::single(bytes.read_tag(der::OCTET_STRING).ok()?.value).ok()?;
-    if weak_signature(signed_with(&basic)?) {
+    if from == Origin::File && weak_signature(signed_with(&basic)?) {
         return None;
     }
     // §4.2.1: ResponseData.

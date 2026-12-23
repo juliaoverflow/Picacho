@@ -28,10 +28,8 @@ fn says(s: &DocumentSignature, id: &str) -> bool {
 fn the_headline_claims_only_what_was_checked() {
     assert_eq!(headline(&good()).0, Tone::Good);
     assert_eq!(headline(&good()).1, "Signed by Ana Kask");
-    let doubts: [fn(&mut DocumentSignature); 9] = [
-        |s| s.coverage = Coverage::AddedTo(Later::default()),
-        |s| s.coverage = later(|l| l.filled = true),
-        |s| s.coverage = later(|l| l.changed = true),
+    let doubts: [fn(&mut DocumentSignature); 7] = [
+        |s| s.coverage = Coverage::AddedTo,
         |s| s.revocation = Revocation::RevokedLater(0),
         |s| s.coverage = Coverage::Part,
         |s| s.revocation = Revocation::NotAsked,
@@ -58,61 +56,20 @@ fn the_headline_claims_only_what_was_checked() {
     // The file being only partly signed shows closed too.
     let mut s = good();
     s.coverage = Coverage::Part;
-    assert!(!shortfall(&s).is_empty());
+    assert!(shortfall(&s).is_some());
 }
 
-/// A coverage with this added since.
-fn later(set: fn(&mut Later)) -> Coverage {
-    let mut later = Later::default();
-    set(&mut later);
-    Coverage::AddedTo(later)
-}
-
-/// What came after a signature: what leaves the document as signed is only
-/// told in the details, the rest shows closed too.
+/// Something added after a signature is never played down, however well the
+/// signature itself stands.
 #[test]
-fn what_came_after_is_told_by_what_it_does() {
+fn what_was_added_later_is_said_first() {
+    const ADDED: &str =
+        "Something was added after this signature. What's shown may not be what was signed.";
     let mut s = good();
-    for set in [(|l| l.signatures = true) as fn(&mut Later), |l| {
-        l.validation = true
-    }] {
-        s.coverage = later(set);
-        assert_eq!(headline(&s).0, Tone::Good);
-        assert!(shortfall(&s).is_empty());
-        assert!(lines(&s).len() > lines(&good()).len() - 1);
-    }
-    s.coverage = later(|l| l.validation = true);
-    assert!(says(
-        &s,
-        "A timestamp or data for checking it was added after this signature."
-    ));
-    // Anything else is said to be a change, before what kind it is.
-    const CHANGED: &str =
-        "Something was added or changed after this signature, which doesn't cover it.";
-    s.coverage = later(|l| l.changed = true);
-    assert_eq!(
-        (headline(&s).0, shortfall(&s)),
-        (Tone::Plain, vec![CHANGED.to_owned()])
-    );
-    s.coverage = later(|l| {
-        l.changed = true;
-        l.signatures = true;
-    });
-    assert_ne!(headline(&s).0, Tone::Good);
-    s.coverage = later(|l| {
-        l.changed = true;
-        l.filled = true;
-        l.forbidden = true;
-    });
-    assert_eq!(headline(&s).0, Tone::Doubt);
-    assert_eq!(
-        shortfall(&s),
-        [
-            CHANGED,
-            "Form fields were filled in after this signature.",
-            "The signer had said not to allow such changes."
-        ]
-    );
+    s.coverage = Coverage::AddedTo;
+    assert_eq!(headline(&s).0, Tone::Plain);
+    assert_eq!(shortfall(&s).as_deref(), Some(ADDED));
+    assert!(says(&s, ADDED) && !says(&s, "It covers the whole file."));
 }
 
 /// The files a signature is of, where they aren't the attachment itself.
@@ -126,7 +83,7 @@ fn files_signed_and_not_are_named() {
     assert!(covered_files(&s).is_some());
     s.leaves = vec!["Note.txt".into()];
     s.coverage = Coverage::Part;
-    assert_eq!(shortfall(&s), ["It doesn't cover Note.txt."]);
+    assert_eq!(shortfall(&s).as_deref(), Some("It doesn't cover Note.txt."));
     assert_ne!(headline(&s).0, Tone::Good);
     s.integrity = Integrity::Altered;
     assert!(covered_files(&s).is_none());
@@ -150,6 +107,8 @@ fn nothing_is_said_of_a_signature_that_doesnt_match() {
         Integrity::Altered,
         Integrity::Unchecked(Unchecked::Weak),
         Integrity::Unchecked(Unchecked::Unsupported),
+        Integrity::Unchecked(Unchecked::Ambiguous),
+        Integrity::Unchecked(Unchecked::NotYet),
     ] {
         let mut s = good();
         s.integrity = integrity;
@@ -223,6 +182,47 @@ fn a_signed_attachment_says_who_signed_it(cx: &mut TestAppContext) {
     frame(cx);
     let open = cx.debug_bounds(selector).unwrap();
     assert!(open.size.height > closed.size.height);
+}
+
+/// A large file, and a signature of one, wait until the person opens the
+/// details. A large one without a signature shows nothing.
+#[gpui::test]
+fn large_files_are_checked_when_asked(cx: &mut TestAppContext) {
+    let large = vec![b'x'; 11 << 20];
+    let mut plain = fixture("pdf/unsigned.pdf");
+    plain.extend(&large);
+    let (view, cx, _) = seeded_with(
+        cx,
+        &[
+            ("Contract 1.txt", "text/plain", large),
+            (
+                "Contract 1.txt.p7s",
+                "application/pkcs7-signature",
+                fixture("later/Contract 1.txt.p7s"),
+            ),
+            ("plain.pdf", "application/pdf", plain),
+        ],
+    );
+    frame(cx);
+    cx.run_until_parked();
+    frame(cx);
+    let integrity = |view: &Entity<MailApp>, cx: &mut VisualTestContext, i: usize| {
+        view.read_with(cx, |this, _| {
+            let m = this.selected_ref().unwrap();
+            let (_, report) = this.report_on(m, i)?;
+            Some(report.signatures[0].integrity)
+        })
+    };
+    assert_eq!(integrity(&view, cx, 0), None);
+    assert_eq!(integrity(&view, cx, 2), None);
+    assert_eq!(
+        integrity(&view, cx, 1),
+        Some(Integrity::Unchecked(Unchecked::NotYet))
+    );
+    act(&view, Action::Document(DocumentAction::Details(1)), cx);
+    cx.run_until_parked();
+    // It is of another file by that name.
+    assert_eq!(integrity(&view, cx, 1), Some(Integrity::Altered));
 }
 
 /// A `.p7m` offers the file in it, and a signature on its own names the

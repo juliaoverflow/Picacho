@@ -119,6 +119,13 @@ fn each_way_a_signature_fails_is_told_apart() {
     let mut padded = good.clone();
     padded.extend([0; 500]);
     assert_eq!(check(&padded, b"the file").outcome, Outcome::Matches);
+    // Anything else after it is of the file, and nobody signed it.
+    padded.extend(b"The rent is 900.");
+    let read = signers(&padded, Some(b"the file"), &Budget::new()).unwrap();
+    assert_eq!(read[0].outcome, Outcome::Damaged);
+    // A PDF leaves it out, with the rest of its Contents.
+    assert_eq!(check(&padded, b"the file").outcome, Outcome::Matches);
+    assert!(holds_content(&padded, &Budget::new()).is_some());
     let other = check(&good, b"another");
     assert_eq!(other.outcome, Outcome::Differs);
     assert!(other.certificate.is_none() && other.claimed.is_none());

@@ -1,7 +1,10 @@
-//! A PDF's objects (ISO 32000-1 §7.5), read as its cross-reference sections
-//! say and no other way: where a file is damaged enough that a reader would
-//! have to guess, there is nothing here, and what is asked of it stays
-//! unknown.
+//! The validation data in a PDF (its Document Security Store, EN 319 142-1
+//! §5.4.2), found as its cross-reference sections say (ISO 32000-1 §7.5)
+//! and no other way. Nothing here says what the PDF shows.
+//!
+//! Where the sections aren't written as the format has them, other readers,
+//! the one of Picacho's preview (hayro) among them, look for the objects
+//! themselves and may find others. Such a file isn't read at all.
 use super::pdf::{Entries, Reader, Value, What, entry, space};
 use crate::manage::smime::budget::Budget;
 use std::cell::RefCell;
@@ -9,59 +12,54 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-/// The most cross-reference sections a file may have, and entries in them
-/// together.
-const MAX_SECTIONS: usize = 1024;
+/// The most cross-reference sections a file may have (as hayro), and
+/// entries in them together.
+const MAX_SECTIONS: usize = 256;
 const MAX_OBJECTS: usize = 1_000_000;
 /// The most one stream may come to inflated.
 const MAX_STREAM: usize = 64 << 20;
+/// What keeping where one object is takes.
+const PLACE: usize = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Place {
+enum Place {
     Free,
     At(usize, u16),
     /// The nth object in an object stream.
     In(u32, usize),
 }
 
-/// One cross-reference section, and the trailer with it.
-pub(super) struct Section {
-    pub at: usize,
-    /// Where its trailer, or the stream it is, ends.
-    pub end: usize,
-    pub places: Vec<(u32, Place)>,
-    pub trailer: Entries,
-}
-
-#[derive(Clone)]
-pub(super) struct Object {
-    pub value: Value,
+struct Object {
+    value: Value,
     /// The bytes of its stream, as they are in the file.
-    pub data: Option<Range<usize>>,
-    /// Where it begins and ends, or the object stream it is in does.
-    pub start: usize,
-    pub end: usize,
+    data: Option<Range<usize>>,
+    /// Where it ends, or the object stream it is in does.
+    end: usize,
 }
 
-/// An object stream: what it holds, and the number of each object in it
-/// and where it begins.
+/// An object stream: what it holds, the number of each object in it and
+/// where it begins, and where the stream ends in the file.
 struct Held {
     data: Vec<u8>,
     index: Vec<(u32, usize)>,
+    end: usize,
 }
 
 type Streams = HashMap<u32, Option<Rc<Held>>>;
 
 pub(super) struct Pdf<'a> {
-    pub file: &'a [u8],
+    file: &'a [u8],
     places: HashMap<u32, Place>,
-    /// The newest first.
-    pub sections: Vec<Section>,
+    /// The newest section's.
+    trailer: Entries,
+    /// Those read, once each.
     streams: RefCell<Streams>,
     budget: &'a Budget,
 }
 
 impl<'a> Pdf<'a> {
+    /// `None` where another reader might find other objects than its
+    /// sections name.
     pub fn open(file: &'a [u8], budget: &'a Budget) -> Option<Self> {
         if !file.starts_with(b"%PDF-") {
             return None;
@@ -69,7 +67,7 @@ impl<'a> Pdf<'a> {
         let mut out = Self {
             file,
             places: HashMap::new(),
-            sections: Vec::new(),
+            trailer: Entries::new(),
             streams: RefCell::default(),
             budget,
         };
@@ -80,91 +78,79 @@ impl<'a> Pdf<'a> {
             if !seen.insert(at) || seen.len() > MAX_SECTIONS {
                 return None;
             }
-            let section = out.section(at, &mut left)?;
-            // What a newer section says of an object holds.
-            for (number, place) in &section.places {
-                out.places.entry(*number).or_insert(*place);
-            }
-            next = match entry(&section.trailer, "Prev").map(|v| &v.kind) {
+            let trailer = out.section(at, &mut left)?;
+            next = match entry(&trailer, "Prev").map(|v| &v.kind) {
                 Some(What::Number(at)) => Some(*at),
                 Some(_) => return None,
                 None => None,
             };
-            out.sections.push(section);
+            if seen.len() == 1 {
+                out.trailer = trailer;
+            }
         }
         Some(out)
     }
 
-    pub fn trailer(&self) -> &Entries {
-        &self.sections[0].trailer
+    /// What a newer section says of an object holds.
+    fn put(&mut self, number: usize, place: Place) -> Option<()> {
+        self.budget.step()?;
+        self.budget.hold(PLACE)?;
+        let number = u32::try_from(number).ok()?;
+        self.places.entry(number).or_insert(place);
+        Some(())
     }
 
-    pub fn place(&self, number: u32) -> Place {
-        self.places.get(&number).copied().unwrap_or(Place::Free)
-    }
-
-    /// The section at `at`, of `left` entries at most.
-    fn section(&self, at: usize, left: &mut usize) -> Option<Section> {
+    /// Reads the section at `at`, of `left` entries at most, and gives its
+    /// trailer.
+    fn section(&mut self, at: usize, left: &mut usize) -> Option<Entries> {
         let mut reader = Reader::strict(self.file, at, self.budget);
-        reader.skip_space();
+        reader.skip_white();
         if !reader.starts_with(b"xref") {
             return self.stream_section(at, left);
         }
         reader.word();
-        let mut places = Vec::new();
         loop {
-            reader.skip_space();
+            reader.skip_white();
             let word = reader.word();
             if word == b"trailer" {
                 break;
             }
-            let (first, count) = (number(word)?, number(next(&mut reader))?);
+            let first = number(word)?;
+            reader.skip_white();
+            let count = number(reader.word())?;
             *left = left.checked_sub(count)?;
+            reader.skip_white();
             for i in 0..count {
-                reader.pay()?;
-                let (offset, generation) = (number(next(&mut reader))?, number(next(&mut reader))?);
-                let place = match next(&mut reader) {
-                    b"n" => Place::At(offset, u16::try_from(generation).ok()?),
-                    b"f" => Place::Free,
-                    _ => return None,
-                };
-                places.push((u32::try_from(first.checked_add(i)?).ok()?, place));
+                let row = self.file.get(reader.at..reader.at + ROW)?;
+                reader.at += ROW;
+                self.put(first.checked_add(i)?, place(row)?)?;
             }
+            reader.pay()?;
         }
-        let trailer = reader.value(0)?;
-        let What::Dictionary(trailer, _) = trailer.kind else {
+        let What::Dictionary(trailer, _) = reader.value(0)?.kind else {
             return None;
         };
-        // What the table doesn't have is looked for in the stream, before
-        // the sections before.
-        let beside = match entry(&trailer, "XRefStm").map(|v| &v.kind) {
-            None => None,
-            Some(What::Number(beside)) => Some(self.stream_section(*beside, left)?),
+        // §7.5.8.4: what the table doesn't have is looked for in the stream,
+        // before the sections before.
+        match entry(&trailer, "XRefStm").map(|v| &v.kind) {
+            None => {}
+            Some(What::Number(beside)) => drop(self.stream_section(*beside, left)?),
             Some(_) => return None,
-        };
-        if let Some(beside) = &beside {
-            let listed: HashSet<u32> = places.iter().map(|(n, _)| *n).collect();
-            places.extend(beside.places.iter().filter(|(n, _)| !listed.contains(n)));
         }
-        Some(Section {
-            at,
-            end: reader.at,
-            places,
-            trailer,
-        })
+        Some(trailer)
     }
 
     /// §7.5.8: a cross-reference stream.
-    fn stream_section(&self, at: usize, left: &mut usize) -> Option<Section> {
+    fn stream_section(&mut self, at: usize, left: &mut usize) -> Option<Entries> {
         let (_, object) = self.object_at(at)?;
-        let What::Dictionary(entries, _) = &object.value.kind else {
+        let data = self.data(&object)?;
+        let What::Dictionary(entries, _) = object.value.kind else {
             return None;
         };
-        if !named(entries, "Type", b"XRef") {
+        if !named(&entries, "Type", b"XRef") {
             return None;
         }
-        let data = self.data(&object)?;
-        let numbers = |key: &str| match entry(entries, key).map(|v| &v.kind) {
+        let numbers = |key: &str| match entry(&entries, key).map(|v| &v.kind) {
             Some(What::Array(values)) => values
                 .iter()
                 .map(|v| match v.kind {
@@ -175,26 +161,22 @@ impl<'a> Pdf<'a> {
             _ => None,
         };
         let widths = numbers("W")?;
-        let &[kind, second, third] = widths.as_slice() else {
+        // The widths in use, and hayro reads.
+        let &[kind @ 0..=1, second @ (1..=4 | 8), third @ (0..=4 | 8)] = widths.as_slice() else {
             return None;
         };
-        if widths.iter().any(|w| *w > 8) || second == 0 {
-            return None;
-        }
-        let index = match entry(entries, "Index") {
+        let index = match entry(&entries, "Index") {
             Some(_) => numbers("Index")?,
-            None => match entry(entries, "Size")?.kind {
+            None => match entry(&entries, "Size")?.kind {
                 What::Number(size) => vec![0, size],
                 _ => return None,
             },
         };
         let mut rows = data.chunks_exact(kind + second + third);
-        let mut places = Vec::new();
         for pair in index.chunks(2) {
             let &[first, count] = pair else { return None };
             *left = left.checked_sub(count)?;
             for i in 0..count {
-                self.budget.step()?;
                 let row = rows.next()?;
                 let field = |from: usize, width: usize| {
                     row[from..from + width]
@@ -208,22 +190,20 @@ impl<'a> Pdf<'a> {
                     2 => Place::In(u32::try_from(a).ok()?, b),
                     _ => return None,
                 };
-                places.push((u32::try_from(first.checked_add(i)?).ok()?, place));
+                self.put(first.checked_add(i)?, place)?;
             }
         }
-        Some(Section {
-            at,
-            end: object.end,
-            places,
-            trailer: entries.clone(),
-        })
+        Some(entries)
+    }
+
+    fn place(&self, number: u32) -> Place {
+        self.places.get(&number).copied().unwrap_or(Place::Free)
     }
 
     /// The object at `at` in the file, and its number and generation.
-    pub fn object_at(&self, at: usize) -> Option<((u32, u16), Object)> {
+    fn object_at(&self, at: usize) -> Option<((u32, u16), Object)> {
         let mut reader = Reader::strict(self.file, at, self.budget);
         reader.skip_space();
-        let start = reader.at;
         let id = u32::try_from(number(reader.word())?).ok()?;
         let generation = u16::try_from(number(next(&mut reader))?).ok()?;
         if next(&mut reader) != b"obj" {
@@ -244,7 +224,7 @@ impl<'a> Pdf<'a> {
             };
             let length = match entry(entries, "Length")?.kind {
                 What::Number(n) => n,
-                What::Reference(n, _) => self.number_at(n)?,
+                What::Reference(n) => self.number_at(n)?,
                 _ => return None,
             };
             let end = reader.at.checked_add(length)?;
@@ -262,15 +242,7 @@ impl<'a> Pdf<'a> {
         }
         let end = reader.at;
         reader.pay()?;
-        Some((
-            (id, generation),
-            Object {
-                value,
-                data,
-                start,
-                end,
-            },
-        ))
+        Some(((id, generation), Object { value, data, end }))
     }
 
     /// The number object `number` is: a stream's length, which has to be
@@ -289,7 +261,7 @@ impl<'a> Pdf<'a> {
     }
 
     /// Object `number`, wherever it is.
-    pub fn object(&self, number: u32) -> Option<Object> {
+    fn object(&self, number: u32) -> Option<Object> {
         match self.place(number) {
             Place::Free => None,
             Place::At(at, generation) => {
@@ -297,36 +269,29 @@ impl<'a> Pdf<'a> {
                 (id == (number, generation)).then_some(object)
             }
             Place::In(stream, index) => {
-                let Place::At(at, 0) = self.place(stream) else {
-                    return None;
-                };
-                let (_, holder) = self.object_at(at)?;
                 let held = self.streams.borrow().get(&stream).cloned();
                 let held = held.unwrap_or_else(|| {
-                    let read = self.object_stream(&holder).map(Rc::new);
+                    let read = self.object_stream(stream).map(Rc::new);
                     self.streams.borrow_mut().insert(stream, read.clone());
                     read
                 })?;
                 let &(id, at) = held.index.get(index)?;
-                let value = || Reader::strict(&held.data, at, self.budget).value(0);
-                (id == number).then(value)?.map(|value| Object {
-                    value,
+                (id == number).then_some(())?;
+                Some(Object {
+                    value: Reader::strict(&held.data, at, self.budget).value(0)?,
                     data: None,
-                    start: holder.start,
-                    end: holder.end,
+                    end: held.end,
                 })
             }
         }
     }
 
-    /// The numbers of the objects in object stream `number`.
-    pub fn numbers_in(&self, number: u32) -> Option<Vec<u32>> {
-        let held = self.object_stream(&self.object(number)?)?;
-        Some(held.index.iter().map(|(id, _)| *id).collect())
-    }
-
-    /// §7.5.7: an object stream.
-    fn object_stream(&self, holder: &Object) -> Option<Held> {
+    /// §7.5.7: object stream `number`.
+    fn object_stream(&self, number: u32) -> Option<Held> {
+        let Place::At(at, 0) = self.place(number) else {
+            return None;
+        };
+        let (_, holder) = self.object_at(at)?;
         let What::Dictionary(entries, _) = &holder.value.kind else {
             return None;
         };
@@ -335,7 +300,7 @@ impl<'a> Pdf<'a> {
             _ => None,
         };
         let (n, first) = (count("N")?, count("First")?);
-        let data = self.data(holder)?;
+        let data = self.data(&holder)?;
         if !named(entries, "Type", b"ObjStm") || n > MAX_OBJECTS || first > data.len() {
             return None;
         }
@@ -343,14 +308,22 @@ impl<'a> Pdf<'a> {
         let mut index = Vec::new();
         for _ in 0..n {
             reader.pay()?;
-            let (id, at) = (number(next(&mut reader))?, number(next(&mut reader))?);
+            self.budget.hold(PLACE)?;
+            let (id, at) = (
+                self::number(next(&mut reader))?,
+                self::number(next(&mut reader))?,
+            );
             index.push((u32::try_from(id).ok()?, first.checked_add(at)?));
         }
-        Some(Held { data, index })
+        Some(Held {
+            data,
+            index,
+            end: holder.end,
+        })
     }
 
     /// An object's stream, decoded: as it is, or by FlateDecode alone.
-    pub fn data(&self, object: &Object) -> Option<Vec<u8>> {
+    fn data(&self, object: &Object) -> Option<Vec<u8>> {
         let What::Dictionary(entries, _) = &object.value.kind else {
             return None;
         };
@@ -402,10 +375,10 @@ impl<'a> Pdf<'a> {
     }
 
     /// What `value` is: itself, or the object it refers to.
-    pub fn resolve(&self, value: &Value) -> Option<Value> {
+    fn resolve(&self, value: &Value) -> Option<Value> {
         let mut value = value.clone();
         for _ in 0..8 {
-            let What::Reference(number, _) = value.kind else {
+            let What::Reference(number) = value.kind else {
                 return Some(value);
             };
             value = self.object(number)?.value;
@@ -413,27 +386,43 @@ impl<'a> Pdf<'a> {
         None
     }
 
-    pub fn dictionary(&self, value: &Value) -> Option<Entries> {
+    fn dictionary(&self, value: &Value) -> Option<Entries> {
         match self.resolve(value)?.kind {
             What::Dictionary(entries, _) => Some(entries),
             _ => None,
         }
     }
 
-    pub fn array(&self, value: &Value) -> Option<Vec<Value>> {
+    fn array(&self, value: &Value) -> Option<Vec<Value>> {
         match self.resolve(value)?.kind {
             What::Array(values) => Some(values),
             _ => None,
         }
     }
 
-    pub fn catalog(&self) -> Option<Entries> {
-        self.dictionary(entry(self.trailer(), "Root")?)
+    fn catalog(&self) -> Option<Entries> {
+        self.dictionary(entry(&self.trailer, "Root")?)
     }
 }
 
-pub(super) fn named(entries: &Entries, key: &str, name: &[u8]) -> bool {
+fn named(entries: &Entries, key: &str, name: &[u8]) -> bool {
     matches!(entry(entries, key).map(|v| &v.kind), Some(What::Name(n)) if n == name)
+}
+
+/// The length of a table's row (§7.5.4). Other readers skip a table with
+/// rows of any other.
+const ROW: usize = 20;
+
+/// Where a table's row says an object is.
+fn place(row: &[u8]) -> Option<Place> {
+    let (offset, generation) = (number(&row[..10])?, number(&row[11..16])?);
+    let spaced = row[10] == b' ' && row[16] == b' ' && row[18..].iter().all(|b| space(*b));
+    match row[17] {
+        _ if !spaced => None,
+        b'n' => Some(Place::At(offset, u16::try_from(generation).ok()?)),
+        b'f' => Some(Place::Free),
+        _ => None,
+    }
 }
 
 fn next<'a>(reader: &mut Reader<'a>) -> &'a [u8] {
@@ -503,12 +492,11 @@ fn unfilter(data: &[u8], columns: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The most items of validation data read from a file, and the largest one.
+/// The most items of validation data read from a file.
 const MAX_ITEMS: usize = 512;
 
-/// What a file's Document Security Store has (EN 319 142-1 §5.4.2): lists,
-/// OCSP answers and certificates, and where the object with each ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a DSS has: lists, OCSP answers and certificates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kept {
     Certificate,
     List,
@@ -516,14 +504,15 @@ pub(super) enum Kept {
 }
 
 impl Pdf<'_> {
-    /// Those not `seen` yet, by where each ends.
-    pub fn security_store(&self, seen: &mut HashSet<usize>) -> Vec<(Kept, usize, Vec<u8>)> {
+    /// What the DSS has, and where the object with each ends.
+    pub fn security_store(&self) -> Vec<(Kept, usize, Vec<u8>)> {
         let Some(store) = self
             .catalog()
             .and_then(|c| self.dictionary(entry(&c, "DSS")?))
         else {
             return Vec::new();
         };
+        let mut seen = HashSet::new();
         let mut numbers: Vec<(Kept, u32)> = Vec::new();
         let mut take = |entries: &Entries, names: [&str; 3]| {
             for (key, kind) in names
@@ -532,9 +521,9 @@ impl Pdf<'_> {
             {
                 let values = entry(entries, key).and_then(|v| self.array(v));
                 for value in self.budget.each(values.unwrap_or_default()) {
-                    if let What::Reference(number, _) = value.kind
+                    if let What::Reference(number) = value.kind
                         && numbers.len() < MAX_ITEMS
-                        && !numbers.contains(&(kind, number))
+                        && seen.insert((kind, number))
                     {
                         numbers.push((kind, number));
                     }
@@ -553,8 +542,7 @@ impl Pdf<'_> {
             .into_iter()
             .filter_map(|(kind, number)| {
                 let object = self.object(number)?;
-                seen.insert(object.end)
-                    .then(|| Some((kind, object.end, self.data(&object)?)))?
+                Some((kind, object.end, self.data(&object)?))
             })
             .collect()
     }

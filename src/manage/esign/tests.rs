@@ -67,7 +67,7 @@ fn ask(folder: &Folder, file: &str, fetcher: Option<&FakeFetcher>, now: i64) -> 
 
 /// The report on a file attached alone.
 fn look(bytes: &[u8], name: &str, sources: &Sources<'_>) -> Option<Report> {
-    let files = [Attached::new(name, "", || Some(bytes.to_vec()))];
+    let files = [Attached::whole(name, || Some(bytes.to_vec()))];
     examine(&files, 0, sources)
 }
 
@@ -250,13 +250,7 @@ fn a_timestamp_counts_once_it_is_proven() {
     // The document timestamp was added after what was signed, with other
     // things by pyHanko.
     let s = one(&folder, "pdf/document-timestamp.pdf", None, SIGNED);
-    assert_eq!(
-        s.coverage,
-        Coverage::AddedTo(Later {
-            changed: true,
-            ..Later::default()
-        })
-    );
+    assert_eq!(s.coverage, Coverage::AddedTo);
 
     // Before it was issued, by a list in force: not told to be unqualified.
     let early = one(&folder, "pdf/pades.pdf", Some(&good), SIGNED - 400 * DAY);
@@ -286,13 +280,7 @@ fn each_signature_of_a_document_has_its_own_answers() {
     };
     assert_eq!(
         (ana.signer.as_str(), ana.coverage),
-        (
-            "Ana",
-            Coverage::AddedTo(Later {
-                changed: true,
-                ..Later::default()
-            })
-        )
+        ("Ana", Coverage::AddedTo)
     );
     assert_eq!(ana.revocation, Revocation::Revoked);
     assert_eq!(

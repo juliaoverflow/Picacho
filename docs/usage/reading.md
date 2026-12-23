@@ -138,13 +138,12 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   Their resource fork, which only classic Mac apps used, isn't saved with them.
   A damaged one shows as it was sent.
 - **Signed documents**: a file signed electronically, as European companies and authorities do, says so under its row, with whose signature it is.
-  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is named after is attached to the same message, and no other has its name.
+  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is named after is attached to the same message, and no other has a name that looks like it.
   **Signature Details** lists what was checked, each on its own: whether what was signed is unchanged, whether the signature covers the whole file or which files, who issued the signer's certificate and whether anyone trusted vouches for it, whether it was revoked, when it was signed, and whether it is a qualified signature or seal under eIDAS.
-  For a PDF with something added after a signature, they say so, and what is known of it: another signature, data for checking it, filled-in form fields or comments, and whether the signer had said not to allow it.
-  Only another signature that shows nothing on the page, and data for checking one, leave the document as it was signed; most signing programs change more than that.
+  A PDF with something added after a signature says so, whatever it is: another signature, a filled-in form, or data for checking it. What's shown may then not be what was signed, and only the last signature covers the whole file.
   A certificate that has ended since is still good where the file has timestamps, and revocation data from after it was signed, that show it was good then.
   What Picacho didn't check or can't tell says so.
-  Opening mail asks nobody.
+  Opening mail asks nobody. Files over 10 MB, or 25 MB in one message, are checked when you open **Signature Details**.
   **Check Online**, in the details, asks the certificate's issuer whether it was revoked (which tells it the document was opened) and downloads the EU's trusted lists it needs, which are kept in the cache for a day before they are downloaded again.
   **Open Signed File** opens the file a `.p7m` holds.
   "Signed in the name of" means that nobody trusted here confirms who that is.

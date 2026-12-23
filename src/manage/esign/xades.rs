@@ -1,7 +1,7 @@
 //! What a XAdES signature carries beside itself (ETSI EN 319 132-1 §5.3 to
 //! §5.5): signature and archive timestamps, certificates, lists and OCSP
 //! answers, and which of them each archive timestamp is of.
-use super::c14n::{self, Method};
+use super::c14n::{self, Kept, Method};
 use super::xml::{self, DSIG};
 use super::xmldsig::{self, INCLUSIVE, Signing, XADES};
 use crate::manage::smime::budget::Budget;
@@ -16,7 +16,9 @@ const MAX_ARCHIVE: usize = 8;
 /// The most unsigned properties looked at.
 const MAX_PROPERTIES: usize = 128;
 /// The most an archive timestamp's data may come to.
-const MAX_IMPRINT: usize = if cfg!(test) { 16 << 20 } else { 128 << 20 };
+const MAX_IMPRINT: usize = 64 << 20;
+/// The most a SignatureValue may.
+const MAX_VALUE: usize = 1 << 20;
 
 /// An ArchiveTimeStamp: which of the unsigned properties it is of, by their
 /// place, and its tokens.
@@ -86,8 +88,8 @@ pub(super) fn evidence(
         let name = property.tag_name();
         match (name.namespace(), name.name()) {
             (Some(XADES), "SignatureTimeStamp") => {
-                let of =
-                    method(*property).and_then(|m| c14n::bytes(signing.value, &m, budget).ok());
+                let of = method(*property)
+                    .and_then(|m| c14n::bytes(signing.value, &m, MAX_VALUE, budget).ok());
                 for token in tokens(*property) {
                     let read = token
                         .zip(of.as_deref())
@@ -183,13 +185,13 @@ fn archive(
         m.comments &= includes.is_empty();
         imprint(signing, properties, &of, &m, budget)
     });
-    Archive {
-        tokens: tokens(stamp)
-            .into_iter()
-            .map(|token| document::timestamp(&token?, over.as_deref()?, budget))
-            .collect(),
-        of,
-    }
+    let tokens = tokens(stamp)
+        .into_iter()
+        .map(|token| document::timestamp(&token?, over.as_deref()?, budget))
+        .collect();
+    // Gone before the next is written.
+    budget.release(over.map_or(0, |o| 2 * o.len()));
+    Archive { of, tokens }
 }
 
 /// What an archive timestamp is of (§5.5.2.3 steps 2 to 6).
@@ -200,17 +202,13 @@ fn imprint(
     method: &Method,
     budget: &Budget,
 ) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let fits = |out: &Vec<u8>| (out.len() <= MAX_IMPRINT).then_some(());
+    // Held to its size while it is written.
+    let mut out = Kept::new(MAX_IMPRINT, budget);
     for reference in xml::children(signing.info, DSIG, "Reference") {
         signing.write(reference, method, &mut out, budget).ok()?;
-        fits(&out)?;
     }
     let mut add = |node: Node<'_, '_>| -> Option<()> {
-        let bytes = c14n::bytes(node, method, budget).ok()?;
-        budget.hold(bytes.len())?;
-        out.extend(bytes);
-        fits(&out)
+        c14n::write(node, method, &|_| false, &mut out, budget).ok()
     };
     add(signing.info)?;
     add(signing.value)?;
@@ -228,5 +226,5 @@ fn imprint(
             add(object)?;
         }
     }
-    Some(out)
+    Some(out.bytes)
 }

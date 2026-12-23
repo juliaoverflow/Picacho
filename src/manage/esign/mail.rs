@@ -1,13 +1,14 @@
 //! Signed documents attached to a message.
 use super::lists::Lists;
 use super::online::{self, Asking};
-use super::read::{self, Attached, MAX_FILE, Read, may_be_signed};
+use super::read::{self, Attached, Content, Read, marked, may_be_signed};
 use super::{Found, Report, Sources};
 use crate::manage::backend::Backend;
 use crate::manage::model::{Account, Attachment, Mail};
 use crate::manage::smime::budget::Budget;
 use crate::manage::smime::revocation::{CrlCache, HttpFetcher};
 use anyhow::{Context, Result};
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,10 +23,38 @@ const MAX_WAITING: usize = 64 << 20;
 
 /// How long the files of one message are read for, and judged, together.
 const TIME: Duration = Duration::from_secs(15);
+/// The most read without being asked: of one file, and of a message. What
+/// is larger waits for Signature Details.
+const MAX_UNASKED: usize = 10 << 20;
+const MAX_UNASKED_TOGETHER: usize = 25 << 20;
+/// The largest file read when asked.
+const MAX_FILE: usize = 100 << 20;
 
 /// Whether an attachment is here and small enough to be looked at.
 fn here(a: &Attachment) -> bool {
     a.section.is_empty() && a.size <= MAX_FILE
+}
+
+/// What is read of a message's attachments without being asked. `left` is
+/// what the message may still take; `bytes` gives an attachment's.
+fn unasked(a: &Attachment, left: &Cell<usize>, bytes: impl FnOnce() -> Option<Vec<u8>>) -> Content {
+    if !here(a) {
+        return Content::Missing;
+    }
+    let fits = |size: usize| size <= MAX_UNASKED.min(left.get());
+    let signable = may_be_signed(&a.mime, &a.name);
+    if !fits(a.size) && !signable {
+        return Content::Large(false);
+    }
+    match bytes() {
+        None => Content::Missing,
+        // Its size as listed is about right.
+        Some(bytes) if !fits(bytes.len()) => Content::Large(marked(&a.mime, &a.name, &bytes)),
+        Some(bytes) => {
+            left.set(left.get() - bytes.len());
+            Content::Bytes(bytes)
+        }
+    }
 }
 
 /// Whether `m` has attachments that may be signed documents, all here: none
@@ -49,7 +78,7 @@ pub(in crate::manage) struct Decrypted(VecDeque<(String, Opened)>);
 
 enum Opened {
     /// The attachments' content, by their place, until they are looked at.
-    Waiting(Vec<Option<Vec<u8>>>),
+    Waiting(Vec<Content>),
     Read(Documents),
 }
 
@@ -64,7 +93,7 @@ impl Decrypted {
         let waiting = |all: &VecDeque<(String, Opened)>| -> usize {
             all.iter()
                 .map(|(_, o)| match o {
-                    Opened::Waiting(files) => files.iter().flatten().map(Vec::len).sum(),
+                    Opened::Waiting(files) => files.iter().map(Content::held).sum(),
                     Opened::Read(_) => 0,
                 })
                 .sum()
@@ -76,17 +105,13 @@ impl Decrypted {
 }
 
 /// Reads the documents among attachments with this content.
-fn documents(m: &Mail, content: &dyn Fn(usize, &Attachment) -> Option<Vec<u8>>) -> Documents {
+fn documents(m: &Mail, content: &dyn Fn(usize, &Attachment) -> Content) -> Documents {
     let until = Instant::now() + TIME;
     let files: Vec<Attached> = m
         .attachments()
         .iter()
         .enumerate()
-        .map(|(i, a)| {
-            Attached::new(&a.name, &a.mime, move || {
-                here(a).then(|| content(i, a)).flatten()
-            })
-        })
+        .map(|(i, a)| Attached::new(&a.name, &a.mime, move || content(i, a)))
         .collect();
     m.attachments()
         .iter()
@@ -135,8 +160,11 @@ impl Backend {
     fn plain_documents(&self, a: &Account, m: &Mail) -> Option<Documents> {
         let source = self.cached_readable_source(a, m).ok()?;
         let parsed = mailparse::parse_mail(&source).ok()?;
+        let left = Cell::new(MAX_UNASKED_TOGETHER);
         Some(documents(m, &|_, a| {
-            crate::sync::mime::part_bytes(&parsed, a.part).ok()
+            unasked(a, &left, || {
+                crate::sync::mime::part_bytes(&parsed, a.part).ok()
+            })
         }))
     }
     fn decrypted_documents(&self, m: &Mail) -> Documents {
@@ -151,7 +179,14 @@ impl Backend {
         kept.0.remove(at);
         // Not held while they are read: another message may be opening.
         drop(kept);
-        let found = documents(m, &|i, _| files.get(i)?.clone());
+        let files = RefCell::new(files);
+        // Each is asked for once (`Attached`).
+        let found = documents(m, &|i, _| {
+            let mut files = files.borrow_mut();
+            files
+                .get_mut(i)
+                .map_or(Content::Missing, |f| std::mem::replace(f, Content::Missing))
+        });
         self.signed_files()
             .lock()
             .unwrap()
@@ -167,16 +202,14 @@ impl Backend {
         let Ok(parsed) = mailparse::parse_mail(plain) else {
             return;
         };
-        let mut left = MAX_WAITING;
+        let left = Cell::new(MAX_UNASKED_TOGETHER);
         let files = m
             .attachments()
             .iter()
             .map(|a| {
-                let bytes = here(a)
-                    .then(|| crate::sync::mime::part_bytes(&parsed, a.part).ok())
-                    .flatten()?;
-                left = left.checked_sub(bytes.len())?;
-                Some(bytes)
+                unasked(a, &left, || {
+                    crate::sync::mime::part_bytes(&parsed, a.part).ok()
+                })
             })
             .collect();
         self.signed_files()
@@ -214,6 +247,29 @@ impl Backend {
         let (name, content) = read::held(&attachment.name, &bytes).with_context(missing)?;
         self.content_file(m, part, &name, &content)
     }
+    /// The report on `m`'s attachment at `at`, too large to be read before
+    /// the person asked for it. Of encrypted mail, it and what it is of are
+    /// decrypted as for opening them.
+    pub fn check_large_document(&self, a: &Account, m: &Mail, at: usize) -> Report {
+        let files: Vec<Attached> = m
+            .attachments()
+            .iter()
+            .map(|x| {
+                Attached::new(&x.name, &x.mime, || {
+                    let bytes = here(x)
+                        .then(|| self.attachment(a, m, x.part).ok())
+                        .flatten();
+                    bytes
+                        .filter(|b| b.len() <= MAX_FILE)
+                        .map_or(Content::Missing, Content::Bytes)
+                })
+            })
+            .collect();
+        let Read { found, holds } = read::read(&files, at, &Budget::new());
+        let lists = self.trusted_lists();
+        let sources = self.document_sources(&lists, None, Budget::new());
+        Report::of(Arc::new(found), holds, &sources)
+    }
     /// `report` again, its certificates' issuers asked whether they were
     /// revoked and the EU's trusted lists downloaded where needed. Asking
     /// tells an issuer that a document by its certificate was opened: only
@@ -227,6 +283,15 @@ impl Backend {
         let (found, holds) = (Arc::clone(&report.found), report.holds.clone());
         Ok(Report::of(found, holds, &sources))
     }
+    /// Where the revocation lists asked for to check documents are kept:
+    /// apart from S/MIME's, which has the ones mail came with too
+    /// (`keep_carried_crls`). Whoever sends a document could send the list
+    /// from before its certificate was revoked.
+    pub(in crate::manage) fn document_crls(&self) -> CrlCache {
+        CrlCache {
+            folder: self.store.cache_path.join("crls-documents"),
+        }
+    }
     fn trusted_lists(&self) -> Lists {
         Lists::new(self.store.cache_path.join("trusted-lists"))
     }
@@ -239,9 +304,7 @@ impl Backend {
         Sources {
             lists,
             lists_fetcher: asking.map(|a| a as _),
-            crls: CrlCache {
-                folder: self.store.cache_path.join("crls-fetched"),
-            },
+            crls: self.document_crls(),
             added: self.smime_crl_check(),
             fetcher: asking.map(|a| a as _),
             now: chrono::Utc::now().timestamp(),

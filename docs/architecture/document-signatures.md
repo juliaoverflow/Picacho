@@ -63,21 +63,15 @@ An OCSP responder's own certificate isn't asked about (RFC 6960 §4.2.2.2.1 leav
 
 `esign/pdf.rs` reads the file as bytes: each `/ByteRange` key's dictionary is parsed from the object around it, whatever the cross-reference table says.
 The range must start at 0 and leave out its own dictionary's `Contents` and nothing else, so a signature wrapped around other content isn't checked at all.
-What follows the range was added later (`Coverage::AddedTo`).
+Where anything but white space follows the range, something was added after the signature (`Coverage::AddedTo`), and that is all that is said: what it is isn't looked into, and the headline isn't green.
+Telling a harmless addition from one that changes what shows would take reading the file exactly as every reader does.
+Another signature and validation data are said to be additions like any other, so only the last signature can be of the whole file.
 `smime::document::check` checks the CMS: one signer, detached, content type `id-data`, SHA-2 or SHA-3, and the certificate its ESS attribute names.
 Document timestamps (`ETSI.RFC3161`) count for the signatures before them.
 
-`esign/pdf_changes.rs` says what was added (`Later`), comparing the file as signed with the file as it is, as `esign/pdf_file.rs` reads both, strictly by their cross-reference sections.
-Two things leave the document as it was (`Later::harmless`), and every object new or different must be part of one:
-
-- another signature or document timestamp that was looked at and matches, in a new field at the end of the form without a size, a look or anything else but its name, and that field at the end of a page's annotations;
-- a DSS, the streams it leads to, and the versions in `Extensions`.
-
-None of those objects may be one the document as signed refers to, whether it was there or not, its DSS aside (`Changes::used`): put there later, it would show where that refers to it.
-Every byte after the signature must belong to an object or section listed there, and an object stream may hold nothing unlisted.
-Anything else is `Later::changed`, and so is whatever can't be read this way: a visible signature field, new metadata, dates or form resources (many signing programs write some with a second signature), an encrypted file's object streams, a section old readers would read differently (a new XRefStm).
-`filled` and `comments` say what kind of change some of it is, never that it is no more than that.
-`Later::forbidden` is DocMDP's P, FieldMDP's fields and the signature field's own Lock, of this signature.
+`esign/pdf_file.rs` reads the file as it is now for the validation data in its DSS, which only shows when and by whom, never what the document says.
+It goes by the cross-reference sections and nothing else, as strictly as the preview's reader (hayro): rows of 20 bytes, the widths it knows, `startxref` at a section, at most 256 of them.
+Where they aren't so, readers look for the objects themselves and may show something else, so no signature in the file is checked (`Unchecked::Ambiguous`).
 
 ## XML
 
@@ -101,12 +95,15 @@ A signed manifest's references must all match too.
 `esign/asic.rs` opens a container of at most 1,000 files, 100 MB each and 160 MB together, and none whose central directory and local headers disagree, or name a file twice.
 A name with `..`, a backslash, a colon or a leading slash, two that show or are kept as the same, and a folder with content are refused.
 Files are found by the name the zip has.
-Only META-INF's files with the names the standard gives them are metadata (`Meta::of`); any other that isn't covered is in `leaves`.
+Only META-INF's files with the names the standard gives them are metadata (`Meta::of`), and only once they were read as what they are called: signatures, a manifest signed by one, a timestamp that matches, or OpenDocument's list of the files there are (`Container::lists`).
+Any other is in `leaves` where no signature covers it, evidence records among them.
 ASiC-S and ASiC-E are read with XAdES and with CAdES; a container with nothing but a timestamp or an evidence record has no signer, and shows nothing.
 
 A CMS file with its content inside (`.p7m`) is unwrapped up to four times, DER or base64, and `Backend::signed_content` writes the content out to be opened as an attachment is.
+Anything but zeros and white space after the CMS value makes the file `Damaged`, as no signature is over it; in a PDF's `Contents`, which is never shown, it is passed over.
 A detached `.p7s` is of the one attachment it is named after, and a XAdES file of the one its reference names.
-No other is tried, and where two show the same name neither is taken: the signature would then be of another file than the reader thinks.
+No other is tried, and where another looks the same neither is taken: the signature would then be of another file than the reader thinks.
+Names are compared by what can be seen of them (`impersonation::file_name`): NFKC, without invisible characters and case, and letters of other alphabets as the Latin ones they look like.
 The file is named under the headline, closed or open.
 `smime.p7s` and `smime.p7m` are S/MIME's own and left to it.
 
@@ -130,19 +127,23 @@ The United Kingdom's list is the last one the EU published, which the LOTL still
 Reading mail checks with what is on the device (`Backend::signed_documents`), and only attachments already downloaded.
 Encrypted mail's are taken when the message is decrypted to be read (`note_signed_files`), and kept in memory until they are looked at: decrypting it again could ask for a security key.
 At most 64 MB wait, and what was found is kept for the 32 messages opened last.
+Files of up to 10 MB each and 25 MB together are read when a message opens.
+A larger one that looks signed says it wasn't checked yet (`Unchecked::NotYet`), and is read when **Signature Details** is opened (`Backend::check_large_document`); in encrypted mail that decrypts it again, as opening it does.
 **Check Online** (`Backend::check_signed_document`) asks OCSP responders and CRL distribution points, then downloads the LOTL and the lists of the signer's issuer's and the timestamping authority's countries, unless kept ones are under a day old.
 A certificate's first three addresses of each kind are asked, no address twice, and none after a minute (`esign/online.rs`).
+The revocation lists it downloads are kept in `crls-documents`, apart from S/MIME's `crls-fetched`, where the ones signed mail carries are kept too: who sends a document would choose what is said of its certificate.
 Requests go the account's way (`sync::proxy::scope`) through `smime::revocation::HttpFetcher`, which refuses local addresses.
 
 ## Limits
 
-Reading a file spends from one `Budget` (`smime/budget.rs`), handed to everything that reads it: steps (objects, elements, entries), bytes gone over, bytes kept or inflated, and six seconds.
+Reading a file spends from one `Budget` (`smime/budget.rs`), handed to everything that reads it: steps (objects, elements, entries), bytes gone over, bytes kept, inflated or parsed into values, and six seconds.
 It is spent inside loops, as a small file can name one thing any number of times; once any of it runs out, all of it has, and the file "would take too long to check" (`Unchecked::TooMuch`), whatever was made out before.
 Judging the certificates has another one, and a message's files have fifteen seconds together.
+XML is held to limits before it is parsed (`xml::within`): how deep elements nest, their attributes, the namespaces declared where one is, and the length of names.
 Nothing recurses without a limit on how deep, and a PDF without a signature isn't read further than looking for one.
 
 `hostile_tests.rs` reads files made to break this in a process of their own, with little memory.
-`mutation_tests.rs` changes the fixtures at random and holds what is said against simple checks of its own; run it longer after changing a reader:
+`mutation_tests.rs` changes the fixtures at random and holds what is said of each signature (who, when, whether revoked, qualified, and of what) against what is said of the file unchanged (`mutation_known.txt`) and simple checks of its own; run it longer after changing a reader:
 
 ```sh
 PICACHO_MUTATION_SECONDS=1200 cargo test -q --locked whatever_is_done_for_long -- --ignored --nocapture

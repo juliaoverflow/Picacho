@@ -59,9 +59,12 @@ impl Signed {
 }
 
 /// Checks `contents`, a CMS SignedData with one signer (EN 319 142-1 §4.1),
-/// as a detached signature of `signed`.
+/// as a detached signature of `signed`. What else its `Contents` hold, some
+/// software's leftovers, is no more signed than the rest of them, and is
+/// never shown.
 pub(crate) fn check(contents: &[u8], signed: &[u8], budget: &Budget) -> Signed {
-    let mut each = signers(contents, Some(signed), budget).unwrap_or_default();
+    let each = encoded(contents, budget).and_then(|e| e.signers(contents, Some(signed), budget));
+    let mut each = each.unwrap_or_default();
     match (each.pop(), each.is_empty()) {
         (Some(only), true) => only,
         _ => Signed::unread(),
@@ -77,46 +80,62 @@ pub(crate) fn signers(
     budget: &Budget,
 ) -> Option<Vec<Signed>> {
     let encoded = encoded(contents, budget)?;
-    let cms = der::SignedData::parse(&encoded).ok()?;
-    let inside = cms.content().ok()?;
-    if inside.is_some() == detached.is_some() {
-        return None;
+    if !encoded.alone {
+        return Some(vec![Signed::unread()]);
     }
-    if let [_] = cms.signer_infos.as_slice() {
-        return Some(vec![one(&encoded, contents, detached, oids::DATA, budget)]);
+    encoded.signers(contents, detached, budget)
+}
+
+impl Encoded {
+    fn signers(
+        &self,
+        contents: &[u8],
+        detached: Option<&[u8]>,
+        budget: &Budget,
+    ) -> Option<Vec<Signed>> {
+        let encoded = &self.der;
+        let cms = der::SignedData::parse(encoded).ok()?;
+        let inside = cms.content().ok()?;
+        if inside.is_some() == detached.is_some() {
+            return None;
+        }
+        if let [_] = cms.signer_infos.as_slice() {
+            return Some(vec![one(encoded, contents, detached, oids::DATA, budget)]);
+        }
+        let signers = cms.signer_infos.iter().take(MAX_SIGNERS);
+        Some(
+            signers
+                .map(|signer| {
+                    let alone = cms.with_signers(&[signer.raw]);
+                    one(&alone, &alone, detached, oids::DATA, budget)
+                })
+                .collect(),
+        )
     }
-    let signers = cms.signer_infos.iter().take(MAX_SIGNERS);
-    Some(
-        signers
-            .map(|signer| {
-                let alone = cms.with_signers(&[signer.raw]);
-                one(&alone, &alone, detached, oids::DATA, budget)
-            })
-            .collect(),
-    )
 }
 
 /// The content a CMS SignedData has inside, whoever signed it.
 pub(crate) fn content(contents: &[u8], budget: &Budget) -> Option<Vec<u8>> {
-    let encoded = encoded(contents, budget)?;
+    let encoded = encoded(contents, budget)?.der;
     let cms = der::SignedData::parse(&encoded).ok()?;
     Some(cms.content().ok()??.to_vec())
 }
 
 /// Whether `contents` is a CMS SignedData, and has its content inside.
 pub(crate) fn holds_content(contents: &[u8], budget: &Budget) -> Option<bool> {
-    let encoded = encoded(contents, budget)?;
+    let encoded = encoded(contents, budget)?.der;
     let cms = der::SignedData::parse(&encoded).ok()?;
     Some(cms.content().ok()?.is_some())
 }
 
-/// The CMS in `contents`, the zeros after it (a PDF's) dropped, and BER
-/// made DER. DER stays as it is: some signers don't sort their attributes,
-/// as DER has it, and sign them in the order they send (RFC 5652 §5.4 has
-/// them sorted), which writing them again would change.
-fn encoded(contents: &[u8], budget: &Budget) -> Option<Vec<u8>> {
+/// The CMS `contents` begins with, BER made DER. DER stays as it is: some
+/// signers don't sort their attributes, as DER has it, and sign them in the
+/// order they send (RFC 5652 §5.4 has them sorted), which writing them again
+/// would change.
+fn encoded(contents: &[u8], budget: &Budget) -> Option<Encoded> {
     budget.read(contents.len())?;
-    der::affordable(contents, budget)?;
+    let length = der::affordable(contents, budget)?;
+    let filler = |b: &u8| *b == 0 || b.is_ascii_whitespace();
     let as_it_is = || {
         let first = Reader::new(contents).read().ok()?.raw;
         let cms = der::SignedData::parse(first).ok()?;
@@ -125,7 +144,18 @@ fn encoded(contents: &[u8], budget: &Budget) -> Option<Vec<u8>> {
         let read = |s: &Tlv<'_>| signatures::info(s).is_some();
         cms.signer_infos.iter().all(read).then(|| first.to_vec())
     };
-    as_it_is().or_else(|| CmsContentInfo::from_der(contents).ok()?.to_der().ok())
+    let der = as_it_is().or_else(|| CmsContentInfo::from_der(contents).ok()?.to_der().ok())?;
+    Some(Encoded {
+        der,
+        alone: contents.get(length..)?.iter().all(filler),
+    })
+}
+
+struct Encoded {
+    der: Vec<u8>,
+    /// Nothing but zeros (a PDF's) or white space comes after it: no
+    /// signature is over that.
+    alone: bool,
 }
 
 /// One signature: `encoded`, which came as `original`.
@@ -312,7 +342,13 @@ pub(crate) struct Timestamp {
 
 /// Reads `token` as a timestamp of `over`; `None` where it isn't one.
 pub(crate) fn timestamp(token: &[u8], over: &[u8], budget: &Budget) -> Option<Timestamp> {
-    let encoded = encoded(token, budget)?;
+    let Encoded {
+        der: encoded,
+        alone,
+    } = encoded(token, budget)?;
+    if !alone {
+        return None;
+    }
     let signed = one(&encoded, token, None, TST_INFO, budget);
     if signed.outcome != Outcome::Matches {
         return None;

@@ -272,10 +272,10 @@ fn canonicalizing_a_made_up_signature_is_bounded() {
 /// Many references to a file that is small and writes out large.
 #[test]
 fn what_references_write_out_is_paid_for_once() {
-    let name = "n".repeat(100_000);
+    let name = "n".repeat(1_000);
     let text = format!(
         "<Agreement xmlns:a=\"urn:{name}\">{}{{}}</Agreement>",
-        "<a:b/>".repeat(100)
+        "<a:b/>".repeat(10_000)
     );
     let ana = Party::new("Ana", None, &Kind::default());
     let file = testing::signed(&text, None, &ana, &[&ana.certificate]);
@@ -286,7 +286,7 @@ fn what_references_write_out_is_paid_for_once() {
         xmldsig::signatures(&doc, &xmldsig::NoFiles, &budget)[0].integrity,
         Integrity::Intact
     );
-    // 100 elements of 100 KB each, once.
+    // 10,000 elements of 1 KB each, once.
     let one = whole - budget.unread();
     assert!((10_000_000..12_000_000).contains(&one), "{one}");
     // Twice the budget's worth isn't done.

@@ -3,43 +3,77 @@
 //! inside (`.p7m`), or a signature on its own (`.p7s`, XAdES) of another of
 //! the attachments.
 use super::xmldsig::{self, Files, XmlSignature};
-use super::{Coverage, Found, Integrity, Unchecked, asic, pdf, pdf_changes, pdf_file, xml};
+use super::{Coverage, Found, Integrity, Unchecked, asic, pdf, pdf_file, xml};
+use crate::manage::impersonation;
 use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document::{self, Outcome};
 use crate::manage::smime::evidence::{Answer, Evidence, Stamps};
 use std::borrow::Cow;
-use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashSet};
+use std::cell::{Cell, OnceCell};
 
-/// The largest file looked at.
-pub(super) const MAX_FILE: usize = 100 << 20;
 /// How many CMS files may be in each other (`.pdf.p7m.p7m`).
 const MAX_NESTED: usize = 4;
+
+/// What there is of an attachment.
+pub(super) enum Content {
+    Bytes(Vec<u8>),
+    /// Too large to be read unasked, and whether it looks signed
+    /// (`marked`).
+    Large(bool),
+    /// It isn't here, or is larger than is ever read.
+    Missing,
+}
+
+impl Content {
+    /// How many bytes it keeps.
+    pub fn held(&self) -> usize {
+        match self {
+            Self::Bytes(bytes) => bytes.len(),
+            Self::Large(_) | Self::Missing => 0,
+        }
+    }
+}
 
 /// An attachment, read when it is first needed.
 pub(super) struct Attached<'a> {
     pub name: &'a str,
     pub mime: &'a str,
-    load: Box<dyn Fn() -> Option<Vec<u8>> + 'a>,
-    bytes: OnceCell<Vec<u8>>,
+    load: Box<dyn Fn() -> Content + 'a>,
+    content: OnceCell<Content>,
+    /// It was needed, and is too large.
+    wanted: Cell<bool>,
 }
 
 impl<'a> Attached<'a> {
-    pub fn new(name: &'a str, mime: &'a str, load: impl Fn() -> Option<Vec<u8>> + 'a) -> Self {
+    pub fn new(name: &'a str, mime: &'a str, load: impl Fn() -> Content + 'a) -> Self {
         Self {
             name,
             mime,
             load: Box::new(load),
-            bytes: OnceCell::new(),
+            content: OnceCell::new(),
+            wanted: Cell::new(false),
         }
     }
-    /// Its content; nothing where it can't be read or is too large.
-    fn bytes(&self) -> &[u8] {
-        self.bytes.get_or_init(|| {
-            (self.load)()
-                .filter(|b| b.len() <= MAX_FILE)
-                .unwrap_or_default()
+    /// One whose whole content is had, or isn't here.
+    #[cfg(test)]
+    pub fn whole(name: &'a str, load: impl Fn() -> Option<Vec<u8>> + 'a) -> Self {
+        Self::new(name, "", move || {
+            load().map_or(Content::Missing, Content::Bytes)
         })
+    }
+    fn content(&self) -> &Content {
+        self.content.get_or_init(&self.load)
+    }
+    /// Its bytes, where they are had.
+    fn bytes(&self) -> Option<&[u8]> {
+        match self.content() {
+            Content::Bytes(bytes) => Some(bytes),
+            Content::Large(_) => {
+                self.wanted.set(true);
+                None
+            }
+            Content::Missing => None,
+        }
     }
 }
 
@@ -109,26 +143,54 @@ pub(super) fn may_be_signed(mime: &str, name: &str) -> bool {
     kind(mime, name).is_some()
 }
 
+/// Whether an attachment of a kind that may be signed looks it, told by
+/// going through its bytes once.
+pub(super) fn marked(mime: &str, name: &str, bytes: &[u8]) -> bool {
+    let has = |what: &[u8]| memchr::memmem::find(bytes, what).is_some();
+    match kind(mime, name) {
+        None => false,
+        Some(Kind::Container | Kind::Cms) => true,
+        Some(Kind::Document) if pdf::is_pdf(bytes) => has(pdf::KEY),
+        // Two bytes to a character: not looked into.
+        Some(Kind::Document) => {
+            has(b"SignatureValue")
+                || bytes.starts_with(b"\xff\xfe")
+                || bytes.starts_with(b"\xfe\xff")
+        }
+    }
+}
+
 /// Reads and checks the signatures of the attachment at `at`; none for one
 /// without. One that takes more than `budget` isn't checked at all.
 pub(super) fn read(files: &[Attached<'_>], at: usize, budget: &Budget) -> Read {
     let file = &files[at];
-    let read = match kind(file.mime, file.name) {
-        None => Read::default(),
-        Some(Kind::Container) if file.bytes().is_empty() => Read::default(),
-        Some(Kind::Container) => asic::signatures(file.bytes(), budget),
-        Some(Kind::Cms) => cms(files, at, budget),
-        Some(Kind::Document) if pdf::is_pdf(file.bytes()) => pdf(file.bytes(), budget).into(),
-        Some(Kind::Document) => xml(files, at, budget).into(),
+    let Some(kind) = kind(file.mime, file.name) else {
+        return Read::default();
+    };
+    let bytes = match file.content() {
+        Content::Bytes(bytes) => bytes.as_slice(),
+        Content::Large(true) => return Read::unchecked(Unchecked::NotYet),
+        Content::Large(false) | Content::Missing => return Read::default(),
+    };
+    files.iter().for_each(|f| f.wanted.set(false));
+    let read = match kind {
+        Kind::Container if bytes.is_empty() => Read::default(),
+        Kind::Container => asic::signatures(bytes, budget),
+        Kind::Cms => cms(files, at, bytes, budget),
+        Kind::Document if pdf::is_pdf(bytes) => pdf(bytes, budget).into(),
+        Kind::Document => xml(files, at, bytes, budget).into(),
     };
     if budget.spent() {
         return Read::unchecked(Unchecked::TooMuch);
     }
+    if files.iter().any(|f| f.wanted.get()) {
+        return Read::unchecked(Unchecked::NotYet);
+    }
     read
 }
 
-fn xml(files: &[Attached<'_>], at: usize, budget: &Budget) -> Vec<Found> {
-    let Some(text) = xml::text_of(files[at].bytes(), xml::ATTACHMENT) else {
+fn xml(files: &[Attached<'_>], at: usize, bytes: &[u8], budget: &Budget) -> Vec<Found> {
+    let Some(text) = xml::text_of(bytes, xml::ATTACHMENT) else {
         return Vec::new();
     };
     if !xmldsig::may_be_signed(&text) {
@@ -191,21 +253,23 @@ impl Files for Beside<'_> {
             }
             None => self.only(signed_name(self.files[self.at].name)?)?,
         };
-        Some((file, self.files[file].bytes()))
+        Some((file, self.files[file].bytes()?))
     }
 }
 
 impl Beside<'_> {
-    /// The one attachment beside it that shows as `name`: with two, who
-    /// reads that a signature is of `name` can't tell which. No other is
-    /// tried, as what it is of would then not be what it says it is of.
+    /// The one attachment beside it called `name`, whatever can't be seen of
+    /// either name. With another that looks the same, who reads that a
+    /// signature is of `name` can't tell which it is. No other is tried, as
+    /// what it is of would then not be what it says it is of.
     fn only(&self, name: &str) -> Option<usize> {
-        let shown = |name: &str| crate::sync::apart::clean_name(name).to_lowercase();
-        let name = shown(name);
-        let mut found =
-            (0..self.files.len()).filter(|i| *i != self.at && shown(self.files[*i].name) == name);
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        let name = impersonation::file_name(name);
+        let mut alike = (0..self.files.len())
+            .filter(|i| *i != self.at)
+            .map(|i| (i, impersonation::file_name(self.files[i].name)))
+            .filter(|(_, other)| other.look == name.look);
+        let (file, found) = alike.next()?;
+        (alike.next().is_none() && found.text == name.text).then_some(file)
     }
 }
 
@@ -238,8 +302,8 @@ fn cms_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
 
 /// CAdES (EN 319 122-1): with what it signs inside, perhaps itself signed
 /// the same way, or beside it.
-fn cms(files: &[Attached<'_>], at: usize, budget: &Budget) -> Read {
-    let bytes = cms_bytes(files[at].bytes());
+fn cms(files: &[Attached<'_>], at: usize, bytes: &[u8], budget: &Budget) -> Read {
+    let bytes = cms_bytes(bytes);
     match document::holds_content(&bytes, budget) {
         // Encrypted, or something else.
         None => Read::default(),
@@ -339,31 +403,34 @@ fn pdf(file: &[u8], budget: &Budget) -> Vec<Found> {
             _ => None,
         })
         .collect();
-    let matches = |i: usize| {
-        checked[i]
-            .as_ref()
-            .is_some_and(|s| s.outcome == Outcome::Matches)
-    };
+    let any = checked
+        .iter()
+        .flatten()
+        .any(|s| s.outcome == Outcome::Matches);
     let mut shared = Evidence::default();
     // Document timestamps: each over the file as it was, earlier signatures,
     // timestamps and validation data and all.
     let mut over: Vec<(usize, Stamps)> = Vec::new();
-    // What a later signature is of, and what came after an earlier one, is
-    // told from the ones that match.
-    let mut sound: Vec<bool> = (0..signatures.len()).map(matches).collect();
-    // The rest is about those that match.
-    let any = sound.contains(&true);
-    for (i, s) in signatures.iter().enumerate().rev() {
-        let (pdf::Kind::Timestamp, Some((_, _, end)), true) = (s.kind, s.range, any) else {
-            continue;
-        };
-        let read = signed(s).and_then(|signed| document::timestamp(&s.contents, &signed, budget));
-        sound[i] = read.is_some();
-        let bit = shared.stamp(read, within(&over, s.place));
-        over.push((end, bit));
-    }
-    if any {
-        validation_data(file, &over, &mut shared, budget);
+    // Nothing is looked for about one that doesn't match.
+    let read = any.then(|| pdf_file::Pdf::open(file, budget)).flatten();
+    if let Some(read) = &read {
+        for s in signatures.iter().rev() {
+            let (pdf::Kind::Timestamp, Some((_, _, end))) = (s.kind, s.range) else {
+                continue;
+            };
+            let stamp =
+                signed(s).and_then(|signed| document::timestamp(&s.contents, &signed, budget));
+            let bit = shared.stamp(stamp, within(&over, s.place));
+            over.push((end, bit));
+        }
+        for (kind, place, bytes) in read.security_store() {
+            let within = within(&over, place);
+            match kind {
+                pdf_file::Kept::Certificate => shared.encoded(&bytes, within, budget),
+                pdf_file::Kept::List => shared.answer(Answer::list(&bytes, budget), within),
+                pdf_file::Kept::Answer => shared.answer(Answer::ocsp(&bytes, budget), within),
+            }
+        }
     }
     signatures
         .iter()
@@ -376,42 +443,17 @@ fn pdf(file: &[u8], budget: &Budget) -> Vec<Found> {
                     _ => Unchecked::Damaged,
                 });
             };
+            if cms.outcome == Outcome::Matches && read.is_none() {
+                return Found::unchecked(Unchecked::Ambiguous);
+            }
             let mut found = Found::of_cms(cms, shared.clone(), within(&over, s.place));
             found.claimed = found.claimed.or(s.claimed);
-            if found.integrity == Integrity::Intact
-                && !s.to_the_end(file)
-                && let Some((_, _, end)) = s.range
-            {
-                let later = pdf_changes::later(file, s, end, &signatures, &sound, budget);
-                found.coverage = Coverage::AddedTo(later);
+            if found.integrity == Integrity::Intact && !s.to_the_end(file) {
+                found.coverage = Coverage::AddedTo;
             }
             found
         })
         .collect()
-}
-
-/// Adds a PDF's validation data, as each document timestamp found it and as
-/// it is.
-fn validation_data(file: &[u8], over: &[(usize, Stamps)], shared: &mut Evidence, budget: &Budget) {
-    let mut seen = HashSet::new();
-    let ends: BTreeSet<usize> = over
-        .iter()
-        .map(|(end, _)| *end)
-        .chain([file.len()])
-        .collect();
-    for end in ends.into_iter().rev() {
-        let Some(pdf) = pdf_file::Pdf::open(&file[..end], budget) else {
-            continue;
-        };
-        for (kind, place, bytes) in pdf.security_store(&mut seen) {
-            let within = within(over, place);
-            match kind {
-                pdf_file::Kept::Certificate => shared.encoded(&bytes, within, budget),
-                pdf_file::Kept::List => shared.answer(Answer::list(&bytes, budget), within),
-                pdf_file::Kept::Answer => shared.answer(Answer::ocsp(&bytes, budget), within),
-            }
-        }
-    }
 }
 
 /// The document timestamps, each with where what it is of ends, that are

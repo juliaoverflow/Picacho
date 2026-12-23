@@ -43,6 +43,12 @@ const CASES: &[Case] = &[
     ("same-list", || ("a.pdf", same_list())),
     ("same-place", || ("a.pdf", same_place())),
     ("long-names", || ("a.pdf", long_names())),
+    ("inherited", || ("a.xml", inherited())),
+    ("written-out", || ("a.xml", written_out())),
+    ("reference-lists", || ("a.pdf", reference_lists())),
+    ("trailers", || ("a.pdf", trailers())),
+    ("texts", || ("a.xml", texts())),
+    ("listing", || ("a.asics", listing())),
 ];
 
 /// Reads one case; does nothing unless `each_is_read_within_its_limits`
@@ -138,7 +144,7 @@ fn deflated(data: &[u8]) -> Vec<u8> {
     out.finish().unwrap()
 }
 
-fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
+pub(super) fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
     let data = deflated(data);
     let mut out = format!(
         "<<{entries}/Filter/FlateDecode/Length {}>>stream\n",
@@ -163,7 +169,12 @@ fn circle(file: &[u8]) -> Vec<u8> {
 }
 
 /// `file` with a cross-reference stream of this data at its end.
-fn listed(file: &[u8], objects: &[(u32, Vec<u8>)], entries: &str, rows: &[u8]) -> Vec<u8> {
+pub(super) fn listed(
+    file: &[u8],
+    objects: &[(u32, Vec<u8>)],
+    entries: &str,
+    rows: &[u8],
+) -> Vec<u8> {
     let mut out = file.to_vec();
     for (number, object) in objects {
         out.extend(format!("{number} 0 obj").bytes());
@@ -249,7 +260,7 @@ fn includes() -> Vec<u8> {
 /// many things.
 fn manifests() -> Vec<u8> {
     let ana = ana();
-    let depth = 150;
+    let depth = 90;
     let file = agreement_xml(&ana);
     let object = format!(
         "<ds:Object>{}{}{}</ds:Object></ds:Signature>",
@@ -362,6 +373,94 @@ fn long_names() -> Vec<u8> {
         &[object(100 + count, "<</FT/Tx/T(a)/V(b)>>")],
         "",
     )
+}
+
+/// A signature nobody made, in elements with a hundred thousand `xml:`
+/// attributes between them, which all count for what it signs.
+fn inherited() -> Vec<u8> {
+    let long = "n".repeat(280);
+    let mut text = String::new();
+    for depth in 0..190 {
+        text += "<a";
+        for i in 0..500 {
+            text += &format!(" xml:{long}{depth:03}{i:03}=\"\"");
+        }
+        text += ">";
+    }
+    let file = agreement_xml(&ana()).replace(
+        "http://www.w3.org/2001/10/xml-exc-c14n#",
+        "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
+    );
+    text += &file;
+    text += &"</a>".repeat(190);
+    text.into_bytes()
+}
+
+/// A signature nobody made, whose SignedInfo writes a namespace's name of a
+/// megabyte three thousand times.
+fn written_out() -> Vec<u8> {
+    let file = agreement_xml(&ana());
+    let root = format!("<Agreement xmlns:a=\"urn:{}\">", "n".repeat(1_000_000));
+    let end = format!("{}</ds:SignedInfo>", "<a:b/>".repeat(3_000));
+    file.replacen("<Agreement>", &root, 1)
+        .replacen("</ds:SignedInfo>", &end, 1)
+        .into_bytes()
+}
+
+/// Signatures nobody made, each with a long list of what it refers to.
+fn reference_lists() -> Vec<u8> {
+    let one = format!(
+        "<</Type/Sig/Filter/F/SubFilter/ETSI.CAdES.detached/ByteRange[0 1 2 3]/Contents<30>/Reference[{}]>>",
+        "/".repeat(199_000)
+    );
+    let objects: Vec<(u32, Vec<u8>)> = (10..74).map(|i| object(i, &one)).collect();
+    pdf(&objects, "")
+}
+
+/// A signed file with a hundred sections, their trailers full of names.
+fn trailers() -> Vec<u8> {
+    let mut file = agreement(&[]);
+    let list = format!("/A[{}]", "/".repeat(199_000));
+    for _ in 0..100 {
+        file = pdf_more(&file, &[], &list);
+    }
+    file
+}
+
+/// Half a million pieces of text in one element of a signature, with
+/// comments between them.
+fn texts() -> Vec<u8> {
+    let info = "<ds:KeyInfo Id=\"key\">";
+    let name = format!(
+        "{info}<ds:KeyName>{}</ds:KeyName>",
+        "a<!---->".repeat(480_000)
+    );
+    agreement_xml(&ana()).replacen(info, &name, 1).into_bytes()
+}
+
+/// A container with a thousand files, whose list of them names the last a
+/// hundred thousand times.
+fn listing() -> Vec<u8> {
+    const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+    let long = "n".repeat(200);
+    let row = format!("<m:file-entry m:full-path=\"{long}985\" m:media-type=\"\"/>");
+    let list = format!(
+        "<m:manifest xmlns:m=\"{MANIFEST}\">{}</m:manifest>",
+        row.repeat(120_000)
+    );
+    let signature = ana().detached(CONTRACT, false);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let mut add = |name: &str, data: &[u8]| {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(data).unwrap();
+    };
+    add("META-INF/signature.p7s", &signature);
+    add("META-INF/manifest.xml", list.as_bytes());
+    for i in 0..990 {
+        add(&format!("{long}{i:03}"), CONTRACT);
+    }
+    zip.finish().unwrap().into_inner()
 }
 
 /// A zip that lists far more files than it has.

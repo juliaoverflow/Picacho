@@ -5,18 +5,20 @@ use crate::manage::smime::budget::Budget;
 use roxmltree::{Document, Node, ParsingOptions};
 
 /// How much XML is read: more for a trusted list than for an attachment.
+/// All of it is checked before the parser runs (`within`).
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
     pub bytes: usize,
     pub nodes: u32,
-    /// Namespace declarations: each element keeps all those above it.
+    /// Namespace declarations in all of it: an element with one keeps a
+    /// list of all those above it.
     pub namespaces: usize,
 }
 
 pub(super) const ATTACHMENT: Limits = Limits {
     bytes: 32 << 20,
     nodes: 1_000_000,
-    namespaces: 2_000,
+    namespaces: 20_000,
 };
 pub(super) const TRUSTED_LIST: Limits = Limits {
     bytes: 32 << 20,
@@ -25,10 +27,16 @@ pub(super) const TRUSTED_LIST: Limits = Limits {
 };
 
 /// How deep elements may nest: what walks them recurses.
-const MAX_DEPTH: usize = 200;
-/// The most attributes of one element: the parser compares each with every
-/// other.
-const MAX_ATTRIBUTES: usize = 512;
+const MAX_DEPTH: usize = 100;
+/// The most attributes of one element, declarations too: the parser
+/// compares each with every other.
+const MAX_ATTRIBUTES: usize = 200;
+/// The most namespaces declared where any one element is.
+const MAX_IN_SCOPE: usize = 200;
+/// The longest name of an element or attribute, and of a namespace:
+/// canonical XML writes them again and again.
+const MAX_NAME: usize = 256;
+const MAX_NAMESPACE: usize = 1024;
 
 pub(super) const DSIG: &str = "http://www.w3.org/2000/09/xmldsig#";
 
@@ -61,12 +69,16 @@ pub(super) fn text_of(bytes: &[u8], limits: Limits) -> Option<String> {
     (!damaged).then(|| text.into_owned())
 }
 
-/// Whether `text` nests no deeper than `MAX_DEPTH` and declares few enough
-/// namespaces, told by its tags alone. Markup inside comments and CDATA is
-/// skipped; what isn't well formed is left for the parser to refuse.
+/// Whether `text` is within `limits` and those above, told by its tags
+/// alone. Markup inside comments and CDATA is skipped. A tag that can't be
+/// read is refused here, as the parser would.
 fn within(text: &str, limits: Limits) -> bool {
     let bytes = text.as_bytes();
-    let (mut at, mut depth, mut namespaces) = (0, 0usize, 0);
+    let mut at = 0;
+    let mut declared = 0;
+    // How many namespaces each element that is open declares.
+    let mut open: Vec<usize> = Vec::new();
+    let mut in_scope = 0;
     while let Some(start) = memchr::memchr(b'<', &bytes[at..]).map(|i| at + i) {
         let rest = &bytes[start..];
         let skip = |end: &[u8]| {
@@ -79,21 +91,23 @@ fn within(text: &str, limits: Limits) -> bool {
         } else if rest.starts_with(b"<?") {
             at = skip(b"?>");
         } else if rest.starts_with(b"</") {
-            depth = depth.saturating_sub(1);
+            in_scope -= open.pop().unwrap_or(0);
             at = start + 2;
         } else {
             let end = start + tag_end(rest);
-            // Each has an equals sign; those in their values don't make few
-            // of many.
-            if memchr::memchr_iter(b'=', &bytes[start..end]).count() > MAX_ATTRIBUTES
-                && attributes(&bytes[start..end]) > MAX_ATTRIBUTES
-            {
+            let Some(namespaces) = declarations(&bytes[start..end]) else {
+                return false;
+            };
+            declared += namespaces;
+            if declared > limits.namespaces || in_scope + namespaces > MAX_IN_SCOPE {
                 return false;
             }
-            namespaces += memchr::memmem::find_iter(&bytes[start..end], b"xmlns").count();
-            depth += usize::from(!bytes[..end].ends_with(b"/>"));
-            if depth > MAX_DEPTH || namespaces > limits.namespaces {
-                return false;
+            if !bytes[..end].ends_with(b"/>") {
+                in_scope += namespaces;
+                open.push(namespaces);
+                if open.len() > MAX_DEPTH {
+                    return false;
+                }
             }
             at = end;
         }
@@ -101,18 +115,47 @@ fn within(text: &str, limits: Limits) -> bool {
     true
 }
 
-/// How many attributes a tag has.
-fn attributes(tag: &[u8]) -> usize {
-    let (mut quote, mut found) = (None, 0);
-    for &b in tag {
-        match (quote, b) {
-            (Some(q), _) if q == b => quote = None,
-            (None, b'"' | b'\'') => quote = Some(b),
-            (None, b'=') => found += 1,
+/// How many namespaces a start tag declares; `None` where it isn't one, or
+/// has more attributes or longer names than it may.
+fn declarations(tag: &[u8]) -> Option<usize> {
+    let space = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    let name = |from: &[u8]| {
+        let end = from
+            .iter()
+            .position(|b| space(b) || matches!(b, b'=' | b'/' | b'>'))?;
+        (1..=MAX_NAME).contains(&end).then_some(end)
+    };
+    let mut rest = &tag[1..];
+    rest = &rest[name(rest)?..];
+    let (mut attributes, mut namespaces) = (0, 0);
+    loop {
+        rest = &rest[rest.iter().take_while(|b| space(b)).count()..];
+        match rest.first()? {
+            b'>' => return Some(namespaces),
+            b'/' => return (rest == b"/>").then_some(namespaces),
             _ => {}
         }
+        attributes += 1;
+        if attributes > MAX_ATTRIBUTES {
+            return None;
+        }
+        let (called, after) = rest.split_at(name(rest)?);
+        let after = &after[after.iter().take_while(|b| space(b)).count()..];
+        let after = after.strip_prefix(b"=")?;
+        let after = &after[after.iter().take_while(|b| space(b)).count()..];
+        let (quote, value) = after.split_first()?;
+        if !matches!(quote, b'"' | b'\'') {
+            return None;
+        }
+        let length = memchr::memchr(*quote, value)?;
+        if called == b"xmlns" || called.starts_with(b"xmlns:") {
+            namespaces += 1;
+            if length > MAX_NAMESPACE {
+                return None;
+            }
+        }
+        rest = &value[length + 1..];
     }
-    found
 }
 
 /// The length of the tag `bytes` starts with, its `>` included.
@@ -256,10 +299,25 @@ mod tests {
         assert!(parse(&wide, ATTACHMENT, &Budget::new()).is_some());
         let quoted = format!("<r><!--{0}--><![CDATA[{0}]]></r>", "<a>".repeat(500));
         assert!(parse(&quoted, ATTACHMENT, &Budget::new()).is_some());
-        let crowded: String = (0..=ATTACHMENT.namespaces)
-            .map(|i| format!(" xmlns:n{i}='urn:{i}'"))
-            .collect();
-        assert!(parse(&format!("<r{crowded}/>"), ATTACHMENT, &Budget::new()).is_none());
+        let fits = |text: &str| parse(text, ATTACHMENT, &Budget::new()).is_some();
+        let declared =
+            |n: usize| -> String { (0..n).map(|i| format!(" xmlns:n{i}='urn:{i}'")).collect() };
+        assert!(fits(&format!("<r{}/>", declared(MAX_IN_SCOPE))));
+        assert!(!fits(&format!("<r{}/>", declared(MAX_IN_SCOPE + 1))));
+        // Together with those of the elements it is in, but not beside.
+        let half = declared(MAX_IN_SCOPE / 2 + 1);
+        assert!(!fits(&format!("<r{half}><a{half}/></r>")));
+        assert!(fits(&format!("<r><a{half}/><a{half}/></r>")));
+        let many = format!("<a{}/>", declared(100)).repeat(ATTACHMENT.namespaces / 100 + 1);
+        assert!(!fits(&format!("<r>{many}</r>")));
+        let attributes = |n: usize| -> String { (0..n).map(|i| format!(" a{i} = '='")).collect() };
+        assert!(fits(&format!("<r{}/>", attributes(MAX_ATTRIBUTES))));
+        assert!(!fits(&format!("<r{}/>", attributes(MAX_ATTRIBUTES + 1))));
+        let long = "n".repeat(MAX_NAME);
+        assert!(fits(&format!("<{long} {long}=\"\"/>")));
+        assert!(!fits(&format!("<n{long}/>")) && !fits(&format!("<a n{long}=''/>")));
+        let uri = |n: usize| format!("<a xmlns='urn:{}'/>", "n".repeat(n));
+        assert!(fits(&uri(MAX_NAMESPACE - 4)) && !fits(&uri(MAX_NAMESPACE)));
     }
 
     #[test]

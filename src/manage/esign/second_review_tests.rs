@@ -13,139 +13,6 @@ fn people() -> (Party, Party) {
     (party("Ana"), party("Bo"))
 }
 
-/// What came after the first signature of `file`.
-fn later(file: &[u8]) -> Later {
-    let s = World::new(&[], &[])
-        .ask_of("a.pdf", file, NOW)
-        .signatures
-        .remove(0);
-    assert_eq!((s.integrity, s.signer.as_str()), (Integrity::Intact, "Ana"));
-    match s.coverage {
-        Coverage::AddedTo(later) => later,
-        other => panic!("{other:?}"),
-    }
-}
-
-const HIDDEN: &str = "/Type/Annot/Subtype/Widget/Rect[0 0 0 0]";
-
-#[test]
-fn a_signature_that_shows_nothing_is_harmless() {
-    let (ana, bo) = people();
-    let file = pdf_signed_again(&pdf_agreement(&ana, &[]), &bo, HIDDEN);
-    let later = later(&file);
-    assert!(later.harmless() && later.signatures, "{later:?}");
-}
-
-/// A field for a signature laid over the page, with a look of its own or
-/// not, signed or never.
-#[test]
-fn a_signature_field_that_shows_something_isnt_harmless() {
-    let (ana, bo) = people();
-    let file = pdf_agreement(&ana, &[]);
-    let over = "/Type/Annot/Subtype/Widget/Rect[0 0 200 100]";
-    for field in [
-        over.to_owned(),
-        format!("{over}/AP<</N 22 0 R>>"),
-        format!("{HIDDEN}/AP<</N 4 0 R>>"),
-        format!("{HIDDEN}/MK<</CA(Paid)>>"),
-        "/Type/Annot/Subtype/Widget/Rect[0 0 0 1]".into(),
-        "/Type/Annot/Subtype/Widget/Rect[0 0 0 0 5]".into(),
-        "/Type/Annot/Subtype/Widget/Rect 4 0 R".into(),
-        format!("{HIDDEN}/AA<</E<</S/JavaScript/JS(app.alert(1))>>>>"),
-    ] {
-        let later = later(&pdf_signed_again(&file, &bo, &field));
-        assert!(!later.harmless(), "{field}: {later:?}");
-    }
-    // Never signed, and with a signature that doesn't match.
-    let empty = pdf_more(
-        &file,
-        &[
-            object(5, "<</Fields[6 0 R 20 0 R]/SigFlags 3>>"),
-            object(20, "<</FT/Sig/T(Bo)/Rect[0 0 0 0]>>"),
-        ],
-        "",
-    );
-    assert!(!later(&empty).harmless());
-    let mut other = pdf_signed_again(&file, &bo, HIDDEN);
-    let at = memchr::memmem::rfind(&other, b"/T(Bo)").unwrap();
-    other[at + 3] = b'C';
-    assert!(!later(&other).harmless());
-}
-
-/// The document as signed refers to an object that isn't there. Put there
-/// later, it is part of the page, wherever else it is listed.
-#[test]
-fn what_the_signed_document_refers_to_isnt_validation_data() {
-    let (ana, _) = people();
-    let page =
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents[4 0 R 50 0 R]/Annots[6 0 R]>>";
-    let file = pdf_agreement(&ana, &[(3, page)]);
-    let catalog = "<</Type/Catalog/Pages 2 0 R/AcroForm 5 0 R/DSS<</Certs[50 0 R]>>>>";
-    let shadow = pdf_more(
-        &file,
-        &[
-            object(1, catalog),
-            object(50, "<</Length 9>>stream\nBT (b) ET\nendstream"),
-        ],
-        "",
-    );
-    let found = later(&shadow);
-    assert!(!found.harmless(), "{found:?}");
-    // The same where nothing refers to it is validation data.
-    let plain = pdf_more(
-        &pdf_agreement(&ana, &[]),
-        &[
-            object(1, catalog),
-            object(50, "<</Length 9>>stream\nBT (b) ET\nendstream"),
-        ],
-        "",
-    );
-    let found = later(&plain);
-    assert!(found.harmless() && found.validation, "{found:?}");
-}
-
-/// No object has the number 0, and nothing stands in a comment.
-#[test]
-fn an_object_where_there_can_be_none_is_a_change() {
-    let (ana, bo) = people();
-    let page =
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents[4 0 R 0 0 R]/Annots[6 0 R]>>";
-    let file = pdf_agreement(&ana, &[(3, page)]);
-    let zero = pdf_more(
-        &file,
-        &[object(0, "<</Length 9>>stream\nBT (b) ET\nendstream")],
-        "",
-    );
-    assert!(later(&zero).changed);
-    let again = pdf_signed_again(&pdf_agreement(&ana, &[]), &bo, HIDDEN);
-    let said = |comment: &str| later(&[&*again, comment.as_bytes()].concat());
-    for comment in ["% 4 0 obj 5 endobj\n", "% trailer<</Root 9 0 R>>\n"] {
-        assert!(said(comment).changed, "{comment}");
-    }
-}
-
-/// A field the signed document lists among its validation data is a field.
-#[test]
-fn a_field_among_validation_data_is_still_a_field() {
-    let (ana, _) = people();
-    let catalog = "<</Type/Catalog/Pages 2 0 R/AcroForm 5 0 R/DSS<</Certs[30 0 R]>>>>";
-    let page =
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Annots[6 0 R 30 0 R]>>";
-    let field = "<</Type/Annot/Subtype/Widget/FT/Tx/T(sum)/Rect[0 0 100 20]/V(100)>>";
-    let file = pdf_agreement(
-        &ana,
-        &[
-            (1, catalog),
-            (3, page),
-            (5, "<</Fields[6 0 R 30 0 R]/SigFlags 3>>"),
-            (30, field),
-        ],
-    );
-    let changed = pdf_more(&file, &[object(30, &field.replace("100)", "900)"))], "");
-    let found = later(&changed);
-    assert!(!found.harmless(), "{found:?}");
-}
-
 fn ocsp_values(answer: &[u8]) -> String {
     format!(
         "<xades:RevocationValues><xades:OCSPValues><xades:EncapsulatedOCSPValue>{}</xades:EncapsulatedOCSPValue></xades:OCSPValues></xades:RevocationValues>",
@@ -283,6 +150,14 @@ fn what_is_around_signed_content_isnt_covered() {
         &format!("<x note=\"Void\">{}</x>", &file[from..to]),
     );
     assert_eq!(coverage(&around), Coverage::Part);
+    // Before the signature, where it is the whole document.
+    let styled = file.replacen(
+        "<ds:Signature ",
+        "<?xml-stylesheet type=\"text/xsl\" href=\"https://example.org/x.xsl\"?><ds:Signature ",
+        1,
+    );
+    assert_ne!(styled, file);
+    assert_eq!(coverage(&styled), Coverage::Part);
     let file = fixture("enveloping-base64.xml");
     assert_eq!(coverage(&file), Coverage::Whole);
     let read_as = file.replacen("Id=\"payload\"", "Id=\"payload\" MimeType=\"text/html\"", 1);
@@ -303,8 +178,8 @@ fn a_manifest_in_a_signature_that_leaves_itself_out_isnt_signed() {
     );
     let listed = file.replacen("</ds:Signature>", &list, 1).into_bytes();
     let files = [
-        Attached::new("Contract.xml", "", || Some(listed.clone())),
-        Attached::new("Terms.txt", "", || Some(other.clone())),
+        Attached::whole("Contract.xml", || Some(listed.clone())),
+        Attached::whole("Terms.txt", || Some(other.clone())),
     ];
     let s = World::new(&[], &[]).each(&files, NOW).remove(0).unwrap();
     assert_ne!(s.integrity, Integrity::Intact, "{:?}", s.of);
@@ -319,13 +194,13 @@ fn a_detached_signature_goes_by_its_name() {
     let signature = ana.detached(&genuine, false);
     let world = World::new(&[], &[]);
     let ask = |files: &[(&str, &Vec<u8>)]| {
-        let mut attached = vec![Attached::new("Contract.pdf.p7s", "", || {
+        let mut attached = vec![Attached::whole("Contract.pdf.p7s", || {
             Some(signature.clone())
         })];
         attached.extend(
             files
                 .iter()
-                .map(|(name, bytes)| Attached::new(name, "", || Some((*bytes).clone()))),
+                .map(|(name, bytes)| Attached::whole(name, || Some((*bytes).clone()))),
         );
         world.each(&attached, NOW).remove(0).unwrap().integrity
     };

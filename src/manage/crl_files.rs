@@ -631,6 +631,13 @@ mod tests {
                 .is_none(),
             "not Cara's partition"
         );
+        // Whoever wrote the mail chose the list: signed documents, which
+        // may come with it, don't take it for their issuer's word.
+        assert!(
+            b.document_crls()
+                .fresh("http://crl.example.org/partition-1.crl", &ca, now)
+                .is_none()
+        );
         let fetcher = FakeFetcher::default();
         let (line, good) = b.check_revocation("m", &fetcher).unwrap();
         assert!(good, "{line}");

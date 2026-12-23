@@ -11,6 +11,7 @@ esign-in-the-name-of = Signed in the name of { $who }, not confirmed
 esign-with-revoked = Signed by { $who } with a revoked certificate
 esign-altered = Changed after signing, or its signature is damaged
 esign-unchecked = Has a signature that couldn't be checked
+esign-not-yet = Has a signature, not checked yet
 
 # $organization is the signer's, from their certificate.
 esign-organization = Organization: { $organization }
@@ -30,19 +31,13 @@ esign-why-weak = It uses an old algorithm (SHA-1 or MD5) that can be forged.
 esign-why-no-certificate = The signer's certificate isn't in the file.
 esign-why-files-missing = The signed file isn't here, or another one has its name.
 esign-why-too-much = This file would take too long to check.
+esign-why-ambiguous = This PDF is damaged, and other apps may show something else.
+esign-why-not-yet = Large files are checked only when you open the details.
 esign-covers-whole = It covers the whole file.
-esign-covers-before = Something was added or changed after this signature, which doesn't cover it.
+esign-added-to = Something was added after this signature. What's shown may not be what was signed.
 esign-covers-part = It covers only part of the file.
 esign-covers-files = It covers { $files }.
 esign-covers-not = It doesn't cover { $files }.
-
-# What came after a signature in a PDF, a line each; the first is
-# esign-covers-before where it may have changed what the document says.
-esign-later-signatures = It was signed again after this signature.
-esign-later-validation = A timestamp or data for checking it was added after this signature.
-esign-later-filled = Form fields were filled in after this signature.
-esign-later-comments = Comments were added or changed after this signature.
-esign-later-forbidden = The signer had said not to allow such changes.
 
 # $issuer is the name of the authority that issued the certificate.
 esign-vouched-device = Certificate from { $issuer }, an authority this device trusts.

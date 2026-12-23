@@ -85,6 +85,11 @@ impl Budget {
     pub fn hold(&self, bytes: usize) -> Option<()> {
         self.take(&self.held, bytes)
     }
+    /// Gives back what was held and is dropped.
+    pub fn release(&self, bytes: usize) {
+        self.held
+            .set(self.held.get().saturating_add(bytes).min(4 * HELD));
+    }
     /// `hold`, for a certificate or a revocation list about to be parsed.
     pub fn parse(&self, bytes: usize) -> Option<()> {
         self.clock()?;

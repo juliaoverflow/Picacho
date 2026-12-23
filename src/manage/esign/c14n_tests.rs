@@ -8,8 +8,16 @@ const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
 fn document(xml: &str, uri: &str) -> String {
     let doc = parse(xml, ATTACHMENT, &Budget::new()).unwrap();
-    String::from_utf8(bytes(doc.root(), &Method::of(uri, None).unwrap(), &Budget::new()).unwrap())
-        .unwrap()
+    String::from_utf8(
+        bytes(
+            doc.root(),
+            &Method::of(uri, None).unwrap(),
+            usize::MAX,
+            &Budget::new(),
+        )
+        .unwrap(),
+    )
+    .unwrap()
 }
 
 /// The element with this local name, on its own.
@@ -19,7 +27,12 @@ fn element(xml: &str, name: &str, uri: &str, list: Option<&str>) -> std::io::Res
         .descendants()
         .find(|n| n.tag_name().name() == name)
         .unwrap();
-    let out = bytes(node, &Method::of(uri, list).unwrap(), &Budget::new())?;
+    let out = bytes(
+        node,
+        &Method::of(uri, list).unwrap(),
+        usize::MAX,
+        &Budget::new(),
+    )?;
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -161,7 +174,7 @@ fn libxml2_writes_the_same() {
     let doc = parse(xml, ATTACHMENT, &Budget::new()).unwrap();
     let method = Method::of(EXCLUSIVE, Some("a unused c")).unwrap();
     assert_eq!(
-        String::from_utf8(bytes(doc.root(), &method, &Budget::new()).unwrap()).unwrap(),
+        String::from_utf8(bytes(doc.root(), &method, usize::MAX, &Budget::new()).unwrap()).unwrap(),
         fixture!("mixed.exclusive-list")
     );
 }
@@ -212,8 +225,8 @@ fn what_cant_be_written_right_isnt() {
 /// rather than written out.
 #[test]
 fn a_small_document_cant_become_a_huge_one() {
-    let uri = format!("urn:{}", "x".repeat(100_000));
-    let xml = format!("<r xmlns:a=\"{uri}\">{}</r>", "<a:b/>".repeat(5_000));
+    let uri = format!("urn:{}", "x".repeat(1_000));
+    let xml = format!("<r xmlns:a=\"{uri}\">{}</r>", "<a:b/>".repeat(100_000));
     assert!(xml.len() < 1 << 20);
     let doc = parse(&xml, ATTACHMENT, &Budget::new()).unwrap();
     let method = Method::of(EXCLUSIVE, None).unwrap();
@@ -227,4 +240,24 @@ fn a_small_document_cant_become_a_huge_one() {
         )
         .is_err()
     );
+}
+
+/// What stays in memory is held to its size, and paid for, as it is
+/// written.
+#[test]
+fn what_is_kept_is_bounded_and_paid_for() {
+    let uri = format!("urn:{}", "x".repeat(1_000));
+    let xml = format!("<r xmlns:a=\"{uri}\">{}</r>", "<a:b/>".repeat(5_000));
+    let doc = parse(&xml, ATTACHMENT, &Budget::new()).unwrap();
+    let method = Method::of(EXCLUSIVE, None).unwrap();
+    let budget = Budget::new();
+    let room = budget.room();
+    let whole = bytes(doc.root(), &method, usize::MAX, &budget).unwrap();
+    assert!(whole.len() > 5_000_000);
+    assert_eq!(room - budget.room(), 2 * whole.len());
+    assert!(bytes(doc.root(), &method, whole.len(), &budget).is_ok());
+    assert!(bytes(doc.root(), &method, whole.len() - 1, &budget).is_err());
+    // Until there is no room.
+    while bytes(doc.root(), &method, usize::MAX, &budget).is_ok() {}
+    assert!(budget.spent() && budget.room() < 2 * whole.len());
 }

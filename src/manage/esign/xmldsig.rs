@@ -31,6 +31,8 @@ const MAX_CERTIFICATES: usize = 32;
 /// The longest SignedInfo: it is written out before anything shows that
 /// someone signed it.
 const MAX_SIGNED_INFO: usize = 512 << 10;
+/// The longest its canonical form may be.
+const MAX_CANONICAL_INFO: usize = 4 << 20;
 
 /// Files a signature may be of beside the one it is in.
 pub(super) trait Files {
@@ -142,7 +144,7 @@ fn verify(
     if info.range().len() > MAX_SIGNED_INFO {
         return Err(UNSUPPORTED);
     }
-    let signed = c14n::bytes(info, &method, budget).map_err(|_| UNSUPPORTED)?;
+    let signed = c14n::bytes(info, &method, MAX_CANONICAL_INFO, budget).map_err(|_| UNSUPPORTED)?;
     let signature_value = xml::base64(value).ok_or(DAMAGED)?;
     let carried = certificates(signature, budget);
     if carried.is_empty() {
@@ -738,14 +740,22 @@ fn coverage(
                     || n.ancestors().any(|a| a.has_tag_name((DSIG, "Object"))))
         })
     });
+    // An instruction outside the root (a stylesheet) says how what is in it
+    // shows.
+    let instructed = doc.root().children().any(|n| n.is_pi());
     if !content {
         // It is of other files: all there is to say of this one is whether
         // it holds anything but signatures.
-        let only_signatures = signature == root
-            || root
-                .children()
-                .filter(|n| !blank(*n))
-                .all(|n| n.has_tag_name((DSIG, "Signature")));
+        // ASiC's element around them, and OpenDocument's.
+        let around = ["XAdESSignatures", "document-signatures"];
+        let only_signatures = !instructed
+            && (signature == root
+                || (around.contains(&root.tag_name().name())
+                    && root.attributes().all(|a| a.name() == "Id")
+                    && root
+                        .children()
+                        .filter(|n| !blank(*n))
+                        .all(|n| n.has_tag_name((DSIG, "Signature")))));
         return covered.iter().any(|c| c.file().is_some()).then_some(
             if only_signatures && carries(signature, covered, budget) != Carries::Loose {
                 Coverage::Whole
@@ -758,13 +768,11 @@ fn coverage(
     if signature == root {
         // It is all there is: what it signs is what it carries.
         return match carried {
-            Carries::Signed => Some(Coverage::Whole),
-            Carries::Loose => Some(Coverage::Part),
+            Carries::Signed if !instructed => Some(Coverage::Whole),
+            Carries::Signed | Carries::Loose => Some(Coverage::Part),
             Carries::Nothing => None,
         };
     }
-    // One outside the root (a stylesheet) says how what is in it shows.
-    let instructed = doc.root().children().any(|n| n.is_pi());
     let whole = covered.iter().any(|c| {
         let Covered::Node {
             node,
@@ -812,6 +820,10 @@ fn carries(signature: Node<'_, '_>, covered: &[Covered], budget: &Budget) -> Car
             .iter()
             .any(|name| part.has_tag_name((DSIG, *name)))
         {
+            // Signed itself, but for one that is only left out.
+            if covered.is_empty() && strange(part) && !part.has_tag_name((DSIG, "SignatureValue")) {
+                return Carries::Loose;
+            }
             continue;
         }
         if part.has_tag_name((DSIG, "KeyInfo")) {
@@ -867,18 +879,45 @@ fn holds_manifest(node: Node<'_, '_>) -> bool {
 
 /// The namespaces of what a signature says of itself, XML Signature's and
 /// XAdES' in their versions.
-const OWN: [&str; 4] = [
+const OWN: [&str; 6] = [
     DSIG,
+    EXCLUSIVE,
+    FILTER2,
     "http://www.w3.org/2009/xmldsig11#",
     XADES,
     "http://uri.etsi.org/01903/v1.4.1#",
 ];
 
-/// Whether an element has anything in it but a signature's own.
+/// The attributes their elements have.
+const OWN_ATTRIBUTES: [&str; 12] = [
+    "Algorithm",
+    "Encoding",
+    "Filter",
+    "Id",
+    "MimeType",
+    "ObjectReference",
+    "Qualifier",
+    "Target",
+    "Type",
+    "URI",
+    "PrefixList",
+    "referencedData",
+];
+
+/// Whether an element has anything in it but a signature's own: other
+/// elements or attributes, or text that isn't the value of one.
 fn strange(node: Node<'_, '_>) -> bool {
-    node.descendants().skip(1).any(|n| {
-        n.is_pi() || (n.is_element() && !n.tag_name().namespace().is_some_and(|s| OWN.contains(&s)))
-    }) || node.children().any(|n| n.is_text() && !blank(n))
+    let known = |n: Node<'_, '_>| {
+        n.tag_name().namespace().is_some_and(|s| OWN.contains(&s))
+            && n.attributes().all(|a| OWN_ATTRIBUTES.contains(&a.name()))
+    };
+    // Asked of what holds the text, once, not of each piece of it.
+    let loose = |n: Node<'_, '_>| {
+        (n == node || n.children().any(|c| c.is_element()))
+            && n.children().any(|c| c.is_text() && !blank(c))
+    };
+    node.descendants()
+        .any(|n| n.is_pi() || (n.is_element() && (!known(n) || loose(n))))
 }
 
 /// The unsigned properties there are (EN 319 132-1 §5.2.7 to §5.5, annex

@@ -584,6 +584,37 @@ pub fn skeleton(text: &str) -> String {
         .join(".")
 }
 
+/// A file's name as it is told from another's (`file_name`).
+#[derive(PartialEq, Eq, Hash)]
+pub(in crate::manage) struct FileName {
+    /// What can be read of it, one way of writing it for all.
+    pub text: String,
+    /// What it looks like: letters of other alphabets as the Latin ones
+    /// they are drawn as.
+    pub look: String,
+}
+
+pub(in crate::manage) fn file_name(name: &str) -> FileName {
+    let clean = crate::sync::apart::clean_name(name);
+    let seen: String = clean
+        .chars()
+        .filter(|c| !invisible(*c) && !blank(*c))
+        .nfkc()
+        .flat_map(char::to_lowercase)
+        .collect();
+    let text = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+    FileName {
+        look: skeleton_of(&text),
+        text,
+    }
+}
+
+/// Other characters nothing shows for: fillers, tags, and the marks that
+/// choose how the one before is drawn.
+fn blank(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
 fn skeleton_of(text: &str) -> String {
     let letters: String = text
         .chars()

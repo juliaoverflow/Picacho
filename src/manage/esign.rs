@@ -33,8 +33,9 @@ mod mutation_tests;
 mod notice_tests;
 mod online;
 mod pdf;
-mod pdf_changes;
 mod pdf_file;
+#[cfg(test)]
+mod preview_tests;
 mod proof;
 mod read;
 #[cfg(test)]
@@ -43,6 +44,8 @@ mod review_tests;
 mod second_review_tests;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod third_review_tests;
 mod trusted_list;
 mod xades;
 mod xml;
@@ -50,7 +53,6 @@ mod xmldsig;
 
 pub(in crate::manage) use mail::Decrypted;
 pub use mail::worth_checking;
-pub use pdf_changes::Later;
 
 use lists::Lists;
 use proof::Proof;
@@ -80,6 +82,11 @@ pub enum Unchecked {
     OtherFiles,
     /// Reading it takes more than is spent on a file (`Budget`).
     TooMuch,
+    /// A PDF that other readers may find other objects in.
+    Ambiguous,
+    /// It is large: read once the person asks (`Backend::
+    /// check_large_document`).
+    NotYet,
 }
 
 /// How much of the file a signature is over.
@@ -87,8 +94,9 @@ pub enum Unchecked {
 pub enum Coverage {
     /// All of it, signatures aside.
     Whole,
-    /// All there was when it was made; this was added since.
-    AddedTo(Later),
+    /// All there was when it was made; something was added since, and what
+    /// shows may not be what was signed.
+    AddedTo,
     /// Some of it.
     Part,
     Unknown,
@@ -276,6 +284,12 @@ fn examine(files: &[read::Attached<'_>], at: usize, sources: &Sources<'_>) -> Op
 }
 
 impl Report {
+    /// Whether it waits to be asked for.
+    pub fn not_yet(&self) -> bool {
+        self.signatures
+            .iter()
+            .any(|s| s.integrity == Integrity::Unchecked(Unchecked::NotYet))
+    }
     fn of(found: Arc<Vec<Found>>, holds: Option<String>, sources: &Sources<'_>) -> Self {
         let assessed = |f: &Found| {
             // Before and after: each may take long.
@@ -424,10 +438,7 @@ impl Report {
     pub fn staged(asked: bool) -> Self {
         let ana = DocumentSignature {
             integrity: Integrity::Intact,
-            coverage: Coverage::AddedTo(Later {
-                signatures: true,
-                ..Later::default()
-            }),
+            coverage: Coverage::AddedTo,
             signer: "Ana Kask".into(),
             organization: "Example OÜ".into(),
             issuer: "Example Qualified CA".into(),

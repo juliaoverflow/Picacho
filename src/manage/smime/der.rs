@@ -263,9 +263,9 @@ const ELEMENT: usize = 64;
 
 /// Goes through the elements of the BER value `input` begins with, spending
 /// from `budget` what parsing them will take: two bytes can be an element,
-/// and an element is a dozen times that in memory. `None` where it isn't
-/// one, or is too much.
-pub(super) fn affordable(input: &[u8], budget: &Budget) -> Option<()> {
+/// and an element is a dozen times that in memory. How long the value is;
+/// `None` where it isn't one, or is too much.
+pub(super) fn affordable(input: &[u8], budget: &Budget) -> Option<usize> {
     /// How deep values nest: OpenSSL's own limit.
     const DEEPEST: usize = 30;
     let mut at = 0;
@@ -319,7 +319,7 @@ pub(super) fn affordable(input: &[u8], budget: &Budget) -> Option<()> {
             open.pop();
         }
         if open.is_empty() {
-            return Some(());
+            return Some(at);
         }
     }
 }
