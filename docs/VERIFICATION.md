@@ -895,4 +895,10 @@ All their files are listed as before, each file was deleted in turn and left the
 Plain text in the reader lost its line breaks, runs of spaces and indentation: gpui-base joins and folds them since 0.13 (December 8, after 0.2.0), in 1.0 and 1.1 alike.
 Tests compare what its Markdown parser gives with the text for lists, tables, code, quotes, tabs and headings, draw a message and copy all of it back unchanged, and write and read 40,000 lines.
 
+On the headless desktop, in light and dark: an invitation from winmail.dat with a file beside it, and plain text with columns, code and quotes.
+In one of them only: a contact and a link from winmail.dat, a file from HTML mail, and plain text of 20,000 lines.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran with other builds beside it: 5,484 passed and 2 failed, `the_background_waits_for_the_command_line_to_finish` and `a_disconnected_directory_leaves_no_one_behind`, which wait for time to pass and pass alone.
+
 Not verified here: mail from a current Outlook or Exchange, answers taken by Outlook, and very large mail on JMAP, Proton, Tuta, Gmail, Graph and Exchange accounts, whose parts go through the same code as IMAP's.
