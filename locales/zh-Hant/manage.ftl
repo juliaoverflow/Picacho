@@ -842,7 +842,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = 找不到 OpenPGP 金鑰。金�
 
 manage-openpgp-no-usable-key-for-was-found = 找不到 { $email } 可用的金鑰。
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = 請貼上完整的指紋（40 個字元）；簡短的金鑰 ID 可能遭到偽造。
+manage-openpgp-paste-the-whole-fingerprint = 請貼上完整的指紋（{ $count } 個字元）；簡短的金鑰 ID 可能遭到偽造。
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = 該指紋與此金鑰不符。在查明原因之前請勿使用這把金鑰：它可能不是對方的。
 
@@ -856,7 +856,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = 無法解鎖子金鑰。
 
 manage-openpgp-theres-no-openpgp-key-of-yours = 沒有你的 { $from } 可用的 OpenPGP 金鑰。請在「設定 → 加密」中匯入，或關閉「簽章」。
 
+manage-openpgp-your-key-doesnt-sign = 你的 OpenPGP 金鑰 { $key } 不能用於簽章。請在「設定 → 加密」中建立或匯入另一個，或關閉「簽章」。
+
 manage-openpgp-theres-no-openpgp-key-for-import = 沒有 { $addresses } 可用的 OpenPGP 金鑰。請在「設定 → 加密」中匯入對方的金鑰，或關閉「加密」。
+
+manage-openpgp-cant-be-encrypted = 無法加密：{ $reasons }。
+
+manage-openpgp-your-key-cant-be-encrypted-to = 無法加密至你自己的 { $email } OpenPGP 金鑰，因此你將無法閱讀「已寄出」中的副本。請在「設定 → 加密」中續期或建立另一個金鑰，或關閉「加密」。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = 內嵌 PGP 只能寄送純文字。請關閉格式設定，或改用 PGP/MIME。
 

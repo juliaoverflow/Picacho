@@ -823,7 +823,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = Aucune clé OpenPGP n'a été t
 
 manage-openpgp-no-usable-key-for-was-found = Aucune clé utilisable n'a été trouvée pour { $email }.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Collez l'empreinte entière (40 caractères) ; un identifiant de clé court peut être falsifié.
+manage-openpgp-paste-the-whole-fingerprint = Collez l'empreinte entière ({ $count } caractères) ; un identifiant de clé court peut être falsifié.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Cette empreinte ne correspond pas à cette clé. N'utilisez pas la clé tant que vous ne savez pas pourquoi : ce n'est peut-être pas la leur.
 
@@ -837,7 +837,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Une sous-clé n'a pas pu être dé
 
 manage-openpgp-theres-no-openpgp-key-of-yours = Vous n'avez aucune clé OpenPGP pour { $from }. Importez-en une dans Réglages → Chiffrement, ou désactivez Signer.
 
+manage-openpgp-your-key-doesnt-sign = Votre clé OpenPGP { $key } ne sert pas à signer. Créez-en ou importez-en une autre dans Réglages → Chiffrement, ou désactivez Signer.
+
 manage-openpgp-theres-no-openpgp-key-for-import = Il n'y a aucune clé OpenPGP pour { $addresses }. Importez la leur dans Réglages → Chiffrement, ou désactivez Chiffrer.
+
+manage-openpgp-cant-be-encrypted = Impossible de chiffrer : { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = Votre propre clé OpenPGP pour { $email } ne permet pas de chiffrer : vous ne pourriez pas lire la copie dans Envoyés. Renouvelez-la ou créez-en une autre dans Réglages → Chiffrement, ou désactivez Chiffrer.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Le PGP intégré n'envoie que du texte brut. Désactivez la mise en forme, ou passez à PGP/MIME.
 

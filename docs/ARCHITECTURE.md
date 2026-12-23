@@ -51,6 +51,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Code and math in formatted mail](architecture/code-and-math.md): `manage/typeset/`, `sync/smtp.rs`, `code.rs`
 - Encryption: Pinal Mail's zero-access encryption is `manage/crypto.rs`; OpenPGP with the person's own keys (keyring in the keychain, PGP/MIME reading, signature checks, signing and encrypting outgoing mail) is `manage/openpgp.rs`, reached through `Backend::plaintext_of` when reading and `smtp::protected` when sending;
   Mail in LibrePGP's OCB packet, which GnuPG sends to keys it made, is opened in `openpgp/nested.rs`; `openpgp/librepgp.rs` tests it with GnuPG's own output, and what isn't read: version 5 keys and signatures, and Kyber.
+  What a key can be used for (whether mail can be encrypted to it, whether it signs, by its subkeys, algorithm and key flags) and which of several keys is chosen is `openpgp/usable.rs`.
   Post-quantum OpenPGP (RFC 9980: ML-KEM and ML-DSA keys made and read, ML-KEM subkeys preferred, AES-256 for them) is `manage/openpgp/pqc.rs`, on rPGP's `pqc` feature.
   Settings → Encryption is `display/encryption.rs`, with S/MIME certificates and key lookup.
   Plaintext from encrypted mail must stay in memory (`Protection::Pinal` keeps it out of the cache for both).

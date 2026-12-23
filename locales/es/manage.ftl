@@ -860,7 +860,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = No se encontraron claves OpenPG
 
 manage-openpgp-no-usable-key-for-was-found = No se encontró ninguna clave utilizable para { $email }.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Pega la huella completa (40 caracteres); un ID de clave corto se puede falsificar.
+manage-openpgp-paste-the-whole-fingerprint = Pega la huella completa ({ $count } caracteres); un ID de clave corto se puede falsificar.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Esa huella no coincide con esta clave. No uses la clave hasta saber por qué: puede que no sea suya.
 
@@ -874,7 +874,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = No se pudo desbloquear una subclav
 
 manage-openpgp-theres-no-openpgp-key-of-yours = No tienes ninguna clave OpenPGP para { $from }. Importa una en Ajustes → Cifrado o desactiva Firmar.
 
+manage-openpgp-your-key-doesnt-sign = Tu clave OpenPGP { $key } no sirve para firmar. Crea o importa otra en Ajustes → Cifrado o desactiva Firmar.
+
 manage-openpgp-theres-no-openpgp-key-for-import = No hay ninguna clave OpenPGP para { $addresses }. Importa la suya en Ajustes → Cifrado o desactiva Cifrar.
+
+manage-openpgp-cant-be-encrypted = Esto no se puede cifrar: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = No se puede cifrar para tu propia clave OpenPGP de { $email }, así que no podrías leer la copia de Enviados. Renuévala o crea otra en Ajustes → Cifrado, o desactiva Cifrar.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = PGP en línea solo envía texto sin formato. Desactiva el formato o cambia a PGP/MIME.
 

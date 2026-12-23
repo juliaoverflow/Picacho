@@ -21,6 +21,8 @@ compose-rules-key-expired = der OpenPGP-Schlüssel von { $address } ist abgelauf
 
 compose-rules-key-revoked = der OpenPGP-Schlüssel von { $address } wurde widerrufen
 
+compose-rules-key-not-for-encryption = an den OpenPGP-Schlüssel von { $address } kann nicht verschlüsselt werden
+
 compose-rules-certificate-missing = für { $address } ist hier kein S/MIME-Zertifikat vorhanden
 
 compose-rules-certificate-expired-on = das S/MIME-Zertifikat von { $address } ist am { $date } abgelaufen

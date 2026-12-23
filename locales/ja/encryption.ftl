@@ -155,6 +155,8 @@ encryption-no-key-was-found-for = { $email } の鍵は見つかりませんで�
 
 encryption-found-the-key-for-on = { $label } で { $email } の鍵が見つかりました
 
+encryption-found-another-key-for-on = { $label } で { $email } の別の鍵が見つかりました。これまでの鍵と置き換わります。
+
 encryption-imported-certificates = { $n } 個の証明書をインポートしました
 
 encryption-without-an-email-address-an-authoritys = メールアドレスのない証明書（認証局のもの）{ $skipped } 個を除外しました
@@ -229,6 +231,10 @@ encryption-no-key-with-that-fingerprint-was = そのフィンガープリント�
 encryption-the-key-found-couldnt-be-read = 見つかった鍵を読み取れませんでした。
 
 encryption-you-already-have-a-key-for-2 = 自分でインポートした { $email } の鍵がすでにあります。
+
+encryption-found-key-isnt-the-checked-one = 見つかった { $email } の鍵は、確認済みのお持ちの鍵と異なります。相手の鍵が変わった場合は、先に古い鍵を削除してください。
+
+encryption-found-key-is-no-use = 見つかった { $email } の鍵では暗号化できないため、お持ちの鍵をそのまま使います。
 
 encryption-from-autocrypt = Autocrypt から取得
 

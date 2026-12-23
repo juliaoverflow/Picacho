@@ -29,6 +29,8 @@ compose-rules-key-expired = { $address }’s OpenPGP key expired
 
 compose-rules-key-revoked = { $address }’s OpenPGP key was revoked
 
+compose-rules-key-not-for-encryption = mail can’t be encrypted to { $address }’s OpenPGP key
+
 compose-rules-certificate-missing = { $address } has no S/MIME certificate here
 
 compose-rules-certificate-expired-on = { $address }’s S/MIME certificate expired on { $date }

@@ -3197,6 +3197,16 @@ same version in `Cargo.toml`.
 - **Every Ed25519 key from GnuPG can be imported.** About 1 in 256 secret
   keys exported without a password failed with "That secret key couldn't be
   read".
+- **Mail goes to a key that can be encrypted to.** When someone had two
+  OpenPGP keys, Picacho could pick one that only signs, or whose encryption
+  part had expired, and sending failed with an obscure error. It now picks the
+  other one, and says what is wrong when there is none. Encryption parts that
+  expire before the key itself are noticed before you send.
+- **Your OpenPGP key signs only if it's meant to.** An expired or revoked key
+  of yours no longer comes before a good one, here or on a security key, and
+  you can create a new key once the old one is revoked.
+- **Find Key says when a key is replaced.** It tells you when the key found is
+  a different one from the key you had, and why a key it found isn't used.
 - **Removing attachments never takes another file.** Deleting or detaching
   the same file twice, or two at once, could take out another file of the
   same name, or save the note left behind in its place. Picacho now checks

@@ -7,7 +7,7 @@
 //! Inline PGP protects no header fields, so the subject always stays
 //! readable, and only plain text: a formatted message has HTML, which
 //! nothing would sign or decrypt as part of the text.
-use super::{Keyring, Protect, Secrets, Signer, encrypt, nested, recipient_keys, split_body};
+use super::{Keyring, Protect, Secrets, encrypt, nested, recipient_keys, split_body};
 use anyhow::{Context, Result, ensure};
 use lettre::message::{Attachment, SinglePart, header::ContentType};
 use mailparse::{DispositionType, ParsedMail};
@@ -28,30 +28,30 @@ pub(super) fn protect(
     let own = ring.signer(from);
     match (how.sign, own.as_ref()) {
         (true, Some(own)) => {
-            own.with(|signer| protect_with(raw, to, how, ring, Some(own), Some(signer)))
+            own.with(|signer| protect_with(raw, from, to, how, ring, Some(signer)))
         }
         (true, None) => anyhow::bail!(t!(
             "manage-openpgp-theres-no-openpgp-key-of-yours",
             from = from
         )),
-        (false, own) => protect_with(raw, to, how, ring, own, None),
+        (false, _) => protect_with(raw, from, to, how, ring, None),
     }
 }
 
-/// `protect`, signing with `signer` (your key or card, `own`) when given.
+/// `protect`, signing with `signer` (your key or card) when given.
 fn protect_with(
     raw: &[u8],
+    from: &str,
     to: &[String],
     how: Protect,
     ring: &Keyring,
-    own: Option<&Signer>,
     signer: Option<&dyn pgp::types::SigningKey>,
 ) -> Result<Vec<u8>> {
     let (part, mut out) = split_body(raw);
     let parsed = mailparse::parse_mail(&part)?;
     let (text, attachments) = contents(&parsed)?;
     let keys = if how.encrypt {
-        recipient_keys(to, own.and_then(Signer::public), ring)?
+        recipient_keys(to, ring.own_copy(from)?, ring)?
     } else {
         Vec::new()
     };

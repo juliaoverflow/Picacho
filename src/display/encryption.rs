@@ -890,7 +890,7 @@ impl MailApp {
                     move |b| {
                         let mut ring = Keyring::clone(&b.keyring());
                         anyhow::ensure!(
-                            ring.own_key(&email).is_none(),
+                            ring.needs_own_key(&email),
                             t!("encryption-you-already-have-a-key-for", email = email)
                         );
                         let fp = ring.create(&name, &email, lasts, version)?;
@@ -1133,16 +1133,9 @@ impl MailApp {
                             t!("encryption-no-key-was-found-for", email = email)
                         })?;
                         let mut ring = Keyring::clone(&b.keyring());
-                        anyhow::ensure!(
-                            ring.add_found_from(&email, &found.0, found.1)?,
-                            t!("encryption-you-already-have-a-key-for-2", email = email)
-                        );
+                        let said = ring.take_lookup(&email, &found.0, found.1)?;
                         b.set_keyring(ring)?;
-                        Ok(t!(
-                            "encryption-found-the-key-for-on",
-                            email = email,
-                            label = found.1.label()
-                        ))
+                        Ok(said)
                     },
                     |this, result, cx| {
                         this.key_busy = false;

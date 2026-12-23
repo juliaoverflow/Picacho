@@ -764,7 +764,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = OpenPGP 鍵が見つかりま�
 
 manage-openpgp-no-usable-key-for-was-found = { $email } に使用できる鍵が見つかりませんでした。
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = フィンガープリント全体（40 文字）を貼り付けてください。短い鍵 ID は偽造される可能性があります。
+manage-openpgp-paste-the-whole-fingerprint = フィンガープリント全体（{ $count } 文字）を貼り付けてください。短い鍵 ID は偽造される可能性があります。
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = そのフィンガープリントはこの鍵と一致しません。理由がわかるまでこの鍵を使わないでください。相手のものではない可能性があります。
 
@@ -778,7 +778,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = 副鍵のロックを解除でき�
 
 manage-openpgp-theres-no-openpgp-key-of-yours = { $from } 用の自分の OpenPGP 鍵がありません。設定 → 暗号化 でインポートするか、署名をオフにしてください。
 
+manage-openpgp-your-key-doesnt-sign = 自分の OpenPGP 鍵 { $key } は署名用ではありません。設定 → 暗号化 で別の鍵を作成またはインポートするか、署名をオフにしてください。
+
 manage-openpgp-theres-no-openpgp-key-for-import = { $addresses } の OpenPGP 鍵がありません。設定 → 暗号化 で相手の鍵をインポートするか、暗号化をオフにしてください。
+
+manage-openpgp-cant-be-encrypted = 暗号化できません: { $reasons }。
+
+manage-openpgp-your-key-cant-be-encrypted-to = { $email } 用の自分の OpenPGP 鍵では暗号化できないため、送信済みのコピーを読めなくなります。設定 → 暗号化 で更新するか別の鍵を作成するか、暗号化をオフにしてください。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = インライン PGP ではプレーンテキストしか送信できません。書式をオフにするか、PGP/MIME に切り替えてください。
 

@@ -814,7 +814,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = 找不到 OpenPGP 密钥。密�
 
 manage-openpgp-no-usable-key-for-was-found = 找不到 { $email } 可用的密钥。
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = 请粘贴完整的指纹（40 个字符）；简短的密钥 ID 可能遭到伪造。
+manage-openpgp-paste-the-whole-fingerprint = 请粘贴完整的指纹（{ $count } 个字符）；简短的密钥 ID 可能遭到伪造。
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = 该指纹与此密钥不符。在查明原因之前请勿使用这把密钥：它可能不是对方的。
 
@@ -828,7 +828,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = 无法解锁子密钥。
 
 manage-openpgp-theres-no-openpgp-key-of-yours = 没有你的 { $from } 可用的 OpenPGP 密钥。请在“设置 → 加密”中导入，或关闭“签章”。
 
+manage-openpgp-your-key-doesnt-sign = 你的 OpenPGP 密钥 { $key } 不能用于签章。请在“设置 → 加密”中创建或导入另一个，或关闭“签章”。
+
 manage-openpgp-theres-no-openpgp-key-for-import = 没有 { $addresses } 可用的 OpenPGP 密钥。请在“设置 → 加密”中导入对方的密钥，或关闭“加密”。
+
+manage-openpgp-cant-be-encrypted = 无法加密：{ $reasons }。
+
+manage-openpgp-your-key-cant-be-encrypted-to = 无法加密到你自己的 { $email } OpenPGP 密钥，因此你将无法阅读“已发送”中的副本。请在“设置 → 加密”中续期或创建另一个密钥，或关闭“加密”。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = 内嵌 PGP 只能发送纯文字。请关闭格式设置，或改用 PGP/MIME。
 

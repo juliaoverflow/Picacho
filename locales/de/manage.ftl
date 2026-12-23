@@ -814,7 +814,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = Es wurden keine OpenPGP-Schlüs
 
 manage-openpgp-no-usable-key-for-was-found = Für { $email } wurde kein verwendbarer Schlüssel gefunden.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Fügen Sie den ganzen Fingerabdruck ein (40 Zeichen); eine kurze Schlüssel-ID kann gefälscht werden.
+manage-openpgp-paste-the-whole-fingerprint = Fügen Sie den ganzen Fingerabdruck ein ({ $count } Zeichen); eine kurze Schlüssel-ID kann gefälscht werden.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Dieser Fingerabdruck passt nicht zu diesem Schlüssel. Verwenden Sie den Schlüssel erst, wenn Sie wissen, warum: Er gehört möglicherweise nicht der Person.
 
@@ -828,7 +828,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Ein Unterschlüssel konnte nicht e
 
 manage-openpgp-theres-no-openpgp-key-of-yours = Es gibt keinen eigenen OpenPGP-Schlüssel für { $from }. Importieren Sie einen unter Einstellungen → Verschlüsselung, oder schalten Sie „Signieren“ aus.
 
+manage-openpgp-your-key-doesnt-sign = Ihr OpenPGP-Schlüssel { $key } ist nicht zum Signieren gedacht. Erstellen oder importieren Sie einen anderen unter Einstellungen → Verschlüsselung, oder schalten Sie „Signieren“ aus.
+
 manage-openpgp-theres-no-openpgp-key-for-import = Es gibt keinen OpenPGP-Schlüssel für { $addresses }. Importieren Sie ihre unter Einstellungen → Verschlüsselung, oder schalten Sie „Verschlüsseln“ aus.
+
+manage-openpgp-cant-be-encrypted = Das kann nicht verschlüsselt werden: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = An Ihren eigenen OpenPGP-Schlüssel für { $email } kann nicht verschlüsselt werden, daher könnten Sie die Kopie in „Gesendet“ nicht lesen. Verlängern Sie ihn oder erstellen Sie einen anderen unter Einstellungen → Verschlüsselung, oder schalten Sie „Verschlüsseln“ aus.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Inline-PGP sendet nur reinen Text. Schalten Sie die Formatierung aus oder wechseln Sie zu PGP/MIME.
 

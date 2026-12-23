@@ -6,7 +6,9 @@ Keys, certificates, signing, encrypting, reading protected mail.
   - OpenPGP keys are imported from armored files. A protected secret key needs its passphrase once, and is then kept unprotected in the system keychain.
   - Keys are found automatically: **Find Key** looks an address up on its domain (WKD, advanced then direct), and on keys.openpgp.org (never on HKP keyservers such as keyserver.ubuntu.com, which list keys under any address without checking it), as Picacho also does before sending encrypted mail to someone without a key.
     A key in a received message's Autocrypt header is kept for its sender. Found keys are marked as such;
-    a key you imported never gets replaced. Signed mail you send carries an Autocrypt header with your key.
+    a key you imported never gets replaced.
+    Of several keys for someone, one mail can be encrypted to is used; **Find Key** says when the key it found replaces another, or why it isn't used.
+    Signed mail you send carries an Autocrypt header with your key.
     The composer shows Autocrypt's recommendation (Autocrypt 1.1 §2.3) for OpenPGP mail as a suggestion only: **Encrypt** when everyone you write to prefers encrypted mail (and you turned on **Ask for encrypted replies** for the From address) or when answering encrypted mail;
     a warning while encrypting to someone whose key is old (their mail has come without Autocrypt for over 35 days) or came only from someone else's message, asked about again before sending;
     and a note when someone has no key yet. **Reset Autocrypt** (on a key marked **From Autocrypt**, or for an address typed under the keys) forgets what a person's Autocrypt headers said and a key only Autocrypt gave, never a key imported, looked up or checked.

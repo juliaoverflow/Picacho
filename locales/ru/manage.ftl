@@ -774,7 +774,11 @@ manage-openpgp-no-openpgp-keys-were-found-keys = Ключи OpenPGP не най�
 
 manage-openpgp-no-usable-key-for-was-found = Подходящий ключ для { $email } не найден.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Вставьте отпечаток целиком (40 символов); короткий идентификатор ключа можно подделать.
+manage-openpgp-paste-the-whole-fingerprint = { $count ->
+        [one] Вставьте отпечаток целиком ({ $count } символ); короткий идентификатор ключа можно подделать.
+        [few] Вставьте отпечаток целиком ({ $count } символа); короткий идентификатор ключа можно подделать.
+       *[other] Вставьте отпечаток целиком ({ $count } символов); короткий идентификатор ключа можно подделать.
+    }
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Этот отпечаток не совпадает с ключом. Не используйте ключ, пока не узнаете почему: возможно, он не принадлежит этому человеку.
 
@@ -788,7 +792,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Не удалось разблок
 
 manage-openpgp-theres-no-openpgp-key-of-yours = У вас нет ключа OpenPGP для { $from }. Импортируйте его в «Настройки → Шифрование» или выключите подпись.
 
+manage-openpgp-your-key-doesnt-sign = Ваш ключ OpenPGP { $key } не предназначен для подписи. Создайте или импортируйте другой в «Настройки → Шифрование» или выключите подпись.
+
 manage-openpgp-theres-no-openpgp-key-for-import = Нет ключа OpenPGP для { $addresses }. Импортируйте их ключи в «Настройки → Шифрование» или выключите шифрование.
+
+manage-openpgp-cant-be-encrypted = Это нельзя зашифровать: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = Ваш собственный ключ OpenPGP для { $email } не подходит для шифрования, и вы не смогли бы прочитать копию в «Отправленных». Продлите его или создайте другой в «Настройки → Шифрование» или выключите шифрование.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Встроенный PGP отправляет только простой текст. Выключите форматирование или переключитесь на PGP/MIME.
 

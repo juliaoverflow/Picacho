@@ -18,6 +18,8 @@ compose-rules-key-expired = la clave OpenPGP de { $address } caducó
 
 compose-rules-key-revoked = la clave OpenPGP de { $address } fue revocada
 
+compose-rules-key-not-for-encryption = no se puede cifrar para la clave OpenPGP de { $address }
+
 compose-rules-certificate-missing = { $address } no tiene un certificado S/MIME aquí
 
 compose-rules-certificate-expired-on = el certificado S/MIME de { $address } caducó el { $date }

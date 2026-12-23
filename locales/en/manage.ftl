@@ -930,7 +930,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = No OpenPGP keys were found. Key
 
 manage-openpgp-no-usable-key-for-was-found = No usable key for { $email } was found.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Paste the whole fingerprint (40 characters); a short key id can be faked.
+manage-openpgp-paste-the-whole-fingerprint = Paste the whole fingerprint ({ $count } characters); a short key id can be faked.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = That fingerprint doesn't match this key. Don't use the key until you know why: it may not be theirs.
 
@@ -944,7 +944,13 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = A subkey couldn't be unlocked.
 
 manage-openpgp-theres-no-openpgp-key-of-yours = There's no OpenPGP key of yours for { $from }. Import one in Settings → Encryption, or turn off Sign.
 
+manage-openpgp-your-key-doesnt-sign = Your OpenPGP key { $key } isn't for signing. Create or import another in Settings → Encryption, or turn off Sign.
+
 manage-openpgp-theres-no-openpgp-key-for-import = There's no OpenPGP key for { $addresses }. Import theirs in Settings → Encryption, or turn off Encrypt.
+
+manage-openpgp-cant-be-encrypted = This can't be encrypted: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = Mail can't be encrypted to your own OpenPGP key for { $email }, so you couldn't read the copy in Sent. Renew it or create another in Settings → Encryption, or turn off Encrypt.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Inline PGP sends plain text only. Turn off formatting, or switch to PGP/MIME.
 
