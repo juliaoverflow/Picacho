@@ -56,7 +56,8 @@ fn open(bytes: &[u8], budget: &Budget) -> Result<Container, Unchecked> {
     // pass one for the other.
     zip.validate_header_consistency()
         .map_err(|_| Unchecked::Damaged)?;
-    let mut files = Vec::new();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut folders = Vec::new();
     let mut shown = HashSet::new();
     let mut left = MAX_INFLATED;
     for i in 0..zip.len() {
@@ -70,6 +71,7 @@ fn open(bytes: &[u8], budget: &Budget) -> Result<Container, Unchecked> {
             if entry.size() > 0 || entry.compressed_size() > 2 {
                 return Err(Unchecked::Damaged);
             }
+            folders.push(name);
             continue;
         }
         // Two that show, or are kept, under one name can't be told apart.
@@ -92,6 +94,9 @@ fn open(bytes: &[u8], budget: &Budget) -> Result<Container, Unchecked> {
             .ok_or(Unchecked::TooMuch)?;
         files.push((name, data));
     }
+    // One with no file in it is something of its own: its name.
+    folders.retain(|folder| !files.iter().any(|(name, _)| name.starts_with(folder)));
+    files.extend(folders.into_iter().map(|name| (name, Vec::new())));
     Ok(Container(files))
 }
 

@@ -401,8 +401,15 @@ fn a_file_hidden_in_a_container_is_named_or_refused() {
         "CONTRACT.TXT",
         "Contract.txt\u{200e}",
         "C:Contract.txt",
+        // An empty folder.
+        "The rent is 900/",
     ] {
-        let s = ask(&[(name, b"The rent is 900.")]);
+        let content: &[u8] = if name.ends_with('/') {
+            b""
+        } else {
+            b"The rent is 900."
+        };
+        let s = ask(&[(name, content)]);
         assert!(
             s.integrity != Integrity::Intact
                 || (s.coverage != Coverage::Whole && !s.leaves.is_empty()),
