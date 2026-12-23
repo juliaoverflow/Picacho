@@ -197,9 +197,9 @@ psl = "2"
 native-tls = { version = "0.2", features = ["alpn"] }
 open = "5"
 # `pqc`: post-quantum keys (RFC 9980: ML-KEM, ML-DSA, SLH-DSA), made and
-# read by manage/openpgp/pqc.rs. The version Protected-Email-Bridge uses:
-# 0.23 needs a `kem` its ml-kem 0.2 can't share.
-pgp = { version = "0.22", features = ["pqc"] }
+# read by manage/openpgp/pqc.rs. The version Protected-Email-Bridge and
+# openpgp-card-rpgp use, whose types Picacho passes them; patched below.
+pgp = { version = "0.23", features = ["pqc"] }
 # S/MIME (manage/smime.rs): PKCS#7 and PKCS#12, from the OpenSSL already
 # linked for native-tls and Proton's push encryption.
 openssl = "0.10"
@@ -213,8 +213,8 @@ foreign-types = "0.3"
 # build), signing and decrypting with rPGP through openpgp-card-rpgp; and
 # PKCS#11 tokens for S/MIME, whose module (OpenSC, YubiKey's ykcs11, a
 # vendor's) cryptoki loads at run time.
-openpgp-card = "0.7"
-openpgp-card-rpgp = "0.10"
+openpgp-card = "0.8"
+openpgp-card-rpgp = "0.11"
 card-backend = "0.2"
 cryptoki = "0.12"
 secrecy = "0.10"
@@ -232,12 +232,12 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4fa8c76902a275255077182eb0d7571cfbcbe07d", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "bed38778bb8a4e50d2911cfedf1dfaac45a3409c", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4fa8c76902a275255077182eb0d7571cfbcbe07d", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "bed38778bb8a4e50d2911cfedf1dfaac45a3409c", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -253,8 +253,6 @@ qrcode = { version = "0.15", default-features = false }
 # own `image`.
 rqrr = { version = "0.11", default-features = false }
 rand = "0.10"
-# The rand pgp takes, for signing and encrypting outgoing mail (manage/openpgp.rs).
-rand08 = { package = "rand", version = "0.8" }
 # CardDAV answers (WebDAV XML), for the address book.
 roxmltree = "0.21"
 # Finds candidate sign-in codes for the local model (Local AI).
@@ -567,7 +565,7 @@ spellbook = "0.4"
 [target.'cfg(target_os = "android")'.dependencies]
 # GPUI's Android platform: the window, input, text and wgpu renderer.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99", default-features = false, features = ["vibration"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
 log = "0.4"
@@ -597,7 +595,7 @@ async-trait = "0.1"
 # GPUI's iOS platform: the UIKit window, touch and keyboard input, Core Text
 # and the wgpu (Metal) renderer. The Xcode host app is packaging/ios.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99", default-features = false, features = ["vibration"] }
 log = "0.4"
 # keyring's own Entry has no iOS store; credentials go to the app's
 # Keychain (Protected Data) through keyring-core directly (manage/store.rs).
@@ -815,28 +813,28 @@ async-io = "2"
 # (`scripts/check-patches.sh`, which also refuses a git dependency
 # without a `rev`).
 # The HTML reader needs blitz-dom's `set_media_device_pixel_ratio` (0007).
-blitz-dom = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+blitz-dom = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Inline boxes paint gradient backgrounds (emails' dark styles); SVG images
 # are drawn in layers the dark recoloring recognizes (`is_image_layer`).
-blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # ToCss error inference with GPUI's log/serde feature.
-stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Gmail's X-GM-MSGID, X-GM-THRID and X-GM-LABELS, OBJECTID's EMAILID and
 # THREADID, PREVIEW, SAVEDATE and ANNOTATION FETCH items; STATUS's
 # MAILBOXID and APPENDLIMIT (imap-types and imap-codec patches 0001-0005);
 # BINARY's origin (imap-types 0006, imap-codec 0008). imap-codec also reads
 # LIST's extended data (0006) and UIDONLY's UIDFETCH (0007).
-imap-types = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
-imap-codec = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+imap-types = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+imap-codec = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Commands Picacho encodes itself (0001); a literal refused with NO ends its
 # command (0002); each response's bytes as the server sent them (0003).
-imap-next = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+imap-next = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Maximized windows' content is no longer a resize edge. Inputs align
 # their text to the start of a right-to-left (mirrored) window.
-gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # The arrow keys move the way they point in right-to-left text (by the
 # line's own direction; the window's on an empty line).
-gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Backdrop blur (`Window::paint_backdrop_blur`), drawn by the wgpu renderer
 # (Linux), for the closing cover. Right-to-left layouts (mirrored, for
 # Arabic, Hebrew, Persian and Urdu) and bidirectional text: wrapped in the
@@ -845,16 +843,16 @@ gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f8
 # screen readers), and test windows that act as a screen reader (patch 0003).
 # Live regions (`aria_live`, `aria_atomic`, `aria_busy`) for announcements
 # of notices, sync progress and errors (display/announce.rs, patch 0004).
-gpui = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
-gpui_renderer_wgpu = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+gpui = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+gpui_renderer_wgpu = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Right-to-left text on Windows: a paragraph that starts right to left is
 # laid out right to left, and right-to-left runs' glyphs are placed from
 # their right edge (upstream drew them left to right, reversing words).
-gpui_platform_windows = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+gpui_platform_windows = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # Security keys' `hmac-secret` extension (CTAP 2.1 §12.5) on makeCredential
 # and getAssertion, for unlocking the app lock and the encrypted database's
 # key with a security key (sync/fido_secret.rs; its patch 0001).
-webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # The attachment preview's PDF renderer (manage/preview/pdf.rs), held to
 # limits a PDF from mail can't talk it out of: each stream's decoded size
 # and each image's pixels (`hayro_syntax::limits`, set by Picacho), checked
@@ -862,31 +860,36 @@ webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patche
 # glyphs and outlines, each kept to a number of entries (their patch 0001).
 # JBIG2 decodes are held to hayro-jbig2's own memory limit, which
 # hayro-syntax's `set_max_image_pixels` sets.
-hayro-syntax = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
-hayro-interpret = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
-hayro = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+hayro-syntax = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+hayro-interpret = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+hayro = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # The TLS version and cipher suite each connection's handshake settled on
 # (`negotiated_protocol`, `negotiated_cipher`), for Settings → Diagnostics
 # (sync/health.rs); on Windows through schannel's own patch 0001.
-native-tls = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
-schannel = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+native-tls = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+schannel = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # The same for web connections (JMAP, Exchange, CalDAV, CardDAV): its
 # `TlsInfo` says the version (`version`, which native-tls left unset) and
 # the cipher suite (`cipher`) each connection settled on. Patch 0002:
 # Extended CONNECT (RFC 8441) and blocking upgrades, for JMAP's WebSocket
 # over HTTP/2.
-reqwest = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+reqwest = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 # DNS over QUIC as RFC 9250 has it, for mail-auth's resolver as well as
 # Picacho's: queries padded (0002), DoQ's error codes (0003), new sessions
 # once this computer's address changed (0005), silent servers left alone and
 # connections about to idle out replaced (0006). DNS over HTTPS at an IPv6
 # address or another port than 443 (0004). For sync/dns.rs.
-hickory-net = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+hickory-net = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 
 # PAC files' JavaScript engine (sync/proxy/pac.rs): ICU4X 2.4 accepted
 # (upstream pins ~2.3), the version parley (Blitz) needs, so there is one.
-boa_engine = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
-boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+boa_engine = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+# RSA secret keys of sizes such as 2080, 3073 or 4064 bits are written so
+# they open again: 0.23.0 corrupts them on a password change or export, and
+# can't read them without a password (rpgp#987; its patch 0001). For
+# manage/openpgp.rs and protected_email_bridge.
+pgp = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only
@@ -897,4 +900,4 @@ boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f
 # Without its unused rodio (patch 0003), whose ALSA link held Picacho's own
 # rodio and cpal back. On the reqwest above and p256 0.14 (patch 0004):
 # upstream's reqwest 0.11 and p256 0.13 have advisories.
-fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "019f893cc075ffa14d4b2f360b0b345d013bddf7" }
+fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }

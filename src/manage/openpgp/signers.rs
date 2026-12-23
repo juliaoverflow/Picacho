@@ -204,7 +204,7 @@ mod tests {
         ];
         hashed.extend(issuer.into_iter().map(|d| Subpacket::regular(d).unwrap()));
         DetachedSignature::sign_binary_data_with_subpackets(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             signing_key(k),
             &Password::empty(),
             HashAlgorithm::Sha256,
@@ -297,11 +297,7 @@ mod tests {
             .can_sign(true)
             .can_encrypt(EncryptionCaps::None)
             .primary_user_id("Ana <ana@example.org>".into());
-        let ana = params
-            .build()
-            .unwrap()
-            .generate(rand08::thread_rng())
-            .unwrap();
+        let ana = params.build().unwrap().generate(&mut rand::rng()).unwrap();
         let ring = public(&[&ana]);
         let key = &ana.primary_key;
         let made = |hash: HashAlgorithm, created: u32, lasts: Option<u32>| {
@@ -321,7 +317,7 @@ mod tests {
                 );
             }
             DetachedSignature::sign_binary_data_with_subpackets(
-                rand08::thread_rng(),
+                &mut rand::rng(),
                 key,
                 &Password::empty(),
                 hash,

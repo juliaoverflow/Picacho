@@ -3520,6 +3520,9 @@ same version in `Cargo.toml`.
   records that fail DNSSEC refuse the connection. Signed CNAMEs are
   followed to the records where they lead. A self-signed server that publishes
   its key this way connects without an exception.
+- **OpenPGP without known timing leaks.** The RSA and post-quantum
+  signature code Picacho used could tell someone measuring it closely
+  something about your key; both are replaced (rPGP 0.23).
 - **OpenPGP keys and messages are read more strictly.** Armored text
   whose checksum doesn't match what it holds is refused, a key that
   states more than one expiry expires when the last one says, and mail

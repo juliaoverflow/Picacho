@@ -44,7 +44,7 @@ fn revocation_signature(
 ) -> Result<pgp::packet::Signature> {
     let primary = &key.primary_key;
     let mut config =
-        SignatureConfig::from_key(rand08::thread_rng(), primary, SignatureType::KeyRevocation)?;
+        SignatureConfig::from_key(&mut rand::rng(), primary, SignatureType::KeyRevocation)?;
     config.hashed_subpackets = vec![
         Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now()))?,
         Subpacket::regular(SubpacketData::IssuerFingerprint(primary.fingerprint()))?,
@@ -145,7 +145,7 @@ fn resigned_subpackets(
     // RFC 9580 §5.2.3.10: a v6 signature's salt is fresh each time.
     if let pgp::packet::SignatureVersionSpecific::V6 { .. } = config.version_specific {
         let fresh = SignatureConfig::v6(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             config.typ,
             config.pub_alg,
             config.hash_alg,
@@ -219,11 +219,7 @@ pub fn lapsed_test_key(uid: &str) -> SignedSecretKey {
         .created_at(made)
         .primary_user_id(uid.into())
         .subkeys(vec![sign.build().unwrap(), encrypt.build().unwrap()]);
-    let key = params
-        .build()
-        .unwrap()
-        .generate(rand08::thread_rng())
-        .unwrap();
+    let key = params.build().unwrap().generate(&mut rand::rng()).unwrap();
     set_expiry(&key, Some(std::time::Duration::from_secs(86_400))).unwrap()
 }
 
@@ -398,6 +394,10 @@ impl Keyring {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "rsa_sizes_tests.rs"]
+mod rsa_sizes_tests;
 
 #[cfg(test)]
 mod tests {
@@ -607,11 +607,7 @@ mod tests {
                 vec![SymmetricKeyAlgorithm::AES256, SymmetricKeyAlgorithm::AES128].into(),
             )
             .subkeys(vec![sign.build().unwrap(), encrypt.build().unwrap()]);
-        params
-            .build()
-            .unwrap()
-            .generate(rand08::thread_rng())
-            .unwrap()
+        params.build().unwrap().generate(&mut rand::rng()).unwrap()
     }
 
     fn newest_of(user: &pgp::types::SignedUser) -> &pgp::packet::Signature {

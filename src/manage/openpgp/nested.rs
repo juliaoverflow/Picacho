@@ -277,9 +277,9 @@ mod tests {
         let public = SignedPublicKey::from(to.clone());
         let sub = encryption_subkey(&public).unwrap();
         let alg = SymmetricKeyAlgorithm::AES256;
-        let session_key = alg.new_session_key(rand08::thread_rng());
+        let session_key = alg.new_session_key(&mut rand::rng());
         let esk = PublicKeyEncryptedSessionKey::from_session_key_v3(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             &session_key,
             alg,
             &sub.key,
@@ -287,7 +287,7 @@ mod tests {
         )
         .unwrap();
         let data = SymEncryptedProtectedData::encrypt_seipdv1(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             alg,
             session_key.as_ref(),
             plain,
@@ -312,15 +312,12 @@ mod tests {
             .find(|s| s.signatures.iter().any(|g| g.key_flags().sign()))
             .unwrap();
         let mut builder = MessageBuilder::from_bytes("", body.to_vec())
-            .seipd_v1(rand08::thread_rng(), SymmetricKeyAlgorithm::AES256);
+            .seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
         builder
             .sign(&signing.key, Password::empty(), HashAlgorithm::Sha256)
-            .encrypt_to_key(
-                rand08::thread_rng(),
-                &encryption_subkey(&public).unwrap().key,
-            )
+            .encrypt_to_key(&mut rand::rng(), &encryption_subkey(&public).unwrap().key)
             .unwrap();
-        builder.to_vec(rand08::thread_rng()).unwrap()
+        builder.to_vec(&mut rand::rng()).unwrap()
     }
 
     /// OpenPGP message packets in a PGP/MIME envelope (RFC 3156 §4).
@@ -488,18 +485,18 @@ mod tests {
         let bo_public = SignedPublicKey::from(p.bo.clone());
         let combined = |compressed: bool| {
             let mut builder = MessageBuilder::from_bytes("", BODY.to_vec())
-                .seipd_v1(rand08::thread_rng(), SymmetricKeyAlgorithm::AES256);
+                .seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
             if compressed {
                 builder.compression(pgp::types::CompressionAlgorithm::ZLIB);
             }
             builder
                 .sign(&signing.key, Password::empty(), HashAlgorithm::Sha256)
                 .encrypt_to_key(
-                    rand08::thread_rng(),
+                    &mut rand::rng(),
                     &encryption_subkey(&bo_public).unwrap().key,
                 )
                 .unwrap();
-            pgp_mime(&builder.to_vec(rand08::thread_rng()).unwrap())
+            pgp_mime(&builder.to_vec(&mut rand::rng()).unwrap())
         };
         for compressed in [false, true] {
             let (readable, verdict) = open(&combined(compressed), &p.bos).unwrap();

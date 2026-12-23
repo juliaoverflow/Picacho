@@ -237,7 +237,7 @@ fn v6_key(encryption: &[KeyType]) -> SignedSecretKey {
         .subkeys(subkeys)
         .build()
         .unwrap()
-        .generate(rand08::thread_rng())
+        .generate(&mut rand::rng())
         .unwrap()
 }
 

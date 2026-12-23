@@ -800,7 +800,7 @@ mod tests {
             .find(|s| s.signatures.iter().any(|g| g.key_flags().sign()))
             .unwrap();
         let signature = DetachedSignature::sign_binary_data(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             &sub.key,
             &pgp::types::Password::empty(),
             pgp::crypto::hash::HashAlgorithm::Sha256,
@@ -823,14 +823,12 @@ mod tests {
         let sub = super::super::encryption_subkey(&public).unwrap();
         let mut builder =
             pgp::composed::MessageBuilder::from_bytes("", payload.as_bytes().to_vec()).seipd_v1(
-                rand08::thread_rng(),
+                &mut rand::rng(),
                 pgp::crypto::sym::SymmetricKeyAlgorithm::AES256,
             );
-        builder
-            .encrypt_to_key(rand08::thread_rng(), &sub.key)
-            .unwrap();
+        builder.encrypt_to_key(&mut rand::rng(), &sub.key).unwrap();
         let armored = builder
-            .to_armored_string(rand08::thread_rng(), Default::default())
+            .to_armored_string(&mut rand::rng(), Default::default())
             .unwrap()
             .replace("\r\n", "\n")
             .replace('\n', "\r\n");
