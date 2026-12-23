@@ -226,6 +226,8 @@ encryption-post-quantum-keys-are-readable-by = Few mail apps can read post-quant
 
 encryption-post-quantum = Post-quantum
 
+encryption-cant-encrypt-to-it = Can’t encrypt to it: { $algorithm }
+
 encryption-key-type = Key type:
 
 encryption-modern-keys-arent-yet-readable-by = Many mail apps can't read Modern keys yet.
@@ -251,6 +253,8 @@ encryption-you-already-have-a-key-for-2 = You already have a key for { $email } 
 encryption-found-key-isnt-the-checked-one = The key found for { $email } isn't the one you have, which is checked. If theirs changed, remove the old one first.
 
 encryption-found-key-is-no-use = Mail can't be encrypted to the key found for { $email }, so the one you have stays.
+
+encryption-found-key-is-gnupgs = Few apps besides GnuPG read the key found for { $email }, so the one you have stays.
 
 encryption-from-autocrypt = From Autocrypt
 

@@ -213,10 +213,13 @@ pub fn key_fingerprint(data: &[u8]) -> Option<String> {
 /// bindings verify: what a correspondent's lookup would take
 /// (`add_found`). `None` where no key there would do.
 pub fn usable_key_for(data: &[u8], email: &str) -> Option<String> {
+    served(data, email).map(|k| fingerprint(&k))
+}
+/// That key.
+pub(super) fn served(data: &[u8], email: &str) -> Option<SignedPublicKey> {
     let (keys, _) = SignedPublicKey::from_reader_many(data).ok()?;
     let named = |k: &SignedPublicKey| has_address(k, email) && k.verify_bindings().is_ok();
-    super::usable::preferred(keys.filter_map(|k| k.ok()).take(16).filter(named))
-        .map(|k| fingerprint(&k))
+    super::v5::best(keys.filter_map(|k| k.ok()).take(16).filter(named))
 }
 
 impl Keyring {

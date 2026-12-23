@@ -130,6 +130,7 @@ encryption-modern-v6 = מודרני (v6)
 encryption-post-quantum-keys-are-readable-by = מעט אפליקציות דואר יכולות לקרוא כבר מפתחות פוסט-קוונטיים.
 
 encryption-post-quantum = פוסט-קוונטי
+encryption-cant-encrypt-to-it = אי אפשר להצפין אליו: { $algorithm }
 encryption-key-type = סוג מפתח:
 encryption-modern-keys-arent-yet-readable-by = אפליקציות דואר רבות עדיין לא יכולות לקרוא מפתחות מודרניים.
 encryption-out-of-date-since-add-a = לא מעודכן מאז { $d }: הוסיפו חדש יותר
@@ -143,6 +144,7 @@ encryption-the-key-found-couldnt-be-read = לא ניתן היה לקרוא את 
 encryption-you-already-have-a-key-for-2 = כבר יש לכם מפתח עבור { $email } שייבאתם בעצמכם.
 encryption-found-key-isnt-the-checked-one = המפתח שנמצא עבור { $email } אינו המפתח שיש לכם, שכבר נבדק. אם המפתח שלהם השתנה, הסירו קודם את הישן.
 encryption-found-key-is-no-use = אי אפשר להצפין למפתח שנמצא עבור { $email }, ולכן המפתח שיש לכם נשאר.
+encryption-found-key-is-gnupgs = מעט יישומים מלבד GnuPG קוראים את המפתח שנמצא עבור { $email }, ולכן המפתח שיש לכם נשאר.
 encryption-from-autocrypt = מ-Autocrypt
 encryption-reset-autocrypt = איפוס Autocrypt
 encryption-reset-autocrypt-for = איפוס Autocrypt עבור מישהו

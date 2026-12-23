@@ -890,7 +890,7 @@ boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0c88
 # can't read them without a password (rpgp#987; its patch 0001). Unlocked
 # Ed25519 keys from GnuPG that start with a zero are read (0003). For
 # manage/openpgp.rs and protected_email_bridge.
-pgp = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0c885ae4e1db8d6314761c40bc666d98683513f3" }
+pgp = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "2c302f464dd204b863e0e418889aafbf540202f9" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only

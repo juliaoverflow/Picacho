@@ -240,6 +240,8 @@ encryption-post-quantum-keys-are-readable-by = Постквантовые клю
 
 encryption-post-quantum = Постквантовый
 
+encryption-cant-encrypt-to-it = Шифрование невозможно: { $algorithm }
+
 encryption-key-type = Тип ключа:
 
 encryption-modern-keys-arent-yet-readable-by = Многие почтовые приложения пока не умеют читать современные ключи.
@@ -265,6 +267,8 @@ encryption-you-already-have-a-key-for-2 = У вас уже есть ключ д�
 encryption-found-key-isnt-the-checked-one = Найденный ключ для { $email } не совпадает с вашим, который проверен. Если их ключ сменился, сначала удалите старый.
 
 encryption-found-key-is-no-use = Найденный ключ для { $email } не подходит для шифрования, поэтому остаётся ваш прежний.
+
+encryption-found-key-is-gnupgs = Найденный ключ для { $email } читают немногие приложения, кроме GnuPG, поэтому остаётся ваш прежний.
 
 encryption-from-autocrypt = Из Autocrypt
 

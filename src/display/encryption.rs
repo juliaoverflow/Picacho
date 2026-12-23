@@ -165,6 +165,12 @@ impl MailApp {
                                     if key.revoked {
                                         facts.push(t!("encryption-revoked-2").to_owned());
                                     }
+                                    if let Some(algorithm) = &key.unsupported {
+                                        facts.push(t!(
+                                            "encryption-cant-encrypt-to-it",
+                                            algorithm = algorithm.clone()
+                                        ));
+                                    }
                                     facts.extend(expiry_text(key.expires));
                                     if let Some(name) = &key.card {
                                         facts.push(t!("security-keys-on-key", name = name.clone()));
@@ -426,7 +432,7 @@ impl MailApp {
             .rows(
                 self.accounts
                     .iter()
-                    .filter(|a| ring.own_public(&a.email).is_some())
+                    .filter(|a| ring.sends_autocrypt(&a.email))
                     .map(|a| {
                         self.switch_setting(
                             &t!("encryption-ask-for-encrypted-replies", email = a.email),
@@ -825,6 +831,8 @@ impl MailApp {
                             cx,
                             move |b| {
                                 let mut ring = Keyring::clone(&b.keyring());
+                                let known: Vec<String> =
+                                    ring.list().into_iter().map(|k| k.fingerprint).collect();
                                 let mut added = 0;
                                 for path in &paths {
                                     let text =
@@ -836,12 +844,26 @@ impl MailApp {
                                         })?;
                                     added += ring.import(&text, &passphrase)?;
                                 }
+                                let unsupported = ring
+                                    .list()
+                                    .into_iter()
+                                    .filter(|k| !known.contains(&k.fingerprint))
+                                    .find_map(|k| k.unsupported);
                                 b.set_keyring(ring)?;
-                                Ok(added)
+                                Ok((added, unsupported))
                             },
                             |this, result, cx| match result {
-                                Ok(n) => {
-                                    this.notice(t!("encryption-imported-keys", n = n), false, cx)
+                                Ok((n, unsupported)) => {
+                                    let mut text = t!("encryption-imported-keys", n = n);
+                                    let warn = unsupported.is_some();
+                                    if let Some(algorithm) = unsupported {
+                                        let cant = t!(
+                                            "encryption-cant-encrypt-to-it",
+                                            algorithm = algorithm
+                                        );
+                                        text = format!("{text} · {cant}");
+                                    }
+                                    this.notice(text, warn, cx)
                                 }
                                 Err(e) => this.key_error = Some(format!("{e:#}")),
                             },

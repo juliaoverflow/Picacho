@@ -159,9 +159,9 @@ pub(super) fn overall(verdicts: Vec<Signature>) -> Signature {
 }
 
 /// The verdict on a signature no key is tried for. One of a version pgp
-/// doesn't read (LibrePGP's version 5) says nothing against the message
-/// (RFC 9580 §5.2: such signatures are ignored), and its key isn't here, as
-/// such keys can't be read either. One made with a broken hash, or expired,
+/// doesn't read says nothing against the message (RFC 9580 §5.2: such
+/// signatures are ignored), and its key isn't here, as such keys can't be
+/// read either. One made with a broken hash, or expired,
 /// can't vouch for the message, whoever's it is.
 fn unchecked(signature: &pgp::packet::Signature) -> Option<Signature> {
     if signature.config().is_none() {

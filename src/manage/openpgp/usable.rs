@@ -3,14 +3,14 @@
 //! algorithm and flags allow it (RFC 9580 §5.2.3.29). A signature without a
 //! Key Flags subpacket, as old keys have, allows whatever the algorithm can.
 use super::{
-    Keyring, Signer, bound, by_primary, certifies, encryption_subkey, fingerprint, has_address,
-    keys, past, primary_expired,
+    Keyring, Signer, autocrypt, bound, by_primary, certifies, encryption_subkey, fingerprint,
+    has_address, keys, past, primary_expired, v5,
 };
 use crate::manage::compose_rules::{self, KeyState, Method, Readiness};
 use anyhow::{Result, bail};
 use pgp::composed::{SignedPublicKey, SignedPublicSubKey, SignedSecretKey};
 use pgp::packet::{KeyFlags, PublicKey, Signature, SignatureType, SubpacketData};
-use pgp::types::{EcdhPublicParams, EcdhPublicParamsCurve, KeyDetails, PublicParams, SigningKey};
+use pgp::types::{KeyDetails as _, KeyVersion, SigningKey};
 
 /// What mail to someone is encrypted with.
 pub(super) enum Encrypts<'k> {
@@ -34,22 +34,6 @@ fn flags(signature: &Signature) -> Option<&KeyFlags> {
 
 fn encrypting(flags: &KeyFlags) -> bool {
     flags.encrypt_comms() || flags.encrypt_storage()
-}
-
-/// Whether pgp encrypts to a key packet, as far as its algorithm goes: not
-/// to Elgamal, nor over curves it doesn't have.
-fn algorithm_encrypts(key: &impl KeyDetails) -> bool {
-    key.algorithm().can_encrypt()
-        && !matches!(
-            key.public_params(),
-            PublicParams::Elgamal(_)
-                | PublicParams::Unknown { .. }
-                | PublicParams::ECDH(EcdhPublicParams {
-                    curve_params: EcdhPublicParamsCurve::Brainpool512 { .. }
-                        | EcdhPublicParamsCurve::Unsupported { .. },
-                    ..
-                })
-        )
 }
 
 /// Whether a subkey's binding lets it encrypt.
@@ -87,7 +71,11 @@ fn encryption_ends(key: &SignedPublicKey, sub: &SignedPublicSubKey) -> Option<Op
     let of = |typ| sub.signatures.iter().filter(move |s| s.typ() == Some(typ));
     let binding = newest(of(SignatureType::SubkeyBinding))?;
     let revoked = of(SignatureType::SubkeyRevocation).next().is_some();
-    if revoked || !algorithm_encrypts(&sub.key) || !binding_encrypts(binding) || !bound(key, sub) {
+    if revoked
+        || !v5::algorithm_encrypts(&sub.key)
+        || !binding_encrypts(binding)
+        || !bound(key, sub)
+    {
         return None;
     }
     let lasts = binding.key_expiration_time().and_then(|d| d.as_secs());
@@ -105,7 +93,7 @@ pub(super) fn subkey_encrypts(key: &SignedPublicKey, sub: &SignedPublicSubKey) -
 /// can't be encrypted to the key.
 pub(super) fn encrypts(key: &SignedPublicKey) -> Option<Encrypts<'_>> {
     let primary = || {
-        (algorithm_encrypts(&key.primary_key) && primary_allows(key, encrypting))
+        (v5::algorithm_encrypts(&key.primary_key) && primary_allows(key, encrypting))
             .then_some(Encrypts::Primary(&key.primary_key))
     };
     encryption_subkey(key)
@@ -117,19 +105,6 @@ pub(super) fn encrypts(key: &SignedPublicKey) -> Option<Encrypts<'_>> {
 /// to it.
 pub(super) fn takes_mail(key: &SignedPublicKey) -> bool {
     key.details.revocation_signatures.is_empty() && !primary_expired(key) && encrypts(key).is_some()
-}
-
-/// Of keys that name an address, the one a lookup's answer is taken as: the
-/// first mail can be encrypted to, else the first.
-pub(super) fn preferred(keys: impl Iterator<Item = SignedPublicKey>) -> Option<SignedPublicKey> {
-    let mut first = None;
-    for key in keys {
-        if takes_mail(&key) {
-            return Some(key);
-        }
-        first.get_or_insert(key);
-    }
-    first
 }
 
 /// Whether mail can be encrypted to `key`, until when, or why not.
@@ -158,6 +133,7 @@ fn state(key: &SignedPublicKey) -> KeyState {
                 .max();
             match ended {
                 Some(at) => KeyState::Expired { at: Some(at) },
+                None if v5::unsupported_encryption(key).is_some() => KeyState::Unsupported,
                 None => KeyState::NotForEncryption,
             }
         }
@@ -170,6 +146,7 @@ fn said_first(one: KeyState, other: KeyState) -> KeyState {
     let rank = |s: &KeyState| match s {
         KeyState::Usable { .. } => (5, None),
         KeyState::Expired { at } => (4, *at),
+        KeyState::Unsupported => (3, None),
         KeyState::NotForEncryption => (2, None),
         KeyState::Revoked => (1, None),
         KeyState::Missing => (0, None),
@@ -183,16 +160,20 @@ fn said_first(one: KeyState, other: KeyState) -> KeyState {
 
 /// The key of yours that signs: a subkey made for signing, as most keys
 /// have, else the primary key where its flags allow it. One that ended signs
-/// only without another, as it did: no one could check it.
+/// only without another, as it did: no one could check it. Not LibrePGP's
+/// version 5 keys (see `v5`).
 pub(super) fn signing_key(key: &SignedSecretKey) -> Result<&dyn SigningKey> {
+    v5::ensure_signs(&key.primary_key)?;
     let public = SignedPublicKey::from(key.clone());
     // The key's own copies of its subkeys come after any it has only in public.
     let publics = public.public_subkeys.iter().skip(key.public_subkeys.len());
     let subs = key.secret_subkeys.iter().zip(publics);
+    let is_v5 = |sub: &SignedPublicSubKey| sub.key.version() == KeyVersion::V5;
     let signs = |ended: bool| {
         subs.clone().find(|(_, sub)| {
             let of = |typ| sub.signatures.iter().filter(move |s| s.typ() == Some(typ));
-            of(SignatureType::SubkeyRevocation).next().is_none()
+            !is_v5(sub)
+                && of(SignatureType::SubkeyRevocation).next().is_none()
                 && newest(of(SignatureType::SubkeyBinding)).is_some_and(|b| {
                     b.key_flags().sign()
                         && ended == past(sub.key.created_at().as_secs(), b.key_expiration_time())
@@ -208,10 +189,17 @@ pub(super) fn signing_key(key: &SignedSecretKey) -> Result<&dyn SigningKey> {
     }
     match signs(true) {
         Some((sub, _)) => Ok(&sub.key),
-        None => bail!(t!(
-            "manage-openpgp-your-key-doesnt-sign",
-            key = super::signer_name(&public)
-        )),
+        None => {
+            for sub in &key.secret_subkeys {
+                if sub.signatures.iter().any(|b| b.key_flags().sign()) {
+                    v5::ensure_signs(&sub.key)?;
+                }
+            }
+            bail!(t!(
+                "manage-openpgp-your-key-doesnt-sign",
+                key = super::signer_name(&public)
+            ))
+        }
     }
 }
 
@@ -263,10 +251,13 @@ impl Keyring {
             .fold(KeyState::Missing, said_first)
     }
     /// Your secret key for `email`: one that signs before one that doesn't
-    /// (it was revoked, has expired, or isn't for signing).
+    /// (it was revoked, has expired, or isn't for signing), and a version 5
+    /// one, which only opens mail, last.
     pub fn own_key(&self, email: &str) -> Option<SignedSecretKey> {
         let mut own = self.own_keys(email);
-        let at = own.iter().position(signs).unwrap_or(0);
+        let is_v5 = |k: &SignedSecretKey| k.primary_key.version() == KeyVersion::V5;
+        let other = || own.iter().position(|k| !is_v5(k));
+        let at = own.iter().position(signs).or_else(other).unwrap_or(0);
         (!own.is_empty()).then(|| own.swap_remove(at))
     }
     fn own_keys(&self, email: &str) -> Vec<SignedSecretKey> {
@@ -350,14 +341,17 @@ impl Keyring {
             t!("encryption-you-already-have-a-key-for-2", email = email)
         } else if kept(&|f| self.checked(f)) {
             t!("encryption-found-key-isnt-the-checked-one", email = email)
+        } else if autocrypt::served(data, email).is_some_and(|k| takes_mail(&k)) {
+            t!("encryption-found-key-is-gnupgs", email = email)
         } else {
             t!("encryption-found-key-is-no-use", email = email)
         })
     }
     /// Whether the key a lookup from `source` found for `email` stays out, as
-    /// mail can be encrypted to the one kept and not to it. A key that came
-    /// in mail alone never keeps one out, as anyone could have sent it, nor
-    /// does any keep out what the domain itself vouches for.
+    /// the one kept comes before it: mail can be encrypted to that one and not
+    /// to it, or only as LibrePGP has it (`v5::rank`). A key that came in mail
+    /// alone never keeps one out, as anyone could have sent it, nor does any
+    /// keep out what the domain itself vouches for.
     pub(super) fn keeps_out(
         &self,
         email: &str,
@@ -367,7 +361,7 @@ impl Keyring {
         self.key_for(email).is_some_and(|kept| {
             let fp = fingerprint(&kept);
             fp != fingerprint(key)
-                && !takes_mail(key)
+                && v5::rank(&kept) < v5::rank(key)
                 && source.is_none_or(|s| !s.domain_vouched() && !self.unconfirmed(&fp))
         })
     }

@@ -828,6 +828,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = 无法解锁子密钥。
 
 manage-openpgp-theres-no-openpgp-key-of-yours = 没有你的 { $from } 可用的 OpenPGP 密钥。请在“设置 → 加密”中导入，或关闭“签章”。
 
+manage-openpgp-v5-keys-dont-sign = 只有 GnuPG 能验证你的第 5 版密钥所作的签章。请关闭“签章”，或使用其他密钥。
+
+manage-openpgp-v5-keys-arent-changed = Picacho 无法更改第 5 版密钥。请使用 GnuPG。
+
+manage-openpgp-v5-keys-arent-published = 第 5 版密钥不会发布：除 GnuPG 外，很少有应用能读取。
+
+manage-openpgp-key-version-unsupported = Picacho 无法读取第 { $version } 版密钥。
+
+manage-openpgp-key-algorithm-unsupported = Picacho 无法使用此密钥：不支持 { $algorithm }。
+
 manage-openpgp-your-key-doesnt-sign = 你的 OpenPGP 密钥 { $key } 不能用于签章。请在“设置 → 加密”中创建或导入另一个，或关闭“签章”。
 
 manage-openpgp-theres-no-openpgp-key-for-import = 没有 { $addresses } 可用的 OpenPGP 密钥。请在“设置 → 加密”中导入对方的密钥，或关闭“加密”。

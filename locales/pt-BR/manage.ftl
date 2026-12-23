@@ -803,6 +803,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Não foi possível desbloquear uma
 
 manage-openpgp-theres-no-openpgp-key-of-yours = Não há chave OpenPGP sua para { $from }. Importe uma em Ajustes → Criptografia, ou desative Assinar.
 
+manage-openpgp-v5-keys-dont-sign = Só o GnuPG poderia verificar uma assinatura da sua chave de versão 5. Desative Assinar ou use outra chave.
+
+manage-openpgp-v5-keys-arent-changed = O Picacho não consegue alterar chaves de versão 5. Use o GnuPG.
+
+manage-openpgp-v5-keys-arent-published = Chaves de versão 5 não são publicadas: poucos apps além do GnuPG as leem.
+
+manage-openpgp-key-version-unsupported = O Picacho não consegue ler chaves de versão { $version }.
+
+manage-openpgp-key-algorithm-unsupported = O Picacho não consegue usar esta chave: { $algorithm } não tem suporte.
+
 manage-openpgp-your-key-doesnt-sign = Sua chave OpenPGP { $key } não serve para assinar. Crie ou importe outra em Ajustes → Criptografia, ou desative Assinar.
 
 manage-openpgp-theres-no-openpgp-key-for-import = Não há chave OpenPGP para { $addresses }. Importe a deles em Ajustes → Criptografia, ou desative Criptografar.

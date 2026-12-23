@@ -342,6 +342,7 @@ impl Keyring {
                 (fingerprint(&SignedPublicKey::from(k.clone())) == fp).then_some((at, k))
             })
             .with_context(|| t!("manage-openpgp-keys-that-isnt-one-of-your-keys"))?;
+        super::v5::ensure_changes(&key.primary_key)?;
         let lasts = from_now.map(|d| {
             let age = Timestamp::now()
                 .as_secs()
@@ -365,6 +366,7 @@ impl Keyring {
             .into_iter()
             .find(|k| fingerprint(&SignedPublicKey::from(k.clone())) == fp)
             .with_context(|| t!("manage-openpgp-keys-that-isnt-one-of-your-keys"))?;
+        super::v5::ensure_changes(&key.primary_key)?;
         revocation_certificate(&key, reason, text)
     }
     /// Where `public` (its signatures already verified) is one of your own

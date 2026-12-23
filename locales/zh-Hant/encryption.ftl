@@ -111,6 +111,7 @@ encryption-modern-v6 = 現代（v6）
 encryption-post-quantum-keys-are-readable-by = 目前能讀取後量子金鑰的郵件應用程式還很少。
 
 encryption-post-quantum = 後量子
+encryption-cant-encrypt-to-it = 無法用於加密：{ $algorithm }
 encryption-key-type = 金鑰類型：
 encryption-modern-keys-arent-yet-readable-by = 許多郵件應用程式尚無法讀取現代金鑰。
 encryption-out-of-date-since-add-a = 自 { $d } 起已過期：請新增較新的
@@ -124,6 +125,7 @@ encryption-the-key-found-couldnt-be-read = 找到的金鑰無法讀取。
 encryption-you-already-have-a-key-for-2 = 你已經自行匯入 { $email } 的金鑰。
 encryption-found-key-isnt-the-checked-one = 找到的 { $email } 的金鑰與你已核對的金鑰不同。如果對方更換了金鑰，請先移除舊金鑰。
 encryption-found-key-is-no-use = 無法加密至找到的 { $email } 的金鑰，因此保留你原有的金鑰。
+encryption-found-key-is-gnupgs = 除 GnuPG 外，很少有應用程式能讀取找到的 { $email } 的金鑰，因此保留你原有的金鑰。
 encryption-from-autocrypt = 來自 Autocrypt
 encryption-reset-autocrypt = 重設 Autocrypt
 encryption-reset-autocrypt-for = 重設某人的 Autocrypt

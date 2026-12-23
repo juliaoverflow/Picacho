@@ -792,6 +792,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Не удалось разблок
 
 manage-openpgp-theres-no-openpgp-key-of-yours = У вас нет ключа OpenPGP для { $from }. Импортируйте его в «Настройки → Шифрование» или выключите подпись.
 
+manage-openpgp-v5-keys-dont-sign = Подпись вашим ключом версии 5 сможет проверить только GnuPG. Выключите подпись или используйте другой ключ.
+
+manage-openpgp-v5-keys-arent-changed = Picacho не может изменять ключи версии 5. Используйте GnuPG.
+
+manage-openpgp-v5-keys-arent-published = Ключи версии 5 не публикуются: кроме GnuPG, их читают немногие приложения.
+
+manage-openpgp-key-version-unsupported = Picacho не может прочитать ключи версии { $version }.
+
+manage-openpgp-key-algorithm-unsupported = Picacho не может использовать этот ключ: { $algorithm } не поддерживается.
+
 manage-openpgp-your-key-doesnt-sign = Ваш ключ OpenPGP { $key } не предназначен для подписи. Создайте или импортируйте другой в «Настройки → Шифрование» или выключите подпись.
 
 manage-openpgp-theres-no-openpgp-key-for-import = Нет ключа OpenPGP для { $addresses }. Импортируйте их ключи в «Настройки → Шифрование» или выключите шифрование.

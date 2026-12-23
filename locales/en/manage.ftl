@@ -944,6 +944,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = A subkey couldn't be unlocked.
 
 manage-openpgp-theres-no-openpgp-key-of-yours = There's no OpenPGP key of yours for { $from }. Import one in Settings → Encryption, or turn off Sign.
 
+manage-openpgp-v5-keys-dont-sign = Only GnuPG could check a signature by your version 5 key. Turn off Sign, or use another key.
+
+manage-openpgp-v5-keys-arent-changed = Picacho can't change version 5 keys. Use GnuPG.
+
+manage-openpgp-v5-keys-arent-published = Version 5 keys aren't published: few apps besides GnuPG read them.
+
+manage-openpgp-key-version-unsupported = Picacho can't read version { $version } keys.
+
+manage-openpgp-key-algorithm-unsupported = Picacho can't use this key: it doesn't support { $algorithm }.
+
 manage-openpgp-your-key-doesnt-sign = Your OpenPGP key { $key } isn't for signing. Create or import another in Settings → Encryption, or turn off Sign.
 
 manage-openpgp-theres-no-openpgp-key-for-import = There's no OpenPGP key for { $addresses }. Import theirs in Settings → Encryption, or turn off Encrypt.

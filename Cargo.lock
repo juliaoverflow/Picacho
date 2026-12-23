@@ -2672,6 +2672,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cshake"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6250a2d96a09edbe8e75ed29c87d05512ee2cbb24c7e8c684657f7930ffd3c6"
+dependencies = [
+ "digest 0.11.3",
+ "keccak",
+ "sponge-cursor",
+]
+
+[[package]]
 name = "cssparser"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9248,7 +9259,7 @@ dependencies = [
 [[package]]
 name = "pgp"
 version = "0.23.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=0c885ae4e1db8d6314761c40bc666d98683513f3#0c885ae4e1db8d6314761c40bc666d98683513f3"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=2c302f464dd204b863e0e418889aafbf540202f9#2c302f464dd204b863e0e418889aafbf540202f9"
 dependencies = [
  "aead",
  "aes",
@@ -9272,6 +9283,7 @@ dependencies = [
  "const-oid",
  "crc",
  "crypto-bigint",
+ "cshake",
  "curve25519-dalek",
  "derive_builder",
  "derive_more",

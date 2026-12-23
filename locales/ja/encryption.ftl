@@ -210,6 +210,8 @@ encryption-post-quantum-keys-are-readable-by = 耐量子鍵を読み取れるメ
 
 encryption-post-quantum = 耐量子
 
+encryption-cant-encrypt-to-it = 暗号化に使えません: { $algorithm }
+
 encryption-key-type = 鍵の種類:
 
 encryption-modern-keys-arent-yet-readable-by = 多くのメールアプリはまだモダンな鍵を読み取れません。
@@ -235,6 +237,8 @@ encryption-you-already-have-a-key-for-2 = 自分でインポートした { $emai
 encryption-found-key-isnt-the-checked-one = 見つかった { $email } の鍵は、確認済みのお持ちの鍵と異なります。相手の鍵が変わった場合は、先に古い鍵を削除してください。
 
 encryption-found-key-is-no-use = 見つかった { $email } の鍵では暗号化できないため、お持ちの鍵をそのまま使います。
+
+encryption-found-key-is-gnupgs = 見つかった { $email } の鍵を読み取れるのは GnuPG 以外にほとんどないため、お持ちの鍵をそのまま使います。
 
 encryption-from-autocrypt = Autocrypt から取得
 

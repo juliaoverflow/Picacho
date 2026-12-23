@@ -21,6 +21,8 @@ compose-rules-key-expired = { $address } の OpenPGP 鍵は期限切れです
 
 compose-rules-key-revoked = { $address } の OpenPGP 鍵は失効しています
 
+compose-rules-key-unsupported = { $address } の OpenPGP 鍵の暗号方式に Picacho は対応していません
+
 compose-rules-key-not-for-encryption = { $address } の OpenPGP 鍵では暗号化できません
 
 compose-rules-certificate-missing = { $address } の S/MIME 証明書がここにありません

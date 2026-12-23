@@ -837,6 +837,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Une sous-clé n'a pas pu être dé
 
 manage-openpgp-theres-no-openpgp-key-of-yours = Vous n'avez aucune clé OpenPGP pour { $from }. Importez-en une dans Réglages → Chiffrement, ou désactivez Signer.
 
+manage-openpgp-v5-keys-dont-sign = Seul GnuPG pourrait vérifier une signature de votre clé de version 5. Désactivez Signer ou utilisez une autre clé.
+
+manage-openpgp-v5-keys-arent-changed = Picacho ne peut pas modifier les clés de version 5. Utilisez GnuPG.
+
+manage-openpgp-v5-keys-arent-published = Les clés de version 5 ne sont pas publiées : peu d’applications à part GnuPG les lisent.
+
+manage-openpgp-key-version-unsupported = Picacho ne peut pas lire les clés de version { $version }.
+
+manage-openpgp-key-algorithm-unsupported = Picacho ne peut pas utiliser cette clé : { $algorithm } n’est pas pris en charge.
+
 manage-openpgp-your-key-doesnt-sign = Votre clé OpenPGP { $key } ne sert pas à signer. Créez-en ou importez-en une autre dans Réglages → Chiffrement, ou désactivez Signer.
 
 manage-openpgp-theres-no-openpgp-key-for-import = Il n'y a aucune clé OpenPGP pour { $addresses }. Importez la leur dans Réglages → Chiffrement, ou désactivez Chiffrer.

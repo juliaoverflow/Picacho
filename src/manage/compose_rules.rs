@@ -916,6 +916,8 @@ pub enum KeyState {
     Expired { at: Option<i64> },
     /// Only ones their owner revoked.
     Revoked,
+    /// Only ones for a kind of encryption Picacho doesn't support.
+    Unsupported,
     /// Only ones that aren't for encryption: they sign, or certify.
     NotForEncryption,
 }
@@ -1147,6 +1149,9 @@ pub fn describe(problem: &Problem, method: Method) -> String {
             (KeyState::Revoked, false) => t!("compose-rules-key-revoked", address = address),
             (KeyState::Revoked, true) => {
                 t!("compose-rules-certificate-revoked", address = address)
+            }
+            (KeyState::Unsupported, _) => {
+                t!("compose-rules-key-unsupported", address = address)
             }
             (KeyState::NotForEncryption, _) => {
                 t!("compose-rules-key-not-for-encryption", address = address)

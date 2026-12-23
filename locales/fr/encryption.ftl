@@ -232,6 +232,8 @@ encryption-post-quantum-keys-are-readable-by = Peu d'apps de messagerie savent d
 
 encryption-post-quantum = Post-quantique
 
+encryption-cant-encrypt-to-it = Chiffrement impossible : { $algorithm }
+
 encryption-key-type = Type de clé :
 
 encryption-modern-keys-arent-yet-readable-by = De nombreuses apps de messagerie ne savent pas encore lire les clés modernes.
@@ -257,6 +259,8 @@ encryption-you-already-have-a-key-for-2 = Vous avez déjà une clé pour { $emai
 encryption-found-key-isnt-the-checked-one = La clé trouvée pour { $email } n'est pas celle que vous avez, qui est vérifiée. Si la sienne a changé, supprimez d'abord l'ancienne.
 
 encryption-found-key-is-no-use = La clé trouvée pour { $email } ne permet pas de chiffrer : celle que vous avez reste.
+
+encryption-found-key-is-gnupgs = Peu d’applications à part GnuPG lisent la clé trouvée pour { $email } : celle que vous avez reste.
 
 encryption-from-autocrypt = Via Autocrypt
 

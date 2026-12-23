@@ -39,7 +39,11 @@ Keys, certificates, signing, encrypting, reading protected mail.
     One that says so and still names a place to check, or belongs to an authority, isn't valid: it neither signs nor encrypts.
   - Reading: PGP/MIME (`multipart/encrypted`, `multipart/signed`) and S/MIME (`application/pkcs7-mime` enveloped or signed data, `multipart/signed` with `pkcs7-signature`) mail is decrypted with your keys, its readable content held in memory only, as Pinal Mail's is.
     Mail GnuPG encrypts in LibrePGP's format (OCB) opens too. Mail you send never uses it.
-    LibrePGP's version 5 keys and GnuPG 2.5's Kyber keys can't be read: neither imported, nor used to decrypt, and a signature by one shows as by an unknown key.
+    Keys only GnuPG makes work too: version 5 keys (Ed448 and X448 among them) and GnuPG 2.5's Kyber keys, with X25519, X448 or Brainpool P-256 and P-384.
+    Signatures by them are checked, mail to them opens, and mail you send is encrypted to one where its owner has no other key here.
+    A version 5 key of your own opens mail, but doesn't sign: only GnuPG could check it. Another key of yours for the address signs instead, here or on a card; **Create a Key** makes one. Picacho neither changes its expiry nor revokes it, and doesn't publish it or send it in Autocrypt headers.
+    A version 5 fingerprint can be compared whole, or as `gpg --fingerprint` shows it: the first 50 of its 64 digits.
+    A key whose algorithm Picacho doesn't support (Kyber with Brainpool P-512, say) is kept to check signatures; the list says **Can't encrypt to it**, and why.
     Inline PGP (a plain-text body that is cleartext-signed or an armored message) is read too;
     its attachments are kept beside the text, and encrypted ones (`.pgp`, `.gpg`, armored `.asc`) are decrypted and shown under their own names.
     The message's details say who signed it, or that the signature doesn't match. A protected subject (protected headers) replaces the "..." shown outside.
