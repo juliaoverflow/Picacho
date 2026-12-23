@@ -560,3 +560,6 @@ ui-open-your-tuta-account = פתיחת חשבון Tuta שלך
 ui-your-own-mailbox = תיבת הדואר שלכם
 
 ui-switching-to-jmap = מעביר את החשבון הזה ל-JMAP…
+
+# Adding an account, above the password. $hosts: the mail servers found, separated by commas
+ui-signs-in-to-servers = התחברות אל { $hosts }

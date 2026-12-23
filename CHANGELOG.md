@@ -24,6 +24,9 @@ same version in `Cargo.toml`.
 - **Signatures that other apps don't show as an attachment.** Picacho reads
   OpenPGP and S/MIME mail signed the new "unobtrusive" way. A signature that
   doesn't check out counts as none, so such mail shows as unsigned.
+- **More domains set themselves up.** Picacho reads the configuration a
+  domain publishes for mail apps (PACC), checked against its DNS. Adding an
+  account now also names the servers it signs in to, above the password.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you

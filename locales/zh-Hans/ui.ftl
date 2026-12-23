@@ -498,3 +498,6 @@ ui-open-your-tuta-account = 打开你的 Tuta 账户
 ui-your-own-mailbox = 你自己的邮箱
 
 ui-switching-to-jmap = 正在将此账号切换到 JMAP…
+
+# Adding an account, above the password. $hosts: the mail servers found, separated by commas
+ui-signs-in-to-servers = 将登录 { $hosts }

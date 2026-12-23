@@ -982,3 +982,5 @@ ui-open-your-tuta-account = Abrir sua conta do Tuta
 ui-your-own-mailbox = Sua própria caixa de entrada
 
 ui-switching-to-jmap = Mudando esta conta para JMAP…
+
+ui-signs-in-to-servers = Entra em { $hosts }

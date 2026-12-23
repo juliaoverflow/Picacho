@@ -946,3 +946,6 @@ ui-open-your-tuta-account = Tuta アカウントを開く
 ui-your-own-mailbox = 自分のメールボックス
 
 ui-switching-to-jmap = このアカウントを JMAP に切り替えています…
+
+# Adding an account, above the password. $hosts: the mail servers found, separated by commas
+ui-signs-in-to-servers = { $hosts } にサインインします

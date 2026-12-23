@@ -280,6 +280,31 @@ impl MailApp {
             && Self::value(&self.form[EMAIL], cx).trim() == email
             && Self::value(&self.form[SSO_ISSUER], cx).trim().is_empty()
     }
+    /// The servers found for the address, named before a password is typed
+    /// for them: a mistyped address leads to someone else's
+    /// (draft-ietf-mailmaint-pacc §5.5). Wraps, as a name cut short could
+    /// pass for another.
+    pub(super) fn server_names(&self, cx: &App) -> Option<Div> {
+        if self.manual || self.service != Service::Other {
+            return None;
+        }
+        let mut hosts = vec![Self::value(&self.form[IMAP_HOST], cx)];
+        let outgoing = Self::value(&self.form[SMTP_HOST], cx);
+        if !hosts.contains(&outgoing) {
+            hosts.push(outgoing);
+        }
+        hosts.retain(|host| !host.trim().is_empty());
+        if hosts.is_empty() {
+            return None;
+        }
+        let c = self.colors();
+        Some(
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(t!("ui-signs-in-to-servers", hosts = hosts.join(", "))),
+        )
+    }
     /// The issuer the domain of the address in the form named, if one did.
     pub(super) fn found_issuer(&self, cx: &App) -> Option<String> {
         let email = Self::value(&self.form[EMAIL], cx);

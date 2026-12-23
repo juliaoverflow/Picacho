@@ -256,7 +256,12 @@ impl MailApp {
         }
         self.begin_setup(Step::Credentials, w, cx);
         Self::set(&self.form[EMAIL], email, w, cx);
-        self.apply_settings(&Default::default(), w, cx);
+        let found = crate::sync::discover::Settings {
+            incoming_host: "imap.harbor.example".into(),
+            smtp_host: "smtp.harbor.example".into(),
+            ..Default::default()
+        };
+        self.apply_settings(&found, w, cx);
         self.offer_issuer(
             email.into(),
             "https://login.harbor.example/realms/staff".into(),

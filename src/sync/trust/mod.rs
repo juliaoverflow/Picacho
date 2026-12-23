@@ -636,6 +636,17 @@ pub fn web_connector() -> Result<native_tls::TlsConnector> {
     kept_connector(&KEPT, true)
 }
 
+/// `web_connector` that refuses TLS 1.2 (PACC,
+/// draft-ietf-mailmaint-pacc §7.4.1). Not kept: asked once a setup.
+pub(crate) fn tls13_connector() -> Result<native_tls::TlsConnector> {
+    let mut builder = web_builder();
+    builder.min_protocol_version(Some(native_tls::Protocol::Tlsv13));
+    for root in &current().tls_roots {
+        builder.add_root_certificate(root.clone());
+    }
+    Ok(builder.build()?)
+}
+
 fn kept_connector(
     kept: &Mutex<Option<(u64, native_tls::TlsConnector)>>,
     web: bool,

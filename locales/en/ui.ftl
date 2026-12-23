@@ -997,3 +997,6 @@ ui-text-encoding = Text Encoding…
 ui-message-language = Language…
 
 ui-open-your-tuta-account = Open your Tuta account
+
+# Adding an account, above the password. $hosts: the mail servers found, separated by commas
+ui-signs-in-to-servers = Signs in to { $hosts }

@@ -1,5 +1,6 @@
 //! Finds server settings from an email address, following the order used by
-//! Thunderbird: the provider's own autoconfig file, the public ISPDB, the
+//! Thunderbird: the domain's own configuration (`pacc`, a draft's, asked
+//! before the rest), the provider's autoconfig file, the public ISPDB, the
 //! domain's SRV records, Exchange's Autodiscover, the domain's MX records,
 //! and finally well-known hostnames.
 //!
@@ -108,13 +109,16 @@ pub fn discover(email: &str) -> Option<Settings> {
             ispdb(domain),
         ]
         .map(|url| s.spawn(move || fetch_config(&url, email)));
+        let own = s.spawn(|| super::pacc::settings(domain, jmap_well_known));
         let mx = s.spawn(|| mx_host(domain));
         let mail_srv = s.spawn(|| mail_srv(domain));
         let autodiscover = s.spawn(|| autodiscover(email, domain));
-        let mut configs: Vec<Step<'_>> = direct
-            .into_iter()
-            .map(|job| Box::new(move || job.join().ok().flatten()) as Step<'_>)
-            .collect();
+        let mut configs: Vec<Step<'_>> = vec![Box::new(|| own.join().ok().flatten())];
+        configs.extend(
+            direct
+                .into_iter()
+                .map(|job| Box::new(move || job.join().ok().flatten()) as Step<'_>),
+        );
         // The domain's own SRV records for mail (RFC 6186).
         configs.push(Box::new(|| mail_srv.join().ok().flatten()));
         // Exchange's Autodiscover, for domains whose servers run it.
@@ -147,7 +151,7 @@ type Step<'a> = Box<dyn FnOnce() -> Option<Settings> + 'a>;
 struct Sources<'a> {
     /// The `_jmap._tcp` SRV targets, in order.
     jmap_srv: Box<dyn FnOnce() -> Vec<(String, u16)> + 'a>,
-    /// Autoconfig, the ISPDB, mail SRV records, Autodiscover and MX records.
+    /// The domain's PACC document, autoconfig, the ISPDB, mail SRV records, Autodiscover and MX records.
     configs: Vec<Step<'a>>,
     /// The domain's own `https://<domain>/.well-known/jmap`.
     jmap_well_known: Step<'a>,

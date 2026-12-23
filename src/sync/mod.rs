@@ -175,6 +175,7 @@ pub mod models;
 pub mod msg;
 pub(crate) mod mta_sts;
 pub mod oauth;
+mod pacc;
 /// PC/SC, for OpenPGP cards.
 pub(crate) mod pcsc;
 /// Security keys plugged into or held to a phone or tablet.

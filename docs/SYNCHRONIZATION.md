@@ -1353,6 +1353,11 @@ next try signs in again.
   come over EventSource. A token type other than Bearer, or DPoP where no
   proof was sent, is refused. A server whose metadata offers it may also be
   signed in to on another device (RFC 8628, see single sign-on).
+- Discovery, any protocol: `https://ua-auto-config.<domain>/.well-known/user-agent-configuration.json` (draft-ietf-mailmaint-pacc-05, `sync/pacc.rs`), over TLS 1.3 alone and at most five redirects, asked before autoconfig.
+  Its SHA-256 has to be in one of the TXT records at `_ua-auto-config.<domain>`; only where DNS can't be asked is it used without.
+  A document that breaks the draft's schema is ignored whole.
+  JMAP is taken where the host it names answers at `/.well-known/jmap`; otherwise IMAP (993) or POP3 (995) with submission (465), where passwords are taken.
+  Not implemented: the draft's OAuth (its username endpoint and the OAuth profile for open public clients), so a domain offering nothing else is left to the other sources; its calendar and contacts servers; TLS 1.3 alone for the mail connections made later.
 - Discovery: Fastmail's domains and custom domains whose MX is at
   `messagingengine.com` go to Fastmail (`api.fastmail.com`). For other
   domains, an `_jmap._tcp` SRV record (looked up with the resolver used for

@@ -5,10 +5,11 @@ How accounts sign in and how connections are secured.
 Browser sign-in finds out which address was chosen from the provider, so the address is never typed.
 
 
-For another provider, settings discovery follows Thunderbird's order: the domain's autoconfig file, Mozilla's ISPDB, the domain's MX records (which detect Google Workspace and Microsoft 365 custom domains, then use those services' sign-in), and common hostnames such as `imap.<domain>`.
+For another provider, settings discovery asks for the domain's own configuration for mail apps (PACC) first, then follows Thunderbird's order: the domain's autoconfig file, Mozilla's ISPDB, the domain's MX records (which detect Google Workspace and Microsoft 365 custom domains, then use those services' sign-in), and common hostnames such as `imap.<domain>`.
 
 
 **Organizations' single sign-on.** An IMAP or POP3 account can sign in in the browser with its organization's identity provider (Okta, Microsoft Entra ID, Keycloak, Authentik, ADFS and others that speak OpenID Connect or OAuth 2.0), including ones that sign people in through SAML 2.0 behind it: Picacho only sees their pages in the browser.
+The servers found are named above the password, so a mistyped address shows before you sign in.
 Where the domain's autoconfig file says its servers take OAuth2 tokens and names the identity provider (Thunderbird's `<oAuth2>`), this is set up by itself.
 Where it doesn't, Picacho asks the domain's web server which sign-in service your address belongs to (WebFinger, RFC 7033). If it names one, **Sign in with your organization** shows on the form with that service's address, turned off: turn it on if your mail server takes its sign-in instead of a password.
 That question holds your address and goes to your own domain, or the service it points to, over HTTPS. Public mailbox providers such as Yahoo or GMX aren't asked. Without an answer, setup goes on as before.

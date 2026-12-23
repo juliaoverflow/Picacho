@@ -443,6 +443,7 @@ impl MailApp {
                 c,
             ));
         }
+        content = content.children(self.server_names(cx));
         if !kerberos && !sso {
             content = content.child(self.field(self.service.password_label(), PASSWORD));
         }
