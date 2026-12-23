@@ -599,6 +599,8 @@ fn exchange_setup_fills_in_the_issuer_the_domain_names(cx: &mut TestAppContext) 
     act(&view, Action::Start, cx);
     act(&view, Action::ChooseService(Service::Exchange), cx);
     view.update_in(cx, |this, w, cx| {
+        // No server made up of no address.
+        assert_eq!(MailApp::value(&this.form[IMAP_HOST], cx), "");
         MailApp::set(&this.form[EMAIL], ANA, w, cx);
         // Not asked for.
         this.offer_issuer(ANA.into(), ISSUER.into(), w, cx);
