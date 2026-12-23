@@ -1,12 +1,14 @@
 //! The EU's trusted lists (ETSI TS 119 612): the Commission's list of the
 //! countries' lists (LOTL), and each country's list of the services its
 //! authority grants qualified status. What they say of a certificate is
-//! worked out as ETSI TS 119 615 has it, for certificates issued since the
-//! eIDAS regulation applied (1 July 2016).
+//! worked out as ETSI TS 119 615 has it, by the rules of the eIDAS
+//! regulation, and for what is from before it applied (1 July 2016) by
+//! those of the directive before it (1999/93/EC).
 //!
 //! A list says anything only once its signature is checked: the LOTL's by a
 //! certificate published in the Official Journal (or one that followed from
-//! those, pivot by pivot), a country's by one the LOTL names for it.
+//! those, pivot by pivot and notice by notice), a country's by one the LOTL
+//! names for it.
 use super::xml::{self, TRUSTED_LIST};
 use super::{Coverage, Integrity, xmldsig};
 use crate::manage::smime::document::{self, QcStatements};
@@ -70,10 +72,29 @@ pub(super) fn sha256(certificate: &X509Ref) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Signers(Vec<String>);
 
-impl Signers {
-    pub fn journal() -> Self {
-        Self(JOURNAL.iter().map(|s| (*s).to_owned()).collect())
+/// A notice in the Official Journal, by its address, and the certificates
+/// in it that may sign the LOTL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Journal {
+    pub url: String,
+    pub signers: Signers,
+}
+
+impl Journal {
+    /// The one known here.
+    pub fn known() -> Self {
+        Self::with(Signers(JOURNAL.iter().map(|s| (*s).to_owned()).collect()))
     }
+    /// With other certificates in its place (tests).
+    pub fn with(signers: Signers) -> Self {
+        Self {
+            url: JOURNAL_URL.to_owned(),
+            signers,
+        }
+    }
+}
+
+impl Signers {
     pub fn of<'a>(certificates: impl IntoIterator<Item = &'a X509>) -> Self {
         Self(certificates.into_iter().map(|c| sha256(c)).collect())
     }
@@ -88,6 +109,9 @@ pub(super) struct List {
     pub sequence: u64,
     /// When the next is due, as seconds since 1970.
     next: Option<i64>,
+    /// When it was issued, for one that is the last: it says so by having
+    /// an empty NextUpdate (TS 119 612 §5.3.15).
+    closed: Option<i64>,
     /// Its signer's certificate.
     signer: X509,
     /// Where the scheme is described: a LOTL's pivots and Journal notices.
@@ -210,6 +234,9 @@ impl List {
             next: child(scheme, "NextUpdate")
                 .and_then(|n| text(n, "dateTime"))
                 .and_then(|t| time(&t)),
+            closed: child(scheme, "NextUpdate")
+                .filter(|n| !n.children().any(|c| c.is_element()))
+                .and_then(|_| time(&text(scheme, "ListIssueDateTime")?)),
             signer,
             about: child(scheme, "SchemeInformationURI")
                 .into_iter()
@@ -226,9 +253,10 @@ impl List {
     pub fn signed_by(&self, signers: &Signers) -> bool {
         signers.has(&self.signer)
     }
-    /// Whether the next list isn't due yet: one that is closed has none.
+    /// Whether the next list isn't due yet; the last one stays what was so
+    /// until it was issued.
     pub fn current(&self, now: i64) -> bool {
-        self.next.is_some_and(|next| now < next)
+        self.closed.is_some() || self.next.is_some_and(|next| now < next)
     }
     /// Where `country`'s list is, and who may sign it.
     pub fn country(&self, country: &str) -> Option<(&str, Signers)> {
@@ -248,12 +276,13 @@ impl List {
 pub(super) type Pivots<'a> = dyn FnMut(&str, &dyn Fn(&[u8]) -> Option<List>) -> Option<List> + 'a;
 
 /// The LOTL in `bytes`, its signer's certificate traced to the Official
-/// Journal's (TS 119 615 §4.1.4), each pivot between had from `pivot`.
+/// Journal's (TS 119 615 §4.1.4), each pivot between had from `pivot`; and
+/// the notice that has come out since, where it names one.
 pub(super) fn open_lotl(
     bytes: &[u8],
-    journal: &Signers,
+    journal: &Journal,
     pivot: &mut Pivots<'_>,
-) -> Result<List, Refused> {
+) -> Result<(List, Option<Journal>), Refused> {
     // Opened by whoever signed it first, to learn which pivots there are:
     // nothing it says counts until they are followed.
     let lotl = self_signed(bytes)?;
@@ -263,18 +292,17 @@ pub(super) fn open_lotl(
     let journal_at = lotl
         .about
         .iter()
-        .position(|u| u == JOURNAL_URL)
+        .position(|u| *u == journal.url)
         .ok_or(Refused::Unsigned)?;
-    let pivots: Vec<&String> = lotl.about[..journal_at]
-        .iter()
-        .filter(|u| u.starts_with("https://") && u.ends_with(".xml"))
-        .collect();
+    let is_pivot = |u: &&String| u.starts_with("https://") && u.ends_with(".xml");
+    let pivots: Vec<&String> = lotl.about[..journal_at].iter().filter(is_pivot).collect();
     if pivots.len() > MAX_PIVOTS {
         return Err(Refused::Unsigned);
     }
     // The oldest is signed by one of the Journal's, each next by one of
     // those the one before it names.
-    let mut signers = journal.clone();
+    let mut signers = journal.signers.clone();
+    let mut named = Vec::new();
     for url in pivots.into_iter().rev() {
         let pivot =
             pivot(url, &|bytes| List::open(bytes, &signers).ok()).ok_or(Refused::Unsigned)?;
@@ -282,11 +310,32 @@ pub(super) fn open_lotl(
         if !signers.has(&pivot.signer) {
             return Err(Refused::Unsigned);
         }
+        named.push((url, signers.clone()));
     }
-    if !signers.has(&lotl.signer) || !own_signers(&lotl)?.has(&lotl.signer) {
+    let own = own_signers(&lotl)?;
+    if !signers.has(&lotl.signer) || !own.has(&lotl.signer) {
         return Err(Refused::Unsigned);
     }
-    Ok(lotl)
+    // PRO-4.1.4-17: a newer notice stands before the one known. Its
+    // certificates are those of the pivot right after it, or, where nothing
+    // has changed since it came out, the LOTL's own. Where neither is so
+    // they are only in the notice.
+    let next = lotl.about[..journal_at]
+        .iter()
+        .position(|u| u.starts_with("https://") && !u.ends_with(".xml"))
+        .and_then(|at| {
+            let after = named.iter().find(|(url, _)| **url == lotl.about[at + 1]);
+            let signers = match after {
+                Some((_, signers)) => signers.clone(),
+                None if at == 0 => own,
+                None => return None,
+            };
+            Some(Journal {
+                url: lotl.about[at].clone(),
+                signers,
+            })
+        });
+    Ok((lotl, next))
 }
 
 /// Who a LOTL says may sign it.
@@ -635,6 +684,9 @@ pub(super) enum Finding {
     /// A qualified certificate for signatures, and whether its key is in a
     /// qualified signature creation device.
     Signatures { device: bool },
+    /// The same by the directive before eIDAS, at a time it applied, with
+    /// its secure signature creation devices.
+    Former { device: bool },
     /// The same for seals.
     Seals { device: bool },
     /// The list has no qualified service it was issued under, or says it
@@ -663,8 +715,7 @@ fn country(name: &openssl::x509::X509NameRef) -> Option<String> {
         .to_ascii_uppercase();
     match code.as_str() {
         "GR" => Some("EL".into()),
-        // Its list is closed: the EU's hasn't covered it since 2021.
-        "GB" | "UK" => None,
+        "GB" => Some("UK".into()),
         code if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) => {
             Some(code.into())
         }
@@ -731,8 +782,12 @@ impl List {
         // PRO-4.4.4-34 to -36: it must have been the same when issued.
         let (then, ..) = self.qualified_at(certificate, carried, issued);
         let same = match (now, then) {
-            // Whether its key is in a device is asked for `at` alone.
-            (Finding::Signatures { .. }, Finding::Signatures { .. })
+            // Whether its key is in a device is asked for `at` alone, and
+            // both regimes' are for signatures.
+            (
+                Finding::Signatures { .. } | Finding::Former { .. },
+                Finding::Signatures { .. } | Finding::Former { .. },
+            )
             | (Finding::Seals { .. }, Finding::Seals { .. }) => true,
             _ => now == then,
         };
@@ -764,15 +819,21 @@ impl List {
         // PRO-4.3.4-11, and PRO-4.4.4-06: the issuer is this provider.
         let unknown = found.iter().any(|m| m.service.provider != names)
             || !names_match(certificate.issuer_name(), &names)
-            // §4.4.4-33's rules for certificates from before eIDAS.
-            || at < EIDAS
-            || document::unix(certificate.not_before()).is_none_or(|t| t < EIDAS)
+            // What has been so since the last list isn't known.
+            || self.closed.is_some_and(|closed| at > closed)
             || found.iter().any(|m| m.state.unknown);
         let claims = QcStatements::of(certificate).filter(|c| !c.elsewhere);
         let (Some(claims), Some(contents), false) = (claims, Contents::of(certificate), unknown)
         else {
             return (Finding::Unknown, shown, chain);
         };
+        // PRO-4.4.4-07.
+        let Some(issued) = document::unix(certificate.not_before()) else {
+            return (Finding::Unknown, shown, chain);
+        };
+        if at < EIDAS || issued < EIDAS {
+            return (former(&found, at, &claims, &contents), shown, chain);
+        }
         let signatures = Check::of(&found, "ForeSignatures", &claims, &contents);
         let seals = Check::of(&found, "ForeSeals", &claims, &contents);
         let finding = match (signatures.verdict, seals.verdict) {
@@ -834,6 +895,78 @@ fn names_match(name: &openssl::x509::X509NameRef, provider: &[String]) -> bool {
         .any(|o| provider.contains(&plain(&o)))
 }
 
+/// Certificate policies of ETSI TS 101 456, by which certificates said they
+/// were qualified under the directive: in general, and with their key in a
+/// secure signature creation device.
+const QCP: &str = "0.4.0.1456.1.2";
+const QCP_DEVICE: &str = "0.4.0.1456.1.1";
+
+/// PRO-4.4.4-33 and PRO-4.5.4-03, for a certificate issued, or judged at a
+/// time, before eIDAS applied: there were qualified certificates for
+/// signatures alone.
+fn former(found: &[Match<'_>], at: i64, claims: &QcStatements, contents: &Contents) -> Finding {
+    // (d)
+    if found
+        .iter()
+        .any(|m| m.state.status != found[0].state.status)
+    {
+        return Finding::Unknown;
+    }
+    let status = found[0].state.status.as_str();
+    if at < EIDAS {
+        // (f) 1.
+        match status {
+            "supervisionceased"
+            | "supervisionrevoked"
+            | "accreditationceased"
+            | "accreditationrevoked" => return Finding::NotQualified,
+            "undersupervision" | "supervisionincessation" | "accredited" => {}
+            _ => return Finding::Unknown,
+        }
+    } else {
+        // (f) 2.
+        let signs = |m: &Match<'_>| m.state.purposes.iter().any(|p| p == "ForeSignatures");
+        match status {
+            _ if !found.iter().any(signs) => return Finding::NotQualified,
+            "withdrawn" => return Finding::NotQualified,
+            "granted" => {}
+            _ => return Finding::Unknown,
+        }
+    }
+    // (g) and (h).
+    let Some(check) = Check::qualifiers(found.iter().map(|m| m.state), contents) else {
+        return Finding::Unknown;
+    };
+    let (not, stated) = (check.has("NotQualified"), check.has("QCStatement"));
+    if check.has("QCForESeal")
+        || check.has("QCForWSA")
+        // Directive 1999/93/EC had them for people alone.
+        || check.has("QCForLegalPerson")
+        || (not && stated)
+    {
+        return Finding::Unknown;
+    }
+    // Table 5.
+    let policy = |oid: &str| contents.policies.iter().any(|p| p == oid);
+    let (qcp, with_device) = (policy(QCP), policy(QCP_DEVICE));
+    if not || !(stated || claims.qualified || qcp || with_device) {
+        return Finding::NotQualified;
+    }
+    if at >= EIDAS {
+        return check
+            .device(claims)
+            .map_or(Finding::Unknown, |device| Finding::Signatures { device });
+    }
+    // Table 6.
+    let (with, without) = (check.has("QCWithSSCD"), check.has("QCNoSSCD"));
+    if (with && without) || (check.has("QCSSCDStatusAsInCert") && (with || without)) {
+        return Finding::Unknown;
+    }
+    Finding::Former {
+        device: with || (!without && (claims.device || with_device)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
     Yes,
@@ -870,26 +1003,32 @@ impl Check {
             Some("granted") => {}
             Some(_) => return out,
         }
-        // PRO-4.4.4-11: the qualifiers of the criteria it matches.
-        for qualification in states.iter().flat_map(|s| &s.qualifications) {
-            match qualification.criteria.matches(contents) {
-                Some(true) => out
-                    .qualifiers
-                    .extend(qualification.qualifiers.iter().cloned()),
-                Some(false) => {}
-                None => return out,
-            }
-        }
-        if out
-            .qualifiers
-            .iter()
-            .any(|q| !QUALIFIERS.contains(&q.as_str()))
-        {
+        if let Some(found) = Self::qualifiers(states.into_iter(), contents) {
+            out = found;
+        } else {
             return out;
         }
         let seals = purpose == "ForeSeals";
         out.verdict = out.table(seals, claims);
         out
+    }
+    /// PRO-4.4.4-11: the qualifiers of the criteria it matches; `None` where
+    /// some aren't known, or can't be told to match.
+    fn qualifiers<'a>(
+        states: impl Iterator<Item = &'a State>,
+        contents: &Contents,
+    ) -> Option<Self> {
+        let mut qualifiers: Vec<String> = Vec::new();
+        for qualification in states.flat_map(|s| &s.qualifications) {
+            if qualification.criteria.matches(contents)? {
+                qualifiers.extend(qualification.qualifiers.iter().cloned());
+            }
+        }
+        let known = |q: &String| QUALIFIERS.contains(&q.as_str());
+        qualifiers.iter().all(known).then_some(Self {
+            verdict: Verdict::Unknown,
+            qualifiers,
+        })
     }
     fn has(&self, qualifier: &str) -> bool {
         self.qualifiers.iter().any(|q| q == qualifier)

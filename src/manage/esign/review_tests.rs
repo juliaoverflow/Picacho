@@ -459,7 +459,7 @@ fn asking_ends() {
 #[test]
 fn lists_are_kept_only_for_as_long_as_they_are_who_they_should_be_by() {
     use super::lists::Lists;
-    use super::trusted_list::{LOTL_URL, Signers};
+    use super::trusted_list::{Journal, LOTL_URL, Signers};
     use crate::manage::smime::revocation::FakeFetcher;
     let fixture = |name: &str| {
         std::fs::read(format!(
@@ -472,7 +472,7 @@ fn lists_are_kept_only_for_as_long_as_they_are_who_they_should_be_by() {
     let first = X509::from_pem(&fixture("certs/lotl.pem")).unwrap();
     let pivot = "https://ec.europa.eu/tools/lotl/eu-lotl-pivot-2.xml";
     let lotl = fixture("lists/lotl-pivoted.xml");
-    let lists = Lists::with(folder.clone(), Signers::of([&first]));
+    let lists = Lists::with(folder.clone(), Journal::with(Signers::of([&first])));
     let busy = FakeFetcher::with(&[
         (LOTL_URL, lotl.clone()),
         (pivot, b"<html>Busy</html>".to_vec()),

@@ -3,7 +3,7 @@
 //! one country's that is needed. The files are kept as they came and their
 //! signatures checked whenever they are read, so nothing depends on the
 //! folder being left alone.
-use super::trusted_list::{LOTL_URL, List, Signers, open_lotl};
+use super::trusted_list::{Journal, LOTL_URL, List, Pivots, open_lotl};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,6 +14,8 @@ use std::time::SystemTime;
 const FRESH: std::time::Duration = std::time::Duration::from_secs(86_400);
 /// The largest list downloaded. The largest country's is about 6 MB.
 pub(super) const MAX_LIST: u64 = 32 << 20;
+/// The most Journal notices followed since the one known here.
+const MAX_NOTICES: usize = 16;
 
 /// Downloads a list (at most `MAX_LIST` bytes).
 pub(super) trait Fetch {
@@ -33,15 +35,15 @@ static READ: LazyLock<Mutex<Read>> = LazyLock::new(Mutex::default);
 
 pub(super) struct Lists {
     folder: PathBuf,
-    journal: Signers,
+    journal: Journal,
 }
 
 impl Lists {
     pub fn new(folder: PathBuf) -> Self {
-        Self::with(folder, Signers::journal())
+        Self::with(folder, Journal::known())
     }
-    /// With other certificates in the Official Journal's place (tests).
-    pub fn with(folder: PathBuf, journal: Signers) -> Self {
+    /// With another notice in the Official Journal's place (tests).
+    pub fn with(folder: PathBuf, journal: Journal) -> Self {
         Self { folder, journal }
     }
     /// `country`'s list, if there is one here that is current; with `fetch`,
@@ -61,7 +63,7 @@ impl Lists {
         let (url, signers) = lotl.country(country).ok_or(Missing)?;
         let list = self.list(
             &format!("{country}.xml"),
-            url,
+            &|_| url.to_owned(),
             fetch,
             now,
             &|list| list.signed_by(&signers),
@@ -83,21 +85,62 @@ impl Lists {
             self.keep(&path, &bytes);
             Some(list)
         };
-        self.list(
+        let mut notices = None;
+        let mut newer = None;
+        let lotl = self.list(
             "eu-lotl.xml",
-            LOTL_URL,
+            // PRO-4.1.4-16: where the last one says it is.
+            &|kept| {
+                let at = kept.and_then(|l| Some(l.country("EU")?.0.to_owned()));
+                at.unwrap_or_else(|| LOTL_URL.to_owned())
+            },
             fetch,
             now,
             &|_| true,
-            &mut |bytes| open_lotl(bytes, &self.journal, pivot).ok(),
-        )
+            &mut |bytes| {
+                let known = notices.get_or_insert_with(|| self.notices(pivot));
+                // By the newest notice it still names.
+                let (list, next) = known
+                    .iter()
+                    .rev()
+                    .find_map(|journal| open_lotl(bytes, journal, pivot).ok())?;
+                newer = next
+                    .filter(|n| known.len() < MAX_NOTICES && known.iter().all(|k| k.url != n.url))
+                    .map(|_| (known.len(), bytes.to_vec()));
+                Some(list)
+            },
+        )?;
+        if let Some((number, bytes)) = newer {
+            self.keep(&self.notice(number), &bytes);
+        }
+        Ok(lotl)
     }
-    /// The list kept as `name`, or from `url`, read with `open`; one read
-    /// before must still be by who `may` sign it.
+    /// Where the LOTL that first named the nth notice since is kept. The
+    /// old notice is taken off the list in time, so what leads from one to
+    /// the next is kept, as it was signed.
+    fn notice(&self, number: usize) -> PathBuf {
+        self.folder.join(format!("eu-notice-{number}.xml"))
+    }
+    /// The Journal notice known here, and those since that the LOTLs kept
+    /// lead to, each checked by the one before.
+    fn notices(&self, pivot: &mut Pivots<'_>) -> Vec<Journal> {
+        let mut out = vec![self.journal.clone()];
+        while out.len() < MAX_NOTICES
+            && let Ok(bytes) = std::fs::read(self.notice(out.len()))
+            && let Some(last) = out.last()
+            && let Ok((_, Some(next))) = open_lotl(&bytes, last, pivot)
+        {
+            out.push(next);
+        }
+        out
+    }
+    /// The list kept as `name`, or from where `url` says, given the one
+    /// kept, read with `open`; one read before must still be by who `may`
+    /// sign it.
     fn list(
         &self,
         name: &str,
-        url: &str,
+        url: &dyn Fn(Option<&List>) -> String,
         fetch: Option<&dyn Fetch>,
         now: i64,
         may: &dyn Fn(&List) -> bool,
@@ -121,11 +164,12 @@ impl Lists {
             Some(list)
         });
         let fresh = stamp.is_some_and(|(at, _)| at.elapsed().is_ok_and(|age| age < FRESH));
+        let url = url(kept.as_deref());
         let current = kept.filter(|l| l.current(now));
         let Some(fetch) = fetch.filter(|_| !(fresh && current.is_some())) else {
             return current.ok_or(Missing);
         };
-        let new = fetch.list(url).ok().and_then(|bytes| {
+        let new = fetch.list(&url).ok().and_then(|bytes| {
             let list = open(&bytes).filter(|l| {
                 // An older list sent again could hide a withdrawal.
                 l.current(now) && current.as_ref().is_none_or(|c| c.sequence <= l.sequence)

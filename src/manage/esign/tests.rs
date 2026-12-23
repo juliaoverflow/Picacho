@@ -1,4 +1,4 @@
-use super::trusted_list::Signers;
+use super::trusted_list::{Journal, Signers};
 use super::*;
 use crate::manage::smime::revocation::FakeFetcher;
 
@@ -31,7 +31,7 @@ impl Folder {
     }
     fn lists(&self) -> Lists {
         let lotl = X509::from_pem(&fixture("certs/lotl.pem")).unwrap();
-        Lists::with(self.0.join("lists"), Signers::of([&lotl]))
+        Lists::with(self.0.join("lists"), Journal::with(Signers::of([&lotl])))
     }
 }
 impl Drop for Folder {

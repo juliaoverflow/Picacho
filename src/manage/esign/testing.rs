@@ -2,7 +2,7 @@
 //! test's own authorities.
 use super::c14n::{self, Method};
 use super::lists::Lists;
-use super::trusted_list::{LOTL_URL, Signers};
+use super::trusted_list::{Journal, LOTL_URL, Signers};
 use super::xml::{ATTACHMENT, DSIG, parse};
 use super::{Report, Sources, examine};
 use crate::manage::smime::revocation::{CrlCache, FakeFetcher};
@@ -155,7 +155,7 @@ fn scheme(kind: &str, territory: &str, more: &str) -> String {
     )
 }
 
-fn identity(c: &X509) -> String {
+pub(super) fn identity(c: &X509) -> String {
     format!(
         "<ServiceDigitalIdentity><DigitalId><X509Certificate>{}</X509Certificate></DigitalId></ServiceDigitalIdentity>",
         b64(&c.to_der().unwrap())
@@ -216,7 +216,7 @@ impl World {
     fn lists(&self) -> Lists {
         Lists::with(
             self.folder.join("lists"),
-            Signers::of([&self.operator.certificate]),
+            Journal::with(Signers::of([&self.operator.certificate])),
         )
     }
 

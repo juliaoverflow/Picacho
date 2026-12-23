@@ -20,6 +20,7 @@ Nothing is said of the signer, certificate or time of a signature that doesn't m
 | `Revocation::Good` | An OCSP answer or a current CRL from the issuer of each certificate in the chain that was verified, up to the root or listed service it ends at, asked now or kept and still current. |
 | `Stamp::proven` | An RFC 3161 timestamp of this signature matches, and its authority's certificate is on its country's list as a granted `TSA/QTST` service, or was issued under one or under an authority the device trusts and is known not to be revoked. |
 | `Qualified::Signature`, `Seal` | The list says the certificate is qualified for it and its key is in a qualified device (ETSI TS 119 615 §4.4, §4.5), the certificate has no fault, and revocation is `Good` or `NotPublished` (RFC 9608). |
+| `Qualified::Former` | The same by Directive 1999/93/EC, for what is shown to be from before eIDAS applied. |
 | `Qualified::Unknown` | Any of those isn't known, with which. |
 
 The certificate is judged at the time of a proven timestamp, else now.
@@ -54,8 +55,13 @@ Work is bounded for each file (`MAX_WORK`: bytes gone over, bytes written, names
 The LOTL's signer must be one of the certificates of Official Journal C/2026/1944, pinned by SHA-256 (`JOURNAL`), or one reached from them through the pivot LOTLs it names.
 A country's list must be signed by a certificate the LOTL gives for it.
 What is parsed is the document whose signature was checked.
-When a new Journal notice comes out, change `JOURNAL_URL` and `JOURNAL` together, and check them against the notice itself.
-Certificates issued before 1 July 2016 (TS 119 615's rules for Directive 1999/93/EC) and the United Kingdom's closed list are `Unknown`.
+A new Journal notice is followed without a new version (PRO-4.1.4-16 and -17): while the LOTL still names the known one below it, the certificates of the pivot right after the new notice, or the LOTL's own where there is no pivot since, are taken as the notice's.
+The LOTL that first named each new notice is kept (`eu-notice-1.xml`) and checked again from the pinned one whenever it is needed, so nothing depends on the cache being left alone.
+Whoever doesn't use Check Online while both notices are listed, or clears the cache after the old one is taken off, needs a version with the new one: change `JOURNAL_URL` and `JOURNAL` together, and check them against the notice itself.
+
+Certificates issued before 1 July 2016, and signatures from before it, go by Directive 1999/93/EC's rules (PRO-4.4.4-33, PRO-4.5.4-03).
+One qualifier TS 119 615 doesn't mention there, `QCForLegalPerson`, makes it unknown.
+The United Kingdom's list is the last one the EU published, which the LOTL still points to and names the signers of; a list without a NextUpdate is the last, and says nothing of what came after it was issued.
 `esign/lists.rs` keeps the files in `trusted-lists/` in the cache as they came, checks their signatures whenever they are read from disk, never takes one with a lower sequence number, and stops using one at its NextUpdate.
 
 ## Network

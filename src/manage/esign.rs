@@ -20,6 +20,8 @@ use std::sync::Arc;
 mod c14n;
 mod lists;
 mod mail;
+#[cfg(test)]
+mod notice_tests;
 mod online;
 mod pdf;
 #[cfg(test)]
@@ -161,6 +163,11 @@ pub enum Qualified {
     Seal,
     /// The certificate is qualified, but its key isn't in such a device.
     CertificateOnly,
+    /// Made before eIDAS applied, with a certificate qualified by the
+    /// directive then in force (1999/93/EC) and a key in a secure device.
+    Former,
+    /// The same, its key not in such a device.
+    FormerCertificate,
     No,
     Unknown(Doubt),
 }
@@ -444,7 +451,7 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         Some(Ok(list)) => {
             let (finding, provider, chain) = list.qualified(certificate, carried, at);
             listed = chain;
-            if matches!(finding, Finding::Signatures { .. } | Finding::Seals { .. })
+            if !matches!(finding, Finding::NotQualified | Finding::Unknown)
                 && let Some(provider) = provider
             {
                 out.voucher = Voucher::List {
@@ -489,6 +496,8 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         (Some(_), _) if !out.revocation.settled() => Qualified::Unknown(Doubt::Revocation),
         (Some(Finding::Signatures { device: true }), _) => Qualified::Signature,
         (Some(Finding::Seals { device: true }), _) => Qualified::Seal,
+        (Some(Finding::Former { device: true }), _) => Qualified::Former,
+        (Some(Finding::Former { .. }), _) => Qualified::FormerCertificate,
         (Some(Finding::Signatures { .. } | Finding::Seals { .. }), _) => Qualified::CertificateOnly,
     };
     out

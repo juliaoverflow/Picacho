@@ -2310,7 +2310,8 @@ Nothing here runs while mail is read or synchronized.
 
 - Revocation: OCSP (RFC 6960), then the certificate's CRL distribution points (RFC 5280 §4.2.1.13), as for S/MIME signers, for the signer, a timestamping authority and the authorities above them.
   At most three addresses of each kind for a certificate, and nothing is begun after a minute; an address that failed isn't asked again.
-- `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, the EU's list of trusted lists (ETSI TS 119 612), any pivot LOTL it names since Official Journal C/2026/1944, and the list of one country: the C of the signer's certificate's issuer, or of a timestamping authority (ETSI TS 119 615 PRO-4.4.4-01, PRO-4.6.4-02; GR is EL).
+- `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, the EU's list of trusted lists (ETSI TS 119 612), any pivot LOTL it names since Official Journal C/2026/1944 or a later notice it led to, and the list of one country: the C of the signer's certificate's issuer, or of a timestamping authority (ETSI TS 119 615 PRO-4.4.4-01, PRO-4.6.4-02; GR is EL, and GB is UK, whose last list the EU still has).
+  Once downloaded, the LOTL is asked for at the address it gives for itself.
 - A list is at most 32 MB, over HTTP or HTTPS (Slovakia's is on HTTP), with three redirects and 60 seconds.
   Its signature, not the connection, vouches for it.
 - One kept under a day ago isn't downloaded again.

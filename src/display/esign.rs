@@ -199,6 +199,10 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
         Qualified::Signature => (Tone::Good, t!("esign-qualified-signature").into()),
         Qualified::Seal => (Tone::Good, t!("esign-qualified-seal").into()),
         Qualified::CertificateOnly => (Tone::Plain, t!("esign-qualified-certificate").into()),
+        Qualified::Former => (Tone::Good, t!("esign-qualified-former").into()),
+        Qualified::FormerCertificate => {
+            (Tone::Plain, t!("esign-qualified-former-certificate").into())
+        }
         Qualified::No => (Tone::Plain, t!("esign-qualified-no").into()),
         Qualified::NotAsked => (Tone::Plain, t!("esign-qualified-not-asked").into()),
         Qualified::Unknown(doubt) => {

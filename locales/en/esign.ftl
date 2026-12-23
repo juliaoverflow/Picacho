@@ -53,6 +53,11 @@ esign-time-bad = A timestamp in it couldn't be checked.
 esign-qualified-signature = Qualified electronic signature (eIDAS).
 esign-qualified-seal = Qualified electronic seal (eIDAS).
 esign-qualified-certificate = The certificate is qualified (eIDAS), but the signature isn't: its key isn't in a qualified device.
+
+# For signatures from before July 2016, when the EU's directive 1999/93/EC
+# applied.
+esign-qualified-former = Made with a certificate that was qualified, and a secure device, under the EU's rules before eIDAS (1999/93/EC).
+esign-qualified-former-certificate = Made with a certificate that was qualified under the EU's rules before eIDAS (1999/93/EC).
 esign-qualified-no = Not a qualified signature (eIDAS).
 esign-qualified-not-asked = Not checked: whether it is a qualified signature (eIDAS).
 
