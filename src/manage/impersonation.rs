@@ -590,7 +590,7 @@ pub(in crate::manage) struct FileName {
     /// What can be read of it, one way of writing it for all.
     pub text: String,
     /// What it looks like: letters of other alphabets as the Latin ones
-    /// they are drawn as.
+    /// they are drawn as, and what is one stroke, or one dash, as one.
     pub look: String,
 }
 
@@ -603,9 +603,29 @@ pub(in crate::manage) fn file_name(name: &str) -> FileName {
         .flat_map(char::to_lowercase)
         .collect();
     let text = seen.split_whitespace().collect::<Vec<_>>().join(" ");
-    FileName {
-        look: skeleton_of(&text),
-        text,
+    let look = skeleton_of(&text).chars().map(stroke).collect();
+    FileName { look, text }
+}
+
+/// One of the characters many fonts draw the same way: a stroke, or a dash.
+fn stroke(c: char) -> char {
+    match c {
+        'i' | 'l' | '1' | '|' | '!' | '\u{00A6}' | '\u{2223}' | '\u{23D0}' | '\u{2758}' => 'l',
+        '\u{00AF}'
+        | '\u{02D7}'
+        | '\u{058A}'
+        | '\u{05BE}'
+        | '\u{2010}'..='\u{2015}'
+        | '\u{2043}'
+        | '\u{2212}'
+        | '\u{23AF}'
+        | '\u{2500}'
+        | '\u{2796}'
+        | '\u{2E3A}'
+        | '\u{2E3B}'
+        | '\u{30FC}'
+        | '\u{4E00}' => '-',
+        _ => c,
     }
 }
 
