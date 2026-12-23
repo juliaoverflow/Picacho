@@ -1,6 +1,7 @@
 //! RFC 8551 §2.5.2 and §2.7.1: the SMIMECapabilities a correspondent's
 //! signed mail announces, remembered for their certificate, and the
 //! content encryption chosen from them when writing to them.
+use super::keys::Algorithm;
 use super::{Certificates, ContentCipher, Signer, SignerResult, Verdict, der, fingerprint, oids};
 use openssl::x509::X509;
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ pub struct Capabilities {
 
 /// How far ahead of now a signing time may be: clock skew, no more.
 /// RFC 8551 §2.7.1: one further in the future MUST NOT be accepted.
-const MAX_CLOCK_SKEW: i64 = 24 * 60 * 60;
+pub(super) const MAX_CLOCK_SKEW: i64 = 24 * 60 * 60;
 
 /// An OID's dotted form, from its content octets (X.690 §8.19).
 fn dotted(content: &[u8]) -> Option<String> {
@@ -98,6 +99,57 @@ fn announced_by(signer_info: &der::Tlv<'_>) -> Option<(i64, Vec<String>)> {
         }
     }
     Some((time?, algorithms?))
+}
+
+/// RFC 8551 §2.5.2: what we announce in a signature carrying `carried`, most
+/// preferred first within each category: signatures, ciphers, then ways of
+/// giving us a message key.
+///
+/// AES-GCM leads the ciphers (RFC 8551 §2.7: MUST support AES-128 GCM and
+/// AES-256 GCM), as decryption of AuthEnvelopedData is proven by
+/// `aes_gcm_auth_enveloped_mail_decrypts_and_is_authenticated`. RC2 and DES
+/// are never listed, so no reply is encrypted with them.
+///
+/// ML-DSA is listed where the OpenSSL linked checks it, X25519 (RFC 8418
+/// §8) and ML-KEM (RFC 9936 §2.4) only where `carried` has a certificate of
+/// that kind: without the key, we couldn't read such mail. All but X25519's
+/// have no parameters, which §2.5.2 then requires be omitted.
+pub(super) fn announcement(carried: &[&X509]) -> Vec<u8> {
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    let mut plain = |oid: &[u8]| all.push(der::encode(der::SEQUENCE, &[&der::oid(oid)]));
+    for algorithm in [
+        Algorithm::MlDsa87,
+        Algorithm::MlDsa65,
+        Algorithm::MlDsa44,
+        Algorithm::Ed25519,
+    ] {
+        if algorithm.supported() {
+            plain(algorithm.oid());
+        }
+    }
+    for cipher in [
+        oids::AES256_GCM,
+        oids::AES128_GCM,
+        oids::AES256_CBC,
+        oids::AES128_CBC,
+    ] {
+        plain(cipher);
+    }
+    let held: Vec<Algorithm> = carried.iter().map(|c| Algorithm::of(c)).collect();
+    for algorithm in [
+        Algorithm::MlKem1024,
+        Algorithm::MlKem768,
+        Algorithm::MlKem512,
+    ] {
+        if held.contains(&algorithm) && algorithm.supported() {
+            plain(algorithm.oid());
+        }
+    }
+    if held.contains(&Algorithm::X25519) {
+        all.extend(super::x25519::capabilities());
+    }
+    let refs: Vec<&[u8]> = all.iter().map(Vec::as_slice).collect();
+    der::encode(der::SEQUENCE, &refs)
 }
 
 /// The capabilities each signer of a DER SignedData announced, for those
@@ -187,7 +239,8 @@ fn record(certs: &mut Certificates, announced: &[Capabilities], now: i64) -> boo
 /// clients that don't know AuthEnvelopedData read too. RFC 8551 §2.7.1.2
 /// would have GCM with nothing known, but a recipient with an older client
 /// then couldn't read it. Your own certificate, also encrypted to, doesn't
-/// count: Picacho reads both. With no recipients (a draft), CBC.
+/// count: Picacho reads both. With no recipients (a draft), CBC. Both are
+/// AES-256, so that ML-KEM's key wrap is as strong as the KEM (RFC 9629 §7).
 pub(super) fn content_cipher(certs: &Certificates, recipients: &[X509]) -> ContentCipher {
     let gcm = dotted(oids::AES256_GCM);
     let cbc = dotted(oids::AES256_CBC);

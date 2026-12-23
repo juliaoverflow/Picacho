@@ -551,3 +551,20 @@ Tests cover, over stand-in servers: silent IPv6 giving way to IPv4, a slower fir
 RFC 6724 §10.2's examples (rules 3, 4 and 7 aside), RFC 6052 §2.4's table, and a real loopback connection handed over in blocking mode.
 
 Not verified here: a network with broken IPv6, an IPv6-only network with NAT64 (the prefix lookup against a real DNS64 resolver); Android, iOS, macOS and Windows builds.
+
+## S/MIME with Ed25519, X25519, ML-DSA and ML-KEM: RFC 8418, 8419, 9629, 9882, 9936 (December 21, 2026)
+
+Verified on Linux x86_64 with OpenSSL 4.1.1: `cargo fmt --check`, `cargo clippy -q --all-targets --locked -- -D warnings`, `sh scripts/check-quick.sh`, `python3 scripts/l10n/coverage.py --check` and `cargo test -q --locked` (5020 passed, 47 ignored;
+one unrelated test failed, `manage::local_ai::tests::the_published_models_are_the_ones_the_app_expects`, for want of the trained `categories-v2.bin`, which isn't in Git) pass.
+The S/MIME tests (127 passed, 1 ignored) also run against OpenSSL 3.6.3, and against 3.0.15, where those that need ML-DSA or ML-KEM do nothing.
+A list of certificates with RSA, Ed25519, X25519, ML-DSA, ML-KEM and EC keys looked at in Settings → Encryption on the headless desktop in light and dark, put there by a build made for it.
+Bouncy Castle 1.86 opened one message to RSA, EC, X25519, X448, ML-KEM-512, 768 and 1024 certificates as each of them, in AES-256 CBC and GCM, and verified an Ed25519 and three ML-DSA signatures (`writes_mail_for_other_programs`, then `tests/fixtures/smime/bouncy-castle/Interop.java`).
+
+Tests cover: RFC 9882 Appendix B's three messages with RFC 9881's certificates, and RFC 9936 Appendix C's message with its key;
+RFC 8410's, RFC 9881's and RFC 9935's private keys (seed, expanded and both) imported from PKCS#12, `openssl pkcs12` files with only a seed or only the expanded key, and the RFCs' seven inconsistent keys refused;
+signatures checked by `openssl cms -verify`, and `openssl cms`'s and Bouncy Castle's here, with signed attributes and without; changed content, another algorithm, parameters where there are none, another digest under Ed25519, SHA-1 under ML-DSA, CMSAlgorithmProtection that doesn't match and attributes given twice refused; ML-DSA's digest algorithm ignored without signed attributes;
+ML-KEM mail opened by `openssl cms -decrypt` and `openssl cms -encrypt`'s here with both key wraps; Bouncy Castle's X25519 and X448 mail (HKDF with each SHA-2, AES-128 and 256 key wrap, a ukm); the X9.63 KDF; one message to RSA, EC, X25519, X448 and ML-KEM recipients opened by each and by no one else;
+changed ciphertexts, ephemeral keys and wrapped keys opening nothing, small-order X25519 keys refused;
+key usage, separate signing and encryption certificates in either order, half an identity, which certificate signs and which is written to, SMIMEEncryptionKeyPreference and SMIMECapabilities sent and learned, a stranger's ML-KEM certificate not displacing a kept one, a given-up ML-KEM certificate dropped on newer mail only.
+
+Not verified here: certificates from a real authority, or another mail app reading or writing this mail (Outlook, Apple Mail and Thunderbird weren't tried); importing such a file through the window; X25519 against anything but Bouncy Castle, since `openssl cms` can't; Ed25519 and X25519 keys on security keys, which aren't supported; OpenSSL 3.1 to 3.5; Android, iOS, macOS and Windows builds.

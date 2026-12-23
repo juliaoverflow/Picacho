@@ -216,6 +216,7 @@ pub(super) fn encode(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
 pub(super) const SEQUENCE: u8 = 0x30;
 pub(super) const SET: u8 = 0x31;
 pub(super) const INTEGER: u8 = 0x02;
+pub(super) const BIT_STRING: u8 = 0x03;
 pub(super) const OCTET_STRING: u8 = 0x04;
 pub(super) const NULL: u8 = 0x05;
 pub(super) const OID: u8 = 0x06;
@@ -223,7 +224,7 @@ pub(super) const UTC_TIME: u8 = 0x17;
 pub(super) const GENERALIZED_TIME: u8 = 0x18;
 /// `[0]` and `[1]`, constructed (EXPLICIT, or IMPLICIT SET OF).
 pub(super) const CONTEXT_0: u8 = 0xa0;
-const CONTEXT_1: u8 = 0xa1;
+pub(super) const CONTEXT_1: u8 = 0xa1;
 /// `[0]` IMPLICIT, primitive: SignerIdentifier's subjectKeyIdentifier.
 const CONTEXT_0_PRIMITIVE: u8 = 0x80;
 
@@ -340,6 +341,12 @@ impl<'a> SignedData<'a> {
         let oid = encode(OID, &[SIGNED_DATA]);
         encode(SEQUENCE, &[&oid, &encode(CONTEXT_0, &[&signed_data])])
     }
+    /// What the content is (RFC 5652 §5.2 eContentType), its OID's content
+    /// octets.
+    pub fn content_type(&self) -> Result<&'a [u8], Error> {
+        let mut encap = self.encap_content_info.children()?;
+        Ok(encap.read_tag(OID)?.value)
+    }
     /// The encapsulated content (RFC 5652 §5.2 eContent), where it isn't
     /// detached.
     pub fn content(&self) -> Result<Option<&'a [u8]>, Error> {
@@ -421,6 +428,22 @@ pub(super) fn issuer_and_serial(certificate: &[u8]) -> Result<(&[u8], &[u8]), Er
     tbs.read_tag(SEQUENCE)?;
     let issuer = tbs.read_tag(SEQUENCE)?.raw;
     Ok((issuer, serial))
+}
+
+/// RFC 5280 §4.1: the OID of a certificate's subjectPublicKeyInfo
+/// algorithm, its content octets.
+pub(super) fn subject_key_algorithm(certificate: &[u8]) -> Result<&[u8], Error> {
+    let mut certificate = single(certificate)?.children()?;
+    let mut tbs = certificate.read_tag(SEQUENCE)?.children()?;
+    tbs.optional(CONTEXT_0)?;
+    tbs.read_tag(INTEGER)?;
+    // signature, issuer, validity and subject.
+    for _ in 0..4 {
+        tbs.read_tag(SEQUENCE)?;
+    }
+    let mut key = tbs.read_tag(SEQUENCE)?.children()?;
+    let mut algorithm = key.read_tag(SEQUENCE)?.children()?;
+    Ok(algorithm.read_tag(OID)?.value)
 }
 
 /// RFC 3274 §1.1: the zlib stream a DER CompressedData ContentInfo holds.

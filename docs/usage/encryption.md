@@ -22,6 +22,15 @@ Keys, certificates, signing, encrypting, reading protected mail.
     A chain with an RSA or DSA key under 2048 bits is shown as too weak to trust, and its certificate isn't kept.
     A certificate whose key is only for signing isn't used to encrypt to (its key usage says so), and with separate signing and encryption certificates of your own, each is used for its job.
     Your signed mail then names your encryption certificate, so others encrypt to it; from others' signed mail, the certificate they name (or, if their signing certificate can't encrypt, their encryption certificate the message carries) is kept for writing to them.
+    Certificates with RSA, elliptic-curve (P-256, P-384, P-521), Ed25519, X25519, ML-DSA and ML-KEM keys are read; each one's key is named in the list (**ML-KEM-768 · Post-quantum**).
+    Ed25519 and ML-DSA keys only sign, and X25519 and ML-KEM keys only encrypt, so you need a certificate of each kind for your address: import both files.
+    With only a signing one you can still send encrypted mail, but can't read your own copy of it in Sent, and drafts marked Encrypt stay on this device.
+    With several that sign, mail is signed with the one most people can check: RSA or elliptic-curve, then Ed25519, then ML-DSA. Remove the older one to sign with the newer.
+    ML-DSA and ML-KEM (post-quantum) need OpenSSL 3.6 or later on Linux; the other builds have it. Few mail apps can read them yet.
+    Mail is encrypted to someone's ML-KEM certificate when you have one of theirs, and to their other one otherwise: nobody is sent post-quantum encryption they have no key for.
+    With several of one kind, the one valid longest is used. Your own copy goes to your ML-KEM certificate too, if you have one.
+    An ML-KEM certificate of theirs is dropped when they send newer signed mail asking for another; to stop using one yourself, remove it from the list.
+    A message is only as safe from a future quantum computer as its weakest recipient: one to an ML-KEM and an RSA certificate at once can be opened by breaking the RSA one.
     A revocation list a signed message carries, from the signer's authority, is checked as the message is read, and kept so that **Check sender** uses it without fetching.
   - Reading: PGP/MIME (`multipart/encrypted`, `multipart/signed`) and S/MIME (`application/pkcs7-mime` enveloped or signed data, `multipart/signed` with `pkcs7-signature`) mail is decrypted with your keys, its readable content held in memory only, as Pinal Mail's is.
     Inline PGP (a plain-text body that is cleartext-signed or an armored message) is read too;

@@ -2013,6 +2013,30 @@ Parameter values written are caret-escaped (RFC 6868). A line added to a card th
 CLIENTPIDMAP lines are never removed. JMAP cards map these properties to JSContact by RFC 9555 (`sync/jscal/card_fields.rs`): labels as `contexts`/`features`/`pref`, ALTID names as `localizations`, `cryptoKeys`, `media` logo and sound, `keywords`, a `titles` role, GEO and TZ as an address's `coordinates`/`timeZone` (an address of their own where none has them), `preferredLanguages`, `calendars`, `schedulingAddresses`, `personalInfo`, `directories`, GENDER in `vCardProps`, and JSPROP as top-level vendor properties (`domain:name`);
 only what changed is patched. Google (People's `genders`, `calendarUrls`, `occupations`, `skills`, `interests`, `locales`, typed fields), Microsoft Graph (phone and address slots by label, `categories`, `profession`) and EWS (the same, `PhysicalAddresses`, `Profession`) keep what they have fields for natively and the rest as `fields::Extras` JSON, at most 16 KB: Google's `clientData` key `picacho.card` (other apps' entries kept as read, `Card::service_data`), and Exchange's named property `PicachoCard` in PS_PUBLIC_STRINGS (Graph's `singleValueExtendedProperties`, EWS's `ExtendedProperty`, read with the contact's MIME).
 
+## S/MIME signature and encryption algorithms
+
+Which algorithms go in signed and encrypted mail, beside the RSA and ECDH that S/MIME has had.
+The code is described in `docs/architecture/smime-algorithms.md`.
+
+- Ed25519 signatures (RFC 8419) and ML-DSA-44, 65 and 87 signatures (RFC 9882) use the pure modes, with no context string.
+  Signed attributes are always sent, the digest is SHA-512 (RFC 8419 §3.1 requires it, RFC 9882 §3.3 has everyone support it), and neither algorithm identifier has parameters; `micalg` is `sha-512`.
+  ML-DSA signatures also carry CMSAlgorithmProtection (RFC 6211), as RFC 9882 §4 recommends.
+- Received ones are checked with signed attributes or without.
+  Refused: a signature algorithm that isn't the key's or has parameters, Ed25519 with a digest other than SHA-512, a CMSAlgorithmProtection naming other algorithms, and a content type, digest or protection attribute given twice.
+  ML-DSA is taken with any SHA-2, SHA-3 or SHAKE digest RFC 9882 Table 1 lists, even one shorter than its parameter set calls for (RFC 9882 §3.3 leaves that to the receiver); without signed attributes its digest algorithm is ignored, as that section requires.
+  A NULL parameter on SHA-512 is taken (RFC 5754 §2).
+- X25519 recipients (RFC 8418) get a KeyAgreeRecipientInfo each, with an ephemeral key of its own, HKDF with SHA-256 and AES-256 key wrap, and no ukm (§3.2 makes it optional; Bouncy Castle 1.86 leaves it out as HKDF's salt, against §2.2, and couldn't read a message with one).
+  X448 ones get HKDF with SHA-512.
+  Read: HKDF with SHA-256, SHA-384 or SHA-512 and the ANSI X9.63 KDF, AES-128, 192 and 256 key wrap, with a ukm or without. An all-zero shared secret is refused (§2).
+- ML-KEM-512, 768 and 1024 recipients (RFC 9936) get a KEMRecipientInfo (RFC 9629) each, with HKDF with SHA-256 and AES-256 key wrap. The content is always AES-256.
+- Key usage, where a certificate gives it: keyEncipherment for ML-KEM (RFC 9629 §3), keyAgreement for X25519 (RFC 8410 §5), digitalSignature or nonRepudiation for signing.
+- A message that can't be opened says only that: a wrong key, a changed ML-KEM ciphertext (which gives another secret, not an error), a key that doesn't unwrap and bad padding aren't told apart.
+- Someone's ML-KEM certificate is used before any other of theirs that is current; then the one valid longest.
+  An unvouched-for certificate is never learned beside one already kept for encrypting to that address.
+  A vouched-for signer's SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3) for another kind removes a kept ML-KEM one only when the message was signed after that certificate began and after they last asked for it.
+- Your own signatures name your ML-KEM certificate in SMIMEEncryptionKeyPreference where you have one, and carry your other encryption certificate as well, for those who can't use the first.
+- SMIMECapabilities lists Ed25519 and, where the OpenSSL linked has it, ML-DSA; X25519 (RFC 8418 §8, with either key wrap) and ML-KEM (RFC 9936 §2.4) only when the message carries a certificate of yours of that kind.
+
 ## Reference implementation review
 
 Reviewed these pinned upstream sources on October 26, 2026 (no upstream source was copied into Picacho):

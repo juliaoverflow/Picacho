@@ -7452,7 +7452,7 @@ impl Backend {
             .unwrap_or_default();
         let ring = self.keyring();
         if d.smime || !ring.has_own() {
-            return Ok(self.certificates().has_own(&me).then_some((me, true)));
+            return Ok(self.certificates().can_seal_to(&me).then_some((me, true)));
         }
         Ok(ring.own_public(&me).is_some().then_some((me, false)))
     }

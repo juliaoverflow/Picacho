@@ -13,6 +13,12 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **S/MIME with Ed25519, X25519 and post-quantum certificates.** Certificates
+  with Ed25519 and ML-DSA keys sign mail, and those with X25519 and ML-KEM
+  keys encrypt it. Import one of each for your address: each does its part,
+  and your signed mail tells others which to encrypt to. Mail goes to
+  someone's ML-KEM certificate when you have one, and as before otherwise.
+  Settings → Encryption names each certificate's key.
 - **Blocklist warnings in Sync Diagnostics.** Run Checks and Domain health
   now have a DNSBL row: it turns red when Spamhaus, SpamCop or PSBL lists
   your domain, its mail servers or your outgoing server, and shows the
@@ -3049,6 +3055,10 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Separate elliptic-curve encryption certificates are kept.** When someone
+  signed with one certificate and was written to at another, the second was
+  ignored if its key was elliptic-curve, and Picacho said there was no
+  certificate for them.
 - **Merge Conversations is in the menu of selected messages.** It was offered only where it couldn't show; now it's under Conversation when several selected messages are in different conversations of one account.
 
 - **Some marketing mail no longer crashes Picacho when opened.** HTML

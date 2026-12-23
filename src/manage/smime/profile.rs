@@ -1,5 +1,6 @@
 //! RFC 8550 §4.3 and §4.4: what a certificate's key may be used for in
 //! mail, and keys too short to trust.
+use super::keys::Algorithm;
 use openssl::pkey::Id;
 use openssl::x509::{X509, X509Ref};
 
@@ -51,8 +52,12 @@ pub(super) fn signs_mail(cert: &X509Ref) -> bool {
     within_dates(cert) && signs(cert)
 }
 
-/// `signs_mail`, whatever the date.
+/// `signs_mail`, whatever the date. An X25519 or ML-KEM key can't sign,
+/// whatever its certificate says or leaves out.
 pub(super) fn signs(cert: &X509Ref) -> bool {
+    if !Algorithm::of(cert).signs() {
+        return false;
+    }
     let Some((key_usage, mail)) = usage(cert) else {
         return false;
     };
@@ -64,24 +69,48 @@ pub(super) fn signs(cert: &X509Ref) -> bool {
     signs && !matches!(mail, Ok(Some(false)) | Err(()))
 }
 
-/// Whether mail may be encrypted to `cert` (§4.4.2, §4.4.4: the purposes
-/// are those both extensions allow): where it lists key usage, an RSA key
-/// for keyEncipherment and an elliptic-curve one for keyAgreement (RFC
-/// 5753's ECDH), and where it lists extended key usage, email. A key only
-/// for signing (RSA-PSS, Ed25519) can't take a message key at all.
+/// Whether mail can be encrypted to `cert` here: it is for that
+/// (`for_encrypting`), and the OpenSSL linked knows its algorithm.
 pub(super) fn encrypts(cert: &X509Ref) -> bool {
-    let Ok(key) = cert.public_key() else {
-        return false;
-    };
-    let id = key.id();
-    if !matches!(id, Id::RSA | Id::EC | Id::X25519 | Id::X448) {
+    for_encrypting(cert) && Algorithm::of(cert).supported() && cert.public_key().is_ok()
+}
+
+/// What a certificate is kept for: one replaces another of the same
+/// addresses only where both are for the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Signing,
+    Encrypting,
+    /// Encrypting to an ML-KEM key.
+    EncryptingPostQuantum,
+}
+
+pub(super) fn purpose(cert: &X509Ref) -> Purpose {
+    if !for_encrypting(cert) {
+        Purpose::Signing
+    } else if Algorithm::of(cert).post_quantum() {
+        Purpose::EncryptingPostQuantum
+    } else {
+        Purpose::Encrypting
+    }
+}
+
+/// Whether `cert` is for encrypting mail to (§4.4.2, §4.4.4: the purposes
+/// are those both extensions allow): where it lists key usage, an RSA or
+/// ML-KEM key for keyEncipherment (RFC 9629 §3) and an elliptic-curve one
+/// for keyAgreement (RFC 5753's ECDH, RFC 8410 §5), and where it lists
+/// extended key usage, email. A key only for signing (RSA-PSS, Ed25519,
+/// ML-DSA) can't take a message key at all.
+pub(super) fn for_encrypting(cert: &X509Ref) -> bool {
+    let algorithm = Algorithm::of(cert);
+    if !algorithm.takes_message_keys() {
         return false;
     }
     let Some((key_usage, mail)) = usage(cert) else {
         return false;
     };
     let allowed = match key_usage {
-        Ok(Some(u)) if id == Id::RSA => u.key_encipherment,
+        Ok(Some(u)) if algorithm == Algorithm::Rsa || algorithm.ml_kem() => u.key_encipherment,
         Ok(Some(u)) => u.key_agreement,
         Ok(None) => true,
         Err(()) => false,
@@ -93,7 +122,9 @@ pub(super) fn encrypts(cert: &X509Ref) -> bool {
 /// accepted, and §6 says the user MUST be warned where they are.
 const MIN_RSA_BITS: u32 = 2048;
 
-/// Whether `cert`'s key is an RSA or DSA key shorter than 2048 bits.
+/// Whether `cert`'s key is an RSA or DSA key shorter than 2048 bits. The
+/// others' sizes are fixed by their curve or parameter set, Ed25519's 256
+/// bits included, and none is too short.
 fn weak_key(cert: &X509Ref) -> bool {
     cert.public_key()
         .is_ok_and(|k| matches!(k.id(), Id::RSA | Id::DSA) && k.bits() < MIN_RSA_BITS)
