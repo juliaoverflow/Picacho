@@ -433,6 +433,22 @@ pub(super) fn issuer_and_serial(certificate: &[u8]) -> Result<(&[u8], &[u8]), Er
 /// RFC 5280 §4.1: the OID of a certificate's subjectPublicKeyInfo
 /// algorithm, its content octets.
 pub(super) fn subject_key_algorithm(certificate: &[u8]) -> Result<&[u8], Error> {
+    let mut key = subject_key(certificate)?;
+    let mut algorithm = key.read_tag(SEQUENCE)?.children()?;
+    Ok(algorithm.read_tag(OID)?.value)
+}
+
+/// A certificate's subjectPublicKey, its BIT STRING's bits: what RFC 6960
+/// §4.1.1 and §4.2.1 hash to name a key by.
+pub(super) fn subject_key_bits(certificate: &[u8]) -> Result<&[u8], Error> {
+    let mut key = subject_key(certificate)?;
+    key.read_tag(SEQUENCE)?;
+    let bits = key.read_tag(BIT_STRING)?.value;
+    Ok(bits.get(1..).unwrap_or_default())
+}
+
+/// A certificate's subjectPublicKeyInfo.
+fn subject_key(certificate: &[u8]) -> Result<Reader<'_>, Error> {
     let mut certificate = single(certificate)?.children()?;
     let mut tbs = certificate.read_tag(SEQUENCE)?.children()?;
     tbs.optional(CONTEXT_0)?;
@@ -441,9 +457,7 @@ pub(super) fn subject_key_algorithm(certificate: &[u8]) -> Result<&[u8], Error> 
     for _ in 0..4 {
         tbs.read_tag(SEQUENCE)?;
     }
-    let mut key = tbs.read_tag(SEQUENCE)?.children()?;
-    let mut algorithm = key.read_tag(SEQUENCE)?.children()?;
-    Ok(algorithm.read_tag(OID)?.value)
+    tbs.read_tag(SEQUENCE)?.children()
 }
 
 /// RFC 3274 §1.1: the zlib stream a DER CompressedData ContentInfo holds.

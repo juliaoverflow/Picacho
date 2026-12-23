@@ -15,7 +15,7 @@ fn cert(name: &str) -> X509 {
 /// 1 June 2026, when the fixtures say they were signed.
 const SIGNED: i64 = 1_780_315_200;
 
-fn no_pivots(_: &str) -> Option<Vec<u8>> {
+fn no_pivots(_: &str, _: &dyn Fn(&[u8]) -> Option<List>) -> Option<List> {
     None
 }
 
@@ -98,9 +98,9 @@ fn the_list_of_lists_is_traced_to_the_official_journal() {
     let pivoted = fixture("lists/lotl-pivoted.xml");
     let first = Signers::of([&cert("lotl")]);
     let mut asked = Vec::new();
-    let opened = open_lotl(&pivoted, &first, &mut |url| {
+    let opened = open_lotl(&pivoted, &first, &mut |url, open| {
         asked.push(url.to_owned());
-        Some(fixture("lists/eu-lotl-pivot-2.xml"))
+        open(&fixture("lists/eu-lotl-pivot-2.xml"))
     });
     assert!(opened.is_ok());
     assert_eq!(
@@ -110,9 +110,11 @@ fn the_list_of_lists_is_traced_to_the_official_journal() {
     assert!(open_lotl(&pivoted, &first, &mut no_pivots).is_err());
     // The LOTL's own signer isn't enough, nor a pivot by anyone else.
     let next = Signers::of([&cert("next-lotl")]);
-    let mut pivot = |_: &str| Some(fixture("lists/eu-lotl-pivot-2.xml"));
+    let mut pivot =
+        |_: &str, open: &dyn Fn(&[u8]) -> Option<List>| open(&fixture("lists/eu-lotl-pivot-2.xml"));
     assert!(open_lotl(&pivoted, &next, &mut pivot).is_err());
-    let mut wrong = |_: &str| Some(fixture("lists/lotl.xml"));
+    let mut wrong =
+        |_: &str, open: &dyn Fn(&[u8]) -> Option<List>| open(&fixture("lists/lotl.xml"));
     assert!(open_lotl(&pivoted, &first, &mut wrong).is_err());
 }
 
@@ -120,8 +122,10 @@ fn the_list_of_lists_is_traced_to_the_official_journal() {
 fn a_qualified_certificate_is_one_the_list_and_it_agree_on() {
     let list = edited(&str::to_owned);
     let of = |list: &List, name: &str| list.qualified(&cert(name), &[cert("ca")], SIGNED).0;
-    let (ana, provider) = list.qualified(&cert("ana"), &[], SIGNED);
+    let (ana, provider, chain) = list.qualified(&cert("ana"), &[], SIGNED);
     assert_eq!(ana, Finding::Signatures { device: true });
+    // Itself and the listed authority, which the list supplies.
+    assert_eq!(chain.unwrap(), [cert("ana"), cert("ca")]);
     assert_eq!(provider.as_deref(), Some("Picacho  tests"));
     assert_eq!(of(&list, "seal"), Finding::Seals { device: true });
     assert_eq!(of(&list, "software"), Finding::Signatures { device: false });
@@ -354,7 +358,7 @@ fn a_qualified_timestamping_service_is_found() {
     let tsa = cert("tsa");
     assert_eq!(
         list.timestamps(&tsa, &[], SIGNED),
-        Some(("Picacho  tests".to_owned(), true))
+        Some(("Picacho  tests".to_owned(), vec![tsa.clone()]))
     );
     assert!(list.timestamps(&cert("ana"), &[], SIGNED).is_none());
     // Before the service was listed.

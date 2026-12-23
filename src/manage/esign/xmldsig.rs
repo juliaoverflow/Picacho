@@ -26,7 +26,11 @@ pub(super) const MAX_SIGNATURES: usize = 16;
 const MAX_REFERENCES: usize = 32;
 const MAX_TRANSFORMS: usize = 8;
 const MAX_CERTIFICATES: usize = 32;
-/// The most text the references of a file's signatures go over together.
+/// The longest SignedInfo: it is written out before anything shows that
+/// someone signed it.
+const MAX_SIGNED_INFO: usize = 512 << 10;
+/// The most done for a file's signatures together: what their references go
+/// over, and what is written of it (`c14n::write`).
 const MAX_WORK: usize = 512 << 20;
 
 pub(super) struct XmlSignature {
@@ -48,12 +52,16 @@ pub(super) fn may_be_signed(text: &str) -> bool {
 /// The signatures of `doc` in its order, `MAX_SIGNATURES` at most. Those
 /// inside another (countersignatures) say nothing of the document.
 pub(super) fn signatures(doc: &Document<'_>) -> Vec<XmlSignature> {
-    let mut work = MAX_WORK;
+    signatures_within(doc, &mut { MAX_WORK })
+}
+
+/// `signatures`, with no more done for them than is left of `work`.
+pub(super) fn signatures_within(doc: &Document<'_>, work: &mut usize) -> Vec<XmlSignature> {
     doc.descendants()
         .filter(|n| n.has_tag_name((DSIG, "Signature")))
         .filter(|n| !within_signature(*n))
         .take(MAX_SIGNATURES)
-        .map(|n| check(doc, n, &mut work))
+        .map(|n| check(doc, n, work))
         .collect()
 }
 
@@ -101,7 +109,10 @@ fn verify(
 
     // What the signature is over first: a digest in a SignedInfo nobody
     // signed means nothing.
-    let signed = c14n::bytes(info, &method).map_err(|_| UNSUPPORTED)?;
+    if info.range().len() > MAX_SIGNED_INFO {
+        return Err(UNSUPPORTED);
+    }
+    let signed = c14n::bytes(info, &method, work).map_err(|_| UNSUPPORTED)?;
     let signature_value = xml::base64(value).ok_or(DAMAGED)?;
     if out.carried.is_empty() {
         return Err(Integrity::Unchecked(Unchecked::NoCertificate));
@@ -130,10 +141,10 @@ fn verify(
         *work = work
             .checked_sub(doc.input_text().len())
             .ok_or(UNSUPPORTED)?;
-        covered.push(digest_matches(doc, signature, reference)?);
+        covered.push(digest_matches(doc, signature, reference, work)?);
     }
 
-    let properties = signed_properties(signature, &covered);
+    let properties = signed_properties(doc, signature, &covered)?;
     if let Some(properties) = properties
         && let Some(signing) = xml::child(properties, XADES, "SignedSignatureProperties")
     {
@@ -146,7 +157,7 @@ fn verify(
             .and_then(xml::text)
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t.trim()).ok())
             .map(|t| t.timestamp());
-        out.timestamps = timestamps(signature, value);
+        out.timestamps = timestamps(signature, value, work);
     }
     // A manifest's own references aren't followed: what it lists may have
     // changed.
@@ -288,6 +299,9 @@ enum Without {
 struct Covered {
     node: NodeId,
     without: Without,
+    /// Only the base64 in it was digested, and it has more: elements, or
+    /// attributes that say something.
+    loose: bool,
 }
 
 /// Checks one Reference's digest: what it was taken of, where it matches.
@@ -295,6 +309,7 @@ fn digest_matches(
     doc: &Document<'_>,
     signature: Node<'_, '_>,
     reference: Node<'_, '_>,
+    work: &mut usize,
 ) -> Result<Covered, Integrity> {
     let node = match reference.attribute("URI") {
         Some("") => doc.root(),
@@ -356,6 +371,7 @@ fn digest_matches(
         .and_then(xml::base64)
         .ok_or(DAMAGED)?;
     let mut hasher = Hasher::new(digest_of(digest)?).map_err(|_| UNSUPPORTED)?;
+    let loose = decoded.is_some() && beside_base64(node);
     if let Some(bytes) = decoded {
         hasher.update(&bytes).map_err(|_| UNSUPPORTED)?;
     } else {
@@ -374,7 +390,7 @@ fn digest_matches(
         if node.is_element() && skip(node) {
             return Err(DAMAGED);
         }
-        c14n::write(node, &method, &skip, &mut hasher).map_err(|_| UNSUPPORTED)?;
+        c14n::write(node, &method, &skip, &mut hasher, work).map_err(|_| UNSUPPORTED)?;
     }
     let found = hasher.finish().map_err(|_| UNSUPPORTED)?;
     if *found != *expected {
@@ -383,6 +399,7 @@ fn digest_matches(
     Ok(Covered {
         node: node.id(),
         without,
+        loose,
     })
 }
 
@@ -417,6 +434,16 @@ fn base64_of(node: Node<'_, '_>) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
+/// Whether an element digested as base64 has anything its text doesn't:
+/// elements, or attributes but what an Object has to say what it holds
+/// (§4.5).
+fn beside_base64(node: Node<'_, '_>) -> bool {
+    node.children().any(|n| !n.is_text())
+        || node
+            .attributes()
+            .any(|a| !matches!(a.name(), "Id" | "MimeType" | "Encoding"))
+}
+
 /// Whether an XPath leaves the document's signatures out and nothing else:
 /// written as `before`, a prefix for XMLDSig's namespace, and `after`, as
 /// signing software writes it. XPath in general isn't evaluated.
@@ -431,14 +458,33 @@ fn leaves_out_signatures(path: Node<'_, '_>, before: &str, after: &str) -> bool 
 }
 
 /// This signature's XAdES SignedProperties, where one of the digests was
-/// taken of them: only then did the signer sign them.
-fn signed_properties<'a, 'i>(signature: Node<'a, 'i>, covered: &[Covered]) -> Option<Node<'a, 'i>> {
+/// taken of them: only then did the signer sign them. An error where they
+/// were, and aren't the only ones where they belong: what they say would
+/// otherwise go unread.
+fn signed_properties<'a, 'i>(
+    doc: &'a Document<'i>,
+    signature: Node<'a, 'i>,
+    covered: &[Covered],
+) -> Result<Option<Node<'a, 'i>>, Integrity> {
+    let signed: Vec<Node> = covered
+        .iter()
+        .filter(|c| c.without == Without::Nothing && !c.loose)
+        .filter_map(|c| doc.get_node(c.node))
+        .flat_map(|n| n.descendants())
+        .filter(|n| n.has_tag_name((XADES, "SignedProperties")))
+        .filter(|n| n.ancestors().any(|a| a == signature))
+        .collect();
+    let Some(first) = signed.first() else {
+        return Ok(None);
+    };
     let mut all = xml::children(signature, DSIG, "Object")
         .flat_map(|o| xml::children(o, XADES, "QualifyingProperties"));
-    let qualifying = all.next()?;
-    let properties = xml::child(qualifying, XADES, "SignedProperties")?;
-    (all.next().is_none() && covered.iter().any(|c| c.node == properties.id()))
-        .then_some(properties)
+    let only = all
+        .next()
+        .filter(|_| all.next().is_none())
+        .and_then(|q| xml::child(q, XADES, "SignedProperties"))
+        .filter(|only| signed.iter().all(|n| n == only));
+    (only == Some(*first)).then_some(only).ok_or(DAMAGED)
 }
 
 /// Whether SigningCertificateV2 (or its older form) names `certificate`, its
@@ -497,8 +543,11 @@ fn coverage(
             Carries::Nothing => None,
         };
     }
+    // One outside the root (a stylesheet) says how what is in it shows.
+    let instructed = doc.root().children().any(|n| n.is_pi());
     let whole = covered.iter().any(|c| {
-        (c.node == doc.root().id() || c.node == root.id())
+        (c.node == doc.root().id() || (c.node == root.id() && !instructed))
+            && !c.loose
             // Other signatures left out may carry something of their own.
             && (c.without != Without::All
                 || doc
@@ -525,20 +574,40 @@ enum Carries {
 }
 
 fn carries(signature: Node<'_, '_>, covered: &[Covered]) -> Carries {
-    let covers = |n: Node<'_, '_>| covered.iter().any(|c| c.node == n.id());
+    let covers = |n: Node<'_, '_>| covered.iter().any(|c| c.node == n.id() && !c.loose);
     let mut out = Carries::Nothing;
     for part in signature.children().filter(|n| !blank(*n)) {
-        if ["SignedInfo", "SignatureValue", "KeyInfo"]
+        if ["SignedInfo", "SignatureValue"]
             .iter()
             .any(|name| part.has_tag_name((DSIG, *name)))
         {
             continue;
         }
+        if part.has_tag_name((DSIG, "KeyInfo")) {
+            if strange(part) {
+                return Carries::Loose;
+            }
+            continue;
+        }
         let mut content = part.children().filter(|n| !blank(*n));
         let only = content.next().filter(|_| content.next().is_none());
         if part.has_tag_name((DSIG, "Object"))
-            && only.is_some_and(|n| n.has_tag_name((XADES, "QualifyingProperties")))
+            && let Some(qualifying) = only
+            && qualifying.has_tag_name((XADES, "QualifyingProperties"))
         {
+            let known = qualifying.children().filter(|n| !blank(*n)).all(|n| {
+                covers(part)
+                    || covers(qualifying)
+                    || covers(n)
+                    || (n.has_tag_name((XADES, "UnsignedProperties")) && !unsigned_strange(n))
+                    // Another signature's, which are its own to cover.
+                    || (covered.is_empty()
+                        && n.has_tag_name((XADES, "SignedProperties"))
+                        && !strange(n))
+            });
+            if !known {
+                return Carries::Loose;
+            }
             continue;
         }
         if !covers(part) && !only.is_some_and(covers) {
@@ -549,14 +618,76 @@ fn carries(signature: Node<'_, '_>, covered: &[Covered]) -> Carries {
     out
 }
 
+/// The namespaces of what a signature says of itself, XML Signature's and
+/// XAdES' in their versions.
+const OWN: [&str; 4] = [
+    DSIG,
+    "http://www.w3.org/2009/xmldsig11#",
+    XADES,
+    "http://uri.etsi.org/01903/v1.4.1#",
+];
+
+/// Whether an element has anything in it but a signature's own.
+fn strange(node: Node<'_, '_>) -> bool {
+    node.descendants().skip(1).any(|n| {
+        n.is_pi() || (n.is_element() && !n.tag_name().namespace().is_some_and(|s| OWN.contains(&s)))
+    }) || node.children().any(|n| n.is_text() && !blank(n))
+}
+
+/// The unsigned properties there are (EN 319 132-1 §5.2.7 to §5.5, annex
+/// A, and those of older versions).
+const UNSIGNED: [&str; 24] = [
+    "ArchiveTimeStamp",
+    "AnyValidationData",
+    "AttrAuthoritiesCertValues",
+    "AttributeCertificateRefs",
+    "AttributeCertificateRefsV2",
+    "AttributeRevocationRefs",
+    "AttributeRevocationValues",
+    "CertificateValues",
+    "CompleteCertificateRefs",
+    "CompleteCertificateRefsV2",
+    "CompleteRevocationRefs",
+    "CounterSignature",
+    "RefsOnlyTimeStamp",
+    "RefsOnlyTimeStampV2",
+    "RenewedDigests",
+    "RenewedDigestsV2",
+    "RevocationValues",
+    "SigAndRefsTimeStamp",
+    "SigAndRefsTimeStampV2",
+    "SignaturePolicyStore",
+    "SignatureTimeStamp",
+    "TimeStampValidationData",
+    "UnsignedDataObjectProperties",
+    "UnsignedSignatureProperties",
+];
+
+/// Whether UnsignedProperties has anything in it but those.
+fn unsigned_strange(unsigned: Node<'_, '_>) -> bool {
+    let named = |n: Node<'_, '_>| UNSIGNED.contains(&n.tag_name().name());
+    strange(unsigned)
+        || unsigned.children().filter(|n| !blank(*n)).any(|set| {
+            !named(set)
+                || set
+                    .children()
+                    .filter(|n| !blank(*n))
+                    .any(|n| !n.is_element() || !named(n))
+        })
+}
+
 /// Whether a node is nothing a reader sees: a comment, or white space.
 fn blank(node: Node<'_, '_>) -> bool {
-    !node.is_element() && (!node.is_text() || node.text().is_none_or(|t| t.trim().is_empty()))
+    node.is_comment() || (node.is_text() && node.text().is_none_or(|t| t.trim().is_empty()))
 }
 
 /// The signature timestamps (EN 319 132-1 §5.3): each token with the
 /// SignatureValue canonicalized as it says, which it is a timestamp of.
-fn timestamps(signature: Node<'_, '_>, value: Node<'_, '_>) -> Vec<(Vec<u8>, Vec<u8>)> {
+fn timestamps(
+    signature: Node<'_, '_>,
+    value: Node<'_, '_>,
+    work: &mut usize,
+) -> Vec<(Vec<u8>, Vec<u8>)> {
     signature
         .descendants()
         .filter(|n| n.has_tag_name((XADES, "SignatureTimeStamp")))
@@ -573,7 +704,7 @@ fn timestamps(signature: Node<'_, '_>, value: Node<'_, '_>) -> Vec<(Vec<u8>, Vec
                 None => Method::of(INCLUSIVE, None)?,
             };
             let token = xml::base64(xml::child(stamp, XADES, "EncapsulatedTimeStamp")?)?;
-            Some((token, c14n::bytes(value, &method).ok()?))
+            Some((token, c14n::bytes(value, &method, work).ok()?))
         })
         .collect()
 }

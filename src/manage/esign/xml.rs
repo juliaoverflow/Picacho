@@ -25,6 +25,9 @@ pub(super) const TRUSTED_LIST: Limits = Limits {
 
 /// How deep elements may nest: what walks them recurses.
 const MAX_DEPTH: usize = 200;
+/// The most attributes of one element: the parser compares each with every
+/// other.
+const MAX_ATTRIBUTES: usize = 512;
 
 pub(super) const DSIG: &str = "http://www.w3.org/2000/09/xmldsig#";
 
@@ -79,6 +82,13 @@ fn within(text: &str, limits: Limits) -> bool {
             at = start + 2;
         } else {
             let end = start + tag_end(rest);
+            // Each has an equals sign; those in their values don't make few
+            // of many.
+            if memchr::memchr_iter(b'=', &bytes[start..end]).count() > MAX_ATTRIBUTES
+                && attributes(&bytes[start..end]) > MAX_ATTRIBUTES
+            {
+                return false;
+            }
             namespaces += memchr::memmem::find_iter(&bytes[start..end], b"xmlns").count();
             depth += usize::from(!bytes[..end].ends_with(b"/>"));
             if depth > MAX_DEPTH || namespaces > limits.namespaces {
@@ -88,6 +98,20 @@ fn within(text: &str, limits: Limits) -> bool {
         }
     }
     true
+}
+
+/// How many attributes a tag has.
+fn attributes(tag: &[u8]) -> usize {
+    let (mut quote, mut found) = (None, 0);
+    for &b in tag {
+        match (quote, b) {
+            (Some(q), _) if q == b => quote = None,
+            (None, b'"' | b'\'') => quote = Some(b),
+            (None, b'=') => found += 1,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The length of the tag `bytes` starts with, its `>` included.

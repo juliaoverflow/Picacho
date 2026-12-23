@@ -20,7 +20,12 @@ use std::sync::Arc;
 mod c14n;
 mod lists;
 mod mail;
+mod online;
 mod pdf;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod testing;
 mod trusted_list;
 mod xml;
 mod xmldsig;
@@ -429,26 +434,16 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
     let shown = out.stamp.as_ref().filter(|s| s.proven).map(|s| s.at);
     let at = shown.unwrap_or(sources.now);
     let chain = document::trusted_chain(certificate, carried, at);
-    let ended = document::unix(certificate.not_after()).unwrap_or(0);
-    out.fault = if !document::signs_documents(certificate) {
-        Some(Fault::NotForSigning)
-    } else if document::weak(certificate, chain.as_deref().unwrap_or(carried)) {
-        Some(Fault::WeakKey)
-    } else if document::valid_at(certificate, at) {
-        None
-    } else if ended < at {
-        Some(Fault::Ended(ended))
-    } else {
-        Some(Fault::NotYetValid)
-    };
 
     let country = trusted_list::country_of_issuer(certificate);
     let list = country
         .as_deref()
         .map(|c| sources.lists.country(c, sources.lists_fetcher, sources.now));
+    let mut listed = None;
     let finding = match &list {
         Some(Ok(list)) => {
-            let (finding, provider) = list.qualified(certificate, carried, at);
+            let (finding, provider, chain) = list.qualified(certificate, carried, at);
+            listed = chain;
             if matches!(finding, Finding::Signatures { .. } | Finding::Seals { .. })
                 && let Some(provider) = provider
             {
@@ -465,14 +460,24 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         out.voucher = Voucher::Device;
     }
 
-    let mut pool = carried.clone();
-    pool.extend(chain.into_iter().flatten());
-    let anchors = match &list {
-        Some(Ok(list)) => list.issuers_of(certificate),
-        _ => Vec::new(),
+    // The chain to who vouches for it, else to a listed authority.
+    let vouched = match out.voucher {
+        Voucher::Device => chain,
+        _ => listed,
     };
-    pool.extend(anchors.iter().cloned());
-    out.revocation = revoked(certificate, &pool, &anchors, sources);
+    out.revocation = revoked(vouched.as_deref().unwrap_or_default(), sources);
+    let ended = document::unix(certificate.not_after()).unwrap_or(0);
+    out.fault = if !document::signs_documents(certificate) {
+        Some(Fault::NotForSigning)
+    } else if document::weak(certificate, vouched.as_deref().unwrap_or(carried)) {
+        Some(Fault::WeakKey)
+    } else if document::valid_at(certificate, at) {
+        None
+    } else if ended < at {
+        Some(Fault::Ended(ended))
+    } else {
+        Some(Fault::NotYetValid)
+    };
     out.qualified = match (finding, &list) {
         _ if sources.fetcher.is_none() && finding.is_none() => Qualified::NotAsked,
         (None, None) => Qualified::Unknown(Doubt::NoCountry),
@@ -503,17 +508,19 @@ fn stamp(found: &Timestamp, sources: &Sources<'_>) -> Stamp {
     let listed = list
         .as_ref()
         .and_then(|l| l.timestamps(certificate, carried, found.at));
-    // The list's word on this very certificate is all there is to ask.
-    let itself = listed.as_ref().is_some_and(|(_, itself)| *itself);
-    let vouched = chain.is_some() || listed.is_some();
-    let mut pool = carried.clone();
-    pool.extend(chain.into_iter().flatten());
+    let by = listed
+        .as_ref()
+        .map_or_else(|| named(certificate.subject_name()), |(n, _)| n.clone());
+    let proven = match listed.map(|(_, chain)| chain).or(chain) {
+        Some(chain) if document::weak(certificate, &chain) => false,
+        // The list's word on this very certificate is all there is to ask.
+        Some(chain) => chain.len() == 1 || revoked(&chain, sources).settled(),
+        None => false,
+    };
     Stamp {
         at: found.at,
-        by: listed.map_or_else(|| named(certificate.subject_name()), |(name, _)| name),
-        proven: vouched
-            && !document::weak(certificate, &pool)
-            && (itself || revoked(certificate, &pool, &[], sources).settled()),
+        by,
+        proven,
     }
 }
 
@@ -537,51 +544,42 @@ fn named(name: &openssl::x509::X509NameRef) -> String {
         .unwrap_or_default()
 }
 
-/// Whether `certificate`, or an authority above it in `pool`, was revoked.
-/// Good only where each one's issuer says so, up to a root or an authority
-/// in `anchors`, which a trusted list vouches for itself.
-fn revoked(
-    certificate: &X509,
-    pool: &[X509],
-    anchors: &[X509],
-    sources: &Sources<'_>,
-) -> Revocation {
-    if sources
-        .added
-        .as_ref()
-        .is_some_and(|crls| document::revoked_by(certificate, pool, crls))
-    {
-        return Revocation::Revoked;
-    }
+/// Whether the certificate `chain` begins with, or an authority above it,
+/// was revoked: `chain` is the one that was verified, and ends with the
+/// authority trusted, which isn't asked about. Good only where the issuer of
+/// each one before it says so. Without a chain nobody is asked: whatever an
+/// authority nobody vouches for says of its certificates is worth nothing.
+fn revoked(chain: &[X509], sources: &Sources<'_>) -> Revocation {
     let unknown = |why: String| match sources.fetcher {
         Some(_) => Revocation::Unknown(why),
         None => Revocation::NotAsked,
     };
-    let mut out: Option<Revocation> = None;
-    let mut current = certificate;
-    for _ in 0..MAX_CHAIN {
-        let Some(issuer) = revocation::issuer_in(current, pool) else {
-            break;
-        };
+    let Some(certificate) = chain.first() else {
+        return unknown(String::new());
+    };
+    if sources
+        .added
+        .as_ref()
+        .is_some_and(|crls| document::revoked_by(certificate, chain, crls))
+    {
+        return Revocation::Revoked;
+    }
+    if chain.len() < 2 || chain.len() > MAX_CHAIN {
+        return unknown(String::new());
+    }
+    let mut out = Revocation::Good;
+    for pair in chain.windows(2) {
+        let [subject, issuer] = pair else { break };
         let status =
-            revocation::status(current, issuer, &sources.crls, sources.fetcher, sources.now);
-        let found = match status {
+            revocation::status(subject, issuer, &sources.crls, sources.fetcher, sources.now);
+        out = out.and(match status {
             Status::Revoked => return Revocation::Revoked,
             Status::Good => Revocation::Good,
             Status::NotPublished => Revocation::NotPublished,
             Status::Unknown(why) => unknown(why),
-        };
-        out = Some(match out {
-            Some(below) => below.and(found),
-            None => found,
         });
-        if anchors.contains(issuer) {
-            break;
-        }
-        current = issuer;
     }
-    // Its issuer's certificate isn't here.
-    out.unwrap_or_else(|| unknown(String::new()))
+    out
 }
 
 #[cfg(any(

@@ -59,34 +59,48 @@ impl Lists {
         }
         let lotl = self.lotl(fetch, now)?;
         let (url, signers) = lotl.country(country).ok_or(Missing)?;
-        let list = self.list(&format!("{country}.xml"), url, fetch, now, &mut |bytes| {
-            List::open(bytes, &signers).ok()
-        })?;
+        let list = self.list(
+            &format!("{country}.xml"),
+            url,
+            fetch,
+            now,
+            &|list| list.signed_by(&signers),
+            &mut |bytes| List::open(bytes, &signers).ok(),
+        )?;
         (list.territory == country).then_some(list).ok_or(Missing)
     }
-    fn lotl(&self, fetch: Option<&dyn Fetch>, now: i64) -> Result<Arc<List>, Missing> {
-        let pivot = &mut |url: &str| {
-            let name = pivot_file(url)?;
-            let path = self.folder.join(name);
+    pub(super) fn lotl(&self, fetch: Option<&dyn Fetch>, now: i64) -> Result<Arc<List>, Missing> {
+        let pivot = &mut |url: &str, open: &dyn Fn(&[u8]) -> Option<List>| {
+            let path = self.folder.join(pivot_file(url)?);
             // Published once, and never changed.
-            if let Ok(bytes) = std::fs::read(&path) {
-                return Some(bytes);
+            if let Some(kept) = std::fs::read(&path).ok().and_then(|b| open(&b)) {
+                return Some(kept);
             }
             let bytes = fetch?.list(url).ok()?;
+            // Kept once it is what it should be: a page saying the server
+            // is busy would otherwise stay in its place.
+            let list = open(&bytes)?;
             self.keep(&path, &bytes);
-            Some(bytes)
+            Some(list)
         };
-        self.list("eu-lotl.xml", LOTL_URL, fetch, now, &mut |bytes| {
-            open_lotl(bytes, &self.journal, pivot).ok()
-        })
+        self.list(
+            "eu-lotl.xml",
+            LOTL_URL,
+            fetch,
+            now,
+            &|_| true,
+            &mut |bytes| open_lotl(bytes, &self.journal, pivot).ok(),
+        )
     }
-    /// The list kept as `name`, or from `url`, read with `open`.
+    /// The list kept as `name`, or from `url`, read with `open`; one read
+    /// before must still be by who `may` sign it.
     fn list(
         &self,
         name: &str,
         url: &str,
         fetch: Option<&dyn Fetch>,
         now: i64,
+        may: &dyn Fn(&List) -> bool,
         open: &mut dyn FnMut(&[u8]) -> Option<List>,
     ) -> Result<Arc<List>, Missing> {
         let path = self.folder.join(name);
@@ -98,7 +112,7 @@ impl Lists {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&path)
-            .filter(|(at, len, _)| stamp == Some((*at, *len)))
+            .filter(|(at, len, list)| stamp == Some((*at, *len)) && may(list))
             .map(|(_, _, list)| list.clone());
         let kept = read.or_else(|| {
             let (at, len) = stamp.filter(|(_, len)| *len <= MAX_LIST)?;

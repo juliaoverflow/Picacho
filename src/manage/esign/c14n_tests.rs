@@ -7,7 +7,13 @@ const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
 fn document(xml: &str, uri: &str) -> String {
     let doc = parse(xml, ATTACHMENT).unwrap();
-    String::from_utf8(bytes(doc.root(), &Method::of(uri, None).unwrap()).unwrap()).unwrap()
+    String::from_utf8(
+        bytes(doc.root(), &Method::of(uri, None).unwrap(), &mut {
+            usize::MAX
+        })
+        .unwrap(),
+    )
+    .unwrap()
 }
 
 /// The element with this local name, on its own.
@@ -17,7 +23,7 @@ fn element(xml: &str, name: &str, uri: &str, list: Option<&str>) -> std::io::Res
         .descendants()
         .find(|n| n.tag_name().name() == name)
         .unwrap();
-    let out = bytes(node, &Method::of(uri, list).unwrap())?;
+    let out = bytes(node, &Method::of(uri, list).unwrap(), &mut { usize::MAX })?;
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -159,7 +165,7 @@ fn libxml2_writes_the_same() {
     let doc = parse(xml, ATTACHMENT).unwrap();
     let method = Method::of(EXCLUSIVE, Some("a unused c")).unwrap();
     assert_eq!(
-        String::from_utf8(bytes(doc.root(), &method).unwrap()).unwrap(),
+        String::from_utf8(bytes(doc.root(), &method, &mut { usize::MAX }).unwrap()).unwrap(),
         fixture!("mixed.exclusive-list")
     );
 }
@@ -194,7 +200,14 @@ fn what_cant_be_written_right_isnt() {
     let doc = parse("<a> <b><c/></b> <d/></a>", ATTACHMENT).unwrap();
     let mut out = Vec::new();
     let method = Method::of(EXCLUSIVE, None).unwrap();
-    write(doc.root(), &method, &|n| n.has_tag_name("b"), &mut out).unwrap();
+    write(
+        doc.root(),
+        &method,
+        &|n| n.has_tag_name("b"),
+        &mut out,
+        &mut { usize::MAX },
+    )
+    .unwrap();
     assert_eq!(out, b"<a>  <d></d></a>");
     assert!(Method::of("http://www.w3.org/TR/1999/REC-xslt-19991116", None).is_none());
 }
@@ -208,5 +221,14 @@ fn a_small_document_cant_become_a_huge_one() {
     assert!(xml.len() < 1 << 20);
     let doc = parse(&xml, ATTACHMENT).unwrap();
     let method = Method::of(EXCLUSIVE, None).unwrap();
-    assert!(write(doc.root(), &method, &|_| false, &mut std::io::sink()).is_err());
+    assert!(
+        write(
+            doc.root(),
+            &method,
+            &|_| false,
+            &mut std::io::sink(),
+            &mut { 16 << 20 }
+        )
+        .is_err()
+    );
 }

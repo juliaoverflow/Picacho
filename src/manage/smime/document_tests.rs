@@ -38,11 +38,11 @@ fn certificates_are_judged_at_the_time_asked_about() {
     }
     // An authority that isn't a root, as trusted lists name them.
     assert!(chain_in(store(&ca), false, &ana, &[], SIGNED).is_none());
-    assert!(issued_under(&ca, &ana, &[], SIGNED));
-    assert!(!issued_under(&root, &ana, &[], SIGNED));
-    assert!(issued_under(&root, &ana, &carried, SIGNED));
-    assert!(!issued_under(&ana, &ana, &[], SIGNED));
-    assert!(!issued_under(&ca, &cert("stranger"), &[], SIGNED));
+    assert!(chain_under(&ca, &ana, &[], SIGNED).is_some());
+    assert!(chain_under(&root, &ana, &[], SIGNED).is_none());
+    assert!(chain_under(&root, &ana, &carried, SIGNED).is_some());
+    assert!(chain_under(&ana, &ana, &[], SIGNED).is_none());
+    assert!(chain_under(&ca, &cert("stranger"), &[], SIGNED).is_none());
     // The system doesn't trust the tests' authority.
     assert!(trusted_chain(&ana, &carried, SIGNED).is_none());
 }

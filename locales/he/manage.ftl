@@ -575,6 +575,7 @@ manage-smime-revocation-list-delta = היא מפרטת רק שינויים מא�
 manage-smime-revocation-list-unsupported = יש בה מגבלה ש-Picacho אינו מבין
 manage-smime-revocation-list-for-other-certificates = היא מיועדת לתעודות אחרות
 manage-smime-revocation-list-only-some-reasons = { $url } נתן רשימה של תעודות שנשללו מסיבות מסוימות בלבד, שאינה מציינת את זו.
+manage-smime-revocation-list-after-it-ended = { $url } נתן רשימה מאחרי תום התעודה, שאולי אינה כוללת אותה.
 manage-smime-revocation-the-request-couldnt-be-made = לא ניתן היה לבצע את הבקשה
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = התשובה אינה תשובת OCSP
 manage-smime-revocation-the-responder-couldnt-answer = המשיב לא הצליח לענות
@@ -582,6 +583,7 @@ manage-smime-revocation-the-answer-is-incomplete = התשובה אינה שלמ�
 manage-smime-revocation-the-answer-isnt-signed-by-the = התשובה אינה חתומה על ידי המנפיק של התעודה
 manage-smime-revocation-the-answer-isnt-about-this-certificate = התשובה אינה על התעודה הזו
 manage-smime-revocation-the-answer-is-out-of-date = התשובה מיושנת
+manage-smime-revocation-answer-after-it-ended = התעודה הסתיימה, והתשובה אינה מגיעה עד אז
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = המשיב אינו מכיר את התעודה הזו
 
 manage-follow-up-in-a-day = בעוד יום

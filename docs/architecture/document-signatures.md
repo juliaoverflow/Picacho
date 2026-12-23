@@ -16,13 +16,15 @@ Nothing is said of the signer, certificate or time of a signature that doesn't m
 | `Coverage` | The bytes (PDF) or elements (XML) the matching digests were taken of. |
 | `Voucher::Device` | OpenSSL builds a chain to the authorities S/MIME trusts (`smime::trusted_builder`), at the time the certificate is judged at. |
 | `Voucher::List` | A `CA/QC` service on its issuer's country's trusted list issued it, and the list says it is qualified. |
-| `Fault` | The certificate's own dates, key usage and key length. |
-| `Revocation::Good` | An OCSP answer or a current CRL from the issuer of each certificate up to a root or a listed service, asked now or kept and still current. |
+| `Fault` | The certificate's own dates, key usage, purposes (`document::signs_documents`: a website's certificate signs no documents) and key length. |
+| `Revocation::Good` | An OCSP answer or a current CRL from the issuer of each certificate in the chain that was verified, up to the root or listed service it ends at, asked now or kept and still current. |
 | `Stamp::proven` | An RFC 3161 timestamp of this signature matches, and its authority's certificate is on its country's list as a granted `TSA/QTST` service, or was issued under one or under an authority the device trusts and is known not to be revoked. |
-| `Qualified::Signature`, `Seal` | The list says the certificate is qualified for it and its key is in a qualified device (ETSI TS 119 615 §4.4, §4.5), the certificate has no fault, and revocation is `Good`. |
+| `Qualified::Signature`, `Seal` | The list says the certificate is qualified for it and its key is in a qualified device (ETSI TS 119 615 §4.4, §4.5), the certificate has no fault, and revocation is `Good` or `NotPublished` (RFC 9608). |
 | `Qualified::Unknown` | Any of those isn't known, with which. |
 
 The certificate is judged at the time of a proven timestamp, else now.
+A certificate that has ended is `Good` only where the CRL says it still names those that ended since then (expiredCertsOnCRL), or the OCSP answer goes back that far (archive cutoff): authorities may drop ended certificates from their lists (RFC 5280 §3.3).
+Without a verified chain nobody is asked, as what an authority nobody vouches for says is worth nothing.
 The time the signer's computer gave is shown as that, and nothing is judged by it.
 
 ## PDF
@@ -41,8 +43,10 @@ An `xml:base` that 1.1 would join from outside the subtree is an error, which ma
 `esign/xmldsig.rs` checks SignedInfo's signature before any digest, resolves only ids that are unique in the document, and runs the `enveloped-signature`, `base64` and canonicalization transforms.
 Two XPath expressions signing software uses to leave signatures out are recognized as written; no other is evaluated.
 Coverage comes from the nodes the digests were taken of: the root is `Whole`, an inner element `Part`, and an object in the signature that no digest covers makes it `Part`.
+So do a processing instruction outside a signed root (a stylesheet), elements beside signed base64, and anything but the signature's own elements in KeyInfo or the unsigned properties.
 Comments aren't content: a signature with no comments in its canonicalization doesn't cover them, and is still `Whole`.
-XAdES properties count only where a digest covers them.
+XAdES properties count only where a digest covers them, and a second set beside the signed one makes the signature `Damaged`.
+Work is bounded for each file (`MAX_WORK`: bytes gone over, bytes written, namespaces looked through), and before the parser runs for each element's attributes, as nothing here needs a signature that matches.
 
 ## Trusted lists
 
@@ -58,6 +62,7 @@ Certificates issued before 1 July 2016 (TS 119 615's rules for Directive 1999/93
 
 Reading mail checks with what is on the device (`Backend::signed_documents`), and only attachments already downloaded, of mail that isn't encrypted (decrypting it again could ask for a security key).
 **Check Online** (`Backend::check_signed_document`) asks OCSP responders and CRL distribution points, then downloads the LOTL and the lists of the signer's issuer's and the timestamping authority's countries, unless kept ones are under a day old.
+A certificate's first three addresses of each kind are asked, no address twice, and none after a minute (`esign/online.rs`).
 Requests go the account's way (`sync::proxy::scope`) through `smime::revocation::HttpFetcher`, which refuses local addresses.
 
 ## Not read

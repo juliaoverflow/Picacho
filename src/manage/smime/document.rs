@@ -186,7 +186,7 @@ fn timestamps<'a>(signer: &Tlv<'a>) -> Option<Vec<&'a [u8]>> {
 }
 
 /// A UTCTime or GeneralizedTime (RFC 5652 §11.3, RFC 3161 §2.4.2).
-fn time(value: &Tlv<'_>) -> Option<i64> {
+pub(super) fn time(value: &Tlv<'_>) -> Option<i64> {
     let text = std::str::from_utf8(value.value).ok()?.strip_suffix('Z')?;
     let (text, format) = match value.tag {
         // RFC 5280 §4.1.2.5.1: 50 and later are the 1900s.
@@ -292,8 +292,20 @@ pub(crate) fn valid_at(certificate: &X509Ref, at: i64) -> bool {
         && unix(certificate.not_after()).is_some_and(|to| at <= to)
 }
 
+/// Purposes (RFC 5280 §4.2.1.12) signing documents is one of: email,
+/// documents (RFC 9336, and Microsoft's and Adobe's from before it).
+const SIGNING: [&str; 4] = [
+    "1.3.6.1.5.5.7.3.4",
+    "1.3.6.1.5.5.7.3.36",
+    "1.3.6.1.4.1.311.10.3.12",
+    "1.2.840.113583.1.1.5",
+];
+
 /// Whether a certificate is for signing documents: where it says what its
-/// key is for, digitalSignature or nonRepudiation (EN 319 412-2 §4.3.2).
+/// key is for, digitalSignature or nonRepudiation (EN 319 412-2 §4.3.2),
+/// and where it names purposes, one of `SIGNING` or any. Some signature
+/// cards name client authentication alone, beside nonRepudiation, which
+/// is for nothing but signing; a website's or a program's key isn't.
 pub(crate) fn signs_documents(certificate: &X509Ref) -> bool {
     let Ok(der) = certificate.to_der() else {
         return false;
@@ -301,11 +313,28 @@ pub(crate) fn signs_documents(certificate: &X509Ref) -> bool {
     let Ok((_, parsed)) = x509_parser::parse_x509_certificate(&der) else {
         return false;
     };
-    match parsed.key_usage() {
-        Ok(Some(usage)) => usage.value.digital_signature() || usage.value.non_repudiation(),
+    let (signs, commits) = match parsed.key_usage() {
+        Ok(Some(usage)) => (
+            usage.value.digital_signature() || usage.value.non_repudiation(),
+            usage.value.non_repudiation(),
+        ),
+        Ok(None) => (true, false),
+        Err(_) => return false,
+    };
+    let purpose = match parsed.extended_key_usage() {
         Ok(None) => true,
+        Ok(Some(purposes)) => {
+            let p = purposes.value;
+            p.any
+                || p.email_protection
+                || p.other
+                    .iter()
+                    .any(|o| SIGNING.contains(&o.to_id_string().as_str()))
+                || (commits && p.client_auth && !p.server_auth && !p.code_signing)
+        }
         Err(_) => false,
-    }
+    };
+    signs && purpose
 }
 
 /// Whether lists the person added (`crls`) say it was revoked.
@@ -331,14 +360,15 @@ pub(crate) fn trusted_chain(certificate: &X509, carried: &[X509], at: i64) -> Op
     )
 }
 
-/// Whether `certificate` was, at `at`, issued under `authority`, taken as
-/// trusted whether or not it is a root (ETSI TS 119 615 PRO-4.3.4-03).
-pub(crate) fn issued_under(
+/// The certificate's chain at `at` to `authority`, taken as trusted whether
+/// or not it is a root (ETSI TS 119 615 PRO-4.3.4-03), itself first; `None`
+/// where it wasn't issued under it.
+pub(crate) fn chain_under(
     authority: &X509,
     certificate: &X509,
     carried: &[X509],
     at: i64,
-) -> bool {
+) -> Option<Vec<X509>> {
     let builder = || {
         let mut builder = X509StoreBuilder::new().ok()?;
         builder.add_cert(authority.clone()).ok()?;
@@ -346,7 +376,7 @@ pub(crate) fn issued_under(
     };
     builder()
         .and_then(|b| chain_in(b, true, certificate, carried, at))
-        .is_some_and(|chain| chain.len() > 1)
+        .filter(|chain| chain.len() > 1)
 }
 
 fn chain_in(

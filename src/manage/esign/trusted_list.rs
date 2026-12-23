@@ -222,6 +222,10 @@ impl List {
             incomplete,
         })
     }
+    /// Whether it is still by one of `signers`.
+    pub fn signed_by(&self, signers: &Signers) -> bool {
+        signers.has(&self.signer)
+    }
     /// Whether the next list isn't due yet: one that is closed has none.
     pub fn current(&self, now: i64) -> bool {
         self.next.is_some_and(|next| now < next)
@@ -240,12 +244,15 @@ impl List {
     }
 }
 
+/// Gives the pivot at an address, as the opener it is given reads it.
+pub(super) type Pivots<'a> = dyn FnMut(&str, &dyn Fn(&[u8]) -> Option<List>) -> Option<List> + 'a;
+
 /// The LOTL in `bytes`, its signer's certificate traced to the Official
-/// Journal's (TS 119 615 §4.1.4), each pivot between read with `fetch`.
+/// Journal's (TS 119 615 §4.1.4), each pivot between had from `pivot`.
 pub(super) fn open_lotl(
     bytes: &[u8],
     journal: &Signers,
-    fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    pivot: &mut Pivots<'_>,
 ) -> Result<List, Refused> {
     // Opened by whoever signed it first, to learn which pivots there are:
     // nothing it says counts until they are followed.
@@ -269,8 +276,8 @@ pub(super) fn open_lotl(
     // those the one before it names.
     let mut signers = journal.clone();
     for url in pivots.into_iter().rev() {
-        let bytes = fetch(url).ok_or(Refused::Unsigned)?;
-        let pivot = List::open(&bytes, &signers)?;
+        let pivot =
+            pivot(url, &|bytes| List::open(bytes, &signers).ok()).ok_or(Refused::Unsigned)?;
         signers = own_signers(&pivot)?;
         if !signers.has(&pivot.signer) {
             return Err(Refused::Unsigned);
@@ -675,7 +682,7 @@ impl List {
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> Option<Vec<(&Service, &State)>> {
+    ) -> Option<Vec<Match<'_>>> {
         // Only services by a name above it in what the signature carries.
         let above: Vec<Vec<u8>> = std::iter::once(certificate)
             .chain(carried)
@@ -684,56 +691,64 @@ impl List {
         let itself = sha256(certificate);
         let mut out = Vec::new();
         for service in self.services.iter().filter(|s| s.kind == kind) {
-            let matches = service.certificates.iter().any(|c| {
-                sha256(c) == itself
-                    || (c.subject_name().to_der().is_ok_and(|n| above.contains(&n))
-                        && document::issued_under(c, certificate, carried, at))
+            let chain = service.certificates.iter().find_map(|c| {
+                if sha256(c) == itself {
+                    return Some(vec![certificate.clone()]);
+                }
+                let above = c.subject_name().to_der().is_ok_and(|n| above.contains(&n));
+                above
+                    .then(|| document::chain_under(c, certificate, carried, at))
+                    .flatten()
             });
-            if !matches {
-                continue;
-            }
+            let Some(chain) = chain else { continue };
             if !service.states.is_sorted_by(|a, b| a.since > b.since) {
                 return None;
             }
             if let Some(state) = service.states.iter().find(|s| s.since <= at) {
-                out.push((service, state));
+                out.push(Match {
+                    service,
+                    state,
+                    chain,
+                });
             }
         }
         Some(out)
     }
     /// TS 119 615 §4.4 and §4.5: what this list, its issuer's country's,
-    /// says of `certificate` at `at`, and the provider's name.
+    /// says of `certificate` at `at`, the provider's name, and the chain
+    /// to its service.
     pub fn qualified(
         &self,
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> (Finding, Option<String>) {
+    ) -> (Finding, Option<String>, Option<Vec<X509>>) {
         let issued = certificate.not_before();
         let Some(issued) = document::unix(issued) else {
-            return (Finding::Unknown, None);
+            return (Finding::Unknown, None, None);
         };
-        let (now, provider) = self.qualified_at(certificate, carried, at);
+        let (now, provider, chain) = self.qualified_at(certificate, carried, at);
         // PRO-4.4.4-34 to -36: it must have been the same when issued.
-        let (then, _) = self.qualified_at(certificate, carried, issued);
+        let (then, ..) = self.qualified_at(certificate, carried, issued);
         let same = match (now, then) {
             // Whether its key is in a device is asked for `at` alone.
             (Finding::Signatures { .. }, Finding::Signatures { .. })
             | (Finding::Seals { .. }, Finding::Seals { .. }) => true,
             _ => now == then,
         };
-        (if same { now } else { Finding::Unknown }, provider)
+        let finding = if same { now } else { Finding::Unknown };
+        (finding, provider, chain)
     }
     fn qualified_at(
         &self,
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> (Finding, Option<String>) {
+    ) -> (Finding, Option<String>, Option<Vec<X509>>) {
         let Some(found) = self.matching("CA/QC", certificate, carried, at) else {
-            return (Finding::Unknown, None);
+            return (Finding::Unknown, None, None);
         };
-        let Some((first, _)) = found.first() else {
+        let Some(first) = found.first() else {
             // Told only where what issued it is known, and the list is whole.
             let known = revocation::issuer_in(certificate, carried).is_some();
             let finding = if known && !self.incomplete {
@@ -741,21 +756,22 @@ impl List {
             } else {
                 Finding::Unknown
             };
-            return (finding, None);
+            return (finding, None, None);
         };
-        let names = first.provider.clone();
+        let chain = Some(first.chain.clone());
+        let names = first.service.provider.clone();
         let shown = names.first().cloned();
         // PRO-4.3.4-11, and PRO-4.4.4-06: the issuer is this provider.
-        let unknown = found.iter().any(|(s, _)| s.provider != names)
+        let unknown = found.iter().any(|m| m.service.provider != names)
             || !names_match(certificate.issuer_name(), &names)
             // §4.4.4-33's rules for certificates from before eIDAS.
             || at < EIDAS
             || document::unix(certificate.not_before()).is_none_or(|t| t < EIDAS)
-            || found.iter().any(|(_, state)| state.unknown);
+            || found.iter().any(|m| m.state.unknown);
         let claims = QcStatements::of(certificate).filter(|c| !c.elsewhere);
         let (Some(claims), Some(contents), false) = (claims, Contents::of(certificate), unknown)
         else {
-            return (Finding::Unknown, shown);
+            return (Finding::Unknown, shown, chain);
         };
         let signatures = Check::of(&found, "ForeSignatures", &claims, &contents);
         let seals = Check::of(&found, "ForeSeals", &claims, &contents);
@@ -769,41 +785,38 @@ impl List {
             (Verdict::No, Verdict::No) => Some(Finding::NotQualified),
             _ => None,
         };
-        (finding.unwrap_or(Finding::Unknown), shown)
-    }
-    /// The certificates of listed services that issued `certificate`.
-    pub fn issuers_of(&self, certificate: &X509) -> Vec<X509> {
-        self.services
-            .iter()
-            .filter_map(|s| revocation::issuer_in(certificate, &s.certificates))
-            .cloned()
-            .collect()
+        (finding.unwrap_or(Finding::Unknown), shown, chain)
     }
     /// TS 119 615 §4.6: whether `certificate` was, at `at`, a qualified
-    /// timestamping service's: the provider's name, and whether the list
-    /// has this very certificate rather than one it was issued under.
+    /// timestamping service's: the provider's name, and the chain to the
+    /// certificate the list has, which may be this very one.
     pub fn timestamps(
         &self,
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> Option<(String, bool)> {
+    ) -> Option<(String, Vec<X509>)> {
         if at < EIDAS {
             return None;
         }
         let found = self.matching("TSA/QTST", certificate, carried, at)?;
-        let (first, _) = found.first()?;
-        let names = first.provider.clone();
-        let granted = found
-            .iter()
-            .all(|(s, state)| state.status == "granted" && !state.unknown && s.provider == names);
-        let itself = sha256(certificate);
-        let listed = found
-            .iter()
-            .any(|(s, _)| s.certificates.iter().any(|c| sha256(c) == itself));
+        let names = found.first()?.service.provider.clone();
+        let granted = found.iter().all(|m| {
+            m.state.status == "granted" && !m.state.unknown && m.service.provider == names
+        });
+        // The list's word on this very certificate is all there is to ask.
+        let chain = found.into_iter().map(|m| m.chain).min_by_key(Vec::len)?;
         (granted && names_match(certificate.subject_name(), &names))
-            .then(|| Some((names.first()?.clone(), listed)))?
+            .then(|| Some((names.first()?.clone(), chain)))?
     }
+}
+
+/// A service a certificate was issued under or is the certificate of, what
+/// it was then, and the chain to its certificate.
+struct Match<'a> {
+    service: &'a Service,
+    state: &'a State,
+    chain: Vec<X509>,
 }
 
 /// Whether a certificate name's organization is one of a provider's names
@@ -835,19 +848,14 @@ struct Check {
 }
 
 impl Check {
-    fn of(
-        found: &[(&Service, &State)],
-        purpose: &str,
-        claims: &QcStatements,
-        contents: &Contents,
-    ) -> Self {
+    fn of(found: &[Match<'_>], purpose: &str, claims: &QcStatements, contents: &Contents) -> Self {
         let mut out = Self {
             verdict: Verdict::Unknown,
             qualifiers: Vec::new(),
         };
         let states: Vec<&State> = found
             .iter()
-            .map(|(_, state)| *state)
+            .map(|m| m.state)
             .filter(|s| s.purposes.iter().any(|p| p == purpose))
             .collect();
         // PRO-4.4.4-09 to -10A.

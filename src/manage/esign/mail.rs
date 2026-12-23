@@ -1,5 +1,6 @@
 //! Signed documents attached to a message.
 use super::lists::Lists;
+use super::online::{self, Asking};
 use super::{Report, Sources, examine, may_be_signed};
 use crate::manage::backend::Backend;
 use crate::manage::model::{Account, Mail};
@@ -61,8 +62,9 @@ impl Backend {
     /// where the person chose to.
     pub fn check_signed_document(&self, report: &Report) -> anyhow::Result<Report> {
         let (issuers, downloads) = (HttpFetcher::new()?, HttpFetcher::for_lists()?);
+        let asking = Asking::new(&issuers, &downloads, online::MOST);
         let lists = self.trusted_lists();
-        let sources = self.document_sources(&lists, Some((&issuers, &downloads)));
+        let sources = self.document_sources(&lists, Some(&asking));
         Ok(Report::of(Arc::clone(&report.found), &sources))
     }
     fn trusted_lists(&self) -> Lists {
@@ -71,16 +73,16 @@ impl Backend {
     fn document_sources<'a>(
         &self,
         lists: &'a Lists,
-        fetchers: Option<(&'a HttpFetcher, &'a HttpFetcher)>,
+        asking: Option<&'a Asking<'a>>,
     ) -> Sources<'a> {
         Sources {
             lists,
-            lists_fetcher: fetchers.map(|(_, f)| f as _),
+            lists_fetcher: asking.map(|a| a as _),
             crls: CrlCache {
                 folder: self.store.cache_path.join("crls-fetched"),
             },
             added: self.smime_crl_check(),
-            fetcher: fetchers.map(|(f, _)| f as _),
+            fetcher: asking.map(|a| a as _),
             now: chrono::Utc::now().timestamp(),
         }
     }
