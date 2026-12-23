@@ -281,6 +281,8 @@ manage-dav-accounts-this-accounts-address-has-no-domain = לכתובת החשב�
 
 manage-detach-this-message-has-no-attachments = להודעה הזו אין קבצים מצורפים.
 manage-detach-inside-a-language-version = אי אפשר להסיר קבצים שנמצאים בתוך אחת משפות ההודעה.
+manage-detach-message-changed = ההודעה השתנתה. פתחו אותה שוב ובחרו את הקבצים מחדש.
+manage-detach-saved-copy-differs = העותק שנשמר אינו תואם לקובץ המצורף.
 manage-detach-drafts-attachments-are-changed-in-the = הקבצים המצורפים של טיוטה משתנים בכלי הכתיבה. פתחו את הטיוטה כדי להסיר אותם.
 manage-detach-this-message-is-too-large-to = ההודעה הזו גדולה מדי (מעל 200 MB) כדי ש-Picacho יכתוב אותה מחדש בלי הקבצים המצורפים שלה.
 manage-detach-attachments-cant-be-removed-from-encrypted = אי אפשר להסיר קבצים מצורפים מהודעה מוצפנת: הם אטומים בתוך ההצפנה שלה, והוצאתם משמעה להשאיר את ההודעה מפוענחת.

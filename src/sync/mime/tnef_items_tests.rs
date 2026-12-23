@@ -420,3 +420,58 @@ fn hostile_items_are_survived() {
         let _ = crate::sync::mime::tnef::unpack(&changed, &ctype, true);
     }
 }
+
+/// An item that can't be converted is said to be there, and stays when the
+/// files beside it go.
+#[test]
+fn an_item_that_isnt_understood_keeps_winmail_dat() {
+    let class = [REQUEST, b"\0"].concat();
+    let stream = Tnef::new(1252)
+        .attribute(1, 0x0007_8008, &class)
+        .message(&lunch(vec![named(MEETING, 0x05, flag(0, true))]))
+        .plain_file(b"menu.txt", b"soup")
+        .build();
+    let raw = mail_of(&stream, FROM_ELIZABETH);
+    let m = read(&raw);
+    assert_eq!(names(&m), ["menu.txt", "winmail.dat"]);
+    let gone = crate::sync::mime::strip::Removal {
+        part: m.attachments()[0].part,
+        saved_as: None,
+    };
+    let when = chrono::Utc::now().fixed_offset();
+    let out = crate::sync::mime::strip::strip(&raw, &[gone], &when).unwrap();
+    assert_eq!(names(&read(&out.raw)), ["winmail.dat"]);
+
+    // A contact with an address alone is a contact; one with nothing but
+    // what a card has no place for stays with winmail.dat.
+    let contact = item(
+        "IPM.Contact",
+        vec![
+            text_property(0x3001, "Ana"),
+            text_property(0x3A59, "Bern"),
+            text_property(0x3A5D, "Street 1"),
+        ],
+    );
+    let (name, _, text) = only_file(&attached(contact, "Ana"));
+    assert_eq!(name, "Ana.vcf");
+    assert!(text.contains("Street 1") && text.contains("Bern"), "{text}");
+    let empty = item(
+        "IPM.Task",
+        vec![named(TASK, 0x8105, time(0, "2027-02-01 00:00"))],
+    );
+    let raw = attached(empty, "No title");
+    let m = read(&raw);
+    assert_eq!(names(&m), ["No title.eml", "winmail.dat"]);
+    // Saved, it isn't all there is: not to be taken out after.
+    use crate::sync::mime::removal::{Pick, contents, remove};
+    let held = contents(&mailparse::parse_mail(&raw).unwrap());
+    let part = m.attachments()[0].part;
+    let mut pick = Pick {
+        part,
+        holds: held[&part],
+        saved_as: Some("No title.eml".into()),
+    };
+    assert!(remove(&raw, std::slice::from_ref(&pick), &when).is_err());
+    pick.saved_as = None;
+    assert!(remove(&raw, &[pick], &when).is_ok());
+}

@@ -16,8 +16,9 @@ const NO_BREAK_SPACE: &str = "&#0160;";
 const TAB: &str = "&#00160;";
 const FILLER: &str = "&#160;";
 
-/// What Markdown may take for itself, wherever it stands.
-const MARKS: &str = "\\`*_{}[]<>()#+-.!|=~&$^";
+/// What Markdown may take for itself, wherever it stands: a colon too,
+/// which makes a bare address a link.
+const MARKS: &str = "\\`*_{}[]<>()#+-.!|=~&$^:";
 
 /// Plain text as Markdown that shows as the text does: its own lines, each
 /// ended by a hard break; its spaces, those at a line's ends and in runs
@@ -51,11 +52,22 @@ fn markdown_line(line: &str, out: &mut String) {
     while let Some((start, end)) = plain_link(rest) {
         words(&rest[..start], &mut column, false, out);
         let link = &rest[start..end];
-        if link.starts_with("www.") {
+        if !link.contains(':')
+            || link
+                .get(..4)
+                .is_some_and(|s| s.eq_ignore_ascii_case("www."))
+        {
             out.push('[');
             words(link, &mut column, false, out);
             out.push_str("](<http://");
-            out.push_str(link);
+            // In an address given so, these are still Markdown's.
+            for ch in link.chars() {
+                match ch {
+                    '\\' => out.push_str("%5C"),
+                    '&' => out.push_str("\\&"),
+                    _ => out.push(ch),
+                }
+            }
             out.push_str(">)");
         } else {
             out.push('<');
@@ -171,8 +183,9 @@ pub(in crate::display) fn copying_plain_text(markdown: SharedString, view: AnyEl
     div()
         .capture_action(move |_: &Copy, window, cx| {
             let selected = gpui_base::TextSelection::selected_text(window, cx);
-            let selected = selected.trim();
-            if selected.is_empty() {
+            // The first line's indentation is of the text.
+            let selected = selected.trim_matches(['\n', '\r']);
+            if selected.trim().is_empty() {
                 return;
             }
             let text = copied(&markdown, selected);

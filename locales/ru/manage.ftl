@@ -458,6 +458,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = В адресе это
 manage-detach-this-message-has-no-attachments = В этом сообщении нет вложений.
 manage-detach-inside-a-language-version = Файлы внутри одной из языковых версий письма удалить нельзя.
 
+manage-detach-message-changed = Сообщение изменилось. Откройте его снова и выберите файлы ещё раз.
+
+manage-detach-saved-copy-differs = Сохранённая копия не совпадает с вложением.
+
 manage-detach-drafts-attachments-are-changed-in-the = Вложения черновика меняются в редакторе. Откройте черновик, чтобы удалить их.
 
 manage-detach-this-message-is-too-large-to = Это сообщение слишком велико (более 200 МБ), чтобы Picacho мог переписать его без вложений.

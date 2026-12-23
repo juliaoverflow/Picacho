@@ -525,6 +525,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = La dirección de esta 
 manage-detach-this-message-has-no-attachments = Este mensaje no tiene adjuntos.
 manage-detach-inside-a-language-version = Los archivos dentro de un idioma de un mensaje no se pueden quitar.
 
+manage-detach-message-changed = El mensaje ha cambiado. Ábrelo de nuevo y vuelve a elegir los archivos.
+
+manage-detach-saved-copy-differs = La copia guardada no coincide con el adjunto.
+
 manage-detach-drafts-attachments-are-changed-in-the = Los adjuntos de un borrador se cambian en el editor. Abre el borrador para quitarlos.
 
 manage-detach-this-message-is-too-large-to = Este mensaje es demasiado grande (más de 200 MB) para que Picacho lo reescriba sin sus adjuntos.

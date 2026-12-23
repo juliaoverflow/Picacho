@@ -801,6 +801,14 @@ sync-mime-only-attachments-can-be-removed = 只能移除邮件中的附件，无
 
 sync-mime-the-message-couldnt-be-rewritten = 无法在不含附件的情况下重写邮件，邮件维持原状。
 
+sync-mime-still-holds-files = { $name } 中还有 { $files }。请一并移除，或保留此文件。
+
+sync-mime-formatted-version-differs = { $name } 在纯文本版本和带格式版本中不一致，因此无法移除。
+
+sync-mime-line-endings-cant-be-kept = 移除会改动这封邮件中的另一个文件，因此未移除任何内容。
+
+sync-mime-saved-file-is-incomplete = 此文件有部分内容无法保存，因此仍保留在邮件中。请改为保存 winmail.dat。
+
 ## src/sync/models.rs
 
 sync-models-couldnt-reach-the-model-download = 无法连上模型下载

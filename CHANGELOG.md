@@ -3194,6 +3194,15 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Removing attachments never takes another file.** Deleting or detaching
+  the same file twice, or two at once, could take out another file of the
+  same name, or save the note left behind in its place. Picacho now checks
+  what each file holds, saves a detached file to disk in full, and reads the
+  rewritten message back before it's used. Anything it can't be sure of stays
+  as it was, and it says why.
+- **Files next to one you remove keep their bytes.** In a message with a file
+  sent in binary, removing another attachment could change that file's line
+  endings. It's refused now.
 - **TalkBack finds things where they are on Android 14 and older.** Everything
   was read and outlined a status bar's height too low, so touching a button
   could read the one above it.

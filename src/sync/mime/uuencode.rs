@@ -317,6 +317,57 @@ pub(super) fn decoded_part(part: &ParsedMail<'_>) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Where the blocks `unpack` finds in `text`, `part`'s decoded, are.
+pub(super) fn blocks(part: &ParsedMail<'_>, text: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    if is_html(part) {
+        let mut pre = Pre::default();
+        let mut at = 0;
+        while let Some(found) = memchr::memmem::find(&text[at..], b"begin") {
+            let start = at + found;
+            at = start + 5;
+            if out.len() >= MAX_FILES {
+                break;
+            }
+            if let Some((_, end)) = html_block(text, start, pre.at(text, start)) {
+                out.push(start..end);
+                at = end;
+            }
+        }
+        return out;
+    }
+    let mut lines = Lines(text);
+    loop {
+        let start = text.len() - lines.0.len();
+        let Some(line) = lines.next() else { break };
+        if out.len() < MAX_FILES
+            && let Some((_, after)) = text_block(line, Lines(lines.0))
+        {
+            out.push(start..text.len() - after.0.len());
+            lines = after;
+        }
+    }
+    out
+}
+
+/// How many blocks of a file `name`, whole or not, begin in `text`.
+pub(super) fn begins(text: &str, name: &str) -> usize {
+    let blocks = text.match_indices("begin").filter(|(at, word)| {
+        let rest = &text[at + word.len()..];
+        let rest = rest.strip_prefix("-base64").unwrap_or(rest);
+        let mut words = rest.split_whitespace();
+        rest.starts_with(char::is_whitespace)
+            && words
+                .next()
+                .is_some_and(|mode| mode.bytes().all(|b| b.is_ascii_digit()))
+            && rest
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .is_some_and(|(_, rest)| rest.trim_start().starts_with(name))
+    });
+    blocks.count()
+}
+
 /// Whether `name` is what mail apps called uuencode as a transfer encoding.
 pub(crate) fn is_encoding(name: &str) -> bool {
     ["x-uuencode", "uuencode", "x-uue", "x-uuencoded"]

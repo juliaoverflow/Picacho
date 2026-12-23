@@ -173,6 +173,8 @@ pub mod proton_contacts;
 pub mod proton_extras;
 #[path = "proton_security.rs"]
 pub mod proton_security;
+#[path = "removal.rs"]
+mod removal;
 #[path = "reply_files.rs"]
 pub mod reply_files;
 #[path = "sender_pictures.rs"]
@@ -3985,13 +3987,18 @@ impl Backend {
         // done (offline) the text read before is shown.
         let text_only =
             latest.partial && latest.body.is_some() && latest.size as usize <= large::MAX_DOWNLOAD;
-        match self.read_from_server(a, &latest) {
+        let read = match self.read_from_server(a, &latest) {
             Err(e) if text_only => {
                 eprintln!("Picacho: showing the text read ahead of time: {e:#}");
-                Ok(latest)
+                return Ok(latest);
             }
-            read => read,
+            read => read?,
+        };
+        drop(_operation);
+        if read.partial {
+            return self.with_packed_parts(a, read);
         }
+        Ok(read)
     }
     /// `read` for a message whose source isn't saved here: downloaded (or,
     /// too large to keep, its text read from its parts) and cached. Callers
@@ -4004,18 +4011,18 @@ impl Backend {
             // when saved.
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
-                    return self.with_packed_parts(a, m.clone());
+                    return Ok(m.clone());
                 }
                 let next = self.read_proton_parts(a, m)?;
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return self.with_packed_parts(a, next);
+                return Ok(next);
             }
             self.download_proton(a, m)?
         } else if a.tuta() {
             // Tuta doesn't list sizes: a mail is read whole, and its text
             // alone only where the whole of it is past the limit.
             if m.partial && m.body.is_some() {
-                return self.with_packed_parts(a, m.clone());
+                return Ok(m.clone());
             }
             match self.download_tuta(a, m) {
                 Ok((raw, None)) => raw,
@@ -4032,18 +4039,18 @@ impl Backend {
                 {
                     let next = self.read_tuta_parts(a, m)?;
                     self.store.save_messages(std::slice::from_ref(&next))?;
-                    return self.with_packed_parts(a, next);
+                    return Ok(next);
                 }
                 Err(e) => return Err(e),
             }
         } else if a.provider == Provider::Jmap {
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
-                    return self.with_packed_parts(a, m.clone());
+                    return Ok(m.clone());
                 }
                 let next = self.read_jmap_parts(a, m)?;
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return self.with_packed_parts(a, next);
+                return Ok(next);
             }
             self.download_jmap(a, m)?
         } else if a.zero_access() {
@@ -4053,11 +4060,11 @@ impl Backend {
             // and attachments one at a time when saved.
             if m.size as usize > api_whole_most(a) {
                 if m.partial && m.body.is_some() {
-                    return self.with_packed_parts(a, m.clone());
+                    return Ok(m.clone());
                 }
                 let next = apart_mail(m, self.read_api_parts(a, m)?);
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return self.with_packed_parts(a, next);
+                return Ok(next);
             }
             if a.gmail_api() {
                 self.download_gmail(a, m)?
@@ -4078,11 +4085,11 @@ impl Backend {
             // and attachments download when saved.
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
-                    return self.with_packed_parts(a, m.clone());
+                    return Ok(m.clone());
                 }
                 let next = self.with_imap(a, |c| self.read_parts(c, a, m))?;
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return self.with_packed_parts(a, next);
+                return Ok(next);
             }
             let shared = match self.store.gmail_raw(&a.id, m.gmail_id)? {
                 Some(raw) => Some(raw),

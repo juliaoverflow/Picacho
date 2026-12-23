@@ -19,6 +19,10 @@
 //! - POP3, and mail kept only here: the saved source rewritten in place;
 //!   the server's copy, which POP3 can't change, is left as it was.
 //!
+//! What goes is what was chosen, by what it holds, and everything else is
+//! read back from the new copy before it's used (`removal`,
+//! `sync::mime::removal`): anything uncertain is refused.
+//!
 //! Nothing is removed until the new copy is there: a failure in between
 //! leaves both, never neither. A server that answers an import with the
 //! original itself (Gmail and JMAP keep one copy of a message they think
@@ -32,7 +36,6 @@
 //! A file packed in winmail.dat or uuencoded in the text is taken out of
 //! there (`sync::mime::repack`).
 use super::*;
-use crate::sync::mime::strip::{self, Removal};
 use std::path::PathBuf;
 
 /// The largest message whose attachments can be removed: the largest
@@ -40,6 +43,9 @@ use std::path::PathBuf;
 pub(super) const MOST: usize = large::MAX_DOWNLOAD;
 /// How much of a saved source `attachments_removable` reads.
 const HEAD: u64 = 256 * 1024;
+
+/// Puts saved files where the person chose, and answers each one's place.
+pub(super) type Publish<'p> = &'p mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>;
 
 /// What removing attachments did.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -97,22 +103,15 @@ impl Backend {
 
     /// Deletes `attachments` (some of `m.attachments()`; none for all of
     /// them) from `m`, on its server and here, leaving a note in each
-    /// one's place.
+    /// one's place. `m` is the message as it was listed when they were
+    /// chosen (see `removal`).
     pub fn delete_attachments(
         &self,
         a: &Account,
         m: &Mail,
         attachments: &[Attachment],
     ) -> Result<Detached> {
-        if let Some(why) = self.attachments_removable(a, m) {
-            bail!(why);
-        }
-        let ready = self.downloaded_whole(a, m)?;
-        let removals = chosen(&ready, attachments)?
-            .into_iter()
-            .map(|x| (x, None))
-            .collect();
-        self.remove_attachments(a, &ready, removals)
+        self.take_out(a, m, attachments, None)
     }
 
     /// Saves `attachments` (some of `m.attachments()`; none for all of
@@ -147,115 +146,38 @@ impl Backend {
         to: &DetachTo,
         publish: &mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>,
     ) -> Result<Detached> {
-        if let Some(why) = self.attachments_removable(a, m) {
-            bail!(why);
-        }
-        let ready = self.downloaded_whole(a, m)?;
-        let attachments = chosen(&ready, attachments)?;
-        let paths: Vec<PathBuf> = match to {
-            DetachTo::File(path) => {
-                ensure!(
-                    attachments.len() == 1,
-                    t!("manage-detach-choose-a-folder-for-several-attachments")
-                );
-                vec![path.clone()]
-            }
-            DetachTo::Folder(dir) => {
-                ensure!(dir.is_dir(), t!("manage-detach-the-folder-isnt-there"));
-                crate::manage::attachments::file_names(
-                    attachments.iter().map(|x| x.name.as_str()),
-                    dir,
-                )
-            }
-        };
-        let mut saved = Vec::with_capacity(paths.len());
-        for (attachment, path) in attachments.iter().zip(&paths) {
-            let failed = |e: anyhow::Error| {
-                e.context(t!(
-                    "manage-detach-couldnt-save-nothing-was-removed",
-                    name = attachment.name.as_str()
-                ))
-            };
-            let written = same_attachment(&ready, attachment)
-                .and_then(|part| self.attachment_to(a, &ready, part, path))
-                .map_err(failed)?;
-            // Saved as any attachment saved is: marked as from the internet.
-            opened::mark_from_internet(path);
-            // Checked before the original goes: the file holds all of it.
-            let on_disk = std::fs::metadata(path).map(|meta| meta.len()).ok();
-            ensure!(
-                on_disk == Some(written.size),
-                t!(
-                    "manage-detach-couldnt-save-nothing-was-removed",
-                    name = attachment.name.as_str()
-                )
-            );
-            saved.push(path.clone());
-        }
-        let places = publish(&saved).map_err(|e| {
-            let names: Vec<&str> = attachments.iter().map(|x| x.name.as_str()).collect();
-            e.context(t!(
-                "manage-detach-couldnt-save-nothing-was-removed",
-                name = names.join(", ")
-            ))
-        })?;
-        ensure!(
-            places.len() == saved.len(),
-            t!(
-                "manage-detach-couldnt-save-nothing-was-removed",
-                name = attachments
-                    .iter()
-                    .map(|x| x.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        );
-        let removals = attachments
-            .into_iter()
-            .zip(places)
-            .map(|(x, place)| (x, Some(place)))
-            .collect();
-        let mut done = self.remove_attachments(a, &ready, removals)?;
-        done.saved = saved;
-        Ok(done)
+        self.take_out(a, m, attachments, Some((to, publish)))
     }
 
-    /// `m` with its whole source here and its attachments listed from it:
-    /// downloaded first where only its headers, or only its text, are.
-    fn downloaded_whole(&self, a: &Account, m: &Mail) -> Result<Mail> {
-        if !m.partial && !m.attachments().is_empty() && self.store.has_raw(&m.id)? {
-            return Ok(m.clone());
-        }
-        self.original(a, m)?;
-        self.read(a, m)
-    }
-
-    /// Takes `removals` (an attachment of `m`, and where it was saved)
-    /// out of `m`'s source and puts the result in the original's place.
-    fn remove_attachments(
+    /// `delete_attachments` and `detach_attachments_then`: the files looked
+    /// for in the source as it is now (`removal::find`), saved, read back
+    /// from the disk, and taken out of the very bytes they were found in
+    /// (`mime::removal::remove`); the result then put in the original's
+    /// place. One removal at a time for each message.
+    fn take_out(
         &self,
         a: &Account,
         m: &Mail,
-        removals: Vec<(Attachment, Option<String>)>,
+        attachments: &[Attachment],
+        save: Option<(&DetachTo, Publish<'_>)>,
     ) -> Result<Detached> {
-        ensure!(
-            !removals.is_empty(),
-            t!("sync-mime-choose-attachments-to-remove")
-        );
+        let one = self.account_lock(&format!("removal {}", m.id));
+        let _alone = one.lock().unwrap();
         if let Some(why) = self.attachments_removable(a, m) {
             bail!(why);
         }
+        let raw = self.original(a, m)?;
         // The message as it is now: a sync may have changed its marks.
-        let m = self.store.message(&m.id)?.unwrap_or_else(|| m.clone());
-        let raw = self.original(a, &m)?;
+        let row = self.store.message(&m.id)?.unwrap_or_else(|| m.clone());
+        if let Some(why) = self.attachments_removable(a, &row) {
+            bail!(why);
+        }
         ensure!(
             raw.len() <= MOST,
             t!("manage-detach-this-message-is-too-large-to")
         );
-        ensure!(
-            !sealed(a, &raw),
-            t!("manage-detach-attachments-cant-be-removed-from-encrypted")
-        );
+        let refused = || t!("manage-detach-attachments-cant-be-removed-from-encrypted");
+        ensure!(!sealed(a, &raw), refused());
         // What the reader shows (and numbers attachments by): signed mail
         // opened to what it signed.
         let plain = {
@@ -263,38 +185,54 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             self.plaintext(a, &raw)?.1
         };
-        let listed = parse_message(&plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
-        let mut parts = Vec::with_capacity(removals.len());
-        for (attachment, saved_as) in &removals {
-            let part = same_attachment(&listed, attachment)?;
-            parts.push(Removal {
-                part,
-                saved_as: saved_as.clone(),
-            });
-        }
-        // Opened to something else (signed mail): each part must be the
-        // same in the source itself, or it can't be taken out of it.
-        if plain != raw {
-            same_parts(&raw, &plain, &parts)?;
-        }
+        let (folder, remote) = (row.folder, &row.remote_folder);
+        let read = self.read_as(&row);
+        let now = parse_message_as(&plain, a, &m.id, folder, remote, row.uid, read)?;
+        let found = removal::find(&m.id, &now, &plain, m.attachments(), attachments)?;
+        let before = removal::files(&now, &plain)?;
+        let opened = plain != raw;
         drop(plain);
-        let now = chrono::Local::now().fixed_offset();
-        let stripped = strip::strip(&raw, &parts, &now)?;
-        // Servers take CRLF; so is it kept here. Copied only where needed.
-        let rewritten = if bare_lf(&stripped.raw) {
-            archive::crlf(&stripped.raw)
-        } else {
+
+        let mut saved = Vec::new();
+        let mut places = Vec::new();
+        if let Some((to, publish)) = save {
+            let names = found.iter().map(|x| x.attachment.name.as_str());
+            for (x, path) in found.iter().zip(removal::paths(to, names)?) {
+                self.attachment_to(a, &now, x.attachment.part, &path)
+                    .and_then(|_| removal::on_disk(&path, &x.holds))
+                    .map_err(|e| removal::not_saved(std::slice::from_ref(x), e))?;
+                // Saved as any attachment saved is: marked as from the
+                // internet.
+                opened::mark_from_internet(&path);
+                saved.push(path);
+            }
+            places = removal::published(&found, &saved, publish)?;
+        }
+
+        let picks = removal::picks(&found, places);
+        let when = chrono::Local::now().fixed_offset();
+        let stripped = crate::sync::mime::removal::remove(&raw, &picks, &when).map_err(|e| {
+            // Opened to something else that isn't the same in the source.
+            if opened { e.context(refused()) } else { e }
+        })?;
+        let rewritten = if a.provider == Provider::Pop3 {
             stripped.raw
+        } else {
+            crate::sync::mime::removal::for_a_server(stripped.raw)?
         };
         let freed = raw.len().saturating_sub(rewritten.len()) as u64;
-        let id = self.replace_source(a, &m, &rewritten, &raw)?;
-        // Its old copies of opened attachments go with it.
-        self.remove_opened_attachments(std::slice::from_ref(&m));
+        let id = self.replace_source(a, &row, &rewritten, &raw)?;
+        // Its files are numbered anew: what was kept by number goes.
+        self.forget_saved_attachments(&m.id);
+        self.remove_opened_attachments(&[row, now]);
+        if id.as_deref() == Some(m.id.as_str()) {
+            removal::rewritten(&m.id, before);
+        }
         Ok(Detached {
             id,
             names: stripped.names,
             freed,
-            saved: Vec::new(),
+            saved,
             unsigned: stripped.unsigned,
         })
     }
@@ -780,91 +718,12 @@ impl Backend {
     }
 }
 
-/// Whether `raw` has a line feed without a carriage return before it.
-pub(super) fn bare_lf(raw: &[u8]) -> bool {
-    memchr::memchr_iter(b'\n', raw).any(|at| at == 0 || raw[at - 1] != b'\r')
-}
-
 /// Whether a message's attachments are sealed inside encryption: OpenPGP
 /// or S/MIME encrypted, or Pinal Mail's own encryption.
 fn sealed(a: &Account, raw: &[u8]) -> bool {
     crate::manage::crypto::encrypted_part(raw).is_some()
         || crate::manage::crypto::sender_encrypted(raw)
         || (a.service == Service::Pinal && crate::manage::crypto::is_encrypted(raw))
-}
-
-/// The attachments to remove: `listed`, or where none are, all of `m`'s.
-pub(super) fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
-    // A file inside one language of a multilingual message (RFC 8255) is
-    // inside a message of its own there, which isn't rewritten.
-    let inside = |x: &Attachment| crate::sync::mime::is_nested(x.part) && !m.languages().is_empty();
-    let refused = || t!("manage-detach-inside-a-language-version");
-    if listed.iter().any(inside) {
-        bail!(refused());
-    }
-    let all: Vec<Attachment> = if listed.is_empty() {
-        m.attachments()
-            .iter()
-            .filter(|x| !inside(x))
-            .cloned()
-            .collect()
-    } else {
-        listed.to_vec()
-    };
-    if all.is_empty() && m.attachments().iter().any(inside) {
-        bail!(refused());
-    }
-    ensure!(
-        !all.is_empty(),
-        t!("manage-detach-this-message-has-no-attachments")
-    );
-    Ok(all)
-}
-
-/// The part of `m` that is `listed` (an attachment as the reader listed
-/// it, perhaps before the message was read again): the same part with the
-/// same name, else the one attachment of that name. Never a guess between
-/// several of one name.
-pub(super) fn same_attachment(m: &Mail, listed: &Attachment) -> Result<usize> {
-    let all = m.attachments();
-    if let Some(x) = all
-        .iter()
-        .find(|x| x.part == listed.part && x.name == listed.name)
-    {
-        return Ok(x.part);
-    }
-    let mut named = all.iter().filter(|x| x.name == listed.name);
-    match (named.next(), named.next()) {
-        (Some(x), None) => Ok(x.part),
-        _ => bail!(t!("sync-mime-the-attachment-is-no-longer-in")),
-    }
-}
-
-/// Checks that each of `parts`, numbered as in `plain` (what `raw` opens
-/// to), is the same part in `raw`: of the same type, holding the same.
-pub(super) fn same_parts(raw: &[u8], plain: &[u8], parts: &[Removal]) -> Result<()> {
-    let raw = mailparse::parse_mail(raw)?;
-    let plain = mailparse::parse_mail(plain)?;
-    let (mut in_raw, mut in_plain) = (Vec::new(), Vec::new());
-    crate::sync::mime::collect_leaves(&raw, &mut in_raw);
-    crate::sync::mime::collect_leaves(&plain, &mut in_plain);
-    for removal in parts {
-        // A file packed in a part is the same where that is.
-        let part = crate::sync::mime::outer_part(removal.part);
-        let same = match (in_raw.get(part), in_plain.get(part)) {
-            (Some(r), Some(p)) => {
-                r.ctype.mimetype.eq_ignore_ascii_case(&p.ctype.mimetype)
-                    && r.raw_bytes.len().abs_diff(p.raw_bytes.len()) <= r.raw_bytes.len() / 2 + 64
-                    && r.get_body_raw().ok() == p.get_body_raw().ok()
-            }
-            _ => false,
-        };
-        ensure!(
-            same,
-            t!("manage-detach-attachments-cant-be-removed-from-encrypted")
-        );
-    }
-    Ok(())
 }
 
 /// Puts Gmail labels (as the cache names them) on the selected mailbox's
@@ -914,51 +773,4 @@ fn erase_gmail(c: &mut Connection, a: &Account, m: &Mail) -> Result<()> {
         c.erase(&[uid])?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn attachment(name: &str, part: usize) -> Attachment {
-        Attachment {
-            name: name.into(),
-            size: 10,
-            mime: "application/pdf".into(),
-            part,
-            section: String::new(),
-            encoding: String::new(),
-        }
-    }
-
-    #[test]
-    fn attachments_are_found_by_part_and_name_never_guessed() {
-        let mut m = Mail::default();
-        m.set_attachments(vec![
-            attachment("a.pdf", 2),
-            attachment("b.pdf", 3),
-            attachment("b.pdf", 4),
-        ]);
-        assert_eq!(same_attachment(&m, &attachment("a.pdf", 2)).unwrap(), 2);
-        // Renumbered (read again): found by its name.
-        assert_eq!(same_attachment(&m, &attachment("a.pdf", 7)).unwrap(), 2);
-        assert_eq!(same_attachment(&m, &attachment("b.pdf", 4)).unwrap(), 4);
-        // Two of that name, neither at its part: not guessed.
-        assert!(same_attachment(&m, &attachment("b.pdf", 9)).is_err());
-        assert!(same_attachment(&m, &attachment("c.pdf", 2)).is_err());
-    }
-
-    #[test]
-    fn detached_files_get_names_of_their_own_in_the_folder() {
-        let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.pdf"), b"there already").unwrap();
-        let names = crate::manage::attachments::file_names(["a.pdf", "../a.pdf", "a.pdf"], &dir);
-        assert_eq!(names.len(), 3);
-        assert!(names.iter().all(|p| p.parent() == Some(dir.as_path())));
-        let unique: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), 3);
-        assert!(!names.contains(&dir.join("a.pdf")));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }

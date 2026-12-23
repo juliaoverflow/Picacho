@@ -996,6 +996,14 @@ sync-mime-only-attachments-can-be-removed = メッセージから削除できる
 
 sync-mime-the-message-couldnt-be-rewritten = 添付ファイルなしでメッセージを書き直せなかったため、元のままにしました。
 
+sync-mime-still-holds-files = { $name } には { $files } も入っています。それらも削除するか、このファイルを残してください。
+
+sync-mime-formatted-version-differs = { $name } の内容がテキスト版と書式付き版で異なるため、削除できません。
+
+sync-mime-line-endings-cant-be-kept = 削除するとこのメッセージの別のファイルが変わってしまうため、何も削除していません。
+
+sync-mime-saved-file-is-incomplete = このファイルには保存できなかった内容があるため、メッセージに残しました。代わりに winmail.dat を保存してください。
+
 sync-models-couldnt-reach-the-model-download = モデルのダウンロード元に接続できませんでした
 
 sync-models-the-model-download-answered = モデルのダウンロード元の応答: { $status }

@@ -134,8 +134,12 @@ pub(super) fn unpack<'a>(
     }
     let stream = labelled(bytes, ctype)?;
     let encoding = stream.encoding();
+    let scheduling = tnef_items::is_scheduling(&stream, encoding);
     let mut packed = Packed {
-        incomplete: stream.incomplete || stream.damaged_rtf(),
+        // An item that can't be shown as one is said to be there.
+        incomplete: stream.incomplete
+            || stream.damaged_rtf()
+            || !scheduling && tnef_items::is_item(&stream.class(encoding)),
         ..Packed::default()
     };
     for (i, attachment) in stream.attachments.iter().enumerate() {
@@ -165,7 +169,7 @@ pub(super) fn unpack<'a>(
     let shown = !packed.files.is_empty()
         || !packed.texts.is_empty()
         || !packed.links.is_empty()
-        || tnef_items::is_scheduling(&stream, encoding);
+        || scheduling;
     shown.then_some(packed)
 }
 
@@ -190,6 +194,32 @@ pub(super) fn texts(bytes: &[u8], ctype: &ParsedContentType) -> Vec<(&'static st
     labelled(bytes, ctype)
         .map(|stream| stream.texts(stream.encoding()))
         .unwrap_or_default()
+}
+
+/// The files the message in `bytes` keeps elsewhere on the web: each one's
+/// name and address.
+pub(super) fn links(bytes: &[u8], ctype: &ParsedContentType) -> Vec<(String, String)> {
+    let Some(stream) = labelled(bytes, ctype) else {
+        return Vec::new();
+    };
+    let encoding = stream.encoding();
+    let all = stream.attachments.iter().take(MAX_FILES).enumerate();
+    all.filter(|(i, attached)| attached.file(*i, encoding).is_none())
+        .filter_map(|(_, attached)| attached.link(encoding))
+        .collect()
+}
+
+/// Whether `unpack` gives all there is of the file it lists at `file`: an
+/// attached message may have something in it that can't be read.
+pub(super) fn is_whole(bytes: &[u8], file: usize) -> bool {
+    let Some(stream) = read(bytes) else {
+        return false;
+    };
+    let encoding = stream.encoding();
+    let all = stream.attachments.iter().take(MAX_FILES).enumerate();
+    all.filter_map(|(i, attached)| attached.file(i, encoding))
+        .nth(file)
+        .is_some_and(|(_, whole)| whole)
 }
 
 /// The stream `bytes` without the files `unpack` lists at the places
@@ -234,7 +264,7 @@ pub(super) fn has_more(
     !stream.attachments.is_empty()
         || stream.incomplete
         || stream.damaged_rtf()
-        || tnef_items::is_scheduling(&stream, encoding)
+        || tnef_items::is_item(&stream.class(encoding))
         || stream.texts(encoding).iter().any(|(_, t)| !own_text(t))
 }
 
@@ -792,7 +822,9 @@ fn message(bytes: &[u8], depth: usize) -> Option<(MapiMessage, bool)> {
         }
     }
     // An item's details (a meeting's time), which an email has no place for.
-    attachments.extend(tnef_items::attachment(&stream, encoding).map(MapiAttachment::Data));
+    let item = tnef_items::attachment(&stream, encoding);
+    whole &= item.is_some() || !tnef_items::is_item(&stream.class(encoding));
+    attachments.extend(item.map(MapiAttachment::Data));
     let message = MapiMessage {
         props: stream.message_props(encoding),
         recipients: stream.recipients(encoding),

@@ -628,6 +628,14 @@ sync-mime-the-attachment-is-no-longer-in = הקובץ המצורף כבר אינ
 sync-mime-only-attachments-can-be-removed = אפשר להסיר מהודעה רק קבצים מצורפים, לא את הטקסט שלה.
 sync-mime-the-message-couldnt-be-rewritten = לא ניתן היה לכתוב מחדש את ההודעה בלי הקבצים המצורפים שלה; היא נותרה כפי שהייתה.
 
+sync-mime-still-holds-files = { $name } מכיל גם את { $files }. הסירו גם אותם או השאירו אותו.
+
+sync-mime-formatted-version-differs = { $name } אינו זהה בגרסת הטקסט ובגרסה המעוצבת, ולכן אי אפשר להסיר אותו.
+
+sync-mime-line-endings-cant-be-kept = ההסרה הייתה משנה קובץ אחר בהודעה הזו, ולכן דבר לא הוסר.
+
+sync-mime-saved-file-is-incomplete = בהודעה יש מהקובץ הזה יותר ממה שהיה אפשר לשמור, ולכן הוא נשאר בה. שמרו את winmail.dat במקומו.
+
 sync-models-couldnt-reach-the-model-download = לא ניתן להגיע להורדת המודל
 sync-models-the-model-download-answered = הורדת המודל השיבה { $status }
 sync-models-the-model-download-is-larger-than = הורדת המודל גדולה מהצפוי

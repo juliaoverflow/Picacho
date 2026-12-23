@@ -148,6 +148,10 @@ pub(crate) fn file(item: Item, class: &str) -> Option<ItemFile> {
     let mut named = Named::default();
     let mut p = named.read_props(item.props);
     p.0.insert(0x001A, Value::Text(class.to_owned()));
+    // The same file each time it's made, not of the time that is.
+    if p.time(Some(0x3008)).is_none() && p.time(Some(0x3007)).is_none() {
+        p.0.insert(0x3008, time_value(chrono::DateTime::UNIX_EPOCH.naive_utc()));
+    }
     let name = p.text(Some(0x0037));
     let calendar = |lines: Lines| {
         let text = crate::sync::ical::with_timezones(&ical_text::calendar(&lines.into_string()));

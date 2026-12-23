@@ -258,6 +258,13 @@ impl LocalView {
     }
 }
 
+/// Attachments chosen from a local message, and all it listed then.
+#[derive(Clone, Default)]
+pub(super) struct PickedFiles {
+    listed: Vec<Attachment>,
+    chosen: Vec<Attachment>,
+}
+
 /// What Local Folders does.
 #[derive(Clone)]
 pub(super) enum LocalAction {
@@ -322,7 +329,7 @@ pub(super) enum LocalAction {
     AskRemoveAttachments(FolderPath, String, Option<usize>, bool),
     /// Confirmed: takes these attachments (none: all) out of the message's
     /// file, saving each first with `true`.
-    RemoveAttachments(FolderPath, String, Vec<Attachment>, bool),
+    RemoveAttachments(FolderPath, String, PickedFiles, bool),
     /// The folders messages can move (or, with `true`, be copied) into.
     TransferMenu(Vec<String>, bool),
     Transfer(Vec<String>, FolderPath, bool),
@@ -1653,6 +1660,7 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         let shown = self.previewed_attachments(&folder, &unique);
+        let listed = shown.clone();
         let chosen: Vec<Attachment> = match part {
             Some(part) => match shown.into_iter().find(|a| a.part == part) {
                 Some(a) => vec![a],
@@ -1663,7 +1671,10 @@ impl MailApp {
         let count = chosen.len();
         let names = attachment_names(&chosen);
         let action = Action::Local(LocalAction::RemoveAttachments(
-            folder, unique, chosen, detach,
+            folder,
+            unique,
+            PickedFiles { listed, chosen },
+            detach,
         ));
         let ask = if detach {
             Self::ask(
@@ -1698,7 +1709,7 @@ impl MailApp {
         &mut self,
         folder: FolderPath,
         unique: String,
-        attachments: Vec<Attachment>,
+        attachments: PickedFiles,
         detach: bool,
         cx: &mut Context<Self>,
     ) {
@@ -1706,7 +1717,7 @@ impl MailApp {
             self.run_remove_local_attachments(folder, unique, attachments, None, cx);
             return;
         }
-        match attachments.as_slice() {
+        match attachments.chosen.as_slice() {
             [one] => {
                 let name = safe_file_name(&one.name);
                 let start = self.save_start();
@@ -1730,7 +1741,7 @@ impl MailApp {
         &mut self,
         folder: FolderPath,
         unique: String,
-        attachments: Vec<Attachment>,
+        attachments: PickedFiles,
         to: Option<DetachDest>,
         cx: &mut Context<Self>,
     ) {
@@ -1744,14 +1755,20 @@ impl MailApp {
                     let done = b.detach_local_attachments_then(
                         &folder,
                         &unique,
-                        &attachments,
+                        &attachments.listed,
+                        &attachments.chosen,
                         &target,
                         &mut |saved| dest.publish(saved),
                     )?;
                     Ok((done, dest.place()))
                 }
                 None => Ok((
-                    b.delete_local_attachments(&folder, &unique, &attachments)?,
+                    b.delete_local_attachments(
+                        &folder,
+                        &unique,
+                        &attachments.listed,
+                        &attachments.chosen,
+                    )?,
                     String::new(),
                 )),
             },

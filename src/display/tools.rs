@@ -934,11 +934,26 @@ impl MailApp {
                 let Some(account) = self.account_of(&m) else {
                     return;
                 };
+                let open = matches!(how, ToolAction::OpenAttachment(_));
                 self.task(
                     cx,
-                    move |b| b.attachment_file(&account, &m, a.part, &a.name),
-                    move |this, result: anyhow::Result<std::path::PathBuf>, cx| match result {
-                        Ok(path) => match how {
+                    move |b| -> anyhow::Result<Result<std::path::PathBuf, Box<Mail>>> {
+                        // A large winmail.dat, only opened when asked: what's
+                        // in it is listed instead.
+                        if open && let Some(listed) = b.open_packed(&account, &m, a.part)? {
+                            return Ok(Err(Box::new(listed)));
+                        }
+                        Ok(Ok(b.attachment_file(&account, &m, a.part, &a.name)?))
+                    },
+                    move |this, result, cx| match result {
+                        Ok(Err(mut listed)) => {
+                            if let Some(at) = this.messages.position(&listed.id) {
+                                listed.unread = this.messages.entries()[at].unread();
+                                this.messages.set(at, (*listed).into());
+                                cx.notify();
+                            }
+                        }
+                        Ok(Ok(path)) => match how {
                             ToolAction::QuickLook(_) => quick_look(&path),
                             ToolAction::RevealAttachment(_) => cx.reveal_path(&path),
                             // A program or script from an email isn't run
