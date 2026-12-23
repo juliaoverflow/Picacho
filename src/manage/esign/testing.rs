@@ -5,12 +5,12 @@ use super::lists::Lists;
 use super::read::Attached;
 use super::trusted_list::{Journal, LOTL_URL, Signers};
 use super::xml::{ATTACHMENT, DSIG, parse};
-use super::{DocumentSignature, MAX_EVIDENCE, Report, Sources, examine};
+use super::{DocumentSignature, Report, Sources, examine};
+use crate::manage::smime::budget::Budget;
 use crate::manage::smime::revocation::{CrlCache, FakeFetcher};
 use crate::manage::smime::testing::{Kind, Party, sha256};
 use base64::Engine as _;
 use openssl::x509::X509;
-use std::cell::Cell;
 
 pub(super) fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -22,7 +22,7 @@ const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 /// The exclusive canonical form of the element of `text` with this id, or
 /// of all of it, signatures left out but from their own SignedInfo.
 fn canonical(text: &str, id: Option<&str>) -> Vec<u8> {
-    let doc = parse(text, ATTACHMENT).unwrap();
+    let doc = parse(text, ATTACHMENT, &Budget::new()).unwrap();
     let node = match id {
         Some(id) => doc
             .descendants()
@@ -37,7 +37,7 @@ fn canonical(text: &str, id: Option<&str>) -> Vec<u8> {
         &Method::of(EXCLUSIVE, None).unwrap(),
         &skip,
         &mut out,
-        &mut { usize::MAX },
+        &Budget::new(),
     )
     .unwrap();
     out
@@ -116,6 +116,12 @@ pub(super) fn agreement(who: &Party, certificates: &[&X509]) -> String {
 pub(super) fn xades(who: &Party, certificates: &[&X509]) -> String {
     let text = "<Agreement><Text>Agreed.</Text>{}</Agreement>";
     signature(text, None, who, certificates, true)
+}
+
+/// The same over the element with the id `of` in `text`, put where it says
+/// `{}`.
+pub(super) fn xades_of(text: &str, of: &str, who: &Party, certificates: &[&X509]) -> String {
+    signature(text, Some(of), who, certificates, true)
 }
 
 /// Adds an unsigned property at the end of those `file` has.
@@ -254,8 +260,19 @@ impl World {
 
     /// The same of a file of any kind.
     pub fn ask_of(&self, name: &str, file: &[u8], now: i64) -> Report {
-        let files = [Attached::new(name, "", || Some(file.to_vec()))];
+        let files = [Attached::whole(name, || Some(file.to_vec()))];
         self.sources(now, |sources| examine(&files, 0, sources).unwrap())
+    }
+
+    /// The same, `None` where it isn't signed.
+    pub fn look(&self, name: &str, file: &[u8], now: i64) -> Option<Report> {
+        let files = [Attached::whole(name, || Some(file.to_vec()))];
+        self.sources(now, |sources| examine(&files, 0, sources))
+    }
+
+    /// The report on the first of several attachments together.
+    pub fn report(&self, files: &[Attached<'_>], now: i64) -> Option<Report> {
+        self.sources(now, |sources| examine(files, 0, sources))
     }
 
     /// The first signature of each of several attachments together.
@@ -267,7 +284,18 @@ impl World {
         })
     }
 
+    /// What is said of `found` where judging it may take `budget`.
+    pub fn judged(&self, found: Vec<super::Found>, now: i64, budget: Budget) -> Report {
+        self.sources_with(now, budget, |sources| {
+            Report::of(std::sync::Arc::new(found), None, sources)
+        })
+    }
+
     fn sources<T>(&self, now: i64, then: impl FnOnce(&Sources<'_>) -> T) -> T {
+        self.sources_with(now, Budget::new(), then)
+    }
+
+    fn sources_with<T>(&self, now: i64, budget: Budget, then: impl FnOnce(&Sources<'_>) -> T) -> T {
         let lists = self.lists();
         then(&Sources {
             lists: &lists,
@@ -278,7 +306,121 @@ impl World {
             added: None,
             fetcher: Some(&self.answers),
             now,
-            work: Cell::new(MAX_EVIDENCE),
+            budget,
         })
     }
+}
+
+/// Where a signature by `pdf_signed` goes in an object.
+pub(super) const SIGNATURE: &str = "{signature}";
+const GAP: usize = 8_000;
+
+/// A PDF with these objects, by hand: `trailer` is more of its trailer.
+pub(super) fn pdf(objects: &[(u32, Vec<u8>)], trailer: &str) -> Vec<u8> {
+    pdf_written(b"%PDF-1.7\n", objects, trailer)
+}
+
+/// `file` added to at its end (ISO 32000-1 §7.5.6).
+pub(super) fn pdf_more(file: &[u8], objects: &[(u32, Vec<u8>)], trailer: &str) -> Vec<u8> {
+    let at = memchr::memmem::rfind(file, b"startxref").unwrap();
+    let last: String = String::from_utf8_lossy(file.get(at + 10..).unwrap_or_default())
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    pdf_written(file, objects, &format!("/Prev {last}{trailer}"))
+}
+
+fn pdf_written(before: &[u8], objects: &[(u32, Vec<u8>)], trailer: &str) -> Vec<u8> {
+    let mut out = before.to_vec();
+    let mut table = String::from("xref\n");
+    for (number, object) in objects {
+        table += &format!("{number} 1\n{:010} 00000 n \n", out.len());
+        out.extend(format!("{number} 0 obj").bytes());
+        out.extend(object);
+        out.extend(b"\nendobj\n");
+    }
+    let at = out.len();
+    out.extend(
+        format!("{table}trailer<</Size 1000/Root 1 0 R{trailer}>>\nstartxref\n{at}\n%%EOF\n")
+            .bytes(),
+    );
+    out
+}
+
+/// `text` as an object.
+pub(super) fn object(number: u32, text: &str) -> (u32, Vec<u8>) {
+    (number, text.as_bytes().to_vec())
+}
+
+/// Objects where one says `SIGNATURE`, for `pdf` or `pdf_more`.
+pub(super) fn unsigned(objects: &[(u32, &str)]) -> Vec<(u32, Vec<u8>)> {
+    let entries = format!(
+        "/Type/Sig/Filter/Adobe.PPKLite/SubFilter/ETSI.CAdES.detached/ByteRange[0 0000000000 0000000000 0000000000]/Contents<{}>",
+        "0".repeat(GAP)
+    );
+    objects
+        .iter()
+        .map(|(n, o)| object(*n, &o.replace(SIGNATURE, &entries)))
+        .collect()
+}
+
+/// Signs `file`, whose last signature isn't made yet (`unsigned`).
+pub(super) fn pdf_signed(mut file: Vec<u8>, who: &Party) -> Vec<u8> {
+    let zeros = format!("<{}>", "0".repeat(GAP));
+    let open = memchr::memmem::rfind(&file, zeros.as_bytes()).unwrap();
+    let resume = open + zeros.len();
+    let range = format!("[0 {open:010} {resume:010} {:010}]", file.len() - resume);
+    let at = memchr::memmem::rfind(&file[..open], b"[0 0000000000").unwrap();
+    file[at..at + range.len()].copy_from_slice(range.as_bytes());
+    let signed = [&file[..open], &file[resume..]].concat();
+    let hex: String = who
+        .detached(&signed, false)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    file[open + 1..open + 1 + hex.len()].copy_from_slice(hex.as_bytes());
+    file
+}
+
+/// A page of text with a form, signed by `who` in a field that shows
+/// nothing. Objects: 1 catalog, 2 pages, 3 page, 4 its content, 5 form,
+/// 6 field, 7 signature; `more` are put in their place or added.
+pub(super) fn pdf_agreement(who: &Party, more: &[(u32, &str)]) -> Vec<u8> {
+    let plain = [
+        (1, "<</Type/Catalog/Pages 2 0 R/AcroForm 5 0 R>>"),
+        (2, "<</Type/Pages/Kids[3 0 R]/Count 1>>"),
+        (
+            3,
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Annots[6 0 R]>>",
+        ),
+        (4, "<</Length 9>>stream\nBT (a) ET\nendstream"),
+        (5, "<</Fields[6 0 R]/SigFlags 3>>"),
+        (
+            6,
+            "<</Type/Annot/Subtype/Widget/FT/Sig/T(Ana)/Rect[0 0 0 0]/P 3 0 R/V 7 0 R>>",
+        ),
+        (7, "<<{signature}>>"),
+    ];
+    let mut objects: Vec<(u32, &str)> = plain
+        .into_iter()
+        .map(|(n, o)| (n, more.iter().find(|(m, _)| *m == n).map_or(o, |(_, m)| *m)))
+        .collect();
+    objects.extend(more.iter().filter(|(m, _)| *m > 7));
+    pdf_signed(pdf(&unsigned(&objects), ""), who)
+}
+
+/// `file` (`pdf_agreement`) signed again by `who`, in field 20 with these
+/// entries and the signature 21.
+pub(super) fn pdf_signed_again(file: &[u8], who: &Party, field: &str) -> Vec<u8> {
+    let field = format!("<<{field}/FT/Sig/T(Bo)/V 21 0 R/P 3 0 R>>");
+    let objects = [
+        (
+            3,
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Annots[6 0 R 20 0 R]>>",
+        ),
+        (5, "<</Fields[6 0 R 20 0 R]/SigFlags 3>>"),
+        (20, field.as_str()),
+        (21, "<<{signature}>>"),
+    ];
+    pdf_signed(pdf_more(file, &unsigned(&objects), ""), who)
 }

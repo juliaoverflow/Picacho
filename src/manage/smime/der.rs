@@ -7,6 +7,8 @@
 //! with `Error::Indefinite`; smime.rs first has OpenSSL parse the message
 //! and write it back as DER, which turns BER into DER.
 
+use super::budget::Budget;
+
 /// How deep constructed values may nest. CMS SignedData with certificates
 /// reaches about a dozen levels; past this, the input is hostile.
 pub(super) const MAX_DEPTH: usize = 32;
@@ -33,6 +35,8 @@ pub(super) enum Error {
     NotConstructed,
     /// Bytes after the value that should have been the last.
     Trailing,
+    /// More signers, certificates or lists than `MAX_ELEMENTS`.
+    TooMany,
 }
 
 impl std::fmt::Display for Error {
@@ -48,6 +52,7 @@ impl std::fmt::Display for Error {
             }
             Self::NotConstructed => write!(f, "a primitive DER value has no children"),
             Self::Trailing => write!(f, "bytes follow the last DER value"),
+            Self::TooMany => write!(f, "a SignedData carries too many values"),
         }
     }
 }
@@ -250,6 +255,75 @@ pub(super) fn content_info(input: &[u8]) -> Result<(&[u8], Tlv<'_>), Error> {
     Ok((oid, content))
 }
 
+/// The most signers of a SignedData, and certificates and lists each.
+const MAX_ELEMENTS: usize = 10_000;
+
+/// What OpenSSL takes for one element, about.
+const ELEMENT: usize = 64;
+
+/// Goes through the elements of the BER value `input` begins with, spending
+/// from `budget` what parsing them will take: two bytes can be an element,
+/// and an element is a dozen times that in memory. How long the value is;
+/// `None` where it isn't one, or is too much.
+pub(super) fn affordable(input: &[u8], budget: &Budget) -> Option<usize> {
+    /// How deep values nest: OpenSSL's own limit.
+    const DEEPEST: usize = 30;
+    let mut at = 0;
+    // Where each value open ends; `None` where its end is marked (X.690
+    // §8.1.3.6).
+    let mut open: Vec<Option<usize>> = Vec::new();
+    loop {
+        budget.step()?;
+        budget.hold(ELEMENT)?;
+        let tag = *input.get(at)?;
+        at += 1;
+        if tag & 0x1f == 0x1f {
+            let more = input
+                .get(at..)?
+                .iter()
+                .take(5)
+                .position(|b| b & 0x80 == 0)?;
+            at += more + 1;
+        }
+        let first = *input.get(at)?;
+        at += 1;
+        let length = match first {
+            0x80 => None,
+            0..0x80 => Some(usize::from(first)),
+            _ => {
+                let count = usize::from(first & 0x7f);
+                let digits = input.get(at..at + count).filter(|d| d.len() <= 8)?;
+                at += count;
+                Some(digits.iter().fold(0, |n, d| n << 8 | usize::from(*d)))
+            }
+        };
+        let end = match length {
+            Some(length) => Some(at.checked_add(length).filter(|e| *e <= input.len())?),
+            None => None,
+        };
+        if tag == 0 && end == Some(at) && open.last() == Some(&None) {
+            open.pop();
+        } else if tag & CONSTRUCTED != 0 {
+            open.push(end);
+            if open.len() > DEEPEST {
+                return None;
+            }
+        } else {
+            at = end?;
+        }
+        while let Some(&Some(end)) = open.last() {
+            if at < end {
+                break;
+            }
+            (at == end).then_some(())?;
+            open.pop();
+        }
+        if open.is_empty() {
+            return Some(at);
+        }
+    }
+}
+
 /// RFC 5652 §5.1: a SignedData, its fields kept as their raw encodings.
 pub(super) struct SignedData<'a> {
     version: Tlv<'a>,
@@ -280,6 +354,9 @@ impl<'a> SignedData<'a> {
         fields.finish()?;
         let mut signer_infos = Vec::new();
         while !signers.is_empty() {
+            if signer_infos.len() == MAX_ELEMENTS {
+                return Err(Error::TooMany);
+            }
             signer_infos.push(signers.read_tag(SEQUENCE)?);
         }
         Ok(Self {
@@ -330,6 +407,9 @@ impl<'a> SignedData<'a> {
             if let Some(set) = set {
                 let mut choices = set.children()?;
                 while !choices.is_empty() {
+                    if out.len() == MAX_ELEMENTS {
+                        return Err(Error::TooMany);
+                    }
                     out.push(choices.read()?);
                 }
             }

@@ -35,7 +35,7 @@ fn lotl() -> List {
 /// signature, which any change breaks.
 fn edited(edit: &dyn Fn(&str) -> String) -> List {
     let text = edit(&String::from_utf8(fixture("lists/ee.xml")).unwrap());
-    let doc = xml::parse(&text, TRUSTED_LIST).unwrap();
+    let doc = xml::parse(&text, TRUSTED_LIST, &Budget::new()).unwrap();
     List::read(doc.root_element(), cert("lotl")).unwrap()
 }
 
@@ -372,6 +372,11 @@ fn a_qualified_timestamping_service_is_found() {
 /// states of it, the newest first: a status, since when, whether it is for
 /// signatures, and qualifiers for certificates that sign.
 fn listing(ca: &X509, states: &[(&str, &str, bool, &[&str])], next: &str) -> List {
+    listing_for("CA/QC", ca, states, next)
+}
+
+/// The same of a service of this type.
+fn listing_for(kind: &str, ca: &X509, states: &[(&str, &str, bool, &[&str])], next: &str) -> List {
     use base64::Engine as _;
     let state = |(status, since, signs, qualifiers): &(&str, &str, bool, &[&str])| {
         let purpose = if *signs {
@@ -401,16 +406,16 @@ fn listing(ca: &X509, states: &[(&str, &str, bool, &[&str])], next: &str) -> Lis
         .iter()
         .map(|s| {
             format!(
-                "<ServiceHistoryInstance><ServiceTypeIdentifier>{SERVICE}CA/QC</ServiceTypeIdentifier>{}</ServiceHistoryInstance>",
+                "<ServiceHistoryInstance><ServiceTypeIdentifier>{SERVICE}{kind}</ServiceTypeIdentifier>{}</ServiceHistoryInstance>",
                 state(s)
             )
         })
         .collect();
     let text = format!(
-        "<TrustServiceStatusList xmlns=\"{TSL}\"><SchemeInformation><TSLSequenceNumber>1</TSLSequenceNumber><SchemeTerritory>EE</SchemeTerritory><ListIssueDateTime>2020-12-31T22:59:59Z</ListIssueDateTime>{next}</SchemeInformation><TrustServiceProviderList><TrustServiceProvider><TSPInformation><TSPName><Name xml:lang=\"en\">Picacho Tests</Name></TSPName></TSPInformation><TSPServices><TSPService><ServiceInformation><ServiceTypeIdentifier>{SERVICE}CA/QC</ServiceTypeIdentifier><ServiceDigitalIdentity><DigitalId><X509Certificate>{encoded}</X509Certificate></DigitalId></ServiceDigitalIdentity>{}</ServiceInformation><ServiceHistory>{history}</ServiceHistory></TSPService></TSPServices></TrustServiceProvider></TrustServiceProviderList></TrustServiceStatusList>",
+        "<TrustServiceStatusList xmlns=\"{TSL}\"><SchemeInformation><TSLSequenceNumber>1</TSLSequenceNumber><SchemeTerritory>EE</SchemeTerritory><ListIssueDateTime>2020-12-31T22:59:59Z</ListIssueDateTime>{next}</SchemeInformation><TrustServiceProviderList><TrustServiceProvider><TSPInformation><TSPName><Name xml:lang=\"en\">Picacho Tests</Name></TSPName></TSPInformation><TSPServices><TSPService><ServiceInformation><ServiceTypeIdentifier>{SERVICE}{kind}</ServiceTypeIdentifier><ServiceDigitalIdentity><DigitalId><X509Certificate>{encoded}</X509Certificate></DigitalId></ServiceDigitalIdentity>{}</ServiceInformation><ServiceHistory>{history}</ServiceHistory></TSPService></TSPServices></TrustServiceProvider></TrustServiceProviderList></TrustServiceStatusList>",
         state(&states[0])
     );
-    let doc = xml::parse(&text, TRUSTED_LIST).unwrap();
+    let doc = xml::parse(&text, TRUSTED_LIST, &Budget::new()).unwrap();
     List::read(doc.root_element(), cert("lotl")).unwrap()
 }
 
@@ -571,6 +576,24 @@ fn a_closed_list_speaks_of_its_own_time() {
     assert!(!listing(&ca.certificate, &states, "").current(SIGNED));
     let due = "<NextUpdate><dateTime>2021-06-01T00:00:00Z</dateTime></NextUpdate>";
     assert!(!listing(&ca.certificate, &states, due).current(SIGNED));
+}
+
+/// Nor of a timestamp from after it, by a service it names or one that
+/// service issued.
+#[test]
+fn a_closed_list_vouches_for_no_later_timestamp() {
+    let ca = authority();
+    let states: [(&str, &str, bool, &[&str]); 1] = [("granted", "2016-07-01", true, &[])];
+    let list = |next: &str| listing_for("TSA/QTST", &ca.certificate, &states, next);
+    let clock = dated(&ca, vec![]);
+    for certificate in [&clock, &ca.certificate] {
+        let at = |list: &List, at| list.timestamps(certificate, &[], at).is_some();
+        let due = "<NextUpdate><dateTime>2090-01-01T00:00:00Z</dateTime></NextUpdate>";
+        assert!(at(&list(due), SIGNED));
+        let closed = list("<NextUpdate/>");
+        assert!(at(&closed, REGULATION));
+        assert!(!at(&closed, SIGNED));
+    }
 }
 
 /// The Journal notice known here is reached from the one before it, of

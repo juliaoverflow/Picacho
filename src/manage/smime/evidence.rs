@@ -3,6 +3,7 @@
 //! one certificate and when they said it. What is made of it, and whether
 //! it is known to be from before a key could be misused, is
 //! `manage::esign::proof`'s to say.
+use super::budget::Budget;
 use super::der::{self, Tlv};
 use super::revocation::{self, RevocationFetcher, Scope};
 use openssl::hash::MessageDigest;
@@ -15,8 +16,10 @@ pub(crate) const SLACK: i64 = 5 * 60;
 /// How long an OCSP answer counts, whatever it says, as for one just asked
 /// for (`revocation::ocsp_status`).
 const OCSP_MAX_AGE: i64 = 7 * 86_400;
-/// The most of a file's certificates tried as an OCSP answer's signer.
+/// The most of a file's certificates tried as an OCSP answer's signer, and
+/// certificates one answer is about.
 const MAX_RESPONDERS: usize = 64;
+const MAX_SINGLES: usize = 64;
 
 /// 1.3.6.1.5.5.7.48.1.1: id-pkix-ocsp-basic.
 const OCSP_BASIC: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01];
@@ -30,6 +33,16 @@ pub(crate) enum Answer {
     List(Arc<X509Crl>, usize),
     /// An OCSPResponse's DER.
     Ocsp(Arc<[u8]>),
+}
+
+/// Where an answer is from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// Its issuer's address, just asked, or asked before and kept.
+    Issuer,
+    /// A stranger's file or mail: one signed with SHA-1 could be made by
+    /// anyone with the means.
+    File,
 }
 
 /// What an answer says of a certificate, once it is known to be from its
@@ -48,7 +61,8 @@ pub(crate) struct Word {
 }
 
 impl Answer {
-    pub fn list(der: &[u8]) -> Option<Self> {
+    pub fn list(der: &[u8], budget: &Budget) -> Option<Self> {
+        budget.parse(der.len())?;
         Some(Self::List(
             Arc::new(X509Crl::from_der(der).ok()?),
             der.len(),
@@ -60,7 +74,8 @@ impl Answer {
     }
     /// An OCSPResponse, or the BasicOCSPResponse in one, as older files
     /// keep them.
-    pub fn ocsp(bytes: &[u8]) -> Option<Self> {
+    pub fn ocsp(bytes: &[u8], budget: &Budget) -> Option<Self> {
+        budget.parse(bytes.len())?;
         let response = der::single(bytes).ok()?;
         let whole = response.children().ok()?.peek_tag() == Some(ENUMERATED);
         if whole {
@@ -94,10 +109,10 @@ impl Answer {
     /// What it says of `cert`, `issuer`'s; nothing where it isn't signed
     /// by who may, isn't about `cert`, or can't be told to be. `carried`
     /// may have the certificate of who signed it.
-    pub fn words(&self, cert: &X509, issuer: &X509, carried: &[X509]) -> Vec<Word> {
+    pub fn words(&self, cert: &X509, issuer: &X509, carried: &[X509], from: Origin) -> Vec<Word> {
         match self {
-            Self::List(list, _) => of_list(cert, issuer, list).into_iter().collect(),
-            Self::Ocsp(answer) => of_ocsp(cert, issuer, answer, carried).unwrap_or_default(),
+            Self::List(list, _) => of_list(cert, issuer, list, from).into_iter().collect(),
+            Self::Ocsp(answer) => of_ocsp(cert, issuer, answer, carried, from).unwrap_or_default(),
         }
     }
 }
@@ -131,9 +146,9 @@ fn signed_with<'a>(signed: &Tlv<'a>) -> Option<&'a [u8]> {
     Some(algorithm.read_tag(der::OID).ok()?.value)
 }
 
-fn of_list(cert: &X509, issuer: &X509, list: &X509Crl) -> Option<Word> {
+fn of_list(cert: &X509, issuer: &X509, list: &X509Crl, from: Origin) -> Option<Word> {
     let der = list.to_der().ok()?;
-    if weak_signature(signed_with(&der::single(&der).ok()?)?)
+    if (from == Origin::File && weak_signature(signed_with(&der::single(&der).ok()?)?))
         || !revocation::issued_by(list, issuer)
     {
         return None;
@@ -181,8 +196,14 @@ pub(super) fn list_reaches(cert: &X509Ref, list: &openssl::x509::X509CrlRef) -> 
 
 /// The same for an OCSP answer that says `cert` is good.
 pub(super) fn answer_reaches(cert: &X509Ref, issuer: &X509Ref, answer: &[u8]) -> bool {
-    of_ocsp(&cert.to_owned(), &issuer.to_owned(), answer, &[])
-        .is_some_and(|words| words.iter().any(|w| w.revoked.is_none()))
+    of_ocsp(
+        &cert.to_owned(),
+        &issuer.to_owned(),
+        answer,
+        &[],
+        Origin::Issuer,
+    )
+    .is_some_and(|words| words.iter().any(|w| w.revoked.is_none()))
 }
 
 /// A list's expiredCertsOnCRL (2.5.29.60): it still names certificates
@@ -226,7 +247,13 @@ fn names(id: &Tlv<'_>, cert: &X509Ref, issuer: &X509Ref) -> Option<bool> {
     )
 }
 
-fn of_ocsp(cert: &X509, issuer: &X509, answer: &[u8], carried: &[X509]) -> Option<Vec<Word>> {
+fn of_ocsp(
+    cert: &X509,
+    issuer: &X509,
+    answer: &[u8],
+    carried: &[X509],
+    from: Origin,
+) -> Option<Vec<Word>> {
     let mut response = der::single(answer).ok()?.children().ok()?;
     if response.read_tag(ENUMERATED).ok()?.value != [0] {
         return None;
@@ -237,7 +264,7 @@ fn of_ocsp(cert: &X509, issuer: &X509, answer: &[u8], carried: &[X509]) -> Optio
         return None;
     }
     let basic = der::single(bytes.read_tag(der::OCTET_STRING).ok()?.value).ok()?;
-    if weak_signature(signed_with(&basic)?) {
+    if from == Origin::File && weak_signature(signed_with(&basic)?) {
         return None;
     }
     // §4.2.1: ResponseData.
@@ -266,7 +293,10 @@ fn of_ocsp(cert: &X509, issuer: &X509, answer: &[u8], carried: &[X509]) -> Optio
 
     let ended = unix(cert.not_after())?;
     let mut out = Vec::new();
-    while !singles.is_empty() {
+    for _ in 0..MAX_SINGLES {
+        if singles.is_empty() {
+            break;
+        }
         let mut single = singles.read_tag(der::SEQUENCE).ok()?.children().ok()?;
         let id = single.read_tag(der::SEQUENCE).ok()?;
         let status = single.read().ok()?;
@@ -380,7 +410,9 @@ impl RevocationFetcher for Recorder<'_> {
     }
     fn post_ocsp(&self, url: &str, der: &[u8]) -> anyhow::Result<Vec<u8>> {
         let bytes = self.inner.post_ocsp(url, der)?;
-        self.heard.borrow_mut().extend(Answer::ocsp(&bytes));
+        self.heard
+            .borrow_mut()
+            .extend(Answer::ocsp(&bytes, &Budget::new()));
         Ok(bytes)
     }
 }
@@ -393,7 +425,7 @@ pub(crate) const MAX_STAMPS: usize = 64;
 /// The most lists and answers, and certificates, one signature's file may
 /// carry.
 const MAX_ANSWERS: usize = 256;
-const MAX_CERTIFICATES: usize = 512;
+const MAX_CERTIFICATES: usize = 128;
 
 /// What a signature carries to be checked with later: timestamps, and the
 /// certificates, lists and answers they show were there.
@@ -440,6 +472,15 @@ impl Evidence {
     }
     pub fn certificate(&mut self, certificate: X509, within: Stamps) {
         if self.certificates.len() < MAX_CERTIFICATES {
+            self.certificates.push((certificate, within));
+        }
+    }
+    /// `certificate`, from its DER.
+    pub fn encoded(&mut self, der: &[u8], within: Stamps, budget: &Budget) {
+        if self.certificates.len() < MAX_CERTIFICATES
+            && budget.parse(der.len()).is_some()
+            && let Ok(certificate) = X509::from_der(der)
+        {
             self.certificates.push((certificate, within));
         }
     }

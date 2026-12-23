@@ -1,0 +1,62 @@
+Contract 1.txt.p7s: Bo Whole Good
+Contract 1.txt.xades: Bo Whole Good
+Contract.txt.p7m: Bo Whole Good; Ana Whole 
+Contract.txt.p7m.p7m: Bo Whole Good; Bo Whole Good; Ana Whole 
+cades-lt.txt.p7m: Ana Whole vouched proven GoodThen Signature
+cades-lta.txt.p7m: Ana Whole vouched proven GoodThen Signature
+certified-1-commented.pdf: Bo AddedTo Good
+certified-1-filled.pdf: Bo AddedTo Good
+certified-1-stamped.pdf: Bo AddedTo proven Good
+certified-2-commented.pdf: Bo AddedTo Good
+certified-2-filled.pdf: Bo AddedTo Good
+certified-2-stamped.pdf: Bo AddedTo proven Good
+certified-3-commented.pdf: Bo AddedTo Good
+certified-3-filled.pdf: Bo AddedTo Good
+certified-3-stamped.pdf: Bo AddedTo proven Good
+document-timestamp.pdf: Ana AddedTo vouched Revoked
+enveloped-c14n.xml: Ana Whole vouched Revoked
+enveloped-c14n11.xml: Seal Whole Good
+enveloped-pss.xml: Ana Whole vouched Revoked
+enveloped.xml: Ana Whole vouched Revoked
+enveloping-base64.xml: Ana Whole vouched Revoked
+enveloping.xml: Ana Whole vouched Revoked
+extended-cades-lta.asice: Ana Whole vouched proven GoodThen Signature
+extended-cades.asice: Ana Whole vouched proven GoodThen Signature
+extended-changed.asice: Altered
+extended-more.asice: Bo Part Good
+extended-xades-lta.asice: Ana Whole vouched proven GoodThen Signature
+extended-xades.asice: Bo Whole Good
+form-commented.pdf: Bo AddedTo Good
+form-filled.pdf: Bo AddedTo Good
+form-redefined.pdf: Bo AddedTo Good
+form-rewritten.pdf: Bo AddedTo Good
+form-script.pdf: Bo AddedTo Good
+form-signed-filled.pdf: Bo AddedTo Good; Bo AddedTo Good
+form.pdf: Bo Whole Good
+locked-filled.pdf: Bo AddedTo Good
+made-after.xml: Made Ana Whole proven GoodThen
+made-again.pdf: Made Ana AddedTo ; Made Bo Whole 
+made-before.xml: Made Ana Whole proven
+made-ended.xml: Made Ana Whole 
+made-timeless.xml: Made Ana Whole 
+made.pdf: Made Ana Whole 
+other-certificate-named.xml: Unchecked(Damaged)
+pades-lt.pdf: Ana AddedTo vouched proven GoodThen Signature
+pades-lta-ended.pdf: Ana AddedTo vouched proven
+pades-lta.pdf: Ana AddedTo vouched proven GoodThen Signature
+pades-revoked-before.pdf: Ana AddedTo vouched proven Revoked
+pades-revoked-later.pdf: Ana AddedTo vouched proven RevokedLater(1622851200) Signature
+pades-timestamp.pdf: Ana Whole vouched Revoked
+pades.pdf: Ana Whole vouched Revoked
+part-exclusive.xml: Ana Part vouched Revoked
+part-inclusive.xml: Ana Part vouched Revoked
+pkcs7.pdf: Plain Whole Good
+plain-dsig.xml: Plain Whole Good
+sha1.xml: Unchecked(Weak)
+simple-cades.asics: Bo Whole Good
+simple-xades.asics: Bo Whole Good
+stranger.xml: Stranger Whole 
+two-signers.pdf: Ana AddedTo vouched Revoked; Seal Whole Good
+two-signers.xml: Ana Whole vouched Revoked; Seal Whole Good
+xades-lt.xml: Ana Whole vouched proven
+xades-lta.xml: Ana Whole vouched proven GoodThen Signature

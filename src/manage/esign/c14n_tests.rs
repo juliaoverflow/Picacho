@@ -1,16 +1,20 @@
 use super::super::xml::{ATTACHMENT, parse};
 use super::{Method, bytes, write};
+use crate::manage::smime::budget::Budget;
 
 const C14N: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const C14N11: &str = "http://www.w3.org/2006/12/xml-c14n11";
 const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
 fn document(xml: &str, uri: &str) -> String {
-    let doc = parse(xml, ATTACHMENT).unwrap();
+    let doc = parse(xml, ATTACHMENT, &Budget::new()).unwrap();
     String::from_utf8(
-        bytes(doc.root(), &Method::of(uri, None).unwrap(), &mut {
-            usize::MAX
-        })
+        bytes(
+            doc.root(),
+            &Method::of(uri, None).unwrap(),
+            usize::MAX,
+            &Budget::new(),
+        )
         .unwrap(),
     )
     .unwrap()
@@ -18,12 +22,17 @@ fn document(xml: &str, uri: &str) -> String {
 
 /// The element with this local name, on its own.
 fn element(xml: &str, name: &str, uri: &str, list: Option<&str>) -> std::io::Result<String> {
-    let doc = parse(xml, ATTACHMENT).unwrap();
+    let doc = parse(xml, ATTACHMENT, &Budget::new()).unwrap();
     let node = doc
         .descendants()
         .find(|n| n.tag_name().name() == name)
         .unwrap();
-    let out = bytes(node, &Method::of(uri, list).unwrap(), &mut { usize::MAX })?;
+    let out = bytes(
+        node,
+        &Method::of(uri, list).unwrap(),
+        usize::MAX,
+        &Budget::new(),
+    )?;
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -162,10 +171,10 @@ fn libxml2_writes_the_same() {
         document(xml, &with_comments(EXCLUSIVE)),
         fixture!("mixed.exclusive-comments")
     );
-    let doc = parse(xml, ATTACHMENT).unwrap();
+    let doc = parse(xml, ATTACHMENT, &Budget::new()).unwrap();
     let method = Method::of(EXCLUSIVE, Some("a unused c")).unwrap();
     assert_eq!(
-        String::from_utf8(bytes(doc.root(), &method, &mut { usize::MAX }).unwrap()).unwrap(),
+        String::from_utf8(bytes(doc.root(), &method, usize::MAX, &Budget::new()).unwrap()).unwrap(),
         fixture!("mixed.exclusive-list")
     );
 }
@@ -197,7 +206,7 @@ fn what_cant_be_written_right_isnt() {
     // A relative namespace name (Canonical XML §1.3).
     assert!(element("<a xmlns=\"relative\"/>", "a", C14N, None).is_err());
     // Skipped elements leave what is around them.
-    let doc = parse("<a> <b><c/></b> <d/></a>", ATTACHMENT).unwrap();
+    let doc = parse("<a> <b><c/></b> <d/></a>", ATTACHMENT, &Budget::new()).unwrap();
     let mut out = Vec::new();
     let method = Method::of(EXCLUSIVE, None).unwrap();
     write(
@@ -205,7 +214,7 @@ fn what_cant_be_written_right_isnt() {
         &method,
         &|n| n.has_tag_name("b"),
         &mut out,
-        &mut { usize::MAX },
+        &Budget::new(),
     )
     .unwrap();
     assert_eq!(out, b"<a>  <d></d></a>");
@@ -216,10 +225,10 @@ fn what_cant_be_written_right_isnt() {
 /// rather than written out.
 #[test]
 fn a_small_document_cant_become_a_huge_one() {
-    let uri = format!("urn:{}", "x".repeat(100_000));
-    let xml = format!("<r xmlns:a=\"{uri}\">{}</r>", "<a:b/>".repeat(5_000));
+    let uri = format!("urn:{}", "x".repeat(1_000));
+    let xml = format!("<r xmlns:a=\"{uri}\">{}</r>", "<a:b/>".repeat(100_000));
     assert!(xml.len() < 1 << 20);
-    let doc = parse(&xml, ATTACHMENT).unwrap();
+    let doc = parse(&xml, ATTACHMENT, &Budget::new()).unwrap();
     let method = Method::of(EXCLUSIVE, None).unwrap();
     assert!(
         write(
@@ -227,8 +236,28 @@ fn a_small_document_cant_become_a_huge_one() {
             &method,
             &|_| false,
             &mut std::io::sink(),
-            &mut { 16 << 20 }
+            &Budget::of(1_000_000, 16 << 20)
         )
         .is_err()
     );
+}
+
+/// What stays in memory is held to its size, and paid for, as it is
+/// written.
+#[test]
+fn what_is_kept_is_bounded_and_paid_for() {
+    let uri = format!("urn:{}", "x".repeat(1_000));
+    let xml = format!("<r xmlns:a=\"{uri}\">{}</r>", "<a:b/>".repeat(5_000));
+    let doc = parse(&xml, ATTACHMENT, &Budget::new()).unwrap();
+    let method = Method::of(EXCLUSIVE, None).unwrap();
+    let budget = Budget::new();
+    let room = budget.room();
+    let whole = bytes(doc.root(), &method, usize::MAX, &budget).unwrap();
+    assert!(whole.len() > 5_000_000);
+    assert_eq!(room - budget.room(), 2 * whole.len());
+    assert!(bytes(doc.root(), &method, whole.len(), &budget).is_ok());
+    assert!(bytes(doc.root(), &method, whole.len() - 1, &budget).is_err());
+    // Until there is no room.
+    while bytes(doc.root(), &method, usize::MAX, &budget).is_ok() {}
+    assert!(budget.spent() && budget.room() < 2 * whole.len());
 }

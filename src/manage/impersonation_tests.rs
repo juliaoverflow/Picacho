@@ -271,3 +271,26 @@ fn familiar_people_are_read_from_recent_mail() -> anyhow::Result<()> {
     let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
+
+/// Files' names, for telling one attachment from another.
+#[test]
+fn file_names_that_look_the_same_are_told_to() {
+    let name = file_name("Contract 1.pdf");
+    for same in [
+        "contract 1.PDF",
+        "Contract\u{200b} 1.pdf",
+        "Contract\u{a0}1.pdf",
+        "\u{ff23}ontract 1.pdf",
+        "Contract 1.pdf\u{e0020}",
+        "Contract\u{fe0f} 1.pdf",
+    ] {
+        assert!(file_name(same) == name, "{same:?}");
+    }
+    for alike in ["Contr\u{430}ct 1.pdf", "Contract l.pdf"] {
+        let other = file_name(alike);
+        assert!(other.look == name.look && other.text != name.text);
+    }
+    assert!(file_name("Contract 2.pdf").look != name.look);
+    // An accent written one way and the other.
+    assert!(file_name("caf\u{e9}.pdf") == file_name("cafe\u{301}.pdf"));
+}

@@ -138,17 +138,18 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - Files sent from old Macs (AppleDouble, AppleSingle, MacBinary, and BinHex's `.hqx`) show as the file itself, under its own name.
   Their resource fork, which only classic Mac apps used, isn't saved with them.
   A damaged one shows as it was sent.
-- **Signed documents**: a file signed electronically, as European companies and authorities do, says so under its row, with whose signature it is.
-  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is of is attached to the same message.
+- **Signed documents**: a file that seems to be signed electronically, as European companies and authorities do, says so under its row.
+  **Check Signature** reads it and says whose signature it is, or that there is none; **Cancel**, or leaving the message, stops it.
+  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is named after is attached to the same message, and no other has a name that looks like it.
   **Signature Details** lists what was checked, each on its own: whether what was signed is unchanged, whether the signature covers the whole file or which files, who issued the signer's certificate and whether anyone trusted vouches for it, whether it was revoked, when it was signed, and whether it is a qualified signature or seal under eIDAS.
-  For a PDF that was added to after a signature, they say what came after: another signature, data for checking it, filled-in form fields, comments, changed pages, or something Picacho can't tell, and whether the signer had said not to allow it.
-  A certificate that has ended since is still good where the file has timestamps and revocation data that show it was when it signed.
+  A PDF with something added after a signature says so, whatever it is: another signature, a filled-in form, or data for checking it. What's shown may then not be what was signed, and only a last signature with nothing after it covers the whole file.
+  A certificate that has ended since is still good where the file has timestamps, and revocation data from after it was signed, that show it was good then.
   What Picacho didn't check or can't tell says so.
-  Opening mail asks nobody.
+  Checking a signature asks nobody.
   **Check Online**, in the details, asks the certificate's issuer whether it was revoked (which tells it the document was opened) and downloads the EU's trusted lists it needs, which are kept in the cache for a day before they are downloaded again.
   **Open Signed File** opens the file a `.p7m` holds.
   "Signed in the name of" means that nobody trusted here confirms who that is.
-  Files without a signature show nothing. In encrypted mail they are checked once the message is open, without asking for your security key again.
+  Files that don't seem to be signed show nothing. In encrypted mail, checking one may ask for your security key, as opening it does.
   Local Folders doesn't show them.
 - **Voice notes**: an Ogg Opus attachment (`.opus`, or `.ogg`/`.oga` sent as `audio/ogg`) gets a player under its row on Windows, macOS and Linux: **Play** downloads it, draws its waveform and plays it, and a click on the waveform goes there.
   One plays at a time; it stops when another message opens or the app locks. Recordings past 15 minutes play their first 15.

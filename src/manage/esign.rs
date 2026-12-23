@@ -9,42 +9,58 @@
 //! (`Stamp`), and whether it is a qualified signature (`Qualified`). What
 //! can't be told is said to be unknown.
 //!
-//! Reading mail checks what is here, on this device (`Backend::
-//! signed_documents`). Certificates' issuers and the EU's trusted lists are
-//! asked only when the person chooses to (`Backend::check_signed_document`).
+//! Opening mail only looks which files seem to be signed (`Backend::
+//! seem_signed`): they are from strangers, and nothing in them is parsed.
+//! The person has one checked with what is on this device (`Backend::
+//! check_document`), and may then have its certificates' issuers and the
+//! EU's trusted lists asked (`Backend::check_document_online`).
+use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document;
 use crate::manage::smime::evidence::Evidence;
 use crate::manage::smime::revocation::{CrlCache, RevocationFetcher};
 use openssl::x509::X509;
-use std::cell::Cell;
 use std::sync::Arc;
 
 mod asic;
 mod c14n;
 #[cfg(test)]
+mod fourth_review_tests;
+#[cfg(test)]
+mod hostile_tests;
+#[cfg(test)]
 mod later_tests;
 mod lists;
 mod mail;
 #[cfg(test)]
+mod mutation_tests;
+mod names;
+#[cfg(test)]
 mod notice_tests;
 mod online;
 mod pdf;
-mod pdf_changes;
 mod pdf_file;
+#[cfg(test)]
+mod preview_tests;
 mod proof;
 mod read;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
+mod second_review_tests;
+#[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod third_review_tests;
 mod trusted_list;
 mod xades;
 mod xml;
 mod xmldsig;
 
 pub(in crate::manage) use mail::Decrypted;
-pub use mail::worth_checking;
-pub use pdf_changes::Later;
+pub use mail::may_seem_signed;
+pub use names::FileNames;
+
+pub use crate::manage::smime::budget::Cancel;
 
 use lists::Lists;
 use proof::Proof;
@@ -72,6 +88,10 @@ pub enum Unchecked {
     NoCertificate,
     /// It signs files that aren't in this one.
     OtherFiles,
+    /// Reading it takes more than is spent on a file (`Budget`).
+    TooMuch,
+    /// A PDF that other readers may find other objects in.
+    Ambiguous,
 }
 
 /// How much of the file a signature is over.
@@ -79,8 +99,9 @@ pub enum Unchecked {
 pub enum Coverage {
     /// All of it, signatures aside.
     Whole,
-    /// All there was when it was made; this was added since.
-    AddedTo(Later),
+    /// All there was when it was made; something was added since, and what
+    /// shows may not be what was signed.
+    AddedTo,
     /// Some of it.
     Part,
     Unknown,
@@ -208,9 +229,9 @@ pub struct DocumentSignature {
     pub qualified: Qualified,
     /// The files it is of, where they aren't the attachment itself: those
     /// in a container, or another attachment.
-    pub of: Vec<String>,
+    pub of: FileNames,
     /// The files in its container it isn't of.
-    pub leaves: Vec<String>,
+    pub leaves: FileNames,
 }
 
 /// What was read of a document's signatures, before anyone is asked.
@@ -222,11 +243,11 @@ struct Found {
     evidence: Evidence,
     /// The files it is of, where they aren't the attachment itself, and
     /// those with them that it isn't of.
-    of: Vec<String>,
-    leaves: Vec<String>,
+    of: FileNames,
+    leaves: FileNames,
 }
 
-/// A signed document: `None` of these is made for one that isn't.
+/// What was found of a document; one without signatures isn't signed.
 #[derive(Clone)]
 pub struct Report {
     found: Arc<Vec<Found>>,
@@ -256,25 +277,28 @@ struct Sources<'a> {
     added: Option<crate::manage::smime::CrlCheck>,
     fetcher: Option<&'a dyn RevocationFetcher>,
     now: i64,
-    /// How many bytes of the lists and answers in the file are still read
-    /// (`Proof::said`).
-    work: Cell<usize>,
+    /// What judging one document may take.
+    budget: Budget,
 }
-
-/// `Sources::work` for one document.
-const MAX_EVIDENCE: usize = 512 << 20;
 
 /// The report on the attachment at `at`, `None` where it isn't signed.
 #[cfg(test)]
 fn examine(files: &[read::Attached<'_>], at: usize, sources: &Sources<'_>) -> Option<Report> {
-    let read = read::read(files, at);
+    let read = read::read(files, at, &Budget::new());
     (!read.found.is_empty()).then(|| Report::of(Arc::new(read.found), read.holds, sources))
 }
 
 impl Report {
     fn of(found: Arc<Vec<Found>>, holds: Option<String>, sources: &Sources<'_>) -> Self {
+        let assessed = |f: &Found| {
+            // Before and after: each may take long.
+            let judged = sources.budget.clock().map(|()| assess(f, sources));
+            judged
+                .filter(|_| sources.budget.clock().is_some())
+                .unwrap_or_else(|| assess(&Found::unchecked(Unchecked::TooMuch), sources))
+        };
         Self {
-            signatures: found.iter().map(|f| assess(f, sources)).collect(),
+            signatures: found.iter().map(assessed).collect(),
             found,
             holds,
             asked: sources.fetcher.is_some(),
@@ -353,7 +377,7 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         Voucher::Device => chain,
         _ => listed,
     };
-    out.revocation = proof.revocation(vouched.as_deref().unwrap_or_default(), at);
+    out.revocation = proof.revocation(vouched.as_deref().unwrap_or_default(), shown);
     let ended = document::unix(certificate.not_after()).unwrap_or(0);
     out.fault = if !document::signs_documents(certificate) {
         Some(Fault::NotForSigning)
@@ -413,10 +437,7 @@ impl Report {
     pub fn staged(asked: bool) -> Self {
         let ana = DocumentSignature {
             integrity: Integrity::Intact,
-            coverage: Coverage::AddedTo(Later {
-                signatures: true,
-                ..Later::default()
-            }),
+            coverage: Coverage::AddedTo,
             signer: "Ana Kask".into(),
             organization: "Example OÜ".into(),
             issuer: "Example Qualified CA".into(),
@@ -427,8 +448,8 @@ impl Report {
             voucher: Voucher::Nobody,
             revocation: Revocation::NotAsked,
             qualified: Qualified::NotAsked,
-            of: Vec::new(),
-            leaves: Vec::new(),
+            of: FileNames::default(),
+            leaves: FileNames::default(),
         };
         let listed = DocumentSignature {
             voucher: Voucher::List {

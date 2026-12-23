@@ -1,11 +1,12 @@
 //! What a CMS signature carries beside itself (CAdES, ETSI EN 319 122-1
 //! §5.3 to §5.5 and annex A): timestamps, certificates and revocation data,
 //! and which of them its archive timestamps (archive-time-stamp-v3) are of.
+use super::budget::Budget;
 use super::der::{self, SignedData, Tlv};
 use super::document::{self, Timestamp};
 use super::evidence::{Answer, Evidence, Stamps};
 use super::signatures::{self, Info};
-use openssl::x509::X509;
+use std::collections::HashSet;
 
 /// 1.2.840.113549.1.9.16.2: id-aa, PKCS#9's attributes for S/MIME.
 const AA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x02];
@@ -35,6 +36,8 @@ const OCSP_BASIC: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01
 /// The most unsigned attribute values and archive timestamps read.
 const MAX_ATTRIBUTES: usize = 64;
 const MAX_ARCHIVE: usize = 16;
+/// The most hashes in one archive timestamp's index.
+const MAX_INDEXED: usize = 4096;
 
 /// One value of an unsigned attribute.
 struct Attribute<'a> {
@@ -90,15 +93,18 @@ fn unsigned<'a>(signer: &Tlv<'a>) -> Option<Vec<Attribute<'a>>> {
 struct Index {
     old: bool,
     algorithm: Vec<u8>,
-    certificates: Vec<Vec<u8>>,
-    revocation: Vec<Vec<u8>>,
-    attributes: Vec<Vec<u8>>,
+    certificates: Hashes,
+    revocation: Hashes,
+    attributes: Hashes,
 }
+
+type Hashes = HashSet<Vec<u8>>;
 
 impl Index {
     fn read(value: &Tlv<'_>, old: bool) -> Option<Self> {
         let mut fields = value.children().ok()?;
-        let given = items(value).first()?.children().ok()?.read_tag(der::OID);
+        let first = value.children().ok()?.read().ok()?;
+        let given = first.children().ok()?.read_tag(der::OID);
         let algorithm = match given {
             Ok(algorithm) => {
                 fields.read().ok()?;
@@ -108,11 +114,14 @@ impl Index {
             Err(_) => return None,
         }
         .to_vec();
-        let mut hashes = || -> Option<Vec<Vec<u8>>> {
+        let mut hashes = || -> Option<Hashes> {
             let mut each = fields.read_tag(der::SEQUENCE).ok()?.children().ok()?;
-            let mut out = Vec::new();
+            let mut out = Hashes::new();
             while !each.is_empty() {
-                out.push(each.read_tag(der::OCTET_STRING).ok()?.value.to_vec());
+                out.insert(each.read_tag(der::OCTET_STRING).ok()?.value.to_vec());
+                if out.len() > MAX_INDEXED {
+                    return None;
+                }
             }
             Some(out)
         };
@@ -126,11 +135,17 @@ impl Index {
             attributes,
         })
     }
-    fn has(&self, among: &[Vec<u8>], item: &[u8]) -> bool {
-        signatures::digest(&self.algorithm, item).is_some_and(|hash| among.contains(&hash))
+    fn hash(&self, item: &[u8], budget: &Budget) -> Option<Vec<u8>> {
+        budget.step()?;
+        budget.read(item.len())?;
+        signatures::digest(&self.algorithm, item)
     }
-    fn has_attribute(&self, attribute: &Attribute<'_>) -> bool {
-        self.has(&self.attributes, &attribute.indexed(self.old))
+    fn has(&self, among: &Hashes, item: &[u8], budget: &Budget) -> bool {
+        self.hash(item, budget)
+            .is_some_and(|hash| among.contains(&hash))
+    }
+    fn has_attribute(&self, attribute: &Attribute<'_>, budget: &Budget) -> bool {
+        self.has(&self.attributes, &attribute.indexed(self.old), budget)
     }
     /// §5.5.2: one naming what isn't there is invalid.
     fn whole(
@@ -138,20 +153,19 @@ impl Index {
         certificates: &[Tlv<'_>],
         revocation: &[Tlv<'_>],
         attributes: &[Attribute<'_>],
+        budget: &Budget,
     ) -> bool {
-        let all = |named: &[Vec<u8>], there: &mut dyn Iterator<Item = &[u8]>| {
-            let there: Vec<_> = there
-                .filter_map(|item| signatures::digest(&self.algorithm, item))
-                .collect();
-            named.iter().all(|hash| there.contains(hash))
+        let there = |items: &[Tlv<'_>]| -> Hashes {
+            let hashes = items.iter().filter_map(|i| self.hash(i.raw, budget));
+            hashes.collect()
         };
-        all(&self.certificates, &mut certificates.iter().map(|c| c.raw))
-            && all(&self.revocation, &mut revocation.iter().map(|r| r.raw))
-            && self.attributes.iter().all(|hash| {
-                attributes.iter().any(|a| {
-                    signatures::digest(&self.algorithm, &a.indexed(self.old)).as_ref() == Some(hash)
-                })
-            })
+        let attributes: Hashes = attributes
+            .iter()
+            .filter_map(|a| self.hash(&a.indexed(self.old), budget))
+            .collect();
+        self.certificates.is_subset(&there(certificates))
+            && self.revocation.is_subset(&there(revocation))
+            && self.attributes.is_subset(&attributes)
     }
 }
 
@@ -161,7 +175,9 @@ fn archive(
     cms: &SignedData<'_>,
     signer: &Tlv<'_>,
     content: &[u8],
+    budget: &Budget,
 ) -> Option<(Vec<u8>, Index)> {
+    der::affordable(token, budget)?;
     let signed = SignedData::parse(token).ok()?;
     let [stamper] = signed.signer_infos.as_slice() else {
         return None;
@@ -173,7 +189,7 @@ fn archive(
     let value = only.value;
     let index = Index::read(&value, only.kind == OLD_HASH_INDEX)?;
     let mut over = cms.content_type_raw().ok()?.to_vec();
-    over.extend(signatures::digest(&index.algorithm, content)?);
+    over.extend(index.hash(content, budget)?);
     // version, sid, digestAlgorithm, signedAttrs, signatureAlgorithm and
     // signature: all but the unsigned attributes.
     let mut fields = signer.children().ok()?;
@@ -194,6 +210,7 @@ pub(super) fn evidence(
     signer: &Tlv<'_>,
     info: &Info<'_>,
     content: &[u8],
+    budget: &Budget,
 ) -> Evidence {
     let mut out = Evidence::default();
     let (certificates, revocation) = cms.choices().unwrap_or_default();
@@ -202,10 +219,11 @@ pub(super) fn evidence(
     let mut archives: Vec<(usize, Option<(Timestamp, Index)>)> = Vec::new();
     for (i, attribute) in attributes.iter().enumerate() {
         if attribute.kind == ARCHIVE_STAMP && archives.len() < MAX_ARCHIVE {
-            let read = archive(attribute.value.raw, cms, signer, content)
-                .filter(|(_, index)| index.whole(&certificates, &revocation, &attributes))
+            let read = archive(attribute.value.raw, cms, signer, content, budget)
+                .filter(|(_, index)| index.whole(&certificates, &revocation, &attributes, budget))
                 .and_then(|(over, index)| {
-                    Some((document::timestamp(attribute.value.raw, &over)?, index))
+                    let read = document::timestamp(attribute.value.raw, &over, budget)?;
+                    Some((read, index))
                 });
             archives.push((i, read));
         }
@@ -219,7 +237,7 @@ pub(super) fn evidence(
             .map(|(bit, _)| 1 << bit)
             .sum()
     };
-    let over_attribute = |i: usize| over(&|index| index.has_attribute(&attributes[i]));
+    let over_attribute = |i: usize| over(&|index| index.has_attribute(&attributes[i], budget));
     let all = over(&|_| true);
     for (i, read) in &archives {
         out.stamp(read.as_ref().map(|(t, _)| t.clone()), over_attribute(*i));
@@ -227,23 +245,21 @@ pub(super) fn evidence(
     out.signature = all;
 
     for certificate in &certificates {
-        let within = over(&|index| index.has(&index.certificates, certificate.raw));
-        if let Ok(certificate) = X509::from_der(certificate.raw) {
-            out.certificate(certificate, within);
-        }
+        let within = over(&|index| index.has(&index.certificates, certificate.raw, budget));
+        out.encoded(certificate.raw, within, budget);
     }
     for choice in &revocation {
-        let within = over(&|index| index.has(&index.revocation, choice.raw));
-        out.answer(answer(choice), within);
+        let within = over(&|index| index.has(&index.revocation, choice.raw, budget));
+        out.answer(answer(choice, budget), within);
     }
     for (i, attribute) in attributes.iter().enumerate() {
         if attribute.is(SIGNATURE_STAMP) {
-            let read = document::timestamp(attribute.value.raw, info.signature);
+            let read = document::timestamp(attribute.value.raw, info.signature, budget);
             out.signature |= out.stamp(read, over_attribute(i));
         } else if attribute.is(OLD_ARCHIVE_STAMP) {
             out.stamp(None, 0);
         } else {
-            values(attribute, over_attribute(i), &mut out);
+            values(attribute, over_attribute(i), &mut out, budget);
         }
     }
     let adobe = info
@@ -251,90 +267,86 @@ pub(super) fn evidence(
         .as_ref()
         .and_then(|a| signatures::value(a, ADOBE_REVOCATION).ok()?);
     if let Some(adobe) = adobe {
-        revocation_values(&adobe, all, &mut out);
+        revocation_values(&adobe, all, &mut out, budget);
     }
     out
 }
 
 /// The certificates and revocation data in a timestamp token.
-pub(super) fn material(cms: &SignedData<'_>, signer: &Tlv<'_>) -> Evidence {
+pub(super) fn material(cms: &SignedData<'_>, signer: &Tlv<'_>, budget: &Budget) -> Evidence {
     let mut out = Evidence::default();
     let (certificates, revocation) = cms.choices().unwrap_or_default();
     for certificate in certificates {
-        if let Ok(certificate) = X509::from_der(certificate.raw) {
-            out.certificate(certificate, 0);
-        }
+        out.encoded(certificate.raw, 0, budget);
     }
     for choice in &revocation {
-        out.answer(answer(choice), 0);
+        out.answer(answer(choice, budget), 0);
     }
     for attribute in unsigned(signer).unwrap_or_default() {
-        values(&attribute, 0, &mut out);
+        values(&attribute, 0, &mut out, budget);
     }
     out
 }
 
 /// A RevocationInfoChoice (RFC 5652 §10.2.1): a list, or an OCSP answer in
 /// `other`.
-fn answer(choice: &Tlv<'_>) -> Option<Answer> {
+fn answer(choice: &Tlv<'_>, budget: &Budget) -> Option<Answer> {
     if choice.tag == der::SEQUENCE {
-        return Answer::list(choice.raw);
+        return Answer::list(choice.raw, budget);
     }
     let mut other = choice.children().ok()?;
     let kind = other.read_tag(der::OID).ok()?.value;
     let value = other.read().ok()?.raw;
     (kind == OCSP_RESPONSE || kind == OCSP_BASIC)
-        .then(|| Answer::ocsp(value))
+        .then(|| Answer::ocsp(value, budget))
         .flatten()
 }
 
 /// certificate-values and revocation-values (annex A.1).
-fn values(attribute: &Attribute<'_>, within: Stamps, out: &mut Evidence) {
+fn values(attribute: &Attribute<'_>, within: Stamps, out: &mut Evidence, budget: &Budget) {
     if attribute.is(CERTIFICATE_VALUES) {
-        for certificate in items(&attribute.value) {
-            if let Ok(certificate) = X509::from_der(certificate.raw) {
-                out.certificate(certificate, within);
-            }
+        for certificate in items(&attribute.value, budget) {
+            out.encoded(certificate.raw, within, budget);
         }
     } else if attribute.is(REVOCATION_VALUES) {
-        revocation_values(&attribute.value, within, out);
+        revocation_values(&attribute.value, within, out, budget);
     }
 }
 
 /// A RevocationValues or Adobe's RevocationInfoArchival: lists in `[0]`,
 /// OCSP answers in `[1]`.
-fn revocation_values(value: &Tlv<'_>, within: Stamps, out: &mut Evidence) {
-    for field in items(value) {
+fn revocation_values(value: &Tlv<'_>, within: Stamps, out: &mut Evidence, budget: &Budget) {
+    for field in items(value, budget) {
         let Ok(inner) = der::single(field.value) else {
             continue;
         };
-        for item in items(&inner) {
+        for item in items(&inner, budget) {
             match field.tag {
-                der::CONTEXT_0 => out.answer(Answer::list(item.raw), within),
-                der::CONTEXT_1 => out.answer(Answer::ocsp(item.raw), within),
+                der::CONTEXT_0 => out.answer(Answer::list(item.raw, budget), within),
+                der::CONTEXT_1 => out.answer(Answer::ocsp(item.raw, budget), within),
                 _ => {}
             }
         }
     }
     // otherRevVals: OCSPResponses by their OID.
-    let other = items(value).into_iter().find(|f| f.tag == 0xa2);
+    let other = items(value, budget).into_iter().find(|f| f.tag == 0xa2);
     if let Some(other) = other.and_then(|o| der::single(o.value).ok()) {
-        let fields = items(&other);
+        let fields = items(&other, budget);
         if let [kind, answers] = fields.as_slice()
             && kind.value == OCSP_RESPONSE
         {
-            for answer in items(answers) {
-                out.answer(Answer::ocsp(answer.raw), within);
+            for answer in items(answers, budget) {
+                out.answer(Answer::ocsp(answer.raw, budget), within);
             }
         }
     }
 }
 
 /// The values in a constructed one, up to the first that can't be read.
-fn items<'a>(value: &Tlv<'a>) -> Vec<Tlv<'a>> {
+fn items<'a>(value: &Tlv<'a>, budget: &Budget) -> Vec<Tlv<'a>> {
     let mut out = Vec::new();
     if let Ok(mut each) = value.children() {
-        while !each.is_empty() {
+        while !each.is_empty() && budget.step().is_some() {
             let Ok(item) = each.read() else { break };
             out.push(item);
         }

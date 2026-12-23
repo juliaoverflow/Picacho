@@ -3,13 +3,19 @@
 //! lists and OCSP answers a file carries, each taken only from who may say
 //! so and only for a time it is shown to be from.
 //!
+//! Who made a file chose what it carries: an answer from before something
+//! was signed, however fresh then, may be the last one from before the
+//! certificate was revoked. The standard takes it (§5.2.5's freshness);
+//! here one in the file clears a certificate only from when what it signed
+//! is shown to have been there, and shows nothing where that isn't.
+//!
 //! What shows it is a timestamp over it (a proof of existence, §5.6.2.3),
 //! itself judged the same way, the newest first: each may be shown to be
 //! from before its own authority's certificate ended or was revoked by the
 //! one after it.
 use super::{Revocation, Sources, Stamp, named, trusted_list};
 use crate::manage::smime::document;
-use crate::manage::smime::evidence::{Answer, Evidence, Recorder, SLACK, Stamps, Word};
+use crate::manage::smime::evidence::{Answer, Evidence, Origin, Recorder, SLACK, Stamps, Word};
 use crate::manage::smime::no_rev_avail;
 use crate::manage::smime::revocation::{self, RevocationFetcher, Status};
 use openssl::x509::X509;
@@ -24,6 +30,8 @@ const MAX_CHAIN: usize = 8;
 struct Heard {
     word: Word,
     by: i64,
+    /// It came with the file, not from its issuer.
+    carried: bool,
 }
 
 /// What was said of one certificate.
@@ -66,11 +74,14 @@ impl<'a> Proof<'a> {
     /// The earliest any of `stamps` that counts shows what it is over to be
     /// from; now, where none does.
     fn shown(&self, stamps: Stamps) -> i64 {
+        self.proven(stamps).unwrap_or(self.sources.now)
+    }
+    /// The same, `None` where none does.
+    fn proven(&self, stamps: Stamps) -> Option<i64> {
         (0..self.times.len())
             .filter(|i| stamps >> i & 1 == 1)
             .filter_map(|i| self.times[i])
             .min()
-            .unwrap_or(self.sources.now)
     }
 
     /// Judges the timestamps, those over others first (§5.6.3.4 step 5),
@@ -87,6 +98,9 @@ impl<'a> Proof<'a> {
                 .min_by_key(|i| (self.evidence.stamps[*i].within & !judged).count_ones());
             let Some(i) = ready else { break };
             judged |= 1 << i;
+            if self.sources.budget.clock().is_none() {
+                break;
+            }
             let Some(stamp) = self.stamp(i) else {
                 continue;
             };
@@ -108,7 +122,8 @@ impl<'a> Proof<'a> {
         let found = kept.read.as_ref()?;
         let sources = self.sources;
         let certificate = &found.certificate;
-        let shown = self.shown(kept.within);
+        let proven = self.proven(kept.within);
+        let shown = proven.unwrap_or(sources.now);
         let list = trusted_list::country_of_subject(certificate).and_then(|c| {
             sources
                 .lists
@@ -134,11 +149,12 @@ impl<'a> Proof<'a> {
             && match chain.as_deref() {
                 None => false,
                 Some(chain) if document::weak(certificate, chain) => false,
+                // Once it has ended, whoever has its key may make one that says
+                // it is from before.
+                Some(_) if !document::valid_at(certificate, shown) => false,
+                // This device trusts it as it is.
                 Some(chain) => {
-                    itself
-                        || (document::valid_at(certificate, shown)
-                            // This device trusts it as it is.
-                            && (chain.len() == 1 || self.revocation(chain, shown).settled()))
+                    itself || chain.len() == 1 || self.revocation(chain, proven).settled()
                 }
             };
         Some(Stamp {
@@ -149,14 +165,15 @@ impl<'a> Proof<'a> {
     }
 
     /// Whether the certificate `chain` begins with, or an authority above
-    /// it, had been revoked at `at`, when what it signed is shown to be
-    /// from. `chain` is the one that was verified, and ends with the
+    /// it, had been revoked by `proven`, when what it signed is shown to be
+    /// from, else by now. `chain` is the one that was verified, and ends with the
     /// authority trusted, which isn't asked about. Settled only where the
     /// issuer of each one before it said so. Without a chain nobody is
     /// asked: whatever an authority nobody vouches for says of its
     /// certificates is worth nothing.
-    pub fn revocation(&self, chain: &[X509], at: i64) -> Revocation {
+    pub fn revocation(&self, chain: &[X509], proven: Option<i64>) -> Revocation {
         let sources = self.sources;
+        let at = proven.unwrap_or(sources.now);
         let unknown = |why: String| match sources.fetcher {
             Some(_) => Revocation::Unknown(why),
             None => Revocation::NotAsked,
@@ -194,12 +211,17 @@ impl<'a> Proof<'a> {
         if revoked.is_some_and(|when| when <= at) {
             return Revocation::Revoked;
         }
-        let slid = self.slid(&chain);
-        if slid.is_some_and(|control| at <= control) || self.stood(&chain, at) {
+        // What is so now is for issuers to say, not for the file.
+        let now = self.slid(&chain, None) == Some(sources.now);
+        let then = || {
+            self.slid(&chain, proven)
+                .is_some_and(|control| at <= control)
+        };
+        if now || then() {
             return match revoked {
                 Some(when) => Revocation::RevokedLater(when),
                 None if unpublished => Revocation::NotPublished,
-                None if slid == Some(sources.now) => Revocation::Good,
+                None if now => Revocation::Good,
                 None => Revocation::GoodThen,
             };
         }
@@ -215,8 +237,9 @@ impl<'a> Proof<'a> {
     /// §5.6.2.2, the validation time sliding process: from now back to the
     /// last time the whole chain, the topmost first, is known to have been
     /// good. `None` where some certificate has nothing said of it that is
-    /// shown to be from before that.
-    fn slid(&self, chain: &[(&X509, Said)]) -> Option<i64> {
+    /// shown to be from before that. What the file carries counts where it
+    /// is from `carried` or later.
+    fn slid(&self, chain: &[(&X509, Said)], carried: Option<i64>) -> Option<i64> {
         let now = self.sources.now;
         let mut control = now;
         for (certificate, said) in chain.iter().rev() {
@@ -228,6 +251,7 @@ impl<'a> Proof<'a> {
             let usable: Vec<Word> = said
                 .words
                 .iter()
+                .filter(|h| !h.carried || carried.is_some_and(|from| from <= h.word.issued))
                 .filter(|h| h.word.issued <= control + slack && h.by <= control)
                 .filter(|h| h.by <= h.word.signer_ends)
                 .map(|h| h.word)
@@ -240,29 +264,6 @@ impl<'a> Proof<'a> {
             }
         }
         Some(control)
-    }
-
-    /// §5.5.4 steps 4 and 6: at `at` the latest word on each certificate
-    /// was current, or came later, and those above the signer's haven't
-    /// ended, so nothing more need show the words to be old.
-    fn stood(&self, chain: &[(&X509, Said)], at: i64) -> bool {
-        let now = self.sources.now;
-        !chain.is_empty()
-            && chain.iter().enumerate().all(|(i, (certificate, said))| {
-                let usable: Vec<Word> = said
-                    .words
-                    .iter()
-                    .filter(|h| h.word.issued <= now + SLACK && h.by <= h.word.signer_ends)
-                    .map(|h| h.word)
-                    .collect();
-                let latest = usable.iter().max_by_key(|w| w.issued);
-                (i == 0 || document::valid_at(certificate, now))
-                    && latest.is_some_and(|w| at < w.until || at <= w.issued)
-                    && usable
-                        .iter()
-                        .filter_map(|w| w.revoked)
-                        .all(|revoked| at < revoked)
-            })
     }
 
     /// When a certificate is shown to be from.
@@ -289,14 +290,17 @@ impl<'a> Proof<'a> {
             }
             // Each is read through: a file can have many long lists, and
             // many timestamps to check with them.
-            let Some(left) = self.sources.work.get().checked_sub(answer.size()) else {
+            let budget = &self.sources.budget;
+            if budget.read(4 * answer.size()).is_none() || budget.clock().is_none() {
                 break;
-            };
-            self.sources.work.set(left);
+            }
             let by = self.shown(*stamps);
-            let words = answer.words(certificate, issuer, &self.pool);
-            out.words
-                .extend(words.into_iter().map(|word| Heard { word, by }));
+            let words = answer.words(certificate, issuer, &self.pool, Origin::File);
+            out.words.extend(words.into_iter().map(|word| Heard {
+                word,
+                by,
+                carried: true,
+            }));
         }
         out
     }
@@ -330,11 +334,12 @@ impl<'a> Proof<'a> {
             );
             let words = heard
                 .iter()
-                .flat_map(|answer| answer.words(certificate, issuer, &self.pool));
+                .flat_map(|answer| answer.words(certificate, issuer, &self.pool, Origin::Issuer));
             out.words = words
                 .map(|word| Heard {
                     word,
                     by: sources.now,
+                    carried: false,
                 })
                 .collect();
             out.revoked =

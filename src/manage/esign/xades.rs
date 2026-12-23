@@ -1,9 +1,10 @@
 //! What a XAdES signature carries beside itself (ETSI EN 319 132-1 §5.3 to
 //! §5.5): signature and archive timestamps, certificates, lists and OCSP
 //! answers, and which of them each archive timestamp is of.
-use super::c14n::{self, Method};
+use super::c14n::{self, Kept, Method};
 use super::xml::{self, DSIG};
 use super::xmldsig::{self, INCLUSIVE, Signing, XADES};
+use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document::{self, Timestamp};
 use crate::manage::smime::evidence::{Answer, Evidence, Stamps};
 use openssl::x509::X509;
@@ -15,7 +16,9 @@ const MAX_ARCHIVE: usize = 8;
 /// The most unsigned properties looked at.
 const MAX_PROPERTIES: usize = 128;
 /// The most an archive timestamp's data may come to.
-const MAX_IMPRINT: usize = if cfg!(test) { 16 << 20 } else { 128 << 20 };
+const MAX_IMPRINT: usize = 64 << 20;
+/// The most a SignatureValue may.
+const MAX_VALUE: usize = 1 << 20;
 
 /// An ArchiveTimeStamp: which of the unsigned properties it is of, by their
 /// place, and its tokens.
@@ -29,7 +32,7 @@ struct Archive {
 pub(super) fn evidence(
     signing: &Signing<'_, '_>,
     certificates: &[X509],
-    work: &mut usize,
+    budget: &Budget,
 ) -> Evidence {
     let mut out = Evidence::default();
     let properties: Vec<Node> = xmldsig::qualifying(signing.signature)
@@ -44,7 +47,7 @@ pub(super) fn evidence(
         .enumerate()
         .filter(|(_, p)| p.has_tag_name((XADES141, "ArchiveTimeStamp")))
         .take(MAX_ARCHIVE)
-        .map(|(at, stamp)| archive(signing, &properties, at, *stamp, work))
+        .map(|(at, stamp)| archive(signing, &properties, at, *stamp, budget))
         .collect();
     // The archive timestamps come first, so each one's bit is its place.
     let mut places = Vec::new();
@@ -85,11 +88,12 @@ pub(super) fn evidence(
         let name = property.tag_name();
         match (name.namespace(), name.name()) {
             (Some(XADES), "SignatureTimeStamp") => {
-                let of = method(*property).and_then(|m| c14n::bytes(signing.value, &m, work).ok());
+                let of = method(*property)
+                    .and_then(|m| c14n::bytes(signing.value, &m, MAX_VALUE, budget).ok());
                 for token in tokens(*property) {
                     let read = token
                         .zip(of.as_deref())
-                        .and_then(|(token, of)| document::timestamp(&token, of));
+                        .and_then(|(token, of)| document::timestamp(&token, of, budget));
                     out.signature |= out.stamp(read, within);
                 }
             }
@@ -98,11 +102,11 @@ pub(super) fn evidence(
                 out.stamp(None, 0);
             }
             (Some(XADES), "CertificateValues" | "RevocationValues") => {
-                values(*property, within, &mut out);
+                values(*property, within, &mut out, budget);
             }
             (Some(XADES141), "TimeStampValidationData" | "AnyValidationData") => {
                 for inner in property.children().filter(Node::is_element) {
-                    values(inner, within, &mut out);
+                    values(inner, within, &mut out, budget);
                 }
             }
             _ => {}
@@ -112,22 +116,23 @@ pub(super) fn evidence(
 }
 
 /// A CertificateValues or RevocationValues (§5.4.2, §5.4.3).
-fn values(node: Node<'_, '_>, within: Stamps, out: &mut Evidence) {
-    for certificate in xml::children(node, XADES, "EncapsulatedX509Certificate") {
-        if let Some(Ok(certificate)) = xml::base64(certificate).map(|c| X509::from_der(&c)) {
-            out.certificate(certificate, within);
-        }
+fn values(node: Node<'_, '_>, within: Stamps, out: &mut Evidence, budget: &Budget) {
+    for certificate in budget
+        .each(xml::children(node, XADES, "EncapsulatedX509Certificate"))
+        .filter_map(xml::base64)
+    {
+        out.encoded(&certificate, within, budget);
     }
     let inner = |set: &'static str, value: &'static str| {
-        xml::children(node, XADES, set)
-            .flat_map(move |s| xml::children(s, XADES, value))
-            .filter_map(xml::base64)
+        let each =
+            xml::children(node, XADES, set).flat_map(move |s| xml::children(s, XADES, value));
+        budget.each(each).filter_map(xml::base64)
     };
     for list in inner("CRLValues", "EncapsulatedCRLValue") {
-        out.answer(Answer::list(&list), within);
+        out.answer(Answer::list(&list, budget), within);
     }
     for answer in inner("OCSPValues", "EncapsulatedOCSPValue") {
-        out.answer(Answer::ocsp(&answer), within);
+        out.answer(Answer::ocsp(&answer, budget), within);
     }
 }
 
@@ -152,36 +157,41 @@ fn archive(
     properties: &[Node<'_, '_>],
     at: usize,
     stamp: Node<'_, '_>,
-    work: &mut usize,
+    budget: &Budget,
 ) -> Archive {
-    let includes: Vec<Node> = xml::children(stamp, XADES, "Include").collect();
+    // Each is looked for in the whole document.
+    let includes: Vec<Node> = xml::children(stamp, XADES, "Include")
+        .take(MAX_PROPERTIES + 1)
+        .collect();
     // §5.5.2.3: those before it, or §5.5.2.4: those it names.
     let of: Option<Vec<usize>> = if includes.is_empty() {
         Some((0..at).collect())
+    } else if includes.len() > MAX_PROPERTIES {
+        None
     } else {
         includes
             .iter()
             .map(|include| {
                 let id = include.attribute("URI")?.strip_prefix('#')?;
-                let node = xmldsig::by_id(signing.doc, id)?;
+                let node = xmldsig::by_id(signing.doc, id, budget)?;
                 properties.iter().position(|p| *p == node && p != &stamp)
             })
             .collect()
     };
+    let known = of.is_some();
     let of = of.unwrap_or_default();
-    let over = method(stamp).and_then(|m| {
-        *work = work.checked_sub(signing.doc.input_text().len())?;
-        let mut m = m;
+    let over = method(stamp).filter(|_| known).and_then(|mut m| {
+        budget.read(signing.doc.input_text().len())?;
         m.comments &= includes.is_empty();
-        imprint(signing, properties, &of, &m, work)
+        imprint(signing, properties, &of, &m, budget)
     });
-    Archive {
-        tokens: tokens(stamp)
-            .into_iter()
-            .map(|token| document::timestamp(&token?, over.as_deref()?))
-            .collect(),
-        of,
-    }
+    let tokens = tokens(stamp)
+        .into_iter()
+        .map(|token| document::timestamp(&token?, over.as_deref()?, budget))
+        .collect();
+    // Gone before the next is written.
+    budget.release(over.map_or(0, |o| 2 * o.len()));
+    Archive { of, tokens }
 }
 
 /// What an archive timestamp is of (§5.5.2.3 steps 2 to 6).
@@ -190,17 +200,15 @@ fn imprint(
     properties: &[Node<'_, '_>],
     of: &[usize],
     method: &Method,
-    work: &mut usize,
+    budget: &Budget,
 ) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let fits = |out: &Vec<u8>| (out.len() <= MAX_IMPRINT).then_some(());
+    // Held to its size while it is written.
+    let mut out = Kept::new(MAX_IMPRINT, budget);
     for reference in xml::children(signing.info, DSIG, "Reference") {
-        signing.write(reference, method, &mut out, work).ok()?;
-        fits(&out)?;
+        signing.write(reference, method, &mut out, budget).ok()?;
     }
     let mut add = |node: Node<'_, '_>| -> Option<()> {
-        out.extend(c14n::bytes(node, method, work).ok()?);
-        fits(&out)
+        c14n::write(node, method, &|_| false, &mut out, budget).ok()
     };
     add(signing.info)?;
     add(signing.value)?;
@@ -218,5 +226,5 @@ fn imprint(
             add(object)?;
         }
     }
-    Some(out)
+    Some(out.bytes)
 }

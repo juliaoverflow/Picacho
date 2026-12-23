@@ -1,4 +1,9 @@
-use super::{Kind, PdfSignature, is_pdf, pdf_date, signatures};
+use super::{Kind, PdfSignature, is_pdf, pdf_date};
+use crate::manage::smime::budget::Budget;
+
+fn signatures(file: &[u8]) -> Vec<PdfSignature> {
+    super::signatures(file, &Budget::new())
+}
 
 macro_rules! fixture {
     ($name:literal) => {

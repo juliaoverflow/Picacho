@@ -164,7 +164,23 @@ impl Party {
 
     /// Something signed the way certificates, lists and OCSP answers are.
     fn sealed(&self, data: &[u8], after: &[u8]) -> Vec<u8> {
-        let (algorithm, signature) = self.signs(data);
+        self.sealed_as(data, after, self.signs(data))
+    }
+
+    /// The same with SHA-1.
+    fn sealed_sha1(&self, data: &[u8], after: &[u8]) -> Vec<u8> {
+        let mut s = openssl::sign::Signer::new(MessageDigest::sha1(), &self.key).unwrap();
+        s.update(data).unwrap();
+        let algorithm = seq(&[&der::oid(&oid("1.2.840.10045.4.1"))]);
+        self.sealed_as(data, after, (algorithm, s.sign_to_vec().unwrap()))
+    }
+
+    fn sealed_as(
+        &self,
+        data: &[u8],
+        after: &[u8],
+        (algorithm, signature): (Vec<u8>, Vec<u8>),
+    ) -> Vec<u8> {
         let bits = der::encode(der::BIT_STRING, &[&[0], &signature]);
         seq(&[data, &algorithm, &bits, after])
     }
@@ -214,6 +230,22 @@ impl Party {
     /// An OCSP answer (RFC 6960) about `cert`, `issuer`'s, that was so at
     /// `at`: good, or revoked when `revoked` says.
     pub fn answer(&self, cert: &X509, issuer: &X509, at: i64, revoked: Option<i64>) -> Vec<u8> {
+        self.answered(cert, issuer, at, revoked, false)
+    }
+
+    /// The same, signed with SHA-1.
+    pub fn answer_sha1(&self, cert: &X509, issuer: &X509, at: i64) -> Vec<u8> {
+        self.answered(cert, issuer, at, None, true)
+    }
+
+    fn answered(
+        &self,
+        cert: &X509,
+        issuer: &X509,
+        at: i64,
+        revoked: Option<i64>,
+        sha1_signed: bool,
+    ) -> Vec<u8> {
         // As Picacho asks: SHA-1, with NULL parameters.
         let sha1 = seq(&[&der::oid(&oid("1.3.14.3.2.26")), &[der::NULL, 0]]);
         let hashed = |b: &[u8]| hash(MessageDigest::sha1(), b).unwrap().to_vec();
@@ -240,7 +272,11 @@ impl Party {
             &seq(&[&single]),
         ]);
         let certs = der::encode(der::CONTEXT_0, &[&seq(&[&self.der()])]);
-        let basic = self.sealed(&data, &certs);
+        let basic = if sha1_signed {
+            self.sealed_sha1(&data, &certs)
+        } else {
+            self.sealed(&data, &certs)
+        };
         let kind = der::oid(&oid("1.3.6.1.5.5.7.48.1.1"));
         let bytes = der::encode(der::CONTEXT_0, &[&seq(&[&kind, &octets(&basic)])]);
         seq(&[&der::encode(0x0a, &[&[0]]), &bytes])
@@ -267,6 +303,51 @@ impl Party {
     /// signed in DER's order or, as some signers do, the other way round.
     pub fn detached(&self, content: &[u8], reversed: bool) -> Vec<u8> {
         self.cms(oids::DATA, content, false, reversed, &[], &[])
+    }
+
+    /// `detached`, carrying `count` things that aren't certificates, and an
+    /// archive timestamp whose index names as many hashes.
+    pub fn crowded(&self, content: &[u8], count: u32) -> Vec<u8> {
+        let plain = self.detached(content, false);
+        let signed = der::SignedData::parse(&plain).unwrap();
+        let signer = signed.signer_infos[0];
+        let with = |junk: &[u8], attributes: &[u8]| {
+            let signer = seq(&[signer.value, &der::encode(der::CONTEXT_1, &[attributes])]);
+            let fields = seq(&[
+                &der::encode(der::INTEGER, &[&[1]]),
+                &der::encode(der::SET, &[&seq(&[&der::oid(oids::SHA256)])]),
+                &seq(&[&der::oid(oids::DATA)]),
+                &der::encode(der::CONTEXT_0, &[junk]),
+                &der::encode(der::SET, &[&signer]),
+            ]);
+            seq(&[
+                &der::oid(der::SIGNED_DATA),
+                &der::encode(der::CONTEXT_0, &[&fields]),
+            ])
+        };
+        let attribute = |kind: &str, value: &[u8]| {
+            seq(&[&der::oid(&oid(kind)), &der::encode(der::SET, &[value])])
+        };
+        // RFC 5652 §10.2.2: other, of a format nobody knows.
+        let each = |i: u32| {
+            let number = der::encode(der::INTEGER, &[&(i | 1 << 24).to_be_bytes()]);
+            der::encode(0xa3, &[&der::oid(&oid("1.2.3.4")), &number])
+        };
+        // Named from the last to the first, each is looked for the longest.
+        let hashes: Vec<u8> = (0..count)
+            .rev()
+            .flat_map(|i| der::encode(der::OCTET_STRING, &[&sha256(&each(i))]))
+            .collect();
+        let index = seq(&[
+            &seq(&[&der::oid(oids::SHA256)]),
+            &seq(&[&hashes]),
+            &seq(&[]),
+            &seq(&[]),
+        ]);
+        let token = with(&self.der(), &attribute("0.4.0.19122.1.5", &index));
+        let mut junk = self.der();
+        junk.extend((0..count).flat_map(each));
+        with(&junk, &attribute("0.4.0.1733.2.4", &token))
     }
 
     fn cms(

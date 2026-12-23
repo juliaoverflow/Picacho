@@ -4,9 +4,10 @@
 //! Only whole subtrees are written, which is all the signatures read here
 //! select: a document or an element with everything in it, less the
 //! signatures the transforms take out (`skip`).
-use super::xml::{prefix, qualified_name, start_tag};
+use super::xml::{MAX_DEPTH, prefix, qualified_name, start_tag};
+use crate::manage::smime::budget::Budget;
 use roxmltree::Node;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Error, Result, Write};
 
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -67,22 +68,23 @@ impl Method {
 
 /// Writes `node` (a document's root, or an element) to `out`, leaving out
 /// the elements `skip` names. An error where it can't be written right, or
-/// takes more than is left of `work`: a unit for each byte written and each
-/// namespace looked through, as elements repeating a long namespace make a
-/// small file a large canonical one.
+/// takes more than `budget`: each byte written and each namespace looked
+/// through is paid for, as elements repeating a long namespace make a small
+/// file a large canonical one.
 pub(super) fn write(
     node: Node<'_, '_>,
     method: &Method,
     skip: &dyn Fn(Node<'_, '_>) -> bool,
     out: &mut dyn Write,
-    work: &mut usize,
+    budget: &Budget,
 ) -> Result<()> {
     let mut writer = Writer {
         method,
         skip,
         out,
-        work,
-        declared: Vec::new(),
+        budget,
+        declared: HashMap::new(),
+        depth: 0,
     };
     if node.is_element() {
         return writer.element(node, true);
@@ -106,29 +108,68 @@ pub(super) fn write(
     Ok(())
 }
 
-/// `write`, as bytes.
-pub(super) fn bytes(node: Node<'_, '_>, method: &Method, work: &mut usize) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    write(node, method, &|_| false, &mut out, work)?;
-    Ok(out)
+/// `write`, as bytes: `most` of them, each paid for as something kept.
+pub(super) fn bytes(
+    node: Node<'_, '_>,
+    method: &Method,
+    most: usize,
+    budget: &Budget,
+) -> Result<Vec<u8>> {
+    let mut out = Kept::new(most, budget);
+    write(node, method, &|_| false, &mut out, budget)?;
+    Ok(out.bytes)
+}
+
+/// What is written and stays in memory: no more than `most`, and no more
+/// than is left to keep.
+pub(super) struct Kept<'b> {
+    pub bytes: Vec<u8>,
+    most: usize,
+    budget: &'b Budget,
+}
+
+impl<'b> Kept<'b> {
+    pub fn new(most: usize, budget: &'b Budget) -> Self {
+        Self {
+            bytes: Vec::new(),
+            most,
+            budget,
+        }
+    }
+}
+
+impl Write for Kept<'_> {
+    fn write(&mut self, more: &[u8]) -> Result<usize> {
+        let past = || Error::other("more than is kept");
+        if self.bytes.len() + more.len() > self.most {
+            return Err(past());
+        }
+        // Growing, it is there twice.
+        self.budget.hold(2 * more.len()).ok_or_else(past)?;
+        self.bytes.extend_from_slice(more);
+        Ok(more.len())
+    }
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct Writer<'w, 'n> {
     method: &'w Method,
     skip: &'w dyn Fn(Node<'_, '_>) -> bool,
     out: &'w mut dyn Write,
-    work: &'w mut usize,
-    /// The namespaces declared by the elements open, innermost last.
-    declared: Vec<(&'n str, &'n str)>,
+    budget: &'w Budget,
+    /// The namespaces declared by the elements open, for each prefix the
+    /// innermost last.
+    declared: HashMap<&'n str, Vec<&'n str>>,
+    depth: usize,
 }
 
 impl<'n> Writer<'_, 'n> {
     fn spend(&mut self, work: usize) -> Result<()> {
-        *self.work = self
-            .work
-            .checked_sub(work)
-            .ok_or_else(|| Error::other("canonical XML past the limit"))?;
-        Ok(())
+        self.budget
+            .read(work)
+            .ok_or_else(|| Error::other("canonical XML past the limit"))
     }
     fn put(&mut self, text: &str) -> Result<()> {
         self.spend(text.len())?;
@@ -147,11 +188,7 @@ impl<'n> Writer<'_, 'n> {
         self.put(&text[from..])
     }
     fn declaration(&self, prefix: &str) -> Option<&'n str> {
-        self.declared
-            .iter()
-            .rev()
-            .find(|(p, _)| *p == prefix)
-            .map(|(_, uri)| *uri)
+        self.declared.get(prefix)?.last().copied()
     }
     /// Declares `prefix` as `uri` unless it is already so where it's read.
     fn declare(&mut self, new: &mut BTreeMap<&'n str, &'n str>, prefix: &'n str, uri: &'n str) {
@@ -162,6 +199,13 @@ impl<'n> Writer<'_, 'n> {
         }
     }
     fn element(&mut self, node: Node<'n, '_>, apex: bool) -> Result<()> {
+        // Deeper than a document may be (`xml::parse`), it wouldn't fit the
+        // stack.
+        if self.depth > MAX_DEPTH {
+            return Err(Error::other("too deep"));
+        }
+        self.depth += 1;
+        self.spend(1 + node.attributes().len())?;
         let name = qualified_name(node);
         let source = node.document().input_text();
         let mut attributes: Vec<(&str, &str, String, &str)> = node
@@ -175,42 +219,38 @@ impl<'n> Writer<'_, 'n> {
                 )
             })
             .collect();
-        let in_scope = |prefix: &str| {
-            node.namespaces()
-                .find(|n| n.name().unwrap_or_default() == prefix)
-                .map(|n| n.uri())
-        };
-        let lookups = 1 + attributes.len() + self.method.inclusive.len();
-        self.spend(lookups * (node.namespaces().count() + self.declared.len()))?;
+        // The namespaces it is in, by prefix.
+        self.spend(node.namespaces().count())?;
+        let mut in_scope: HashMap<&'n str, &'n str> = HashMap::new();
+        for n in node.namespaces() {
+            in_scope
+                .entry(n.name().unwrap_or_default())
+                .or_insert(n.uri());
+        }
         let mut new = BTreeMap::new();
         if self.method.version == Version::Exclusive {
             // §3: those it uses itself, and those listed.
             let mut used = vec![prefix(name)];
             used.extend(attributes.iter().filter(|a| a.0 != XML).filter_map(|a| {
                 let at = a.2.find(':')?;
-                in_scope_prefix(node, &a.2[..at])
+                in_scope.get_key_value(&a.2[..at]).map(|(name, _)| *name)
             }));
             for prefix in used {
-                let uri = in_scope(prefix).unwrap_or_default();
+                let uri = in_scope.get(prefix).copied().unwrap_or_default();
                 self.declare(&mut new, prefix, uri);
             }
             for listed in &self.method.inclusive {
-                match node
-                    .namespaces()
-                    .find(|n| n.name().unwrap_or_default() == listed)
-                {
-                    Some(n) => {
-                        self.declare(&mut new, n.name().unwrap_or_default(), n.uri());
-                    }
+                match in_scope.get_key_value(listed.as_str()) {
+                    Some((name, uri)) => self.declare(&mut new, name, uri),
                     None if listed.is_empty() => self.declare(&mut new, "", ""),
                     None => {}
                 }
             }
         } else if apex || start_tag(node).contains("xmlns") {
-            for n in node.namespaces() {
-                self.declare(&mut new, n.name().unwrap_or_default(), n.uri());
+            for (name, uri) in &in_scope {
+                self.declare(&mut new, name, uri);
             }
-            if in_scope("").is_none() {
+            if !in_scope.contains_key("") {
                 self.declare(&mut new, "", "");
             }
         }
@@ -226,7 +266,7 @@ impl<'n> Writer<'_, 'n> {
         }
         attributes.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
 
-        let outside = self.declared.len();
+        let mut inner = Vec::new();
         self.put("<")?;
         self.put(name)?;
         for (prefix, uri) in new {
@@ -238,7 +278,8 @@ impl<'n> Writer<'_, 'n> {
             self.put("=\"")?;
             self.escaped(uri, in_attribute)?;
             self.put("\"")?;
-            self.declared.push((prefix, uri));
+            self.declared.entry(prefix).or_default().push(uri);
+            inner.push(prefix);
         }
         for (_, _, name, value) in attributes {
             self.put(" ")?;
@@ -260,19 +301,33 @@ impl<'n> Writer<'_, 'n> {
         self.put("</")?;
         self.put(name)?;
         self.put(">")?;
-        self.declared.truncate(outside);
+        for prefix in inner {
+            if let Some(uris) = self.declared.get_mut(prefix) {
+                uris.pop();
+            }
+        }
+        self.depth -= 1;
         Ok(())
     }
     /// An element taken from its document keeps the `xml:` attributes of
     /// those it was in: all in 1.0 (§2.4); in 1.1 `xml:lang` and
     /// `xml:space`, and `xml:base` joined, which isn't done here.
     fn inherit(
-        &self,
+        &mut self,
         node: Node<'n, '_>,
         attributes: &mut Vec<(&'n str, &'n str, String, &'n str)>,
     ) -> Result<()> {
+        let mut had: HashSet<&str> = attributes
+            .iter()
+            .filter(|a| a.0 == XML)
+            .map(|a| a.1)
+            .collect();
         for above in node.ancestors().skip(1) {
-            for a in above.attributes().filter(|a| a.namespace() == Some(XML)) {
+            for a in above.attributes() {
+                self.spend(1 + a.name().len())?;
+                if a.namespace() != Some(XML) {
+                    continue;
+                }
                 if self.method.version == Version::Inclusive11 {
                     match a.name() {
                         "lang" | "space" => {}
@@ -280,7 +335,10 @@ impl<'n> Writer<'_, 'n> {
                         _ => continue,
                     }
                 }
-                if !attributes.iter().any(|b| (b.0, b.1) == (XML, a.name())) {
+                if had.insert(a.name()) {
+                    self.budget
+                        .hold(a.name().len() + 64)
+                        .ok_or_else(|| Error::other("canonical XML past the limit"))?;
                     attributes.push((XML, a.name(), format!("xml:{}", a.name()), a.value()));
                 }
             }
@@ -317,13 +375,6 @@ impl<'n> Writer<'_, 'n> {
         }
         self.put(&text.replace("\r\n", "\n").replace('\r', "\n"))
     }
-}
-
-/// `prefix` as one of `node`'s namespaces has it, which lives as long.
-fn in_scope_prefix<'a>(node: Node<'a, '_>, prefix: &str) -> Option<&'a str> {
-    node.namespaces()
-        .filter_map(|n| n.name())
-        .find(|n| *n == prefix)
 }
 
 fn in_text(b: u8) -> Option<&'static str> {

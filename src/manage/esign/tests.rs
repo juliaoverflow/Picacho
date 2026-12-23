@@ -60,14 +60,14 @@ fn ask(folder: &Folder, file: &str, fetcher: Option<&FakeFetcher>, now: i64) -> 
         added: None,
         fetcher: fetcher.map(|f| f as _),
         now,
-        work: Cell::new(MAX_EVIDENCE),
+        budget: Budget::new(),
     };
     look(&fixture(file), file, &sources)
 }
 
 /// The report on a file attached alone.
 fn look(bytes: &[u8], name: &str, sources: &Sources<'_>) -> Option<Report> {
-    let files = [Attached::new(name, "", || Some(bytes.to_vec()))];
+    let files = [Attached::whole(name, || Some(bytes.to_vec()))];
     examine(&files, 0, sources)
 }
 
@@ -91,14 +91,13 @@ fn only_signed_documents_are_reported() {
         added: None,
         fetcher: None,
         now: SIGNED,
-        work: Cell::new(MAX_EVIDENCE),
+        budget: Budget::new(),
     };
     let lists = folder.lists();
     for file in [
         &b""[..],
         b"<a/>",
         b"plain text",
-        b"\xff\xfe\x00",
         b"<a xmlns=\"http://www.w3.org/2000/09/xmldsig#\"/>",
     ] {
         assert!(look(file, "a.xml", &sources(&lists)).is_none());
@@ -155,7 +154,7 @@ fn a_changed_document_names_no_signer() {
         added: None,
         fetcher: None,
         now: SIGNED,
-        work: Cell::new(MAX_EVIDENCE),
+        budget: Budget::new(),
     };
     let mut file = fixture("pdf/pades.pdf");
     let at = memchr::memmem::find(&file, b"I agree to 100").unwrap();
@@ -247,15 +246,10 @@ fn a_timestamp_counts_once_it_is_proven() {
         assert!(asked.stamp.unwrap().proven, "{file}");
         assert_eq!(asked.qualified, Qualified::Signature);
     }
-    // The document timestamp was added after what was signed.
+    // The document timestamp was added after what was signed, with other
+    // things by pyHanko.
     let s = one(&folder, "pdf/document-timestamp.pdf", None, SIGNED);
-    assert_eq!(
-        s.coverage,
-        Coverage::AddedTo(Later {
-            validation: true,
-            ..Later::default()
-        })
-    );
+    assert_eq!(s.coverage, Coverage::AddedTo);
 
     // Before it was issued, by a list in force: not told to be unqualified.
     let early = one(&folder, "pdf/pades.pdf", Some(&good), SIGNED - 400 * DAY);
@@ -285,13 +279,7 @@ fn each_signature_of_a_document_has_its_own_answers() {
     };
     assert_eq!(
         (ana.signer.as_str(), ana.coverage),
-        (
-            "Ana",
-            Coverage::AddedTo(Later {
-                signatures: true,
-                ..Later::default()
-            })
-        )
+        ("Ana", Coverage::AddedTo)
     );
     assert_eq!(ana.revocation, Revocation::Revoked);
     assert_eq!(

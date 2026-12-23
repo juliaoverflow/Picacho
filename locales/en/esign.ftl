@@ -12,6 +12,9 @@ esign-with-revoked = Signed by { $who } with a revoked certificate
 esign-altered = Changed after signing, or its signature is damaged
 esign-unchecked = Has a signature that couldn't be checked
 
+# Before the signature is checked: a guess by the name or a word in the file.
+esign-seems = Seems to be signed
+esign-none = No signature found
 # $organization is the signer's, from their certificate.
 esign-organization = Organization: { $organization }
 
@@ -19,31 +22,24 @@ esign-organization = Organization: { $organization }
 esign-intact = What was signed hasn't changed.
 esign-not-matching = The signature doesn't match the file.
 
-# $files is one or more files' names, with commas: those in a container of
-# signed files, or attached beside the signature.
-esign-not-matching-files = The signature doesn't match { $files }.
+# The names of files follow, a line each: those in a container of signed
+# files, or attached beside the signature. The same for the two esign-covers
+# messages that end in a colon.
+esign-not-matching-files = The signature doesn't match:
 esign-why-damaged = The signature is damaged, or isn't made as its standard says.
 esign-why-unsupported = Picacho can't read this kind of signature.
 
 # SHA-1 and MD5 are algorithms' names.
 esign-why-weak = It uses an old algorithm (SHA-1 or MD5) that can be forged.
 esign-why-no-certificate = The signer's certificate isn't in the file.
-esign-why-files-missing = The signature is for files that aren't here.
+esign-why-files-missing = The signed file isn't here, or another one has its name.
+esign-why-too-much = This file would take too long to check.
+esign-why-ambiguous = This PDF is damaged, and other apps may show something else.
 esign-covers-whole = It covers the whole file.
-esign-covers-before = Something was added to the file after this signature, which doesn't cover it.
+esign-added-to = Something was added after this signature. What's shown may not be what was signed.
 esign-covers-part = It covers only part of the file.
-esign-covers-files = It covers { $files }.
-esign-covers-not = It doesn't cover { $files }.
-
-# What came after a signature in a PDF, a line each.
-esign-later-signatures = It was signed again after this signature.
-esign-later-validation = A timestamp or data for checking it was added after this signature.
-esign-later-properties = Its title, author or other properties were changed after this signature.
-esign-later-filled = Form fields were filled in after this signature.
-esign-later-comments = Comments were added or changed after this signature.
-esign-later-pages = Its pages were changed after this signature.
-esign-later-other = The file was changed after this signature, and Picacho can't tell how.
-esign-later-forbidden = The signer had said not to allow such changes.
+esign-covers-files = It covers:
+esign-covers-not = It doesn't cover:
 
 # $issuer is the name of the authority that issued the certificate.
 esign-vouched-device = Certificate from { $issuer }, an authority this device trusts.
@@ -90,6 +86,7 @@ esign-doubt-certificate = The certificate has a problem.
 
 # Buttons.
 esign-show = Signature Details
+esign-read = Check Signature
 esign-hide = Hide Details
 
 # Opens the file a .p7m attachment holds.
@@ -100,4 +97,6 @@ esign-check-again = Check Again
 # Beside Check Online.
 esign-check-hint = Asks the certificate's issuer, and downloads the EU's trusted lists.
 esign-checking = Checking…
+esign-cancel = Cancel
 esign-check-failed = Couldn't check online.
+esign-read-failed = Couldn't check the signature.

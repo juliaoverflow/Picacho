@@ -3,6 +3,7 @@
 //! certificate's chain at a given time. Each says one thing and leaves what
 //! it adds up to to the caller: a signature that matches says nothing of
 //! its certificate, nor a chain of revocation.
+use super::budget::Budget;
 use super::der::{self, Reader, Tlv};
 use super::evidence::{Answer, Evidence};
 use super::{cades, oids, profile, signatures};
@@ -18,8 +19,6 @@ const TST_INFO: &[u8] = &[
 /// The most certificates and signers of one signature read.
 const MAX_CERTIFICATES: usize = 64;
 const MAX_SIGNERS: usize = 16;
-/// The most a file's signatures go over together: each of all of it.
-const MAX_SIGNED: usize = 1 << 30;
 
 /// What a CMS signature over some bytes comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,9 +59,12 @@ impl Signed {
 }
 
 /// Checks `contents`, a CMS SignedData with one signer (EN 319 142-1 §4.1),
-/// as a detached signature of `signed`.
-pub(crate) fn check(contents: &[u8], signed: &[u8]) -> Signed {
-    let mut each = signers(contents, Some(signed)).unwrap_or_default();
+/// as a detached signature of `signed`. What else its `Contents` hold, some
+/// software's leftovers, is no more signed than the rest of them, and is
+/// never shown.
+pub(crate) fn check(contents: &[u8], signed: &[u8], budget: &Budget) -> Signed {
+    let each = encoded(contents, budget).and_then(|e| e.signers(contents, Some(signed), budget));
+    let mut each = each.unwrap_or_default();
     match (each.pop(), each.is_empty()) {
         (Some(only), true) => only,
         _ => Signed::unread(),
@@ -72,55 +74,68 @@ pub(crate) fn check(contents: &[u8], signed: &[u8]) -> Signed {
 /// Checks each signature of a CMS SignedData (CAdES, EN 319 122-1) over
 /// `detached`, or over the content inside where that is `None`. `None` for
 /// what isn't one, or has its content elsewhere than asked.
-pub(crate) fn signers(contents: &[u8], detached: Option<&[u8]>) -> Option<Vec<Signed>> {
-    let encoded = encoded(contents)?;
-    let cms = der::SignedData::parse(&encoded).ok()?;
-    let inside = cms.content().ok()?;
-    if inside.is_some() == detached.is_some() {
-        return None;
+pub(crate) fn signers(
+    contents: &[u8],
+    detached: Option<&[u8]>,
+    budget: &Budget,
+) -> Option<Vec<Signed>> {
+    let encoded = encoded(contents, budget)?;
+    if !encoded.alone {
+        return Some(vec![Signed::unread()]);
     }
-    let size = detached.or(inside).map_or(0, <[u8]>::len);
-    if let [_] = cms.signer_infos.as_slice() {
-        return Some(vec![one(&encoded, contents, detached, oids::DATA)]);
+    encoded.signers(contents, detached, budget)
+}
+
+impl Encoded {
+    fn signers(
+        &self,
+        contents: &[u8],
+        detached: Option<&[u8]>,
+        budget: &Budget,
+    ) -> Option<Vec<Signed>> {
+        let encoded = &self.der;
+        let cms = der::SignedData::parse(encoded).ok()?;
+        let inside = cms.content().ok()?;
+        if inside.is_some() == detached.is_some() {
+            return None;
+        }
+        if let [_] = cms.signer_infos.as_slice() {
+            return Some(vec![one(encoded, contents, detached, oids::DATA, budget)]);
+        }
+        let signers = cms.signer_infos.iter().take(MAX_SIGNERS);
+        Some(
+            signers
+                .map(|signer| {
+                    let alone = cms.with_signers(&[signer.raw]);
+                    one(&alone, &alone, detached, oids::DATA, budget)
+                })
+                .collect(),
+        )
     }
-    Some(
-        cms.signer_infos
-            .iter()
-            .take(MAX_SIGNERS)
-            .enumerate()
-            .map(|(i, signer)| {
-                if size.saturating_mul(i + 1) > MAX_SIGNED {
-                    return Signed {
-                        outcome: Outcome::Unsupported,
-                        ..Signed::unread()
-                    };
-                }
-                let alone = cms.with_signers(&[signer.raw]);
-                one(&alone, &alone, detached, oids::DATA)
-            })
-            .collect(),
-    )
 }
 
 /// The content a CMS SignedData has inside, whoever signed it.
-pub(crate) fn content(contents: &[u8]) -> Option<Vec<u8>> {
-    let encoded = encoded(contents)?;
+pub(crate) fn content(contents: &[u8], budget: &Budget) -> Option<Vec<u8>> {
+    let encoded = encoded(contents, budget)?.der;
     let cms = der::SignedData::parse(&encoded).ok()?;
     Some(cms.content().ok()??.to_vec())
 }
 
 /// Whether `contents` is a CMS SignedData, and has its content inside.
-pub(crate) fn holds_content(contents: &[u8]) -> Option<bool> {
-    let encoded = encoded(contents)?;
+pub(crate) fn holds_content(contents: &[u8], budget: &Budget) -> Option<bool> {
+    let encoded = encoded(contents, budget)?.der;
     let cms = der::SignedData::parse(&encoded).ok()?;
     Some(cms.content().ok()?.is_some())
 }
 
-/// The CMS in `contents`, the zeros after it (a PDF's) dropped, and BER
-/// made DER. DER stays as it is: some signers don't sort their attributes,
-/// as DER has it, and sign them in the order they send (RFC 5652 §5.4 has
-/// them sorted), which writing them again would change.
-fn encoded(contents: &[u8]) -> Option<Vec<u8>> {
+/// The CMS `contents` begins with, BER made DER. DER stays as it is: some
+/// signers don't sort their attributes, as DER has it, and sign them in the
+/// order they send (RFC 5652 §5.4 has them sorted), which writing them again
+/// would change.
+fn encoded(contents: &[u8], budget: &Budget) -> Option<Encoded> {
+    budget.read(contents.len())?;
+    let length = der::affordable(contents, budget)?;
+    let filler = |b: &u8| *b == 0 || b.is_ascii_whitespace();
     let as_it_is = || {
         let first = Reader::new(contents).read().ok()?.raw;
         let cms = der::SignedData::parse(first).ok()?;
@@ -129,13 +144,31 @@ fn encoded(contents: &[u8]) -> Option<Vec<u8>> {
         let read = |s: &Tlv<'_>| signatures::info(s).is_some();
         cms.signer_infos.iter().all(read).then(|| first.to_vec())
     };
-    as_it_is().or_else(|| CmsContentInfo::from_der(contents).ok()?.to_der().ok())
+    let der = as_it_is().or_else(|| CmsContentInfo::from_der(contents).ok()?.to_der().ok())?;
+    Some(Encoded {
+        der,
+        alone: contents.get(length..)?.iter().all(filler),
+    })
+}
+
+struct Encoded {
+    der: Vec<u8>,
+    /// Nothing but zeros (a PDF's) or white space comes after it: no
+    /// signature is over that.
+    alone: bool,
 }
 
 /// One signature: `encoded`, which came as `original`.
-fn one(encoded: &[u8], original: &[u8], detached: Option<&[u8]>, kind: &[u8]) -> Signed {
+fn one(
+    encoded: &[u8],
+    original: &[u8],
+    detached: Option<&[u8]>,
+    kind: &[u8],
+    budget: &Budget,
+) -> Signed {
     let mut out = Signed::unread();
-    out.outcome = read(encoded, original, detached, kind, &mut out).unwrap_or(Outcome::Damaged);
+    let outcome = read(encoded, original, detached, kind, budget, &mut out);
+    out.outcome = outcome.unwrap_or(Outcome::Damaged);
     out
 }
 
@@ -146,8 +179,12 @@ fn read(
     original: &[u8],
     detached: Option<&[u8]>,
     kind: &[u8],
+    budget: &Budget,
     out: &mut Signed,
 ) -> Option<Outcome> {
+    // Parsed here and by OpenSSL, and what is signed hashed.
+    budget.read(2 * encoded.len() + detached.map_or(0, <[u8]>::len))?;
+    budget.clock()?;
     let cms = der::SignedData::parse(encoded).ok()?;
     let [signer] = cms.signer_infos.as_slice() else {
         return None;
@@ -194,13 +231,13 @@ fn read(
         .and_then(|a| signatures::value(a, oids::SIGNING_TIME).ok()?)
         .and_then(|t| time(&t));
     out.evidence = if kind == TST_INFO {
-        cades::material(&cms, signer)
+        cades::material(&cms, signer, budget)
     } else {
         let content = match detached {
             Some(content) => content,
             None => cms.content().ok()??,
         };
-        cades::evidence(&cms, signer, &info, content)
+        cades::evidence(&cms, signer, &info, content, budget)
     };
     out.certificate = Some(certificate);
     Some(Outcome::Matches)
@@ -304,9 +341,15 @@ pub(crate) struct Timestamp {
 }
 
 /// Reads `token` as a timestamp of `over`; `None` where it isn't one.
-pub(crate) fn timestamp(token: &[u8], over: &[u8]) -> Option<Timestamp> {
-    let encoded = encoded(token)?;
-    let signed = one(&encoded, token, None, TST_INFO);
+pub(crate) fn timestamp(token: &[u8], over: &[u8], budget: &Budget) -> Option<Timestamp> {
+    let Encoded {
+        der: encoded,
+        alone,
+    } = encoded(token, budget)?;
+    if !alone {
+        return None;
+    }
+    let signed = one(&encoded, token, None, TST_INFO, budget);
     if signed.outcome != Outcome::Matches {
         return None;
     }
@@ -321,6 +364,7 @@ pub(crate) fn timestamp(token: &[u8], over: &[u8]) -> Option<Timestamp> {
     info.read_tag(der::OID).ok()?;
     let mut imprint = info.read_tag(der::SEQUENCE).ok()?.children().ok()?;
     let mut algorithm = imprint.read_tag(der::SEQUENCE).ok()?.children().ok()?;
+    budget.read(over.len())?;
     let digest = signatures::digest(algorithm.read_tag(der::OID).ok()?.value, over)?;
     if imprint.read_tag(der::OCTET_STRING).ok()?.value != digest {
         return None;
@@ -412,9 +456,7 @@ pub(crate) fn signs_documents(certificate: &X509Ref) -> bool {
             let p = purposes.value;
             p.any
                 || p.email_protection
-                || p.other
-                    .iter()
-                    .any(|o| SIGNING.contains(&o.to_id_string().as_str()))
+                || p.other.iter().any(for_documents)
                 || (commits && p.client_auth && !p.server_auth && !p.code_signing)
         }
         Err(_) => false,
@@ -488,9 +530,47 @@ fn chain_in(
                     .unwrap_or_default()
             }))
         })??;
+    let above = chain.get(1..).unwrap_or_default();
+    // OpenSSL leaves such a certificate's names to who asks (`verify_with`).
+    if super::address::has_mailbox(certificate) && !super::constraints::within(certificate, above) {
+        return None;
+    }
+    let timestamps = makes_timestamps(certificate);
+    if !above.iter().all(|c| issues_for(c, timestamps)) {
+        return None;
+    }
     // RFC 9608 §3, for all but the authority trusted at its end.
     let below = &chain[..chain.len().saturating_sub(1)];
     (!below.iter().any(|c| super::no_rev_avail::invalid(c))).then_some(chain)
+}
+
+/// Whether an authority that names what its certificates are for (RFC 5280
+/// §4.2.1.12) names signing documents, or making timestamps: one for
+/// websites vouches for nobody's signature.
+fn issues_for(authority: &X509Ref, timestamps: bool) -> bool {
+    let Ok(der) = authority.to_der() else {
+        return false;
+    };
+    let Ok((_, parsed)) = x509_parser::parse_x509_certificate(&der) else {
+        return false;
+    };
+    match parsed.extended_key_usage() {
+        Ok(None) => true,
+        Ok(Some(purposes)) => {
+            let p = purposes.value;
+            p.any
+                || if timestamps {
+                    p.time_stamping
+                } else {
+                    p.email_protection || p.other.iter().any(for_documents)
+                }
+        }
+        Err(_) => false,
+    }
+}
+
+fn for_documents(purpose: &x509_parser::der_parser::oid::Oid<'_>) -> bool {
+    SIGNING.contains(&purpose.to_id_string().as_str())
 }
 
 /// What a certificate says of itself in its QCStatements (ETSI EN 319

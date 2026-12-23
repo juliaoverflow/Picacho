@@ -52,6 +52,7 @@ impl MailApp {
             self.attachment_preview_subscription = None;
             self.attachment_preview_item = None;
         }
+        self.signed_documents.left(self.selected.as_deref());
         // Settings closed (however it was) with the theme editor open: its
         // unsaved theme stops being previewed.
         if self.theme_editor.is_some()

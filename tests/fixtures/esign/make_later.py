@@ -81,11 +81,12 @@ SIGNERS, STAMPS = "http://crl.example.org/signers.crl", "http://crl.example.org/
 ca_key, tsa_ca_key = key(), key()
 ca = certificate("Signers CA", ca_key, ca=True)
 tsa_ca = certificate("Stamps CA", tsa_ca_key, ca=True)
-ana_key, bo_key, stamp_key, archive_key, ocsp_key = key("rsa"), key(), key("rsa"), key("rsa"), key()
+ana_key, bo_key, stamp_key, ended_key, archive_key, ocsp_key = key("rsa"), key(), key("rsa"), key("rsa"), key("rsa"), key()
 ana = certificate("Ana", ana_key, (ca, ca_key), start="2020-01-01", end="2022-01-01", extra=[(QC, False)], crl=SIGNERS)
 bo = certificate("Bo", bo_key, (ca, ca_key), crl=SIGNERS)
 STAMPING = (x509.ExtendedKeyUsage([EKU.TIME_STAMPING]), True)
-stamp = certificate("Clock", stamp_key, (tsa_ca, tsa_ca_key), start="2020-01-01", end="2023-01-01", extra=[STAMPING], crl=STAMPS)
+stamp = certificate("Clock", stamp_key, (tsa_ca, tsa_ca_key), start="2020-01-01", extra=[STAMPING], crl=STAMPS)
+ended = certificate("Ended Clock", ended_key, (tsa_ca, tsa_ca_key), start="2020-01-01", end="2023-01-01", extra=[STAMPING], crl=STAMPS)
 archive = certificate("Archive Clock", archive_key, (tsa_ca, tsa_ca_key), extra=[STAMPING], crl=STAMPS)
 responder = certificate("Responder", ocsp_key, (ca, ca_key), start="2021-01-01", end="2021-12-01", extra=[(x509.ExtendedKeyUsage([EKU.OCSP_SIGNING]), False), (x509.OCSPNoCheck(), False)])
 for n, c in {"ca": ca, "tsa-ca": tsa_ca, "ana": ana, "bo": bo}.items():
@@ -152,6 +153,7 @@ def store(*certs):
 
 
 stamper = timestamps.DummyTimeStamper(asn1(stamp), asn1_key(stamp_key), certs_to_embed=store(tsa_ca), fixed_dt=SIGNED)
+ended_stamper = timestamps.DummyTimeStamper(asn1(ended), asn1_key(ended_key), certs_to_embed=store(tsa_ca), fixed_dt=SIGNED)
 archiver = timestamps.DummyTimeStamper(asn1(archive), asn1_key(archive_key), certs_to_embed=store(tsa_ca), fixed_dt=ARCHIVED)
 
 
@@ -210,6 +212,8 @@ stamped = sign_pdf(plain_pdf())
 long_term = with_store(stamped, [ca, tsa_ca], [signers_then, stamps_then])
 write("pades-lt.pdf", long_term)
 write("pades-lta.pdf", with_stamp(long_term, archiver))
+# The timestamp's own certificate has ended too.
+write("pades-lta-ended.pdf", with_stamp(with_store(sign_pdf(plain_pdf(), stamped=ended_stamper), [ca, tsa_ca], [signers_then, stamps_then]), archiver))
 # The list from the time says she had been revoked after signing, or before.
 for n, when in (("later", "2021-06-05"), ("before", "2021-05-05")):
     lists = [revocation_list(ca, ca_key, "2021-06-10", revoked=[(ana, when)]), stamps_then]
