@@ -13,10 +13,15 @@
 //! takes the newer time. Messages are found again by their Message-ID (or
 //! their ids, which every computer shares): their UIDs change when they
 //! move. One moved out of Snoozed by hand is simply forgotten.
+//!
+//! Servers that snooze mail themselves are asked to (`Snoozed::by_server`):
+//! JMAP's and IMAP's (`snooze_imap.rs`) snooze extensions, and Proton.
 use super::shared::{GONE_FOR_MS, Gone, ListKind, Stampable, Stamped, now_ms};
 use super::*;
 #[cfg(target_family = "wasm")]
 use crate::sync::proton::bridge as protected_email_bridge;
+#[path = "snooze_imap.rs"]
+mod imap;
 
 /// The folder snoozed mail waits in, inside `PARENT`.
 pub const FOLDER: &str = "Snoozed";
@@ -113,10 +118,20 @@ pub struct Snoozed {
     /// (milliseconds since the epoch); 0 in lists from before.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub changed: i64,
-    /// The server wakes it itself (JMAP's snooze extension): at its time
-    /// it is moved back by the server, and only looked for here.
+    /// The server wakes it itself (JMAP's and IMAP's snooze extensions,
+    /// Proton): at its time it is moved back by the server, and only looked
+    /// for here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_server: bool,
+}
+
+/// Whether `a`'s mail is snoozed over IMAP, not through a service's own API.
+fn over_imap(a: &Account) -> bool {
+    matches!(
+        a.provider,
+        Provider::Imap | Provider::Gmail | Provider::Outlook
+    ) && !a.zero_access()
+        && !a.native_api()
 }
 
 fn is_zero(v: &i64) -> bool {
@@ -357,30 +372,51 @@ impl Backend {
         }
         self.with_imap(a, |c| {
             self.replay_offline(c, a)?;
-            let folder = self.snooze_folder(c, a)?;
-            let moving: Vec<Mail> = current
-                .iter()
-                .filter(|m| !(m.folder == Folder::Other && m.remote_folder == folder))
-                .cloned()
-                .collect();
-            if !moving.is_empty() {
-                self.change_remote(c, a, &moving, Change::MoveTo(folder.clone()), true)?;
-            }
+            let mut taken = imap::Taken::default();
+            let asked = self.snooze_by_server(c, a, &current, until, &mut taken);
+            let (theirs, ours): (Vec<Mail>, Vec<Mail>) =
+                current.into_iter().partition(|m| taken.ids.contains(&m.id));
+            let mut snoozed = vec![(theirs, taken.folder, true)];
+            let moved = asked.and_then(|()| {
+                if ours.is_empty() {
+                    return Ok(());
+                }
+                let folder = self.snooze_folder(c, a)?;
+                let moving: Vec<Mail> = ours
+                    .iter()
+                    .filter(|m| !(m.folder == Folder::Other && m.remote_folder == folder))
+                    .cloned()
+                    .collect();
+                if !moving.is_empty() {
+                    self.change_remote(c, a, &moving, Change::MoveTo(folder.clone()), true)?;
+                }
+                snoozed.push((ours, folder, false));
+                Ok(())
+            });
+            // What the server took is snoozed, whatever became of the rest.
+            snoozed.retain(|(mails, ..)| !mails.is_empty());
+            let Some(folder) = snoozed.last().map(|(_, folder, _)| folder.clone()) else {
+                moved?;
+                return Ok(String::new());
+            };
             let mut list = self.merged_snoozed(c, &a.id)?;
-            for m in &current {
-                list.retain(|s| s.message_id != m.message_id);
-                list.push(Snoozed {
-                    message_id: m.message_id.trim().to_owned(),
-                    subject: m.subject.clone(),
-                    sender: m.sender.to_string(),
-                    until,
-                    folder: folder.clone(),
-                    ids: Vec::new(),
-                    changed: 0,
-                    by_server: false,
-                });
+            for (mails, folder, by_server) in &snoozed {
+                for m in mails {
+                    list.retain(|s| s.message_id != m.message_id);
+                    list.push(Snoozed {
+                        message_id: m.message_id.trim().to_owned(),
+                        subject: m.subject.clone(),
+                        sender: m.sender.to_string(),
+                        until,
+                        folder: folder.clone(),
+                        ids: Vec::new(),
+                        changed: 0,
+                        by_server: *by_server,
+                    });
+                }
             }
             self.save_snoozed(Some(c), &a.id, &list)?;
+            moved?;
             Ok(folder)
         })
     }
@@ -440,21 +476,37 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let mut list = self.snoozed(&a.id);
-        list.retain(|s| !message_ids.contains(&s.message_id));
-        for p in previous {
-            if message_ids.contains(&p.message_id) {
-                list.push(Snoozed {
-                    changed: 0,
-                    ..p.clone()
-                });
+        let mut again: Vec<Snoozed> = previous
+            .iter()
+            .filter(|p| message_ids.contains(&p.message_id))
+            .cloned()
+            .collect();
+        if over_imap(a) {
+            // The server has the time being undone.
+            let theirs: Vec<Snoozed> = again
+                .iter_mut()
+                .filter_map(|p| {
+                    let now = list
+                        .iter()
+                        .find(|s| s.by_server && s.message_id == p.message_id)?;
+                    p.by_server = true;
+                    p.folder = now.folder.clone();
+                    Some(p.clone())
+                })
+                .collect();
+            if !theirs.is_empty() {
+                self.snooze_by_server_again(a, &theirs)?;
             }
         }
+        list.retain(|s| !message_ids.contains(&s.message_id));
+        list.extend(again.into_iter().map(|p| Snoozed { changed: 0, ..p }));
         self.save_snoozed(None, &a.id, &list)?;
         Ok(back)
     }
     /// Brings snoozed messages back now.
     pub fn unsnooze(&self, a: &Account, message_ids: &[String]) -> Result<Vec<Snoozed>> {
         let now = chrono::Utc::now().timestamp();
+        let imap = over_imap(a);
         {
             // Read and written under the account's lock, as waking does: a
             // wake running meanwhile would otherwise save its own list over
@@ -465,6 +517,8 @@ impl Backend {
             for s in &mut list {
                 if message_ids.contains(&s.message_id) {
                     s.until = now;
+                    // Moved from here, at once: the server has another time.
+                    s.by_server &= !imap;
                 }
             }
             self.save_snoozed(None, &a.id, &list)?;
@@ -507,14 +561,22 @@ impl Backend {
             let mut kept = waiting;
             let mut due = due.into_iter();
             for s in due.by_ref() {
-                if !names.iter().any(|n| n.name == s.folder) {
+                let there = names.iter().any(|n| n.name == s.folder);
+                if !there && !s.by_server {
                     // Its folder is gone; so is the snooze.
                     continue;
                 }
-                match self.wake(c, &a.id, &s) {
-                    Ok(true) => woken.push(s),
+                let back = if s.by_server {
+                    self.woken_by_server(c, &a.id, &s, there)
+                } else {
+                    self.wake(c, &a.id, &s).map(Some)
+                };
+                match back {
+                    // The server hasn't got to it yet.
+                    Ok(None) => kept.push(s),
+                    Ok(Some(true)) => woken.push(s),
                     // Moved out of Snoozed by hand: nothing to bring back.
-                    Ok(false) => {}
+                    Ok(Some(false)) => {}
                     Err(e) if crate::sync::retry::later(&e) => {
                         // This one and those not reached yet wait for the next try;
                         // they were dropped, their mail left in Snoozed for good.

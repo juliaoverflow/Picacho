@@ -2060,6 +2060,9 @@ pub(crate) struct Extensions {
     /// RFC 9698: the server says which JMAP server has the same mail
     /// (JMAPACCESS).
     pub(crate) jmapaccess: bool,
+    /// The server snoozes mail itself (UID SNOOZE,
+    /// draft-ietf-extra-email-snooze §3).
+    pub(crate) snooze: bool,
     /// RFC 9738: the most messages one command may name (MESSAGELIMIT=),
     /// or one COPY or APPEND (SAVELIMIT=).
     pub(crate) message_limit: Option<u32>,
@@ -2218,6 +2221,7 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         multisearch: caps.has_str("MULTISEARCH"),
         inprogress: caps.has_str("INPROGRESS"),
         jmapaccess: caps.has_str("JMAPACCESS"),
+        snooze: caps.has_str("SNOOZE"),
         message_limit: with("MESSAGELIMIT=")
             .and_then(|n| n.parse().ok())
             .filter(|n| *n > 0),

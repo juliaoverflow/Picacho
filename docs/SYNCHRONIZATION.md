@@ -1827,6 +1827,11 @@ IMAP:
 - `STATUS=SIZE` (RFC 8438): without QUOTA, Settings shows the space all mailboxes use, with no limit. The size is asked where the parser reads it (`reads_status_size`, imap-codec's `ext_status_size`).
 - `UNSELECT` (RFC 3691) leaves a mailbox without expunging it.
   Without it, `EXAMINE` and then `CLOSE`, which removes nothing from a mailbox opened read-only.
+- `SNOOZE` (draft-ietf-extra-email-snooze §3, `manage/snooze_imap.rs`): snoozing sends `UID SNOOZE <set> "<time, UTC>" -FLAGS (\Seen) "INBOX"` from the mailbox the mail is in, the `\Snoozed` one included, which gives it another time.
+  A server with no `\Snoozed` mailbox has Picacho/Snoozed made as one (CREATE-SPECIAL-USE), or makes its own.
+  The entry kept here (`Snoozed::by_server`) isn't moved at its time: it counts as woken once the message is in the inbox, unread, and is dropped if it's in neither place.
+  Ten minutes past its time Picacho moves it itself (SNOOZE turned off at the server since).
+  Unsnooze is a move, as elsewhere, and so is snoozing messages the server refuses.
 - `SEARCHRES` (RFC 5182): waking a snoozed message searches with `RETURN (SAVE ALL)`, then STOREs and MOVEs `$`, exactly the messages found.
 - `CATENATE` (RFC 4469), `URLAUTH` (RFC 4467) and SMTP's `BURL` (RFC 4468): sending through an IMAP account's own outgoing server with attachments of 1 MB or more works as follows.
   When both servers can, the message is first filed in Sent (APPEND, or CATENATE with the original's IMAP URL where a forward attaches it whole).

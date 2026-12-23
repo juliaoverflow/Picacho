@@ -384,6 +384,7 @@ Sidebar, folders, list, filters, search, Search Everything, conversations, junk,
 - **Snooze** (message menu, reader, selection) moves mail to a Snoozed folder inside a Picacho folder (made if missing;
   on Proton Mail Bridge, under Folders/) until a chosen date and time, then back to the inbox, unread.
   An IMAP server that marks a folder `\Snoozed` (RFC 9979) has snoozed mail wait there instead; JMAP uses the mailbox whose role is `snoozed`.
+  Where the server snoozes mail itself (IMAP's SNOOZE, JMAP's snooze extension, Proton for mail in the inbox), it brings the mail back at its time even with Picacho closed.
   Snoozed mail is shared with Picacho on your other computers on every kind of account (through IMAP METADATA where offered, otherwise the message "Picacho: snoozed messages" in the Picacho folder, as for follow-up reminders): it shows as snoozed there and comes back there at its time, and a message woken or unsnoozed on one is no longer snoozed on the others;
   snoozed again, the newer time wins. Earlier versions of Picacho on another computer still read the times kept through METADATA.
   Snooze and Send Later share a calendar and time picker.

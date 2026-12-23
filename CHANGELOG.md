@@ -13,6 +13,10 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Snoozed mail comes back with Picacho closed, over IMAP too.** Where the
+  mail server snoozes mail itself (IMAP's SNOOZE), Picacho hands it over and
+  the server brings it back at its time. Snooze until another time works the
+  same way. On other servers nothing changes.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you
