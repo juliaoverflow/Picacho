@@ -266,7 +266,7 @@ pub fn is_on(dir: &Path) -> bool {
 /// The file in `dir`, read and checked; `None` without one.
 fn load(dir: &Path) -> Result<Option<WrappedKeys>> {
     let path = dir.join(FILE);
-    let file = match std::fs::File::open(&path) {
+    let file = match crate::sys::fs::File::open(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| t!("manage-vault-keys-couldnt-read")),
@@ -292,7 +292,7 @@ fn save(dir: &Path, keys: &WrappedKeys) -> Result<()> {
 /// Removes the file in `dir` (the key is kept in the keychain again, or
 /// the database is no longer encrypted).
 pub(super) fn discard(dir: &Path) -> Result<()> {
-    match std::fs::remove_file(dir.join(FILE)) {
+    match crate::sys::fs::remove_file(dir.join(FILE)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e).with_context(|| t!("manage-vault-keys-couldnt-remove")),
@@ -438,8 +438,9 @@ mod tests {
     use crate::sync::fido_secret::testing::SoftKey;
 
     fn temp_dir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("picacho-vault-keys-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-vault-keys-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
@@ -447,7 +448,7 @@ mod tests {
     /// its key in the keychain.
     fn encrypted_dir(keys: &MemoryKeys) -> (std::path::PathBuf, DatabaseKey) {
         let dir = temp_dir();
-        std::fs::write(dir.join(vault::DATABASE_FILE), [7u8; 64]).unwrap();
+        crate::sys::fs::write(dir.join(vault::DATABASE_FILE), [7u8; 64]).unwrap();
         let key = DatabaseKey::random();
         vault::save_key(&dir, keys, &key).unwrap();
         (dir, key)
@@ -466,7 +467,7 @@ mod tests {
         assert_eq!(listed[0].name, "Blue key");
         assert!(is_on(&dir));
         // The keychain no longer has it; this process does.
-        let name = std::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
+        let name = crate::sys::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
         assert!(keys.load(&name).unwrap().is_none());
         assert_eq!(**vault::load_key(&dir, &keys).unwrap().raw(), **key.raw());
         // Another process (forgotten here) needs a key.
@@ -506,7 +507,7 @@ mod tests {
         );
         // The same key twice isn't added again.
         assert!(add(&dir, &keys, &key, &salt, &enrolled, "Again").is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -518,7 +519,7 @@ mod tests {
         add(&dir, &keys, &key, &salt, &a, "A").unwrap();
         assert!(load(&dir).unwrap().unwrap().keychain_cleared);
         // As if the switch stopped before the keychain's copy went.
-        let name = std::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
+        let name = crate::sys::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
         keys.save(&name, "left behind").unwrap();
         let mut wrapped = load(&dir).unwrap().unwrap();
         wrapped.keychain_cleared = false;
@@ -527,7 +528,7 @@ mod tests {
         assert!(keys.load(&name).unwrap().is_none());
         assert!(load(&dir).unwrap().unwrap().keychain_cleared);
         vault::forget_unlocked(&dir);
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -549,7 +550,7 @@ mod tests {
         assert!(rename(&dir, &listed[0].id, "   ").is_err());
         assert!(rename(&dir, "nobody", "B").is_err());
         vault::forget_unlocked(&dir);
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -570,7 +571,7 @@ mod tests {
         vault::forget_unlocked(&dir);
         // In the keychain again: opened without a security key.
         assert_eq!(**vault::load_key(&dir, &keys).unwrap().raw(), **key.raw());
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -583,7 +584,7 @@ mod tests {
             r#"{"version":2,"salt":"","keys":[]}"#.to_owned(),
             "x".repeat(MOST_BYTES as usize + 10),
         ] {
-            std::fs::write(dir.join(FILE), text).unwrap();
+            crate::sys::fs::write(dir.join(FILE), text).unwrap();
             let e = vault::load_key(&dir, &keys).unwrap_err();
             assert_eq!(key_problem(&e), Some(KeyProblem::Wrong));
         }
@@ -593,7 +594,7 @@ mod tests {
         let mut moved = aside.into_os_string();
         moved.push(".securitykeys");
         assert!(std::path::PathBuf::from(moved).exists());
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -604,7 +605,7 @@ mod tests {
         let enrolled = SoftKey::new(1).enroll(&salt, None).unwrap();
         assert!(add(&dir, &keys, &DatabaseKey::random(), &salt, &enrolled, "A").is_err());
         assert!(!is_on(&dir));
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -617,6 +618,6 @@ mod tests {
         vault::forget_key(&dir, &keys).unwrap();
         assert!(!is_on(&dir));
         assert!(!vault::take_fresh_unlock(&dir));
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 }

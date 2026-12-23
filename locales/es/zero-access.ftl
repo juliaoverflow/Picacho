@@ -14,7 +14,6 @@ zero-access-grant-malformed = La concesión de claves de Pinal Accounts está ma
 zero-access-grant-unsupported = Pinal Accounts envió una concesión de claves que esta versión de Picacho no sabe leer. Actualiza Picacho.
 zero-access-grant-for-another-sign-in = Pinal Accounts envió una concesión de claves hecha para otro inicio de sesión.
 zero-access-grant-for-another-account = Pinal Accounts envió una concesión de claves para otra cuenta.
-zero-access-grant-expired = La concesión de claves de Pinal Accounts ha caducado. Vuelve a iniciar sesión.
 zero-access-identity-key-changed = La clave de identidad de tu cuenta de Pinal no es la que conoce este dispositivo, así que no se aceptaron sus claves. Si restableciste las claves de tu cuenta en Pinal Accounts, quita esta cuenta de Picacho y vuelve a añadirla.
 zero-access-grant-unknown-mode = Pinal Accounts indica que Mail está en un modo que Picacho no conoce ({ $mode }). Actualiza Picacho.
 zero-access-grant-key-mismatch = Una clave de la concesión de Pinal Accounts no es la clave que publica tu cuenta.
@@ -63,6 +62,8 @@ zero-access-not-an-app-password = Eso no es una contraseña de aplicación de Pi
 ## Ajustes
 
 zero-access-title = Correo de acceso cero
+zero-access-off = El almacenamiento de acceso cero está desactivado
+zero-access-off-about = Actívalo para Pinal Mail en tu cuenta de Pinal y vuelve a iniciar sesión aquí.
 zero-access-mode-private = Modo privado: los servidores de Pinal no pueden leer tu correo, calendarios ni contactos; solo pueden las aplicaciones de Pinal, con tus claves.
 zero-access-mode-open = Modo abierto: las aplicaciones de correo estándar también pueden iniciar sesión, con contraseñas de aplicación, mientras los servidores de Pinal guardan tus claves en memoria para ellas.
 zero-access-read-sealed = Picacho lo lee sellado y lo abre en este dispositivo; las búsquedas se hacen aquí.

@@ -14,7 +14,8 @@
 use gpui::App;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// When the window's thread last noted the time, in ms since `EPOCH` (0:
 /// not yet).
@@ -39,11 +40,11 @@ pub(super) fn start(cx: &mut App) {
     let path = std::env::var_os("PICACHO_STALLS_FILE")
         .map(std::path::PathBuf::from)
         .or_else(|| Some(crate::manage::paths::logs_dir()?.join("stalls.txt")))
-        .unwrap_or_else(|| std::env::temp_dir().join("picacho-stalls.txt"));
+        .unwrap_or_else(|| crate::sys::temp_dir().join("picacho-stalls.txt"));
     // Not through a link someone else left at a shared path, and
     // readable only by this user.
     use std::os::unix::fs::OpenOptionsExt;
-    let file = match std::fs::OpenOptions::new()
+    let file = match crate::sys::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
@@ -75,12 +76,12 @@ pub(super) fn start(cx: &mut App) {
     })
     .detach();
     let pid = std::process::id().to_string();
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-stalls".into())
         .spawn(move || watch(&pid, file));
 }
 
-fn watch(pid: &str, mut file: std::fs::File) {
+fn watch(pid: &str, mut file: crate::sys::fs::File) {
     let mut write = |text: &str| {
         let _ = file.write_all(text.as_bytes());
     };
@@ -88,7 +89,7 @@ fn watch(pid: &str, mut file: std::fs::File) {
     // last taken.
     let mut stalled: Option<(u64, u64)> = None;
     loop {
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sys::thread::sleep(Duration::from_millis(50));
         let (beat, at) = (BEAT.load(Ordering::Relaxed), now());
         let late = at.saturating_sub(beat);
         match stalled {

@@ -40,7 +40,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 use zbus::zvariant::{OwnedValue, Value};
 
 /// Settings → General: instant notifications ("false" turns them off), as
@@ -138,7 +139,7 @@ pub fn starts_for_push(store: &Store) -> bool {
 /// `BUS_NAME.P` and 16 hexadecimal digits of the directory's digest, so
 /// two profiles running at once each get their own pushes.
 pub fn bus_name(dir: &Path) -> String {
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    let canonical = |p: &Path| crate::sys::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
     let this = canonical(dir);
     if super::paths::data_dir().is_some_and(|d| canonical(&d) == this) {
         return BUS_NAME.to_owned();
@@ -240,7 +241,7 @@ pub fn start(backend: &Arc<Backend>, activation: Activation) {
     let weak = Arc::downgrade(backend);
     let dir = backend.store.path.clone();
     STARTED.call_once(move || {
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name("unified-push".into())
             .spawn(move || {
                 if let Err(e) = connect(weak, dir, activation) {
@@ -288,7 +289,7 @@ fn connect(backend: Weak<Backend>, dir: PathBuf, activation: Activation) -> zbus
     // are checked against the distributor it finds.
     let _ = jobs.try_send(Job::Reconcile);
     let worker = shared.clone();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("unified-push-work".into())
         .spawn(move || {
             while let Ok(job) = receive.recv() {
@@ -304,11 +305,11 @@ fn connect(backend: Weak<Backend>, dir: PathBuf, activation: Activation) -> zbus
         shared.name.as_str(),
         RequestNameFlags::ReplaceExisting | RequestNameFlags::AllowReplacement,
     )?;
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("unified-push-again".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(AGAIN);
+                crate::sys::thread::sleep(AGAIN);
                 if let Err(mpsc::TrySendError::Disconnected(_)) = jobs.try_send(Job::Reconcile) {
                     break;
                 }
@@ -1182,7 +1183,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(15);
             while !done() {
                 assert!(Instant::now() < deadline, "{what}");
-                std::thread::sleep(Duration::from_millis(50));
+                crate::sys::thread::sleep(Duration::from_millis(50));
             }
         };
         let registered = Arc::new(Mutex::new(Vec::new()));
@@ -1196,7 +1197,7 @@ mod tests {
             .unwrap();
 
         let dir =
-            std::env::temp_dir().join(format!("picacho-unified-push-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-unified-push-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Store::open(&dir).unwrap());
         // Another distributor may run (a desktop's): this one is used.
         store.set_preference(DISTRIBUTOR_PREFERENCE, FAKE).unwrap();
@@ -1240,7 +1241,7 @@ mod tests {
                 &(token.as_str(),),
             )
             .unwrap();
-        std::thread::sleep(Duration::from_millis(500));
+        crate::sys::thread::sleep(Duration::from_millis(500));
         assert_eq!(backend.jmap_push_tokens(), std::slice::from_ref(&token));
         // The distributor saying so (version 2's dictionary): the token goes.
         let args: HashMap<&str, Value<'_>> =
@@ -1267,7 +1268,7 @@ mod tests {
                 .contains(&("-".to_owned(), token.clone()))
         });
         drop((backend, store));
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// A distributor serving version 2 of the interface as well: records
@@ -1313,7 +1314,7 @@ mod tests {
             .build()
             .unwrap();
         let dir =
-            std::env::temp_dir().join(format!("picacho-unified-push-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-unified-push-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Store::open(&dir).unwrap());
         store.set_preference(DISTRIBUTOR_PREFERENCE, FAKE).unwrap();
         let backend = Arc::new(Backend::new(store.clone()));
@@ -1360,13 +1361,13 @@ mod tests {
         assert_eq!(calls.lock().unwrap()[1]["call"], "unregister");
         assert_eq!(calls.lock().unwrap()[1]["token"], token);
         drop((shared, backend, store));
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn instant_notifications_are_on_unless_turned_off() {
         let dir =
-            std::env::temp_dir().join(format!("picacho-unified-push-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-unified-push-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir).unwrap();
         assert!(enabled(&store));
         set_enabled(&store, false);
@@ -1374,6 +1375,6 @@ mod tests {
         set_enabled(&store, true);
         assert!(enabled(&store));
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

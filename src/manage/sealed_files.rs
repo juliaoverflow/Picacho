@@ -333,8 +333,8 @@ fn stream_len(size: u64) -> u64 {
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let key = with_keys(path, |k| k.and_then(|k| k.current.clone()));
     match key {
-        Some(key) => std::fs::write(path, seal(&key, bytes)?)?,
-        None => std::fs::write(path, bytes)?,
+        Some(key) => crate::sys::fs::write(path, seal(&key, bytes)?)?,
+        None => crate::sys::fs::write(path, bytes)?,
     }
     Ok(())
 }
@@ -348,9 +348,9 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 /// at) isn't copied. A copy that fails is removed. Returns its contents'
 /// size.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-pub fn copy_file_into(from: std::fs::File, to: &Path, limit: u64) -> Result<u64> {
+pub fn copy_file_into(from: crate::sys::fs::File, to: &Path, limit: u64) -> Result<u64> {
     use std::io::{Read as _, Write as _};
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
@@ -376,7 +376,7 @@ pub fn copy_file_into(from: std::fs::File, to: &Path, limit: u64) -> Result<u64>
     })();
     if copied.is_err() {
         drop(out);
-        let _ = std::fs::remove_file(to);
+        let _ = crate::sys::fs::remove_file(to);
     }
     copied
 }
@@ -384,7 +384,7 @@ pub fn copy_file_into(from: std::fs::File, to: &Path, limit: u64) -> Result<u64>
 /// The contents of the file at `path`, opened where it is sealed: with the
 /// database's key, or an old one a pending migration still keeps.
 pub fn read(path: &Path) -> Result<Vec<u8>> {
-    let data = std::fs::read(path)?;
+    let data = crate::sys::fs::read(path)?;
     if !is_sealed(&data) {
         return Ok(data);
     }
@@ -410,7 +410,7 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
 /// never holds it whole), a sealed one opened as `read` opens it.
 pub fn reader(path: &Path) -> Result<(Box<dyn std::io::Read + Send>, u64)> {
     use std::io::{Read as _, Seek as _};
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::sys::fs::File::open(path)?;
     let mut head = [0u8; MAGIC.len()];
     let mut got = 0;
     while got < head.len() {
@@ -427,7 +427,7 @@ pub fn reader(path: &Path) -> Result<(Box<dyn std::io::Read + Send>, u64)> {
             let keys =
                 keys.with_context(|| t!("manage-sealed-files-this-file-is-encrypted-with-a-key"))?;
             for key in keys.current.iter().chain(&keys.retained) {
-                let from = std::io::BufReader::new(std::fs::File::open(path)?);
+                let from = std::io::BufReader::new(crate::sys::fs::File::open(path)?);
                 if let Ok(reader) = StreamReader::new(key, from, size) {
                     return Ok(reader);
                 }
@@ -450,9 +450,9 @@ pub fn reader(path: &Path) -> Result<(Box<dyn std::io::Read + Send>, u64)> {
 /// what sealing adds), reading only its start.
 pub fn len(path: &Path) -> std::io::Result<u64> {
     use std::io::Read as _;
-    let size = std::fs::metadata(path)?.len();
+    let size = crate::sys::fs::metadata(path)?.len();
     let mut head = [0u8; MAGIC.len()];
-    let sealed = std::fs::File::open(path)
+    let sealed = crate::sys::fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut head))
         .is_ok()
         && is_sealed(&head);
@@ -485,7 +485,7 @@ const PARTIAL_INFO: &str = "picacho partial downloads v1";
 pub(crate) fn is_sealed_partial(path: &Path) -> bool {
     use std::io::Read as _;
     let mut head = [0u8; PARTIAL_MAGIC.len()];
-    std::fs::File::open(path)
+    crate::sys::fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut head))
         .is_ok()
         && &head == PARTIAL_MAGIC
@@ -504,7 +504,7 @@ pub(crate) fn is_sealed_partial(path: &Path) -> bool {
 /// that doesn't check out (one a crash cut short, one sealed with an older
 /// key), and the file is cut there.
 pub(crate) struct SealedPartial {
-    file: std::fs::File,
+    file: crate::sys::fs::File,
     key: Key,
     salt: [u8; PARTIAL_SALT],
     id: [u8; 32],
@@ -523,7 +523,7 @@ impl SealedPartial {
         max_piece: usize,
     ) -> Result<Self> {
         use std::io::{Read as _, Seek as _, Write as _};
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = crate::sys::fs::OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -671,7 +671,7 @@ pub(crate) fn pending(root: &Path) -> bool {
 }
 
 fn read_journal(root: &Path) -> Result<Option<Vec<String>>> {
-    match std::fs::read_to_string(root.join(JOURNAL)) {
+    match crate::sys::fs::read_to_string(root.join(JOURNAL)) {
         Ok(text) => Ok(Some(
             text.lines()
                 .map(str::trim)
@@ -695,16 +695,16 @@ fn write_journal(root: &Path, names: &[String]) -> Result<()> {
     }
     let written = (|| -> std::io::Result<()> {
         use std::io::Write as _;
-        let mut file = std::fs::File::create(&tmp)?;
+        let mut file = crate::sys::fs::File::create(&tmp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&tmp, root.join(JOURNAL))?;
+        crate::sys::fs::rename(&tmp, root.join(JOURNAL))?;
         sync_dir(root);
         Ok(())
     })();
     if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::sys::fs::remove_file(&tmp);
     }
     written.with_context(|| t!("manage-sealed-files-couldnt-keep-track"))
 }
@@ -712,7 +712,7 @@ fn write_journal(root: &Path, names: &[String]) -> Result<()> {
 /// Makes a rename in `dir` last a crash, where the system allows.
 fn sync_dir(dir: &Path) {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(dir) {
+    if let Ok(d) = crate::sys::fs::File::open(dir) {
         let _ = d.sync_all();
     }
     #[cfg(not(unix))]
@@ -794,7 +794,7 @@ pub(crate) fn resume(
         }
     }
     if kept.is_empty() {
-        if let Err(e) = std::fs::remove_file(root.join(JOURNAL)) {
+        if let Err(e) = crate::sys::fs::remove_file(root.join(JOURNAL)) {
             eprintln!("Picacho: couldn't remove the draft files' migration journal: {e}");
         }
     } else {
@@ -802,7 +802,7 @@ pub(crate) fn resume(
         write_journal(root, &kept)?;
     }
     set_retained(root, Vec::new());
-    let _ = std::fs::remove_dir(&scratch);
+    let _ = crate::sys::fs::remove_dir(&scratch);
     Ok(())
 }
 
@@ -810,7 +810,7 @@ pub(crate) fn resume(
 /// (`SealedPartial`): raw mail, which an encrypted database's directory
 /// mustn't hold in the clear. Sealed ones stay, to resume.
 pub(crate) fn discard_plain_partials(root: &Path) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(root.join(PARTIALS)) {
+    let entries = match crate::sys::fs::read_dir(root.join(PARTIALS)) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -818,7 +818,7 @@ pub(crate) fn discard_plain_partials(root: &Path) -> std::io::Result<()> {
     for entry in entries {
         let path = entry?.path();
         if path.is_file() && !is_sealed_partial(&path) {
-            std::fs::remove_file(&path)?;
+            crate::sys::fs::remove_file(&path)?;
         }
     }
     Ok(())
@@ -827,7 +827,7 @@ pub(crate) fn discard_plain_partials(root: &Path) -> std::io::Result<()> {
 /// Removes what a conversion cut short left in `scratch` a while ago (not
 /// what another process is writing now).
 fn remove_stale(scratch: &Path) {
-    let Ok(entries) = std::fs::read_dir(scratch) else {
+    let Ok(entries) = crate::sys::fs::read_dir(scratch) else {
         return;
     };
     for entry in entries.flatten() {
@@ -838,7 +838,7 @@ fn remove_stale(scratch: &Path) {
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age > std::time::Duration::from_secs(600));
         if old {
-            let _ = std::fs::remove_file(entry.path());
+            let _ = crate::sys::fs::remove_file(entry.path());
         }
     }
 }
@@ -846,7 +846,7 @@ fn remove_stale(scratch: &Path) {
 /// Converts every file under `dir` (see `convert`). Returns how many
 /// couldn't be, a folder that couldn't be listed counting as one.
 fn migrate(dir: &Path, scratch: &Path, open_with: &[&[u8; 32]], to: Option<&[u8; 32]>) -> usize {
-    let entries = match std::fs::read_dir(dir) {
+    let entries = match crate::sys::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
         Err(_) => return 1,
@@ -882,7 +882,7 @@ fn convert(
     to: Option<&[u8; 32]>,
 ) -> Result<()> {
     use std::io::Write as _;
-    let data = std::fs::read(path)?;
+    let data = crate::sys::fs::read(path)?;
     let plain = if is_sealed(&data) {
         if let Some(to) = to
             && open(to, &data).is_ok()
@@ -902,10 +902,10 @@ fn convert(
         Some(key) => seal(key, &plain)?,
         None => plain.clone(),
     };
-    std::fs::create_dir_all(scratch)?;
+    crate::sys::fs::create_dir_all(scratch)?;
     let (tmp, mut file) = loop {
         let tmp = scratch.join(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = crate::sys::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -919,7 +919,7 @@ fn convert(
         file.write_all(&out)?;
         file.sync_all()?;
         drop(file);
-        let back = std::fs::read(&tmp)?;
+        let back = crate::sys::fs::read(&tmp)?;
         let as_wanted = match to {
             Some(key) => open(key, &back).is_ok_and(|p| p == plain),
             None => back == plain,
@@ -928,14 +928,14 @@ fn convert(
             as_wanted,
             t!("manage-sealed-files-an-encrypted-file-is-damaged")
         );
-        std::fs::rename(&tmp, path)?;
+        crate::sys::fs::rename(&tmp, path)?;
         if let Some(parent) = path.parent() {
             sync_dir(parent);
         }
         Ok(())
     })();
     if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::sys::fs::remove_file(&tmp);
     }
     written
 }
@@ -945,40 +945,40 @@ mod tests {
     use super::*;
 
     fn temp_root(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("picacho-{name}-{}", uuid::Uuid::new_v4()))
+        crate::sys::temp_dir().join(format!("picacho-{name}-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
     fn files_are_sealed_while_their_store_has_a_key() -> Result<()> {
         let root = temp_root("sealed");
         let dir = root.join(DIR).join("d");
-        std::fs::create_dir_all(&dir)?;
+        crate::sys::fs::create_dir_all(&dir)?;
         let file = dir.join("notes.txt");
         // No key: written and read as they are.
         write(&file, b"The notes")?;
-        assert_eq!(std::fs::read(&file)?, b"The notes");
+        assert_eq!(crate::sys::fs::read(&file)?, b"The notes");
         assert_eq!(read(&file)?, b"The notes");
         // A key: sealed on disk, read back whole, its size as the contents'.
         let db_key = DatabaseKey::random();
         let key = db_key.file_key();
         set_key(&root, Some(key.clone()));
         write(&file, b"The notes")?;
-        let on_disk = std::fs::read(&file)?;
+        let on_disk = crate::sys::fs::read(&file)?;
         assert!(is_sealed(&on_disk) && !on_disk.windows(9).any(|w| w == b"The notes"));
         assert_eq!(read(&file)?, b"The notes");
         assert_eq!(len(&file)?, 9);
         // A file in another directory isn't this store's.
         let elsewhere =
-            std::env::temp_dir().join(format!("picacho-plain-{}.txt", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-plain-{}.txt", uuid::Uuid::new_v4()));
         write(&elsewhere, b"x")?;
-        assert_eq!(std::fs::read(&elsewhere)?, b"x");
-        std::fs::remove_file(&elsewhere)?;
+        assert_eq!(crate::sys::fs::read(&elsewhere)?, b"x");
+        crate::sys::fs::remove_file(&elsewhere)?;
         // Changed on disk: refused, not read as something else.
         let mut damaged = on_disk.clone();
         *damaged.last_mut().unwrap() ^= 1;
-        std::fs::write(dir.join("damaged.txt"), &damaged)?;
+        crate::sys::fs::write(dir.join("damaged.txt"), &damaged)?;
         assert!(read(&dir.join("damaged.txt")).is_err());
-        std::fs::remove_file(dir.join("damaged.txt"))?;
+        crate::sys::fs::remove_file(dir.join("damaged.txt"))?;
         // Encryption off: the old key kept apart until the files are open.
         let keys = vault::MemoryKeys::default();
         begin(&root, &keys, Some(&db_key))?;
@@ -988,18 +988,18 @@ mod tests {
         assert_eq!(read(&file)?, b"The notes");
         resume(&root, &keys, None)?;
         assert!(!pending(&root));
-        assert_eq!(std::fs::read(&file)?, b"The notes");
+        assert_eq!(crate::sys::fs::read(&file)?, b"The notes");
         // On again: sealed in place.
         let next = DatabaseKey::random();
         begin(&root, &keys, None)?;
         set_key(&root, Some(next.file_key()));
         resume(&root, &keys, Some(&next))?;
-        assert!(is_sealed(&std::fs::read(&file)?));
+        assert!(is_sealed(&crate::sys::fs::read(&file)?));
         assert_eq!(read(&file)?, b"The notes");
         // Without its key, a sealed file can't be read.
         set_key(&root, None);
         assert!(read(&file).is_err());
-        std::fs::remove_dir_all(root)?;
+        crate::sys::fs::remove_dir_all(root)?;
         Ok(())
     }
 
@@ -1010,7 +1010,7 @@ mod tests {
     fn a_migration_finishes_only_when_every_file_has_followed() -> Result<()> {
         let root = temp_root("sealed-retry");
         let dir = root.join(DIR).join("d");
-        std::fs::create_dir_all(&dir)?;
+        crate::sys::fs::create_dir_all(&dir)?;
         let keys = vault::MemoryKeys::default();
         let old = DatabaseKey::random();
         set_key(&root, Some(old.file_key()));
@@ -1018,7 +1018,7 @@ mod tests {
         write(&dir.join("b.txt"), b"bravo")?;
         // A stranger's sealed file: no key here opens it.
         let stranger = seal(&DatabaseKey::random().file_key(), b"other")?;
-        std::fs::write(dir.join("c.txt"), &stranger)?;
+        crate::sys::fs::write(dir.join("c.txt"), &stranger)?;
         // Decrypting.
         begin(&root, &keys, Some(&old))?;
         set_key(&root, None);
@@ -1028,13 +1028,13 @@ mod tests {
         assert_eq!(names.len(), 1);
         assert!(keys.load(&names[0])?.is_some(), "the old key is kept");
         // What could be opened is.
-        assert_eq!(std::fs::read(dir.join("a.txt"))?, b"alpha");
-        assert_eq!(std::fs::read(dir.join("b.txt"))?, b"bravo");
-        assert_eq!(std::fs::read(dir.join("c.txt"))?, stranger);
+        assert_eq!(crate::sys::fs::read(dir.join("a.txt"))?, b"alpha");
+        assert_eq!(crate::sys::fs::read(dir.join("b.txt"))?, b"bravo");
+        assert_eq!(crate::sys::fs::read(dir.join("c.txt"))?, stranger);
         // Retrying (as opening the store does) fails the same way.
         assert!(resume(&root, &keys, None).is_err());
         // The file dealt with: the next try finishes, and forgets the key.
-        std::fs::remove_file(dir.join("c.txt"))?;
+        crate::sys::fs::remove_file(dir.join("c.txt"))?;
         resume(&root, &keys, None)?;
         assert!(!pending(&root));
         assert!(
@@ -1048,19 +1048,19 @@ mod tests {
             let new = DatabaseKey::random();
             begin(&root, &keys, None)?;
             set_key(&root, Some(new.file_key()));
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000))?;
-            let listable = std::fs::read_dir(&dir).is_ok();
+            crate::sys::fs::set_permissions(&dir, crate::sys::fs::Permissions::from_mode(0o000))?;
+            let listable = crate::sys::fs::read_dir(&dir).is_ok();
             if !listable {
                 assert!(resume(&root, &keys, Some(&new)).is_err());
                 assert!(pending(&root));
             }
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+            crate::sys::fs::set_permissions(&dir, crate::sys::fs::Permissions::from_mode(0o700))?;
             resume(&root, &keys, Some(&new))?;
             assert!(!pending(&root));
-            assert!(is_sealed(&std::fs::read(dir.join("a.txt"))?));
+            assert!(is_sealed(&crate::sys::fs::read(dir.join("a.txt"))?));
             set_key(&root, None);
         }
-        std::fs::remove_dir_all(root)?;
+        crate::sys::fs::remove_dir_all(root)?;
         Ok(())
     }
 
@@ -1070,7 +1070,7 @@ mod tests {
     #[test]
     fn sealed_partial_downloads_resume_and_check_every_piece() -> Result<()> {
         let root = temp_root("sealed-partial");
-        std::fs::create_dir_all(&root)?;
+        crate::sys::fs::create_dir_all(&root)?;
         let path = root.join("p");
         let key = DatabaseKey::random().file_key();
         let mut p = SealedPartial::open(&path, &key, "m1", 16)?;
@@ -1078,7 +1078,7 @@ mod tests {
         p.append(b"plans for monday")?;
         assert_eq!(p.len(), 32);
         drop(p);
-        let on_disk = std::fs::read(&path)?;
+        let on_disk = crate::sys::fs::read(&path)?;
         assert!(is_sealed_partial(&path));
         assert!(
             !on_disk.windows(6).any(|w| w == b"secret"),
@@ -1090,16 +1090,16 @@ mod tests {
         p.append(b"!")?;
         assert_eq!(p.read_all(16)?, b"Subject: secret plans for monday!");
         // A crash mid-record: the record is dropped, the rest kept.
-        let whole = std::fs::read(&path)?;
-        std::fs::write(&path, &whole[..whole.len() - 3])?;
+        let whole = crate::sys::fs::read(&path)?;
+        crate::sys::fs::write(&path, &whole[..whole.len() - 3])?;
         let p = SealedPartial::open(&path, &key, "m1", 16)?;
         assert_eq!(p.len(), 32);
         drop(p);
         // A record changed: it and what follows are dropped.
-        let mut changed = std::fs::read(&path)?;
+        let mut changed = crate::sys::fs::read(&path)?;
         let second = PARTIAL_HEADER as usize + 4 + NONCE + 16 + TAG + 4 + NONCE;
         changed[second] ^= 1;
-        std::fs::write(&path, &changed)?;
+        crate::sys::fs::write(&path, &changed)?;
         assert_eq!(SealedPartial::open(&path, &key, "m1", 16)?.len(), 16);
         // Another message's id, or another key: nothing of it is used.
         assert_eq!(SealedPartial::open(&path, &key, "m2", 16)?.len(), 0);
@@ -1116,16 +1116,16 @@ mod tests {
             0
         );
         // A plain file isn't one: started over; discarding plain ones keeps it.
-        std::fs::write(&path, b"Subject: plain")?;
+        crate::sys::fs::write(&path, b"Subject: plain")?;
         assert!(!is_sealed_partial(&path));
         let partials = root.join(PARTIALS);
-        std::fs::create_dir_all(&partials)?;
-        std::fs::write(partials.join("plain"), b"Subject: raw")?;
+        crate::sys::fs::create_dir_all(&partials)?;
+        crate::sys::fs::write(partials.join("plain"), b"Subject: raw")?;
         SealedPartial::open(&partials.join("sealed"), &key, "m1", 16)?.append(b"x")?;
         discard_plain_partials(&root)?;
         assert!(!partials.join("plain").exists());
         assert!(partials.join("sealed").exists());
-        std::fs::remove_dir_all(root)?;
+        crate::sys::fs::remove_dir_all(root)?;
         Ok(())
     }
 
@@ -1136,9 +1136,9 @@ mod tests {
     fn conversion_never_overwrites_a_sibling() -> Result<()> {
         let root = temp_root("sealed-sibling");
         let dir = root.join(DIR).join("d");
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("report.pdf"), b"the report")?;
-        std::fs::write(dir.join("report.pdf.resealing"), b"a file of its own")?;
+        crate::sys::fs::create_dir_all(&dir)?;
+        crate::sys::fs::write(dir.join("report.pdf"), b"the report")?;
+        crate::sys::fs::write(dir.join("report.pdf.resealing"), b"a file of its own")?;
         let keys = vault::MemoryKeys::default();
         let key = DatabaseKey::random();
         begin(&root, &keys, None)?;
@@ -1149,7 +1149,7 @@ mod tests {
             read(&dir.join("report.pdf.resealing"))?,
             b"a file of its own"
         );
-        let mut names: Vec<_> = std::fs::read_dir(&dir)?
+        let mut names: Vec<_> = crate::sys::fs::read_dir(&dir)?
             .flatten()
             .map(|e| e.file_name())
             .collect();
@@ -1157,7 +1157,7 @@ mod tests {
         assert_eq!(names, ["report.pdf", "report.pdf.resealing"]);
         assert!(!root.join(SCRATCH).exists());
         set_key(&root, None);
-        std::fs::remove_dir_all(root)?;
+        crate::sys::fs::remove_dir_all(root)?;
         Ok(())
     }
 
@@ -1169,7 +1169,7 @@ mod tests {
         use std::io::Read as _;
         let root = temp_root("stream");
         let dir = root.join(DIR).join("d");
-        std::fs::create_dir_all(&dir)?;
+        crate::sys::fs::create_dir_all(&dir)?;
         let db_key = DatabaseKey::random();
         set_key(&root, Some(db_key.file_key()));
         for (i, size) in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK + 5]
@@ -1178,11 +1178,11 @@ mod tests {
         {
             let plain: Vec<u8> = (0..size).map(|b| (b % 251) as u8).collect();
             let source = dir.join(format!("source-{i}"));
-            std::fs::write(&source, &plain)?;
+            crate::sys::fs::write(&source, &plain)?;
             let copy = dir.join(format!("copy-{i}"));
-            let copied = copy_file_into(std::fs::File::open(&source)?, &copy, size as u64)?;
+            let copied = copy_file_into(crate::sys::fs::File::open(&source)?, &copy, size as u64)?;
             assert_eq!(copied, size as u64);
-            let on_disk = std::fs::read(&copy)?;
+            let on_disk = crate::sys::fs::read(&copy)?;
             assert!(on_disk.starts_with(STREAM_MAGIC) && is_sealed(&on_disk));
             assert_eq!(len(&copy)?, size as u64, "{size}");
             assert_eq!(read(&copy)?, plain, "{size}");
@@ -1193,27 +1193,27 @@ mod tests {
             assert_eq!(streamed, plain);
         }
         // Three pieces: the last dropped, two swapped, one byte changed.
-        let whole = std::fs::read(dir.join("copy-5"))?;
+        let whole = crate::sys::fs::read(dir.join("copy-5"))?;
         let piece = CHUNK + TAG;
         let cut = &whole[..STREAM_HEADER + 2 * piece];
-        std::fs::write(dir.join("cut"), cut)?;
+        crate::sys::fs::write(dir.join("cut"), cut)?;
         assert!(read(&dir.join("cut")).is_err(), "cut off");
         let mut swapped = whole[..STREAM_HEADER].to_vec();
         swapped.extend_from_slice(&whole[STREAM_HEADER + piece..STREAM_HEADER + 2 * piece]);
         swapped.extend_from_slice(&whole[STREAM_HEADER..STREAM_HEADER + piece]);
         swapped.extend_from_slice(&whole[STREAM_HEADER + 2 * piece..]);
-        std::fs::write(dir.join("swapped"), &swapped)?;
+        crate::sys::fs::write(dir.join("swapped"), &swapped)?;
         assert!(read(&dir.join("swapped")).is_err(), "reordered");
         let mut changed = whole.clone();
         changed[STREAM_HEADER + piece + 3] ^= 1;
-        std::fs::write(dir.join("changed"), &changed)?;
+        crate::sys::fs::write(dir.join("changed"), &changed)?;
         let (mut stream, _) = reader(&dir.join("changed"))?;
         assert!(stream.read_to_end(&mut Vec::new()).is_err(), "changed");
         // Longer than allowed: nothing kept.
-        std::fs::write(dir.join("long"), vec![1u8; 10])?;
+        crate::sys::fs::write(dir.join("long"), vec![1u8; 10])?;
         assert!(
             copy_file_into(
-                std::fs::File::open(dir.join("long"))?,
+                crate::sys::fs::File::open(dir.join("long"))?,
                 &dir.join("short"),
                 9
             )
@@ -1230,9 +1230,9 @@ mod tests {
             &[&db_key.file_key()],
             None,
         )?;
-        assert_eq!(std::fs::read(dir.join("copy-4"))?.len(), CHUNK + 1);
+        assert_eq!(crate::sys::fs::read(dir.join("copy-4"))?.len(), CHUNK + 1);
         set_key(&root, None);
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::sys::fs::remove_dir_all(&root);
         Ok(())
     }
 }

@@ -226,7 +226,7 @@ fn local_folders_messages_are_stripped_from_the_page(cx: &mut TestAppContext) {
         .import_into_local(
             &[{
                 let file = store.path.join("plan.eml");
-                std::fs::write(&file, with_files()).unwrap();
+                crate::sys::fs::write(&file, with_files()).unwrap();
                 file
             }],
             &folder,
@@ -243,7 +243,7 @@ fn local_folders_messages_are_stripped_from_the_page(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("storage-local-0").is_some());
     assert!(cx.debug_bounds("storage-strip-local-0").is_some());
-    let before: u64 = std::fs::read_dir(dir.join("cur"))
+    let before: u64 = crate::sys::fs::read_dir(dir.join("cur"))
         .unwrap()
         .flatten()
         .map(|e| e.metadata().unwrap().len())
@@ -262,7 +262,7 @@ fn local_folders_messages_are_stripped_from_the_page(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let source = backend.local_source(&folder, &unique).unwrap();
     assert!(memchr::memmem::find(&source, b"text/x-moz-deleted").is_some());
-    let after: u64 = std::fs::read_dir(dir.join("cur"))
+    let after: u64 = crate::sys::fs::read_dir(dir.join("cur"))
         .unwrap()
         .flatten()
         .map(|e| e.metadata().unwrap().len())

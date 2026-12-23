@@ -201,7 +201,7 @@ impl MailApp {
             this.task(
                 cx,
                 move |_| {
-                    std::fs::write(target.path(), &raw)?;
+                    crate::sys::fs::write(target.path(), &raw)?;
                     target.commit()
                 },
                 |this, result, cx| match result {

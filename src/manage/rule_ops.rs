@@ -15,7 +15,7 @@ const HEAD: u64 = 256 * 1024;
 pub(super) struct DraftFiles(pub(super) std::path::PathBuf);
 impl Drop for DraftFiles {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -282,7 +282,7 @@ impl Backend {
         if a.api_sending() || protect {
             let id = uuid::Uuid::new_v4().to_string();
             let files = DraftFiles(self.draft_files(&id));
-            std::fs::create_dir_all(&files.0)?;
+            crate::sys::fs::create_dir_all(&files.0)?;
             let path = files.0.join("message.eml");
             crate::manage::sealed_files::write(&path, &raw)?;
             let draft = Draft {

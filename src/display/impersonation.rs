@@ -42,7 +42,7 @@ pub(super) struct SenderChecks {
     pub(super) trusted: Vec<String>,
     familiar: Option<Familiar>,
     /// When `familiar` was read, and with which VIPs.
-    read_at: Option<std::time::Instant>,
+    read_at: Option<web_time::Instant>,
     read_with: Vec<String>,
     reading: bool,
     /// Each message's verdict, by id, made once against `familiar`.
@@ -212,7 +212,7 @@ impl MailApp {
             let _ = this.update(cx, |this, cx| {
                 let checks = &mut this.sender_checks;
                 checks.reading = false;
-                checks.read_at = Some(std::time::Instant::now());
+                checks.read_at = Some(web_time::Instant::now());
                 checks.read_with = read_with;
                 match read {
                     Ok(familiar) => {

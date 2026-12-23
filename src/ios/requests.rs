@@ -11,8 +11,9 @@ use std::{
         atomic::{AtomicBool, AtomicI32, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 /// The requests waiting for answers, by id.
 static PENDING: LazyLock<Mutex<HashMap<i32, mpsc::Sender<Option<String>>>>> =

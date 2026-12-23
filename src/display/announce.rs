@@ -26,7 +26,8 @@ use gpui::{
     Role, SharedString, StatefulInteractiveElement, Styled, Window, WindowId, div, px,
 };
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long an announcement stays in the accessibility tree: long enough
 /// for every adapter to see it (they diff each frame against the last), short

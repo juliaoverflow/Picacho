@@ -96,7 +96,7 @@ pub fn download_to(
     received: &AtomicU64,
 ) -> Result<(u64, [u8; 32])> {
     let response = get(url, max)?;
-    let mut file = std::io::BufWriter::new(std::fs::File::create(to)?);
+    let mut file = std::io::BufWriter::new(crate::sys::fs::File::create(to)?);
     let streamed = stream(response, &mut file, max, received)?;
     file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     Ok(streamed)

@@ -1080,7 +1080,7 @@ mod tests {
     fn matches_the_training_code() {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models/replies/parity.json");
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::sys::fs::read_to_string(&path) else {
             eprintln!(
                 "skipping: {} isn't there (run models/replies/train.py)",
                 path.display()
@@ -1134,7 +1134,7 @@ mod tests {
     fn suggests_fitting_replies_in_the_language_of_the_message() {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models/replies/eval.json");
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::sys::fs::read_to_string(&path) else {
             eprintln!(
                 "skipping: {} isn't there (run models/replies/train.py)",
                 path.display()

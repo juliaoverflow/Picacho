@@ -6,7 +6,7 @@ use crate::manage::model::{Account, Folder, Mail, Provider};
 use std::path::PathBuf;
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-extracts-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-extracts-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -233,7 +233,7 @@ fn receipts_come_from_mail_programs_may_read() {
     ] {
         assert_eq!(failure(reply), Failure::Scope);
     }
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn parcels_and_trips_are_listed_as_the_summary_has_them() {
     );
     assert_eq!(out.messages, ["out"]);
     assert_eq!(t.first_day.as_deref().map(str::len), Some(10));
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
@@ -469,5 +469,5 @@ fn the_parcel_model_is_loaded_only_to_read_mail_again() {
     assert_eq!(loads.load(Ordering::Relaxed), 1);
     store.scan_findings(ids, false, load).unwrap();
     assert_eq!(loads.load(Ordering::Relaxed), 1);
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }

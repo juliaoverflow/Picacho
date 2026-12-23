@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn the_registration_has_a_name_of_its_own() {
         let dir =
-            std::env::temp_dir().join(format!("picacho-proton-relay-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-proton-relay-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&dir).unwrap()));
         let name = b.proton_relay_instance();
         assert_eq!(b.proton_relay_instance(), name);
@@ -362,7 +362,7 @@ mod tests {
                 .is_err()
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// Through the distributor: what the relay passes on (Proton's fields,
@@ -373,7 +373,7 @@ mod tests {
     fn relayed_proton_pushes_name_their_account() {
         use base64::Engine as _;
         let dir =
-            std::env::temp_dir().join(format!("picacho-proton-relay-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-proton-relay-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&dir).unwrap()));
         let mut first = crate::manage::model::Service::Proton
             .account("first@proton.me")
@@ -421,6 +421,6 @@ mod tests {
             second.id
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

@@ -110,9 +110,9 @@ fn requests_keep_to_a_deadline() -> Result<()> {
         crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
     )?;
     let work = url::Url::parse(&format!("http://127.0.0.1:{port}/cal/ana/work/"))?;
-    let soon = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let soon = web_time::Instant::now() + std::time::Duration::from_secs(20);
     assert!(super::super::by_deadline(soon, || c.push_support(&work))?.is_some());
-    let passed = std::time::Instant::now();
+    let passed = web_time::Instant::now();
     let late = super::super::by_deadline(passed, || c.push_support(&work)).unwrap_err();
     assert_eq!(late.to_string(), t!("sync-dav-out-of-time"));
     // The deadline is gone with its work.

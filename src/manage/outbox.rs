@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn the_outbox_lists_only_its_own() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-outbox-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-outbox-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir)?;
         let mut waiting = Draft {
             id: "w".into(),
@@ -218,7 +218,7 @@ mod tests {
         let listed: Vec<String> = list(&store)?.into_iter().map(|d| d.id).collect();
         assert_eq!(listed, ["w"]);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

@@ -432,11 +432,11 @@ impl Model {
         );
         let dir = models_dir(store);
         let target = self.path(store);
-        std::fs::create_dir_all(target.parent().unwrap_or(&dir))?;
+        crate::sys::fs::create_dir_all(target.parent().unwrap_or(&dir))?;
         let partial = target.with_file_name(format!("{}.partial", self.file));
-        std::fs::write(&partial, &bytes)?;
+        crate::sys::fs::write(&partial, &bytes)?;
         let result = self.place(&partial, &self.path(store));
-        let _ = std::fs::remove_file(&partial);
+        let _ = crate::sys::fs::remove_file(&partial);
         result?;
         // What was installed has to load. One that doesn't is removed:
         // left, it counted as installed (`installed` checks the file is
@@ -449,7 +449,8 @@ impl Model {
         };
         if loaded.is_err() {
             let path = self.path(store);
-            let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+            let _ = crate::sys::fs::remove_dir_all(&path)
+                .or_else(|_| crate::sys::fs::remove_file(&path));
         }
         loaded
     }
@@ -461,7 +462,7 @@ impl Model {
     /// its header reads.
     fn install_to_disk(&self, store: &Store, received: &AtomicU64) -> Result<()> {
         let target = self.path(store);
-        std::fs::create_dir_all(target.parent().unwrap_or(&models_dir(store)))?;
+        crate::sys::fs::create_dir_all(target.parent().unwrap_or(&models_dir(store)))?;
         let partial = target.with_file_name(format!("{}.partial", self.file));
         let installed = (|| {
             let local = local_dir(self).join(self.file);
@@ -473,15 +474,15 @@ impl Model {
                 // Unpublished, or already in this checkout at the published
                 // size: copied (and checked like a download).
                 None if self.local
-                    || std::fs::metadata(&local).is_ok_and(|m| m.len() == self.size) =>
+                    || crate::sys::fs::metadata(&local).is_ok_and(|m| m.len() == self.size) =>
                 {
-                    let from = std::fs::File::open(&local).with_context(|| {
+                    let from = crate::sys::fs::File::open(&local).with_context(|| {
                         t!(
                             "manage-local-ai-runtime-couldnt-read",
                             path = local.display()
                         )
                     })?;
-                    let mut to = std::io::BufWriter::new(std::fs::File::create(&partial)?);
+                    let mut to = std::io::BufWriter::new(crate::sys::fs::File::create(&partial)?);
                     let copied = crate::sync::models::stream(from, &mut to, self.size, received)?;
                     to.into_inner().map_err(|e| e.into_error())?.sync_all()?;
                     copied
@@ -498,11 +499,11 @@ impl Model {
                 Kind::Translator => self.check_translator(&partial)?,
                 _ => self.check_gguf(&partial)?,
             }
-            std::fs::rename(&partial, &target)?;
+            crate::sys::fs::rename(&partial, &target)?;
             Ok(())
         })();
         if installed.is_err() {
-            let _ = std::fs::remove_file(&partial);
+            let _ = crate::sys::fs::remove_file(&partial);
         }
         installed
     }
@@ -511,7 +512,7 @@ impl Model {
     /// architecture its kind expects (`Kind::gguf`). Only its header is
     /// read.
     fn check_gguf(&self, path: &std::path::Path) -> Result<()> {
-        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+        let mut file = std::io::BufReader::new(crate::sys::fs::File::open(path)?);
         let architecture = gguf::architecture(&mut file).with_context(|| {
             t!(
                 "manage-local-ai-the-model-wont-load",
@@ -533,10 +534,10 @@ impl Model {
     /// download it again. (On other computers the folder isn't there.)
     fn same_local(&self, received: &AtomicU64) -> Option<Vec<u8>> {
         let path = local_dir(self).join(self.file);
-        if std::fs::metadata(&path).ok()?.len() != self.size {
+        if crate::sys::fs::metadata(&path).ok()?.len() != self.size {
             return None;
         }
-        let bytes = std::fs::read(&path).ok()?;
+        let bytes = crate::sys::fs::read(&path).ok()?;
         let digest: String = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -550,7 +551,7 @@ impl Model {
     /// The unpublished model's file from `local_dir`.
     fn read_local(&self, received: &AtomicU64) -> Result<Vec<u8>> {
         let path = local_dir(self).join(self.file);
-        let bytes = std::fs::read(&path).with_context(|| {
+        let bytes = crate::sys::fs::read(&path).with_context(|| {
             t!(
                 "manage-local-ai-the-isnt-published-yet-and-isnt",
                 model = self.label.to_lowercase(),
@@ -577,7 +578,7 @@ impl Model {
             Kind::Translator => self.check_translator(downloaded)?,
             Kind::Generator | Kind::Embedder => self.check_gguf(downloaded)?,
         }
-        std::fs::rename(downloaded, target)?;
+        crate::sys::fs::rename(downloaded, target)?;
         Ok(())
     }
 
@@ -645,9 +646,9 @@ impl Model {
         }
         let path = self.path(store);
         if path.is_dir() {
-            std::fs::remove_dir_all(&path)
+            crate::sys::fs::remove_dir_all(&path)
         } else if path.exists() {
-            std::fs::remove_file(&path)
+            crate::sys::fs::remove_file(&path)
         } else {
             Ok(())
         }
@@ -714,7 +715,7 @@ pub fn when_labeller(store: &Store) -> Option<std::sync::Arc<when::Parser>> {
 /// finished.
 pub fn remove_stale(store: &Store) -> Result<()> {
     changed_on_disk();
-    let Ok(entries) = std::fs::read_dir(models_dir(store)) else {
+    let Ok(entries) = crate::sys::fs::read_dir(models_dir(store)) else {
         return Ok(());
     };
     let current: Vec<&str> = MODELS.iter().map(|m| m.installed).collect();
@@ -734,9 +735,9 @@ pub fn remove_stale(store: &Store) -> Result<()> {
         }
         let path = entry.path();
         if path.is_dir() {
-            std::fs::remove_dir_all(&path)
+            crate::sys::fs::remove_dir_all(&path)
         } else {
-            std::fs::remove_file(&path)
+            crate::sys::fs::remove_file(&path)
         }
         .with_context(|| t!("manage-local-ai-couldnt-delete", path = path.display()))?;
     }
@@ -768,7 +769,7 @@ pub fn remove_all(store: &Store) -> Result<()> {
         return Ok(());
     }
     // Translation's models are Translation's to delete.
-    let entries = std::fs::read_dir(&dir)
+    let entries = crate::sys::fs::read_dir(&dir)
         .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -776,15 +777,15 @@ pub fn remove_all(store: &Store) -> Result<()> {
             continue;
         }
         if path.is_dir() {
-            std::fs::remove_dir_all(&path)
+            crate::sys::fs::remove_dir_all(&path)
         } else {
-            std::fs::remove_file(&path)
+            crate::sys::fs::remove_file(&path)
         }
         .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
     }
     // Nothing of Translation's left: the folder goes too, as before.
-    if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none()) {
-        let _ = std::fs::remove_dir(&dir);
+    if crate::sys::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none()) {
+        let _ = crate::sys::fs::remove_dir(&dir);
     }
     Ok(())
 }
@@ -806,7 +807,7 @@ pub fn remove_translation_models(store: &Store) -> Result<()> {
         marian::unload(model.id);
     }
     if dir.exists() {
-        std::fs::remove_dir_all(&dir)
+        crate::sys::fs::remove_dir_all(&dir)
             .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
     }
     Ok(())
@@ -857,7 +858,7 @@ impl OnDisk {
 /// again only once Picacho installed or deleted one, or a second later
 /// (one placed by hand), not walking the folder on every frame.
 pub fn on_disk(store: &Store) -> OnDisk {
-    type Seen = (PathBuf, u64, std::time::Instant, OnDisk);
+    type Seen = (PathBuf, u64, web_time::Instant, OnDisk);
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let dir = models_dir(store);
     let generation = DISK_CHANGES.load(std::sync::atomic::Ordering::Acquire);
@@ -877,7 +878,7 @@ pub fn on_disk(store: &Store) -> OnDisk {
             .map(|m| (m.id, m.installed_size(store)))
             .collect(),
     };
-    *seen = Some((dir, generation, std::time::Instant::now(), found.clone()));
+    *seen = Some((dir, generation, web_time::Instant::now(), found.clone()));
     found
 }
 
@@ -888,8 +889,8 @@ pub fn installed_size(store: &Store) -> u64 {
 
 /// The size of a file, or of everything in a directory.
 fn size_of(path: &std::path::Path) -> u64 {
-    match std::fs::metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::read_dir(path)
+    match crate::sys::fs::metadata(path) {
+        Ok(m) if m.is_dir() => crate::sys::fs::read_dir(path)
             .into_iter()
             .flatten()
             .flatten()
@@ -913,7 +914,7 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
         .find(|m| m.file == file)
         .unwrap_or_else(|| panic!("no published model is named {file}"));
     let published = |path: &std::path::Path| {
-        std::fs::read(path).is_ok_and(|bytes| {
+        crate::sys::fs::read(path).is_ok_and(|bytes| {
             bytes.len() as u64 == model.size && hex(&Sha256::digest(&bytes)) == model.sha256
         })
     };
@@ -945,7 +946,7 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
             Err(e) if tries >= 4 => {
                 panic!("couldn't download {url} for the tests ({tries} tries): {e:#}")
             }
-            Err(_) => std::thread::sleep(std::time::Duration::from_secs(2 * tries)),
+            Err(_) => crate::sys::thread::sleep(std::time::Duration::from_secs(2 * tries)),
         }
     };
     assert_eq!(
@@ -953,10 +954,10 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
         (model.size, model.sha256),
         "{url} isn't the model the app expects: update its size and digest"
     );
-    std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+    crate::sys::fs::create_dir_all(cached.parent().unwrap()).unwrap();
     let partial = cached.with_extension("partial");
-    std::fs::write(&partial, &bytes).unwrap();
-    std::fs::rename(&partial, &cached).unwrap();
+    crate::sys::fs::write(&partial, &bytes).unwrap();
+    crate::sys::fs::rename(&partial, &cached).unwrap();
     cached
 }
 
@@ -1019,7 +1020,7 @@ mod tests {
         // The files on Hugging Face (or just trained) match the sizes and
         // digests here; `test_model` checks both, downloading if needed.
         for model in [OTP, WHEN, PARCEL, CATEGORIES] {
-            let bytes = std::fs::read(test_model(model.file)).unwrap();
+            let bytes = crate::sys::fs::read(test_model(model.file)).unwrap();
             assert_eq!(hex(&Sha256::digest(&bytes)), model.sha256, "{}", model.file);
             assert_eq!(bytes.len() as u64, model.size, "{}", model.file);
         }
@@ -1034,7 +1035,7 @@ mod tests {
     #[test]
     #[ignore]
     fn installs_the_date_model_from_hugging_face() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         let received = AtomicU64::new(0);
         WHEN.install(&store, &received)?;
@@ -1050,7 +1051,7 @@ mod tests {
         assert!(parser.parse("hello there", &now).is_none());
         WHEN.remove(&store)?;
         drop(store);
-        std::fs::remove_dir_all(p)?;
+        crate::sys::fs::remove_dir_all(p)?;
         Ok(())
     }
 
@@ -1071,17 +1072,17 @@ mod tests {
 
     #[test]
     fn only_a_qwen3_gguf_counts_as_the_summary_model() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let file = dir.join("model.gguf");
-        std::fs::write(&file, gguf_header("qwen3"))?;
+        crate::sys::fs::write(&file, gguf_header("qwen3"))?;
         SUMMARIES.check_gguf(&file)?;
-        std::fs::write(&file, gguf_header("llama"))?;
+        crate::sys::fs::write(&file, gguf_header("llama"))?;
         assert!(SUMMARIES.check_gguf(&file).is_err());
-        std::fs::write(&file, b"<html>Not found</html>")?;
+        crate::sys::fs::write(&file, b"<html>Not found</html>")?;
         assert!(SUMMARIES.check_gguf(&file).is_err());
         assert!(SUMMARIES.check_gguf(&dir.join("missing")).is_err());
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         // Both sizes have the same id, so settings and plans name either.
         assert_eq!(SUMMARIES_SMALL.id, SUMMARIES_LARGE.id);
         assert_eq!(model("summaries").map(|m| m.file), Some(SUMMARIES.file));
@@ -1090,16 +1091,16 @@ mod tests {
 
     #[test]
     fn only_a_bert_gguf_counts_as_the_search_model() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let file = dir.join("model.gguf");
-        std::fs::write(&file, gguf_header("bert"))?;
+        crate::sys::fs::write(&file, gguf_header("bert"))?;
         SEARCH.check_gguf(&file)?;
         // The summary model isn't the search model, nor the other way round.
         assert!(SUMMARIES.check_gguf(&file).is_err());
-        std::fs::write(&file, gguf_header("qwen3"))?;
+        crate::sys::fs::write(&file, gguf_header("qwen3"))?;
         assert!(SEARCH.check_gguf(&file).is_err());
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         assert_eq!(model("semantic").map(|m| m.file), Some(SEARCH.file));
         assert_eq!(SEARCH.kind.gguf(), Some("bert"));
         assert_eq!(Kind::Tagger.gguf(), None);
@@ -1108,11 +1109,11 @@ mod tests {
 
     #[test]
     fn a_download_under_way_isnt_stale() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
-        std::fs::create_dir_all(models_dir(&store))?;
+        crate::sys::fs::create_dir_all(models_dir(&store))?;
         let partial = models_dir(&store).join(format!("{}.partial", SUMMARIES.file));
-        std::fs::write(&partial, b"half")?;
+        crate::sys::fs::write(&partial, b"half")?;
         lock(&INSTALLING).push(SUMMARIES.file);
         let kept = remove_stale(&store).map(|()| partial.exists());
         lock(&INSTALLING).retain(|f| *f != SUMMARIES.file);
@@ -1120,18 +1121,18 @@ mod tests {
         remove_stale(&store)?;
         assert!(!partial.exists());
         drop(store);
-        std::fs::remove_dir_all(p)?;
+        crate::sys::fs::remove_dir_all(p)?;
         Ok(())
     }
 
     #[test]
     fn models_are_installed_loaded_and_removed_in_the_data_directory() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         assert!(!OTP.is_installed(&store) && OTP.load(&store).is_err());
         // As install leaves it, without the download.
-        std::fs::create_dir_all(models_dir(&store))?;
-        std::fs::copy(
+        crate::sys::fs::create_dir_all(models_dir(&store))?;
+        crate::sys::fs::copy(
             test_model("otp-v2.bin"),
             models_dir(&store).join("otp-v2.bin"),
         )?;
@@ -1148,12 +1149,12 @@ mod tests {
         assert!(!OTP.is_installed(&store));
         // An older version's file and an unfinished download go; the
         // current model stays.
-        std::fs::copy(
+        crate::sys::fs::copy(
             test_model("otp-v2.bin"),
             models_dir(&store).join(OTP.installed),
         )?;
-        std::fs::write(models_dir(&store).join("otp-v1.bin"), b"old")?;
-        std::fs::write(models_dir(&store).join("otp-v2.bin.partial"), b"half")?;
+        crate::sys::fs::write(models_dir(&store).join("otp-v1.bin"), b"old")?;
+        crate::sys::fs::write(models_dir(&store).join("otp-v2.bin.partial"), b"half")?;
         remove_stale(&store)?;
         assert!(!models_dir(&store).join("otp-v1.bin").exists());
         assert!(!models_dir(&store).join("otp-v2.bin.partial").exists());
@@ -1163,7 +1164,7 @@ mod tests {
         assert!(!models_dir(&store).exists());
         assert_eq!(installed_size(&store), 0);
         drop(store);
-        std::fs::remove_dir_all(p)?;
+        crate::sys::fs::remove_dir_all(p)?;
         Ok(())
     }
 }

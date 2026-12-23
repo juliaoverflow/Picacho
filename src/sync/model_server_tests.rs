@@ -167,10 +167,10 @@ fn the_request_sends_instructions_as_the_systems_message() {
 
 /// A server on loopback answering one request with `response`; what it
 /// was sent comes back through the handle.
-fn serve_once(response: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+fn serve_once(response: &'static str) -> (u16, crate::sys::thread::JoinHandle<String>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -285,8 +285,8 @@ fn asking_stops_when_cancelled() {
     };
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     let raise = cancel.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
+    crate::sys::thread::spawn(move || {
+        crate::sys::thread::sleep(Duration::from_millis(200));
         raise.store(true, Ordering::Relaxed);
     });
     let chat_request = Chat {
@@ -295,7 +295,7 @@ fn asking_stops_when_cancelled() {
         max_tokens: 8,
         temperature: 0.,
     };
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let e = chat(&endpoint, Reach::Loopback, &chat_request, &cancel).unwrap_err();
     assert!(e.is::<Cancelled>(), "{e:#}");
     assert!(started.elapsed() < Duration::from_secs(5));

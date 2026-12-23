@@ -5,7 +5,7 @@ use super::testing::*;
 use super::*;
 use crate::manage::smime::budget::Budget;
 use crate::manage::smime::testing::{Kind, Party};
-use std::time::Instant;
+use web_time::Instant;
 
 /// 1 June 2026.
 const NOW: i64 = 1_780_315_200;

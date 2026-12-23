@@ -6589,7 +6589,7 @@ mod tests {
 
     #[test]
     fn working_hours_read_back_as_set() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("pinal-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("pinal-cal-{}", uuid::Uuid::new_v4()));
         let backend = Backend::new(std::sync::Arc::new(Store::open(&path)?));
         assert_eq!(backend.working_hours(), None);
         let zone = local_zone().unwrap_or_else(|| "UTC".into());
@@ -6609,13 +6609,13 @@ mod tests {
         assert!(!backend.keeps_working_hours());
         assert!(!backend.shares_calendar("https://dav.example/cal/"));
         drop(backend);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
     #[test]
     fn a_scheduling_server_sends_invitations_instead_of_mail() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("pinal-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("pinal-cal-{}", uuid::Uuid::new_v4()));
         let backend = Backend::new(std::sync::Arc::new(Store::open(&path)?));
         let mut a = Account::new(Provider::Imap);
         a.email = "qa@example.com".into();
@@ -6675,7 +6675,7 @@ mod tests {
             .set_preference(SERVER, r#"{"url":"x","user":"y","jmap_account":"z"}"#)?;
         assert!(backend.set_server_scheduling(true).is_err());
         drop(backend);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -6776,7 +6776,7 @@ mod tests {
 
     #[test]
     fn events_need_a_server_and_a_title() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         assert!(
             b.save_event(
@@ -6799,7 +6799,7 @@ mod tests {
         b.note_answer("u", PartStat::Tentative)?;
         assert_eq!(b.invitation_answer("u"), Some(PartStat::Tentative));
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -6825,7 +6825,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let path = std::env::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -6890,7 +6890,7 @@ mod tests {
         assert_eq!(ical::occurrences(&series, &back, 0, 2_000_000_000).len(), 4);
         drop(server);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -6913,7 +6913,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let path = std::env::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -6977,7 +6977,7 @@ mod tests {
             ]
         );
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -7003,7 +7003,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let path = std::env::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -7089,7 +7089,7 @@ mod tests {
         assert_eq!(own.attendees[0].status, Some(PartStat::Accepted));
         drop(server);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -7108,7 +7108,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let path = std::env::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-cal-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -7280,7 +7280,7 @@ mod tests {
         assert_eq!(b.stored_event("party").unwrap().event.summary, "Moved");
         drop(server);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 }

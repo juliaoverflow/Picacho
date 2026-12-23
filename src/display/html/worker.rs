@@ -15,8 +15,9 @@ use std::sync::Arc;
 use std::{
     collections::BTreeMap,
     sync::{atomic::Ordering, mpsc},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 /// The side, in device pixels, of the textures GPUI's image atlas makes.
 ///
@@ -301,7 +302,7 @@ pub fn spawn_for(
     out: UnboundedSender<Update>,
 ) -> mpsc::Sender<Command> {
     let (tx, rx) = mpsc::channel();
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-html".into())
         .spawn(move || {
             // The document's resources take the route as they're made.

@@ -137,7 +137,7 @@ fn what_is_around_signed_content_isnt_covered() {
     };
     let fixture = |name: &str| {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/esign/xml/");
-        std::fs::read_to_string(format!("{folder}{name}")).unwrap()
+        crate::sys::fs::read_to_string(format!("{folder}{name}")).unwrap()
     };
     let file = fixture("enveloping.xml");
     assert_eq!(coverage(&file), Coverage::Whole);

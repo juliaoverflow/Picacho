@@ -136,7 +136,7 @@ pub fn start(firebase: Firebase, on_token: OnToken, on_push: OnPush) -> Result<(
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let project = firebase.project_id.clone();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("relay-fcm".into())
         .spawn(move || run(firebase, on_token, on_push, flag))
         .context("couldn't start the FCM connection")?;
@@ -163,7 +163,7 @@ fn note(message: &str) {
 fn run(firebase: Firebase, on_token: OnToken, on_push: OnPush, stop: Arc<AtomicBool>) {
     let mut wait = FIRST_RETRY;
     while !stop.load(Ordering::SeqCst) {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         if let Err(e) = connect(&firebase, &on_token, &on_push, &stop) {
             note(&format!("{e:#}"));
         }
@@ -172,12 +172,12 @@ fn run(firebase: Firebase, on_token: OnToken, on_push: OnPush, stop: Arc<AtomicB
         if started.elapsed() > Duration::from_secs(10 * 60) {
             wait = FIRST_RETRY;
         }
-        let until = std::time::Instant::now() + wait;
-        while std::time::Instant::now() < until {
+        let until = web_time::Instant::now() + wait;
+        while web_time::Instant::now() < until {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(500));
+            crate::sys::thread::sleep(Duration::from_millis(500));
         }
         wait = (wait * 2).min(LONGEST_RETRY);
     }

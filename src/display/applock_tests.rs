@@ -221,13 +221,13 @@ fn coming_back_after_the_chosen_time_locks_again(cx: &mut TestAppContext) {
 fn a_database_without_its_key_can_be_started_over(cx: &mut TestAppContext) {
     use crate::manage::vault::{self, KeyStore, MemoryKeys};
     cx.update(gpui_component::init);
-    let dir = std::env::temp_dir().join(format!("mail-recovery-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("mail-recovery-{}", uuid::Uuid::new_v4()));
     let keys: Arc<MemoryKeys> = Arc::default();
     let store = Store::open_with_keys(&dir, keys.clone()).unwrap();
     store.set_preference("old", "yes").unwrap();
     store.set_encrypted(true).unwrap();
     drop(store);
-    let name = std::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
+    let name = crate::sys::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
     keys.delete(&name).unwrap();
     let error = Store::open_with_keys(&dir, keys.clone()).err().unwrap();
     assert_eq!(vault::key_problem(&error), Some(vault::KeyProblem::Missing));
@@ -262,7 +262,7 @@ fn a_database_without_its_key_can_be_started_over(cx: &mut TestAppContext) {
     assert!(!started.get(), "asks to be sure first");
     click(cx, "recovery-start-over");
     assert!(started.get());
-    let aside = std::fs::read_dir(&dir)
+    let aside = crate::sys::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())
         .any(|e| {
@@ -271,7 +271,7 @@ fn a_database_without_its_key_can_be_started_over(cx: &mut TestAppContext) {
                 .starts_with("mail.sqlite3.unreadable-")
         });
     assert!(aside, "the old database is kept, aside");
-    std::fs::remove_dir_all(dir).unwrap();
+    crate::sys::fs::remove_dir_all(dir).unwrap();
 }
 
 #[gpui::test]
@@ -474,7 +474,7 @@ fn the_database_key_is_kept_by_security_keys(cx: &mut TestAppContext) {
     use crate::manage::vault::{self, KeyStore, MemoryKeys};
     use crate::manage::vault_keys;
     use crate::sync::fido_secret::testing::{SoftKey, plug_in};
-    let dir = std::env::temp_dir().join(format!("mail-db-keys-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("mail-db-keys-{}", uuid::Uuid::new_v4()));
     let keys: Arc<MemoryKeys> = Arc::default();
     let store = Arc::new(Store::open_with_keys(&dir, keys.clone()).unwrap());
     store.set_encrypted(true).unwrap();
@@ -484,7 +484,7 @@ fn the_database_key_is_kept_by_security_keys(cx: &mut TestAppContext) {
     act(&view, Action::SettingsPage(Page::Privacy), cx);
     frame(cx);
     assert!(cx.debug_bounds("database-add-key").is_some());
-    let name = std::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
+    let name = crate::sys::fs::read_to_string(dir.join(vault::KEY_NAME_FILE)).unwrap();
     assert!(keys.load(&name).unwrap().is_some());
 
     plug_in(Some(SoftKey::new(7)));
@@ -518,7 +518,7 @@ fn the_database_key_is_kept_by_security_keys(cx: &mut TestAppContext) {
     assert!(keys.load(&name).unwrap().is_some(), "back in the keychain");
     plug_in(None);
     vault::forget_unlocked(&dir);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 /// A database whose key security keys keep opens the recovery window, which
@@ -530,7 +530,7 @@ fn a_security_key_opens_a_database_it_keeps(cx: &mut TestAppContext) {
     use crate::manage::vault_keys;
     use crate::sync::fido_secret::testing::{SoftKey, plug_in};
     cx.update(gpui_component::init);
-    let dir = std::env::temp_dir().join(format!("mail-db-unlock-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("mail-db-unlock-{}", uuid::Uuid::new_v4()));
     let keys: Arc<MemoryKeys> = Arc::default();
     let store = Store::open_with_keys(&dir, keys.clone()).unwrap();
     store.set_preference("kept", "yes").unwrap();
@@ -582,7 +582,7 @@ fn a_security_key_opens_a_database_it_keeps(cx: &mut TestAppContext) {
     assert!(vault::take_fresh_unlock(&dir), "counted for the app lock");
     plug_in(None);
     vault::forget_unlocked(&dir);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 /// An organization's policy requiring the app lock: a new window shows only
@@ -663,7 +663,7 @@ fn an_organizations_policy_encrypts_the_database(cx: &mut TestAppContext) {
         if view.read_with(cx, |this, _| this.database_encryption().0) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     view.read_with(cx, |this, _| {
         let (encrypted, encrypting, _, error) = this.database_encryption();
@@ -676,7 +676,7 @@ fn an_organizations_policy_encrypts_the_database(cx: &mut TestAppContext) {
     act(&view, Action::Lock(LockAction::SetEncrypted(false)), cx);
     for _ in 0..20 {
         cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
+        crate::sys::thread::sleep(Duration::from_millis(5));
     }
     assert!(store.encrypted(), "still encrypted");
 }
@@ -780,10 +780,10 @@ fn programs_get_the_hidden_folders_allowed(cx: &mut TestAppContext) {
     );
     frame(cx);
     assert!(cx.debug_bounds("programs-add-allowed-folder").is_some());
-    let dir = std::env::temp_dir().join(format!("picacho-allowed-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-allowed-{}", uuid::Uuid::new_v4()));
     let work = dir.join(".local/work");
-    std::fs::create_dir_all(&work).unwrap();
-    let work = std::fs::canonicalize(&work).unwrap();
+    crate::sys::fs::create_dir_all(&work).unwrap();
+    let work = crate::sys::fs::canonicalize(&work).unwrap();
     act(
         &view,
         programs(ProgramsAction::AllowFolder(work.clone())),
@@ -810,7 +810,7 @@ fn programs_get_the_hidden_folders_allowed(cx: &mut TestAppContext) {
     assert!(AutomationSettings::load(&store).allowed_folders.is_empty());
     frame(cx);
     assert!(cx.debug_bounds("programs-allowed-folder-0").is_none());
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// Settings → Privacy: Pause Agent Access refuses programs at once, and

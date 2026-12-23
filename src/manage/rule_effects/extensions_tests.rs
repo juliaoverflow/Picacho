@@ -5,8 +5,8 @@ use super::*;
 use crate::manage::model::Provider;
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("{name}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("{name}-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -14,15 +14,16 @@ fn temp_dir(name: &str) -> PathBuf {
 /// its executable `run.sh`).
 fn install(root: &Path, id: &str, manifest: &str, script: Option<&str>) -> PathBuf {
     let dir = root.join(id);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(MANIFEST), manifest).unwrap();
+    crate::sys::fs::create_dir_all(&dir).unwrap();
+    crate::sys::fs::write(dir.join(MANIFEST), manifest).unwrap();
     if let Some(script) = script {
         let path = dir.join("run.sh");
-        std::fs::write(&path, script).unwrap();
+        crate::sys::fs::write(&path, script).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::sys::fs::set_permissions(&path, crate::sys::fs::Permissions::from_mode(0o755))
+                .unwrap();
         }
     }
     dir
@@ -97,7 +98,10 @@ fn manifests_are_read_strictly() {
     assert_eq!(e.timeout, Duration::from_secs(5));
     assert_eq!(e.args, vec!["--journal".to_owned()]);
     assert!(e.program.ends_with("run.sh"));
-    assert!(e.program.starts_with(std::fs::canonicalize(&root).unwrap()));
+    assert!(
+        e.program
+            .starts_with(crate::sys::fs::canonicalize(&root).unwrap())
+    );
 
     // Fields it doesn't know, another protocol, no command, no name.
     for (id, text) in [
@@ -171,7 +175,7 @@ fn manifests_are_read_strictly() {
     assert_eq!(names, vec!["bare", "logseq"], "by name");
     assert_eq!(problems.len(), 10);
     assert!(problems.iter().any(|(id, _)| id == "escapes"));
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }
 
 #[cfg(unix)]
@@ -184,15 +188,15 @@ fn linked_extensions_are_passed_over() {
     assert!(find(&root, "linked").is_err());
     assert!(installed(&root).0.is_empty());
     // Nor a manifest that is a link.
-    std::fs::create_dir_all(root.join("manifest-link")).unwrap();
+    crate::sys::fs::create_dir_all(root.join("manifest-link")).unwrap();
     std::os::unix::fs::symlink(
         elsewhere.join("real").join(MANIFEST),
         root.join("manifest-link").join(MANIFEST),
     )
     .unwrap();
     assert!(find(&root, "manifest-link").is_err());
-    let _ = std::fs::remove_dir_all(root);
-    let _ = std::fs::remove_dir_all(elsewhere);
+    let _ = crate::sys::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(elsewhere);
 }
 
 #[test]
@@ -274,7 +278,7 @@ fn requests_carry_only_what_the_extension_may_read() {
     );
     assert!(r.text.as_ref().unwrap().len() <= MAX_TEXT);
     assert!(r.source.is_none());
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -345,7 +349,7 @@ fn answers_do_only_what_the_extension_may() {
     .unwrap();
     assert_eq!(reply.actions.len(), MAX_ACTIONS);
     assert_eq!(reply.refused, 5);
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -398,7 +402,7 @@ fn extensions_run_only_once_allowed_as_they_are() {
         None
     );
     drop(store);
-    let _ = std::fs::remove_dir_all(data);
+    let _ = crate::sys::fs::remove_dir_all(data);
 }
 
 #[test]
@@ -431,7 +435,7 @@ fn the_environment_holds_nothing_of_picachos() {
         env.iter()
             .any(|(k, v)| k == "PICACHO_EXTENSION_PROTOCOL" && v == "1")
     );
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }
 
 #[cfg(unix)]
@@ -480,14 +484,14 @@ printf '{"protocol":1,"log":"%s %s %s","actions":[{"type":"label","name":"%s"},{
             }
         );
         // It ran in its own data folder, made private.
-        let data = std::fs::canonicalize(root.join("echo/data")).unwrap();
+        let data = crate::sys::fs::canonicalize(root.join("echo/data")).unwrap();
         assert_eq!(
             reply.actions[1],
             ReplyAction::Note {
                 text: data.to_string_lossy().into_owned()
             }
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -525,12 +529,12 @@ printf '{"protocol":1,"log":"%s %s %s","actions":[{"type":"label","name":"%s"},{
         assert!(format!("{failed:#}").contains("No API token"), "{failed:#}");
         // Too long, with a program it started holding its output open:
         // the whole group is stopped.
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let slow = quick("slow", "#!/bin/sh\nsleep 30 &\nsleep 30\n", 1).unwrap_err();
         assert!(format!("{slow:#}").contains("took too long"), "{slow:#}");
         assert!(started.elapsed() < Duration::from_secs(10));
         // Too much said: stopped at once.
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         assert!(quick("chatty", "#!/bin/sh\nyes '{}'\n", 30).is_err());
         assert!(started.elapsed() < Duration::from_secs(10));
         // Not reading its input at all is fine; neither is a huge answer
@@ -559,7 +563,7 @@ printf '{"protocol":1,"log":"%s %s %s","actions":[{"type":"label","name":"%s"},{
         );
         let err = run(&e, r).unwrap_err();
         assert!(err.downcast_ref::<NotStarted>().is_some());
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
     }
 }
 
@@ -581,7 +585,10 @@ fn writes_to_names_only_folders_outside_picachos_data() {
         find(&root, id)
     };
     let ok = write("vault", &format!("{notes_text:?}"), true).unwrap();
-    assert_eq!(ok.writes_to, vec![std::fs::canonicalize(&notes).unwrap()]);
+    assert_eq!(
+        ok.writes_to,
+        vec![crate::sys::fs::canonicalize(&notes).unwrap()]
+    );
     assert!(ok.network);
     for (id, bad) in [
         (
@@ -606,8 +613,8 @@ fn writes_to_names_only_folders_outside_picachos_data() {
     let offline = write("vault", &format!("{notes_text:?}"), false).unwrap();
     assert!(!approved(&store, &offline));
     drop(store);
-    let _ = std::fs::remove_dir_all(data);
-    let _ = std::fs::remove_dir_all(notes);
+    let _ = crate::sys::fs::remove_dir_all(data);
+    let _ = crate::sys::fs::remove_dir_all(notes);
 }
 
 #[test]
@@ -664,7 +671,7 @@ printf '{"log":"%s"}' "$r"
         let elsewhere = temp_dir("elsewhere");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             for c in listener.incoming() {
                 drop(c);
             }
@@ -714,7 +721,7 @@ printf '{"log":"%s"}' "$r"
         assert!(vault.join("allowed").exists());
         assert!(confine::available().files);
         for dir in [data, vault, elsewhere] {
-            let _ = std::fs::remove_dir_all(dir);
+            let _ = crate::sys::fs::remove_dir_all(dir);
         }
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 
 fn store() -> (Store, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-digests-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-digests-{}", uuid::Uuid::new_v4()));
     (Store::open(&p).unwrap(), p)
 }
 
@@ -88,7 +88,7 @@ fn a_digest_is_claimed_once_until_its_claim_lapses() {
             .unwrap()
     );
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn digests_are_kept_a_week_and_encrypted_ones_hold_nothing() {
     store.forget_digests(None).unwrap();
     assert!(store.digests("2026-11-01").unwrap().is_empty());
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -184,5 +184,5 @@ fn what_the_extractors_found_is_read_by_id() {
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts["m2"].total.as_ref().unwrap().cents, 1240);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }

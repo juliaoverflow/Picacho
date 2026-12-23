@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 /// A backend on a store of its own, and an account on it.
 fn backend() -> Result<(Backend, Account, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-imip-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-imip-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(crate::manage::model::Secret {
         password: "secret".into(),
@@ -104,7 +104,7 @@ fn notes_by_mail_are_added_and_withdrawn_by_their_organizer_only() -> Result<()>
     assert!(b.user_note(&nb, "minutes").is_none());
     assert!(!b.mailed_item_kept(&cal));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -130,7 +130,7 @@ fn a_note_of_your_own_isnt_replaced_by_mail() -> Result<()> {
     assert!(b.add_note_from_mail(&a, &again).is_err());
     assert_eq!(b.user_note(&nb, "mine").unwrap().journal.summary, "Mine");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -158,16 +158,18 @@ fn free_busy_goes_only_to_who_asked() -> Result<()> {
     )?;
     assert!(b.answer_free_busy(&a, &reply).is_err());
     drop((b, b2));
-    std::fs::remove_dir_all(path)?;
-    std::fs::remove_dir_all(path2)?;
+    crate::sys::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path2)?;
     Ok(())
 }
 
 /// An SMTP server over TLS that takes one message and hands it back.
-fn smtp_sink(acceptor: native_tls::TlsAcceptor) -> Result<(u16, std::thread::JoinHandle<String>)> {
+fn smtp_sink(
+    acceptor: native_tls::TlsAcceptor,
+) -> Result<(u16, crate::sys::thread::JoinHandle<String>)> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(std::time::Duration::from_secs(10)))
@@ -240,7 +242,7 @@ fn free_busy_is_sent_to_who_asked() -> Result<()> {
     assert!(calendar.contains("UID:fb-1"));
     assert!(calendar.contains("ATTENDEE;CN=Ana:mailto:ana@example.org"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -304,7 +306,7 @@ fn tasks_by_mail_are_added_and_cancelled_by_their_organizer_only() -> Result<()>
             .is_err()
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -373,7 +375,7 @@ fn a_failed_assigned_task_tells_its_organizer() -> Result<()> {
     assert!(kept.source.contains("PARTSTAT=FAILED"), "{}", kept.source);
     assert_eq!(b.invitation_answer("report"), Some(ical::PartStat::Failed));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -476,6 +478,6 @@ ORGANIZER:mailto:ana@example.org\r\nATTENDEE;PARTSTAT={status}:mailto:{who}\r\nE
     assert_eq!(kept(&b, "late").status, "FAILED");
     assert_eq!(b.fail_overdue_tasks()?, 0);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

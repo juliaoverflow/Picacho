@@ -617,7 +617,7 @@ mod tests {
     /// The organization's policy keeps the lock on and its time away short.
     #[test]
     fn an_organizations_policy_keeps_the_lock_on_and_short() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir)?;
         let _policy = crate::manage::policy::testing::set(crate::manage::policy::Policy {
             app_lock_required: true,
@@ -646,7 +646,7 @@ mod tests {
         assert!(LockSettings::default().save(&store).is_err());
         assert!(LockSettings::load(&store).enabled());
         drop(store);
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -661,7 +661,7 @@ mod tests {
 
     #[test]
     fn settings_and_failures_are_kept() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir)?;
         assert!(!LockSettings::load(&store).enabled());
         assert_eq!(LockSettings::load(&store).after, 60);
@@ -717,7 +717,7 @@ mod tests {
         assert_eq!(Failures::load(&store), Failures::default());
         assert_eq!(biometric_misses(&store), 0);
         drop(store);
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

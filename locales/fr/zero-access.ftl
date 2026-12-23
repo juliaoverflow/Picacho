@@ -28,7 +28,6 @@ zero-access-grant-for-another-sign-in = Pinal Accounts a envoyé une attribution
 
 zero-access-grant-for-another-account = Pinal Accounts a envoyé une attribution de clés pour un autre compte.
 
-zero-access-grant-expired = L'attribution de clés de Pinal Accounts a expiré. Reconnectez-vous.
 
 zero-access-identity-key-changed = La clé d'identité de votre compte Pinal n'est pas celle que cet appareil connaît ; ses clés n'ont donc pas été acceptées. Si vous avez réinitialisé les clés de votre compte chez Pinal Accounts, supprimez ce compte de Picacho et ajoutez-le de nouveau.
 
@@ -105,6 +104,8 @@ zero-access-not-an-app-password = Ce n'est pas un mot de passe d'application Pin
 ## Réglages
 
 zero-access-title = Courrier à accès zéro
+zero-access-off = Le stockage à accès zéro est désactivé
+zero-access-off-about = Activez-le pour Pinal Mail dans votre compte Pinal, puis reconnectez-vous ici.
 
 zero-access-mode-private = Mode privé : les serveurs de Pinal ne peuvent pas lire votre courrier, vos agendas ni vos contacts ; seules les apps de Pinal, avec vos clés, le peuvent.
 

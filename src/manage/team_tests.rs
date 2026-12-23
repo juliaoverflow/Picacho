@@ -153,7 +153,7 @@ fn members_and_notes_are_cleaned() {
 
 #[test]
 fn team_folders_and_notes_are_kept_here() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-team-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-team-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let b = Backend::new(Arc::new(Store::open_with_keys(&dir, keys)?));
     let inbox = mail("1", 1, &[]);
@@ -195,7 +195,7 @@ fn team_folders_and_notes_are_kept_here() -> Result<()> {
     assert!(of_thread(&list, "<other@example.com>").gone.is_empty());
     assert_eq!(of_thread(&list, "<other@example.com>").entries.len(), 1);
     drop(b);
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -232,7 +232,7 @@ fn notes_and_replying_are_shared_on_the_folder() -> Result<()> {
     .to_string();
     let notes_entry = format!("{NOTES_ENTRY}{hash}");
     let replying_entry = format!("{REPLYING_ENTRY}{hash}");
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut store: HashMap<String, String> = HashMap::new();
         store.insert(notes_entry.clone(), theirs);
         store.insert(replying_entry.clone(), replying);
@@ -327,7 +327,7 @@ fn notes_and_replying_are_shared_on_the_folder() -> Result<()> {
     assert_eq!(who, ["bo@example.com", "alex@example.com"]);
     assert!(now_replying[1].until > ms);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -340,7 +340,7 @@ fn status_and_replying_are_keywords_without_metadata() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut stores = Vec::new();
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -458,7 +458,7 @@ fn status_and_replying_are_keywords_without_metadata() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -490,7 +490,7 @@ fn notes_are_kept_in_the_team_folder_without_metadata() -> Result<()> {
     })
     .to_string();
     let left = super::super::notes::note_message(NOTES_KIND, "bo@example.com", &theirs);
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut appended: Vec<(String, Vec<u8>)> = Vec::new();
         let mut erased = Vec::new();
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -564,6 +564,6 @@ fn notes_are_kept_in_the_team_folder_without_metadata() -> Result<()> {
         Some(Mailbox::Standard(Folder::Inbox))
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

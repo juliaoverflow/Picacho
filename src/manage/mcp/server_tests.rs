@@ -47,7 +47,7 @@ impl Written {
             if let Some(answer) = self.answer(id.clone()) {
                 return answer;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            crate::sys::thread::sleep(Duration::from_millis(10));
         }
         panic!("no answer to {id}: {:?}", self.messages());
     }
@@ -191,7 +191,7 @@ fn describe(error: Failure, detail: &str) -> String {
 struct Running {
     input: Option<std::io::PipeWriter>,
     written: Written,
-    serving: std::thread::JoinHandle<()>,
+    serving: crate::sys::thread::JoinHandle<()>,
 }
 
 impl Running {
@@ -212,7 +212,7 @@ impl Running {
         let (reader, writer) = std::io::pipe().unwrap();
         let written = Written::default();
         let out = written.clone();
-        let serving = std::thread::spawn(move || {
+        let serving = crate::sys::thread::spawn(move || {
             serve(
                 std::io::BufReader::new(reader),
                 Box::new(out),
@@ -706,7 +706,7 @@ fn question(written: &Written, n: usize) -> Value {
         if asked.len() > n {
             return asked[n].clone();
         }
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     panic!("no question {n}: {:?}", written.messages());
 }
@@ -840,7 +840,7 @@ fn a_question_is_taken_back_when_its_call_is_cancelled_or_input_ends() {
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     server.send(call(2, "draft_delete", json!({"id": "d2"})));
     question(&server.written, 1);
@@ -930,7 +930,7 @@ fn updates(written: &Written, uri: &str, count: usize) -> usize {
         if seen() >= count {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     seen()
 }
@@ -962,7 +962,7 @@ fn resources_subscribed_to_are_watched_by_their_fingerprint() {
             if fake.asked.lock().unwrap().len() >= n {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            crate::sys::thread::sleep(Duration::from_millis(10));
         }
         panic!("not looked at");
     };
@@ -970,7 +970,7 @@ fn resources_subscribed_to_are_watched_by_their_fingerprint() {
     fake.accounts.store(1, Ordering::SeqCst);
     assert_eq!(updates(&server.written, "picacho://accounts", 1), 1);
     // Told once a change, not at every look.
-    std::thread::sleep(POLL * 3);
+    crate::sys::thread::sleep(POLL * 3);
     assert_eq!(updates(&server.written, "picacho://accounts", 1), 1);
     assert_eq!(updates(&server.written, "picacho://thread/a1/m1", 0), 0);
     // Unsubscribed: no more.
@@ -981,7 +981,7 @@ fn resources_subscribed_to_are_watched_by_their_fingerprint() {
     ));
     assert_eq!(server.written.wait_for(json!(3))["result"], json!({}));
     fake.accounts.store(2, Ordering::SeqCst);
-    std::thread::sleep(POLL * 3);
+    crate::sys::thread::sleep(POLL * 3);
     assert_eq!(updates(&server.written, "picacho://accounts", 2), 1);
     // What can't be watched, and too many.
     server.send(request(
@@ -1046,7 +1046,7 @@ fn a_picacho_that_cant_fingerprint_ends_the_watch() {
         json!({"uri": "picacho://mail/a1/old"}),
     ));
     assert_eq!(server.written.wait_for(json!(1))["result"], json!({}));
-    std::thread::sleep(POLL * 4);
+    crate::sys::thread::sleep(POLL * 4);
     let written = server.finish();
     // Looked at once, then dropped.
     assert_eq!(fake.asked.lock().unwrap().len(), 1);
@@ -1096,7 +1096,7 @@ impl Picacho for Peer {
             Request::Status {} => {
                 self.entered.fetch_add(1, Ordering::AcqRel);
                 while !stopped() {
-                    std::thread::sleep(Duration::from_millis(5));
+                    crate::sys::thread::sleep(Duration::from_millis(5));
                 }
                 self.stopped.fetch_add(1, Ordering::AcqRel);
                 Answered::new(Reply::failed(Failure::Unavailable, "stopped"))
@@ -1165,7 +1165,7 @@ fn tools_keep_to_the_picacho_answering() {
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     server.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     let all = tool_names(&server.written.wait_for(json!(2)));
@@ -1196,11 +1196,11 @@ fn a_cancelled_call_is_no_longer_waited_for() {
         if peer.entered.load(Ordering::Acquire) == MAX_CALLS {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(peer.entered.load(Ordering::Acquire), MAX_CALLS);
     server.send(call(100, "lock", json!({})));
-    std::thread::sleep(Duration::from_millis(100));
+    crate::sys::thread::sleep(Duration::from_millis(100));
     assert!(server.written.answer(json!(100)).is_none());
     for id in 1..=MAX_CALLS as i64 {
         server.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}}));

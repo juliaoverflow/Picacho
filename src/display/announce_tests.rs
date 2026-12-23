@@ -6,7 +6,7 @@ use super::announce::{
 use super::tests::{frame, two_accounts};
 use super::*;
 use std::prelude::v1::test;
-use std::time::Instant;
+use web_time::Instant;
 
 /// The window's accessibility tree, as the last frame gave it.
 fn tree(cx: &mut VisualTestContext) -> serde_json::Value {

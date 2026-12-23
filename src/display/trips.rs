@@ -155,7 +155,7 @@ impl MailApp {
             this.task(
                 cx,
                 move |_| {
-                    std::fs::write(target.path(), text.as_bytes())?;
+                    crate::sys::fs::write(target.path(), text.as_bytes())?;
                     target.commit()?;
                     Ok(())
                 },

@@ -15,7 +15,8 @@
 use super::*;
 use crate::manage::backend::{KeptSearch, LiveEvent, LiveQuery};
 use crate::manage::model::{Folder, Service};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The most quota roots an account's Settings lists (servers have one or
 /// two).
@@ -193,7 +194,7 @@ impl MailApp {
         let (tx, rx) = futures::channel::oneshot::channel();
         let backend = self.backend.clone();
         let account = a.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-domain-health".into())
             .spawn(move || {
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

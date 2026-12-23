@@ -449,7 +449,7 @@ fn note_server(url: &url::Url, response: &reqwest::blocking::Response) {
 
 thread_local! {
     /// When every request on this thread must be done by (`by_deadline`).
-    static DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
+    static DEADLINE: std::cell::Cell<Option<web_time::Instant>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -457,8 +457,8 @@ thread_local! {
 /// each given only the time left, none sent once it's passed. For iOS's
 /// notification extension, which has seconds, where a request may
 /// otherwise wait a minute.
-pub fn by_deadline<T>(until: std::time::Instant, work: impl FnOnce() -> T) -> T {
-    struct Restore(Option<std::time::Instant>);
+pub fn by_deadline<T>(until: web_time::Instant, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<web_time::Instant>);
     impl Drop for Restore {
         fn drop(&mut self) {
             DEADLINE.with(|d| d.set(self.0));
@@ -474,7 +474,7 @@ fn time_left() -> Result<Option<Duration>> {
     let Some(until) = DEADLINE.with(std::cell::Cell::get) else {
         return Ok(None);
     };
-    let left = until.saturating_duration_since(std::time::Instant::now());
+    let left = until.saturating_duration_since(web_time::Instant::now());
     ensure!(!left.is_zero(), t!("sync-dav-out-of-time"));
     Ok(Some(left))
 }
@@ -2868,7 +2868,7 @@ pub type Seen = Vec<(String, String, String)>;
 pub fn test_server(
     count: usize,
     respond: impl Fn(&str, &str, &str) -> (&'static str, String) + Send + 'static,
-) -> (u16, std::thread::JoinHandle<Seen>) {
+) -> (u16, crate::sys::thread::JoinHandle<Seen>) {
     test_server_with(count, true, respond)
 }
 /// As `test_server`, for services that don't sign in (a time zone service).
@@ -2876,7 +2876,7 @@ pub fn test_server(
 pub fn test_server_open(
     count: usize,
     respond: impl Fn(&str, &str, &str) -> (&'static str, String) + Send + 'static,
-) -> (u16, std::thread::JoinHandle<Seen>) {
+) -> (u16, crate::sys::thread::JoinHandle<Seen>) {
     test_server_with(count, false, respond)
 }
 #[cfg(test)]
@@ -2884,17 +2884,17 @@ fn test_server_with(
     count: usize,
     signed: bool,
     respond: impl Fn(&str, &str, &str) -> (&'static str, String) + Send + 'static,
-) -> (u16, std::thread::JoinHandle<Seen>) {
+) -> (u16, crate::sys::thread::JoinHandle<Seen>) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     // A deadline for each request: a test expecting more requests than the
     // client makes fails, naming what came, instead of waiting forever.
     listener.set_nonblocking(true).unwrap();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let mut seen: Seen = Vec::new();
         for _ in 0..count {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let deadline = web_time::Instant::now() + std::time::Duration::from_secs(60);
             let mut stream = loop {
                 match listener.accept() {
                     Ok((s, _)) => break s,
@@ -2902,11 +2902,11 @@ fn test_server_with(
                         let requests: Vec<String> =
                             seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
                         assert!(
-                            std::time::Instant::now() < deadline,
+                            web_time::Instant::now() < deadline,
                             "the test server waited for request {} of {count}; it had {requests:?}",
                             seen.len() + 1
                         );
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        crate::sys::thread::sleep(std::time::Duration::from_millis(10));
                     }
                     Err(e) => panic!("{e}"),
                 }

@@ -5,14 +5,14 @@ use std::prelude::v1::test;
 
 /// A backend over a store of its own, and that store's directory.
 fn backend() -> Result<(Backend, PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-local-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-local-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
     Ok((b, path))
 }
 
 fn done(b: Backend, path: PathBuf) -> Result<()> {
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -29,11 +29,11 @@ fn account_with(b: &Backend, messages: &[&[u8]]) -> Result<(Account, Vec<Mail>)>
         .store
         .path
         .join(format!("in-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir)?;
+    crate::sys::fs::create_dir_all(&dir)?;
     let mut files = Vec::new();
     for (i, raw) in messages.iter().enumerate() {
         let file = dir.join(format!("{i}.eml"));
-        std::fs::write(&file, raw)?;
+        crate::sys::fs::write(&file, raw)?;
         files.push(file);
     }
     let inbox = Mailbox::Standard(Folder::Inbox);
@@ -283,7 +283,7 @@ fn mail_is_archived_locally_removed_from_its_account_and_restored() -> Result<()
     let now = b.local_messages(&folder)?;
     let row = now.iter().find(|m| m.unique == second).unwrap();
     assert!(row.read && row.starred, "opening marked it read");
-    let name = std::fs::read_dir(folder.dir(&b.local_root()).join("cur"))?
+    let name = crate::sys::fs::read_dir(folder.dir(&b.local_root()).join("cur"))?
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .find(|n| n.starts_with(&second))
@@ -407,24 +407,24 @@ fn files_other_apps_wrote_are_listed() -> Result<()> {
     let (b, store) = backend()?;
     let folder = b.create_local_folder(None, "Imported")?;
     let dir = folder.dir(&b.local_root());
-    std::fs::write(dir.join("new").join("1700000000.a.host"), ONE)?;
-    std::fs::write(
+    crate::sys::fs::write(dir.join("new").join("1700000000.a.host"), ONE)?;
+    crate::sys::fs::write(
         dir.join("cur")
             .join(format!("1700000001.b.host{}RS", maildir::INFO)),
         TWO,
     )?;
-    std::fs::write(
+    crate::sys::fs::write(
         dir.join("cur").join("1700000002.c.host"),
         b"\xff\xfe not mail",
     )?;
-    std::fs::write(dir.join("cur").join(".hidden"), ONE)?;
+    crate::sys::fs::write(dir.join("cur").join(".hidden"), ONE)?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(
         dir.join("new").join("1700000000.a.host"),
         dir.join("cur").join("link"),
     )?;
     // A directory that isn't a folder's name is no folder.
-    std::fs::create_dir_all(dir.join(".dovecot"))?;
+    crate::sys::fs::create_dir_all(dir.join(".dovecot"))?;
     let listed = b.local_messages(&folder)?;
     assert_eq!(listed.len(), 3);
     let by = |u: &str| listed.iter().find(|m| m.unique == u).unwrap();
@@ -442,7 +442,7 @@ fn files_other_apps_wrote_are_listed() -> Result<()> {
     );
 
     // Changed on disk: read again.
-    std::fs::write(
+    crate::sys::fs::write(
         dir.join("new").join("1700000000.a.host"),
         b"Subject: Rewritten\r\nDate: Mon, 1 Jan 2024 10:00:00 +0000\r\n\r\nNew text, longer than before\r\n",
     )?;
@@ -453,7 +453,7 @@ fn files_other_apps_wrote_are_listed() -> Result<()> {
         .unwrap();
     assert_eq!(first.summary.subject, "Rewritten");
     // Removed on disk: forgotten.
-    std::fs::remove_file(dir.join("cur").join("1700000002.c.host"))?;
+    crate::sys::fs::remove_file(dir.join("cur").join("1700000002.c.host"))?;
     assert_eq!(b.local_messages(&folder)?.len(), 2);
     assert_eq!(b.local_index_size(&dir), 2);
     done(b, store)
@@ -466,14 +466,14 @@ fn files_import_into_a_folder_and_it_exports_as_mbox() -> Result<()> {
     let (b, store) = backend()?;
     let folder = b.create_local_folder(None, "From files")?;
     let eml = store.join("one.eml");
-    std::fs::write(
+    crate::sys::fs::write(
         &eml,
         b"From: a@x\nSubject: LF only\nDate: Mon, 1 Jan 2024 10:00:00 +0000\n\nText\n",
     )?;
     let mut mbox = Vec::new();
     write_mbox_message(&mut mbox, TWO, "bo@example.org", 1_704_189_600)?;
     let mbox_path = store.join("two.mbox");
-    std::fs::write(&mbox_path, &mbox)?;
+    crate::sys::fs::write(&mbox_path, &mbox)?;
     let stop = AtomicBool::new(false);
     let imported = b.import_into_local(&[eml.clone(), mbox_path.clone()], &folder, &stop)?;
     assert_eq!((imported.done, imported.skipped), (2, 0));
@@ -498,13 +498,13 @@ fn files_import_into_a_folder_and_it_exports_as_mbox() -> Result<()> {
 
     let out = store.join("out.mbox");
     assert_eq!(b.export_local(&folder, &out, &stop)?.done, 2);
-    let text = std::fs::read_to_string(&out)?;
+    let text = crate::sys::fs::read_to_string(&out)?;
     let first = text.find("Subject: LF only").unwrap();
     let second = text.find("Subject: Second").unwrap();
     assert!(first < second, "oldest first");
     // Read back as any mbox is: both messages, whole.
     let mut back = Vec::new();
-    super::archive::read_mbox(std::fs::File::open(&out)?, |m| {
+    super::archive::read_mbox(crate::sys::fs::File::open(&out)?, |m| {
         back.extend(m);
         Ok(())
     })?;
@@ -522,12 +522,12 @@ fn an_import_stops_at_a_file_it_cannot_write() -> Result<()> {
     let (b, store) = backend()?;
     let folder = b.create_local_folder(None, "Read only")?;
     let tmp = folder.dir(&b.local_root()).join("tmp");
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o500))?;
+    crate::sys::fs::set_permissions(&tmp, crate::sys::fs::Permissions::from_mode(0o500))?;
     // Whoever may write anyway (root) can't see this.
     let probe = tmp.join("probe");
-    if std::fs::write(&probe, b"x").is_ok() {
-        std::fs::remove_file(&probe)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+    if crate::sys::fs::write(&probe, b"x").is_ok() {
+        crate::sys::fs::remove_file(&probe)?;
+        crate::sys::fs::set_permissions(&tmp, crate::sys::fs::Permissions::from_mode(0o700))?;
         return done(b, store);
     }
     let stop = AtomicBool::new(false);
@@ -545,7 +545,7 @@ fn an_import_stops_at_a_file_it_cannot_write() -> Result<()> {
         }
         Ok(())
     })?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+    crate::sys::fs::set_permissions(&tmp, crate::sys::fs::Permissions::from_mode(0o700))?;
     assert_eq!(refused, 3);
     assert_eq!((fed.outcome.done, fed.outcome.skipped), (0, 1));
     assert!(fed.first_error.is_some() && fed.read_error.is_none());
@@ -562,8 +562,8 @@ fn the_tree_moves_only_to_folders_meant_for_mail() -> Result<()> {
     let (b, store) = backend()?;
     assert_eq!(b.local_root(), store.join(DIR));
     let documents = store.join("Documents");
-    std::fs::create_dir_all(documents.join("Taxes"))?;
-    std::fs::write(documents.join("letter.txt"), b"hi")?;
+    crate::sys::fs::create_dir_all(documents.join("Taxes"))?;
+    crate::sys::fs::write(documents.join("letter.txt"), b"hi")?;
     assert!(b.set_local_root(Some(&documents)).is_err());
     assert!(
         b.set_local_root(Some(&documents.join("Taxes").join("..")))
@@ -581,8 +581,8 @@ fn the_tree_moves_only_to_folders_meant_for_mail() -> Result<()> {
 
     // A Maildir tree another app keeps is taken.
     let mutt = store.join("mutt");
-    std::fs::create_dir_all(mutt.join("lists").join("cur"))?;
-    std::fs::create_dir_all(mutt.join("lists").join("new"))?;
+    crate::sys::fs::create_dir_all(mutt.join("lists").join("cur"))?;
+    crate::sys::fs::create_dir_all(mutt.join("lists").join("new"))?;
     let chosen = b.set_local_root(Some(&mutt))?;
     assert!(chosen.join(MARKER).is_file());
     assert_eq!(
@@ -594,7 +594,7 @@ fn the_tree_moves_only_to_folders_meant_for_mail() -> Result<()> {
     );
     // Gone (a disk unplugged): reported.
     let moved_away = store.join("mutt-elsewhere");
-    std::fs::rename(&mutt, &moved_away)?;
+    crate::sys::fs::rename(&mutt, &moved_away)?;
     assert!(b.local_folders().is_err());
     assert!(!mutt.exists(), "never made again");
     // Back to the default.
@@ -633,7 +633,7 @@ fn deleted_messages_go_through_the_trash() -> Result<()> {
 /// A backend whose store keeps its keys in memory (not the keychain), so
 /// its database can be encrypted in a test.
 fn encryptable() -> Result<(Backend, PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-local-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-local-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Arc::default();
     let store = crate::manage::store::Store::open_with_keys(&path, keys)?;
     Ok((Backend::new(Arc::new(store)), path))
@@ -643,8 +643,8 @@ fn encryptable() -> Result<(Backend, PathBuf)> {
 fn file_bytes(dir: &Path) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     for sub in ["cur", "new"] {
-        for e in std::fs::read_dir(dir.join(sub)).unwrap().flatten() {
-            out.push(std::fs::read(e.path()).unwrap());
+        for e in crate::sys::fs::read_dir(dir.join(sub)).unwrap().flatten() {
+            out.push(crate::sys::fs::read(e.path()).unwrap());
         }
     }
     out
@@ -745,7 +745,7 @@ fn files_follow_the_databases_encryption() -> Result<()> {
     // Exported, it's readable, as an export is meant to be.
     let out = store.join("out.mbox");
     b.export_local(&folder, &out, &stop)?;
-    assert!(holds(&std::fs::read(&out)?, b"zero access text"));
+    assert!(holds(&crate::sys::fs::read(&out)?, b"zero access text"));
     done(b, store)
 }
 
@@ -844,7 +844,7 @@ fn a_local_messages_attachments_are_stripped_in_place() -> Result<()> {
     assert!(memchr::memmem::find(&source, b"JVBERi0x").is_none());
     assert!(memchr::memmem::find(&source, b"iVBORw0K").is_some());
     let dir = b.local_dir(&folder)?;
-    assert_eq!(std::fs::read_dir(dir.join("tmp"))?.count(), 0);
+    assert_eq!(crate::sys::fs::read_dir(dir.join("tmp"))?.count(), 0);
     // None left to take out: refused, the file as it was.
     let photo = after.attachments().to_vec();
     b.delete_local_attachments(&folder, &unique, &photo, &photo)?;
@@ -863,7 +863,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     let (b, p) = backend()?;
     let (folder, unique) = local_with(&b, &with_files())?;
     let out = p.join("out");
-    std::fs::create_dir_all(&out)?;
+    crate::sys::fs::create_dir_all(&out)?;
     let to = DetachTo::Folder(out.clone());
     let failed = b.detach_local_attachments_then(&folder, &unique, &[], &[], &to, &mut |_| {
         anyhow::bail!("the folder went away")
@@ -874,7 +874,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     // Another app changes the file while the attachments are saved.
     let dir = b.local_dir(&folder)?;
     let other = p.join("other");
-    std::fs::create_dir_all(&other)?;
+    crate::sys::fs::create_dir_all(&other)?;
     let changed = b.detach_local_attachments_then(
         &folder,
         &unique,
@@ -885,9 +885,9 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
             let f = locate(&dir, std::slice::from_ref(&unique))
                 .remove(&unique)
                 .expect("there");
-            let mut grown = std::fs::read(&f.path)?;
+            let mut grown = crate::sys::fs::read(&f.path)?;
             grown.extend_from_slice(b"\r\n");
-            std::fs::write(&f.path, grown)?;
+            crate::sys::fs::write(&f.path, grown)?;
             shown(saved)
         },
     );
@@ -896,7 +896,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     assert!(kept.starts_with(&with_files()) && kept.len() == with_files().len() + 2);
 
     let saved_to = p.join("saved");
-    std::fs::create_dir_all(&saved_to)?;
+    crate::sys::fs::create_dir_all(&saved_to)?;
     let stripped = b.detach_local_attachments_then(
         &folder,
         &unique,
@@ -907,8 +907,8 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
     )?;
     assert_eq!(stripped.names, ["plan.pdf", "photo.png"]);
     assert_eq!(stripped.saved.len(), 2);
-    assert!(std::fs::read(saved_to.join("plan.pdf"))?.starts_with(b"%PDF-1.4"));
-    assert!(std::fs::read(saved_to.join("photo.png"))?.starts_with(b"\x89PNG"));
+    assert!(crate::sys::fs::read(saved_to.join("plan.pdf"))?.starts_with(b"%PDF-1.4"));
+    assert!(crate::sys::fs::read(saved_to.join("photo.png"))?.starts_with(b"\x89PNG"));
     let source = b.local_source(&folder, &unique)?;
     assert!(memchr::memmem::find(&source, b"AttachmentDetached").is_some());
     assert!(
@@ -949,7 +949,7 @@ fn detaching_from_a_local_message_saves_first_and_never_overwrites_a_change() ->
         &DetachTo::File(ChosenFile::now(file.clone())),
         &mut |saved| shown(saved),
     )?;
-    assert!(std::fs::read(&file)?.starts_with(b"%PDF-1.4"));
+    assert!(crate::sys::fs::read(&file)?.starts_with(b"%PDF-1.4"));
     done(b, p)
 }
 
@@ -970,13 +970,13 @@ fn an_old_listing_of_a_local_message_takes_no_other_file() -> Result<()> {
     assert_eq!(listed.len(), 3);
     b.delete_local_attachments(&folder, &unique, &listed, &listed[..1])?;
     let to = DetachTo::Folder(p.join("saved"));
-    std::fs::create_dir_all(p.join("saved"))?;
+    crate::sys::fs::create_dir_all(p.join("saved"))?;
     let detach = || {
         let one = std::slice::from_ref(&listed[1]);
         b.detach_local_attachments_then(&folder, &unique, &listed, one, &to, &mut |s| shown(s))
     };
     let detached = detach()?;
-    assert_eq!(std::fs::read(&detached.saved[0])?, b"1");
+    assert_eq!(crate::sys::fs::read(&detached.saved[0])?, b"1");
     let before = b.local_source(&folder, &unique)?;
     assert!(detach().is_err());
     assert_eq!(b.local_source(&folder, &unique)?, before);
@@ -1133,18 +1133,18 @@ fn a_tree_a_sync_tool_keeps_stays_plain_and_two_way() -> Result<()> {
     let mail = store.join("Mail");
     for folder in ["INBOX", "Archive"] {
         for sub in ["cur", "new", "tmp"] {
-            std::fs::create_dir_all(mail.join(folder).join(sub))?;
+            crate::sys::fs::create_dir_all(mail.join(folder).join(sub))?;
         }
-        std::fs::write(mail.join(folder).join(".uidvalidity"), "1\n7\n")?;
+        crate::sys::fs::write(mail.join(folder).join(".uidvalidity"), "1\n7\n")?;
     }
-    std::fs::write(
+    crate::sys::fs::write(
         mail.join("INBOX/cur")
             .join(format!("1700000000.R1.host,U=7{}S", maildir::INFO)),
         ONE,
     )?;
     let plain = store.join("Plain");
-    std::fs::create_dir_all(plain.join("INBOX/cur"))?;
-    std::fs::create_dir_all(plain.join("INBOX/new"))?;
+    crate::sys::fs::create_dir_all(plain.join("INBOX/cur"))?;
+    crate::sys::fs::create_dir_all(plain.join("INBOX/new"))?;
     assert!(sync_tool_tree(&mail));
     assert!(!sync_tool_tree(&plain));
     let before = tree_stamp(&mail);
@@ -1187,7 +1187,7 @@ fn a_tree_a_sync_tool_keeps_stays_plain_and_two_way() -> Result<()> {
             .any(|m| m.unique == "1700000000.R1.host" && m.read)
     );
     assert!(
-        std::fs::read_dir(archive.dir(&root).join("cur"))?
+        crate::sys::fs::read_dir(archive.dir(&root).join("cur"))?
             .flatten()
             .all(|e| !e.file_name().to_string_lossy().contains(",U="))
     );
@@ -1195,10 +1195,10 @@ fn a_tree_a_sync_tool_keeps_stays_plain_and_two_way() -> Result<()> {
     assert_ne!(tree_stamp(&mail), before, "the tree's directories changed");
 
     // mbsync delivers and marks: listed as they are now.
-    std::fs::write(mail.join("INBOX/new/1700000100.R9.host,U=8"), ONE)?;
+    crate::sys::fs::write(mail.join("INBOX/new/1700000100.R9.host,U=8"), ONE)?;
     let listed = b.local_messages(&inbox)?;
     assert!(listed.len() == 1 && !listed[0].read);
-    std::fs::rename(
+    crate::sys::fs::rename(
         mail.join("INBOX/new/1700000100.R9.host,U=8"),
         mail.join("INBOX/cur")
             .join(format!("1700000100.R9.host,U=8{}FS", maildir::INFO)),
@@ -1237,10 +1237,10 @@ fn a_tree_a_sync_tool_keeps_stays_plain_and_two_way() -> Result<()> {
 
 /// A message file named `unique` in `dir`'s `cur` (made if missing).
 fn put(dir: &Path, unique: &str, raw: &[u8]) {
-    std::fs::create_dir_all(dir.join("cur")).unwrap();
-    std::fs::create_dir_all(dir.join("new")).unwrap();
-    std::fs::create_dir_all(dir.join("tmp")).unwrap();
-    std::fs::write(
+    crate::sys::fs::create_dir_all(dir.join("cur")).unwrap();
+    crate::sys::fs::create_dir_all(dir.join("new")).unwrap();
+    crate::sys::fs::create_dir_all(dir.join("tmp")).unwrap();
+    crate::sys::fs::write(
         dir.join("cur").join(format!("{unique}{}S", maildir::INFO)),
         raw,
     )
@@ -1267,9 +1267,9 @@ fn a_maildir_plus_plus_tree_is_read_and_written_as_one() -> Result<()> {
     put(&mail.join(".Archive"), "2.R2.host,U=1", TWO);
     put(&mail.join(".Archive.2026"), "3.R3.host,U=1", ONE);
     put(&mail.join(".Caf&AOk-"), "4.R4.host,U=1", TWO);
-    std::fs::write(mail.join(".mbsyncstate"), "")?;
+    crate::sys::fs::write(mail.join(".mbsyncstate"), "")?;
     // Not folders: notmuch's database, a name that doesn't decode.
-    std::fs::create_dir_all(mail.join(".notmuch/xapian"))?;
+    crate::sys::fs::create_dir_all(mail.join(".notmuch/xapian"))?;
     put(&mail.join(".Broken &AOk"), "5.x", ONE);
     assert_eq!(tree::detect(&mail), Layout::MaildirPlus);
 

@@ -12,7 +12,8 @@ use super::testing::*;
 use super::*;
 use crate::manage::smime::testing::{DAY, Kind as Made, Party};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// 1 June 2026.
 const NOW: i64 = 1_780_315_200;
@@ -87,7 +88,7 @@ const ALIKE: [&str; 5] = [
 ];
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
+    crate::sys::fs::read(format!(
         "{}/tests/fixtures/esign/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
@@ -119,7 +120,7 @@ fn subjects() -> (Vec<Subject>, World) {
             "{}/tests/fixtures/esign/{folder}",
             env!("CARGO_MANIFEST_DIR")
         );
-        for entry in std::fs::read_dir(path).unwrap() {
+        for entry in crate::sys::fs::read_dir(path).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
             add(&name, fixture(&format!("{folder}/{name}")));
         }
@@ -950,8 +951,8 @@ fn rounds() {
             whole += any(&|s| s.coverage == Coverage::Whole);
             qualified += any(&|s| s.qualified == Qualified::Signature);
             if let Err(why) = judge(&subject, &report, &known, &all) {
-                let kept = std::env::temp_dir().join(format!("picacho-round-{seed}"));
-                std::fs::write(&kept, &subject.bytes).unwrap();
+                let kept = crate::sys::temp_dir().join(format!("picacho-round-{seed}"));
+                crate::sys::fs::write(&kept, &subject.bytes).unwrap();
                 panic!("round {seed} ({}, kept as {kept:?}): {why}", subject.name);
             }
         }
@@ -1011,7 +1012,7 @@ fn whatever_is_done_for_long() {
     let jobs: Vec<_> = (0..number("PICACHO_MUTATION_JOBS", 4))
         .map(|job| {
             let first = 1_000_000 + job * 1_000_000_000;
-            std::thread::spawn(move || run(&format!("{first},{seconds}s")))
+            crate::sys::thread::spawn(move || run(&format!("{first},{seconds}s")))
         })
         .collect();
     let failed = jobs.into_iter().filter_map(|j| j.join().err()).count();

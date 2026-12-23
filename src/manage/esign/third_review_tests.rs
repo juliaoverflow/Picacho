@@ -307,7 +307,8 @@ fn an_answer_asked_for_now_may_be_signed_with_sha_1() {
 /// another signature in the container names it as not covered.
 #[test]
 fn a_manifest_changed_after_signing_isnt_covered_by_another_signature() {
-    let read = |name: &str| std::fs::read(format!("tests/fixtures/esign/later/{name}")).unwrap();
+    let read =
+        |name: &str| crate::sys::fs::read(format!("tests/fixtures/esign/later/{name}")).unwrap();
     let mut from =
         zip::ZipArchive::new(std::io::Cursor::new(read("extended-cades.asice"))).unwrap();
     let mut other =

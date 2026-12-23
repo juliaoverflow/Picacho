@@ -63,7 +63,9 @@ use std::sync::atomic::Ordering;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 use std::sync::{LazyLock, Mutex, mpsc};
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+use web_time::Instant;
 
 /// What the system said about each language, and when. Asked again once
 /// `FRESH` has passed: the model can arrive, or Apple Intelligence be
@@ -612,7 +614,7 @@ fn ask(request: &str, limit: Duration, cancel: Option<&AtomicBool>) -> Option<St
     let call = Call;
     let (sender, answers) = mpsc::channel();
     let request = request.to_owned();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("summarize-java".into())
         .spawn(move || {
             let _call = call;

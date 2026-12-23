@@ -5,7 +5,7 @@ use crate::manage::model::{Account, Folder, Provider};
 use std::path::PathBuf;
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-reading-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-reading-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -132,7 +132,7 @@ fn a_message_is_read_cleaned_and_marked_untrusted() {
     assert_eq!(message.body.as_deref(), Some("Hello"));
     assert!(message.body_truncated);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn sources_and_messages_without_text_say_so() {
         }
     }
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -338,7 +338,7 @@ fn reading_keeps_to_the_gate() {
     assert_eq!(log[0].command, "message_get");
     assert!(log.iter().all(|e| !e.account.contains("w1")));
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn a_conversation_is_gathered_from_the_store() {
             .all(|m| m.body.as_deref() == Some("Text") && m.body_truncated)
     );
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]

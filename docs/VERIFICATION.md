@@ -1131,3 +1131,13 @@ The third's own failure, once in a full run, wasn't seen again on the old code e
 
 Not verified here: any of these services' real servers, reading a document back on a phone, and Windows' and macOS' save dialogs.
 
+## `dev` merged: the browser build and Pinal's key grants (December 23, 2026)
+
+`dev`'s `src/sys.rs` rewrite was applied to both sides and to their common ancestor before merging, which left 36 of 94 conflicting files.
+
+Pinal Accounts' key grants were read in a layout it doesn't send, and the confirmation code was derived another way.
+`grant.rs` now follows `vault.svelte.js` and `za.js`, as `dev`'s `pinal_za.rs` did, and opens the vectors za.js made (`opens_what_za_js_seals`).
+
+Not verified here: a sign-in with a real zero-access Pinal account.
+Known not to work: `grant::retire` after a key rotation. Pinal Accounts wants `below` and a signed-in browser session; Picacho sends `version` and its access token. The old keys stay, and the rotation is tried again.
+The browser build doesn't compile (745 errors in the first pass; `web/README.md`).

@@ -413,11 +413,11 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             drop(self.1.take());
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
     fn store() -> Temp {
-        let dir = std::env::temp_dir().join(format!("picacho-junk-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-junk-{}", uuid::Uuid::new_v4()));
         let store = Store::open_with_keys(&dir, Arc::new(MemoryKeys::default())).unwrap();
         Temp(dir, Some(store))
     }

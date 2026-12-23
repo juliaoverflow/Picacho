@@ -691,11 +691,11 @@ mod tests {
     struct Temp(std::path::PathBuf, Store);
     impl Drop for Temp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
     fn temp() -> Temp {
-        let dir = std::env::temp_dir().join(format!("picacho-delivery-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-delivery-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir).unwrap();
         Temp(dir, store)
     }
@@ -1013,7 +1013,7 @@ mod tests {
     /// still is; with nothing left to announce, the promises go.
     #[test]
     fn the_next_delivery_is_planned_and_promised() {
-        let dir = std::env::temp_dir().join(format!("picacho-plan-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-plan-{}", uuid::Uuid::new_v4()));
         let store = std::sync::Arc::new(Store::open(&dir).unwrap());
         let backend = Backend::new(store.clone());
         let mut a = Account::new(super::super::model::Provider::Imap);
@@ -1071,7 +1071,7 @@ mod tests {
         assert!(plan_next(&backend, &local).is_none());
         drop(backend);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// POP3 mail's arrival is its provider's Received date, so a

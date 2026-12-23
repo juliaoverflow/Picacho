@@ -56,7 +56,8 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The longest message read, in bytes: a new message's text and files as
 /// the socket takes them (`automation::MAX_BODY`), with room.
@@ -201,7 +202,7 @@ struct Shared {
     /// The resources subscribed to, and the thread watching them.
     watching: Mutex<Watching>,
     rewatch: Condvar,
-    watcher: Mutex<Option<std::thread::JoinHandle<()>>>,
+    watcher: Mutex<Option<crate::sys::thread::JoinHandle<()>>>,
 }
 
 #[derive(Default)]
@@ -334,7 +335,7 @@ pub fn serve(
     });
     // Read ahead one line at most.
     let (lines, read) = std::sync::mpsc::sync_channel::<Line>(1);
-    let reader = std::thread::Builder::new()
+    let reader = crate::sys::thread::Builder::new()
         .name("picacho-mcp-stdin".into())
         .spawn(move || {
             let mut input = input;
@@ -673,7 +674,7 @@ fn subscribe(shared: &Arc<Shared>, id: Id, params: &Map<String, Value>) {
     let mut watcher = shared.watcher.lock().unwrap_or_else(|e| e.into_inner());
     if watcher.is_none() {
         let worker = shared.clone();
-        match std::thread::Builder::new()
+        match crate::sys::thread::Builder::new()
             .name("picacho-mcp-watch".into())
             .spawn(move || watch(&worker))
         {
@@ -887,7 +888,7 @@ fn launch(shared: &Arc<Shared>, id: Id, work: Work, busy: Outgoing) {
     }
     let worker = shared.clone();
     let answer_id = id.clone();
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("picacho-mcp-call".into())
         .spawn(move || {
             let shared = worker;

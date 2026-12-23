@@ -832,7 +832,7 @@ mod tests {
             "%25ab".repeat(200_000)
         );
         let url = Url::parse(&long).unwrap();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         assert_eq!(policy.classify(&url), None);
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }

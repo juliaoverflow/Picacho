@@ -4,7 +4,7 @@ use crate::manage::model::{Account, Folder, Mail};
 use std::path::PathBuf;
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-automation-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-automation-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -118,10 +118,10 @@ fn replies_are_written_as_documented() {
 
 #[test]
 fn new_messages_are_checked_and_attach_only_files() {
-    let dir = std::env::temp_dir().join(format!("picacho-compose-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-compose-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("report.pdf");
-    std::fs::write(&file, b"%PDF-1.4").unwrap();
+    crate::sys::fs::write(&file, b"%PDF-1.4").unwrap();
     let compose = Compose {
         to: vec![" ana@example.com ".into(), "".into()],
         subject: "Report".into(),
@@ -183,9 +183,9 @@ fn new_messages_are_checked_and_attach_only_files() {
     };
     assert!(long.checked().is_err());
     // The file gone by the time the window takes the request: dropped.
-    std::fs::remove_file(&file).unwrap();
+    crate::sys::fs::remove_file(&file).unwrap();
     assert_eq!(Compose::from_request(&request), None);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn unread_counts_and_searches_come_from_the_store() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].id, "w3");
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -381,8 +381,8 @@ fn locking_without_a_window_needs_the_lock_on() {
         }
     ));
     drop((store, other));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&other_dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&other_dir);
 }
 
 /// The ids of a page of `asked`, its next cursor and whether there's more.
@@ -533,7 +533,7 @@ fn searches_come_a_page_at_a_time() {
     );
     assert_eq!(ids, ["m4b"]);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -665,7 +665,7 @@ fn results_text_is_given_when_asked_and_allowed() {
         .is_ok()
     );
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -699,7 +699,7 @@ fn texts_hide_sign_in_codes_and_secrets() {
     let text = messages[0].body.as_deref().unwrap();
     assert!(!text.contains("482913"), "{text}");
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// A search's whole answer: ids, next cursor, total.
@@ -799,7 +799,7 @@ fn searches_count_every_match_and_never_show_a_message_twice() {
     assert!(ids.is_empty() && next.is_none());
     assert_eq!(total, Some(0));
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]

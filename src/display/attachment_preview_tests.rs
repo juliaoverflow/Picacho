@@ -135,7 +135,7 @@ fn wait_for(
         if shown.read_with(cx, |p, _| done(p)) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     }
     panic!("the preview didn't get there");
 }

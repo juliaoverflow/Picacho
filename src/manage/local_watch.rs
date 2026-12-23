@@ -23,7 +23,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long the tree stays unchanged before a change is taken.
 pub const QUIET: Duration = Duration::from_millis(1500);

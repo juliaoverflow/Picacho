@@ -226,10 +226,10 @@ pub(super) fn rewritten(key: &str, files: Vec<(Attachment, Option<Hash>)>) {
 /// One file being detached: written, then read back from the disk.
 struct Detaching<'d> {
     found: &'d Found,
-    write: &'d mut dyn FnMut(&Found, &mut std::fs::File) -> Result<()>,
+    write: &'d mut dyn FnMut(&Found, &mut crate::sys::fs::File) -> Result<()>,
 }
 impl saving::Contents<()> for Detaching<'_> {
-    fn write(&mut self, file: &mut std::fs::File) -> Result<()> {
+    fn write(&mut self, file: &mut crate::sys::fs::File) -> Result<()> {
         (self.write)(self.found, file)
     }
     fn check(&self, path: &Path) -> Result<()> {
@@ -244,7 +244,7 @@ pub(super) fn save(
     found: &[Found],
     plain: &[u8],
     to: &DetachTo,
-    write: &mut dyn FnMut(&Found, &mut std::fs::File) -> Result<()>,
+    write: &mut dyn FnMut(&Found, &mut crate::sys::fs::File) -> Result<()>,
 ) -> Result<Vec<PathBuf>> {
     let parts: Vec<usize> = found.iter().map(|x| x.attachment.part).collect();
     crate::sync::mime::removal::whole(&mailparse::parse_mail(plain)?, &parts)?;
@@ -317,11 +317,14 @@ pub(super) fn on_disk(path: &Path, holds: &Hash) -> Result<()> {
     use sha2::Digest as _;
     use std::io::Read as _;
     // Windows writes a file through only for who may write to it.
-    let mut file = std::fs::File::options().read(true).write(true).open(path)?;
+    let mut file = crate::sys::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path)?;
     file.sync_all()?;
     #[cfg(unix)]
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
-        && let Ok(dir) = std::fs::File::open(dir)
+        && let Ok(dir) = crate::sys::fs::File::open(dir)
     {
         let _ = dir.sync_all();
     }

@@ -24,7 +24,8 @@ use super::auth::{Tlsa, Validation};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long a TLSA answer is used before it is looked up again.
 const KEPT_FOR: Duration = Duration::from_secs(30 * 60);
@@ -238,7 +239,7 @@ fn look_up(host: &str, port: u16) -> Policy {
             .unwrap_or(Policy::Usual)
     };
     if cfg!(not(test)) && tokio::runtime::Handle::try_current().is_ok() {
-        std::thread::scope(|scope| scope.spawn(work).join().unwrap_or(Policy::Usual))
+        crate::sys::thread::scope(|scope| scope.spawn(work).join().unwrap_or(Policy::Usual))
     } else {
         work()
     }

@@ -67,7 +67,7 @@ fn required_encryption_without_a_key_sends_nothing() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -96,7 +96,7 @@ fn required_encryption_is_turned_on_for_drafts_without_it() -> Result<()> {
     assert!(!t.text().contains("confidential terms"));
     assert!(opens(&t.message, &keys[0]) && opens(&t.message, &keys[1]));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -129,7 +129,7 @@ fn an_expired_key_blocks_the_send_and_says_so() -> Result<()> {
     // It stays in Drafts, to be fixed and sent.
     assert!(b.store.draft(&d.id)?.is_some());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -151,7 +151,7 @@ fn the_kind_required_is_the_kind_sent() -> Result<()> {
     assert!(error.contains("S/MIME certificate"), "{error}");
     assert!(fixture.finish().transactions.is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -179,7 +179,7 @@ fn rules_that_dont_require_encryption_change_nothing_sent() -> Result<()> {
     assert_eq!(seen.transactions.len(), 1);
     assert!(seen.transactions[0].text().contains("confidential terms"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -225,7 +225,7 @@ fn mail_sent_as_it_is_is_encrypted_for_required_recipients() -> Result<()> {
             .is_ok()
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -251,7 +251,7 @@ fn redirects_to_required_recipients_go_encrypted() -> Result<()> {
     assert!(!t.text().contains("confidential terms"));
     assert!(opens(&t.message, &keys[0]));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -280,6 +280,6 @@ fn drafts_a_rule_protects_never_reach_the_server_readable() -> Result<()> {
     let plain = b.draft_upload(&a, &other)?.context("uploaded")?;
     assert!(String::from_utf8_lossy(&plain).contains("confidential terms"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

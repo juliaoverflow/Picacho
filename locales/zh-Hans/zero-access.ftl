@@ -18,7 +18,6 @@ zero-access-grant-malformed = Pinal Accounts 的密钥授权格式不正确（{ 
 zero-access-grant-unsupported = Pinal Accounts 传来的密钥授权，这个版本的 Picacho 无法读取。请更新 Picacho。
 zero-access-grant-for-another-sign-in = Pinal Accounts 传来的密钥授权是为另一次登录所创建。
 zero-access-grant-for-another-account = Pinal Accounts 传来的密钥授权属于另一个账号。
-zero-access-grant-expired = Pinal Accounts 的密钥授权已过期。请重新登录。
 zero-access-identity-key-changed = 你的 Pinal 账号的身份密钥与这部设备所知的不同，因此未接受其密钥。如果你在 Pinal Accounts 重设了账号的密钥，请从 Picacho 移除此账号后重新加入。
 zero-access-grant-unknown-mode = Pinal Accounts 表示邮件处于 Picacho 不认得的模式（{ $mode }）。请更新 Picacho。
 zero-access-grant-key-mismatch = Pinal Accounts 密钥授权中的某个密钥，与你账号公开的密钥不符。
@@ -67,6 +66,8 @@ zero-access-not-an-app-password = 这不是 Pinal 应用程序密码。请在 Pi
 ## 设置
 
 zero-access-title = 零访问邮件
+zero-access-off = 零访问存储已关闭
+zero-access-off-about = 在你的 Pinal 账户中为 Pinal Mail 开启，然后在此重新登录。
 zero-access-mode-private = 私密模式：Pinal 的服务器无法读取你的邮件、日历或联系人；只有 Pinal 自家的应用程序搭配你的密钥才能读取。
 zero-access-mode-open = 开放模式：一般邮件应用程序也能以应用程序密码登录，此时 Pinal 的服务器会替它们将你的密钥保留在内存中。
 zero-access-read-sealed = Picacho 以密封状态读取，并在这部设备上打开；搜索也在本机运行。

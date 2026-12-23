@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn a_reaction_is_a_bare_reply_to_everyone() {
         use crate::manage::model::Identity;
-        let dir = std::env::temp_dir().join(format!("picacho-react-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-react-{}", uuid::Uuid::new_v4()));
         let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = crate::manage::store::Store::open_with_keys(&dir, keys).unwrap();
         let b = Backend::new(std::sync::Arc::new(store));
@@ -490,7 +490,7 @@ mod tests {
         );
         assert!(b.reaction_draft(&a, &m, "nice").is_err());
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

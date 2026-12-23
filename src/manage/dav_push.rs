@@ -496,7 +496,7 @@ impl Backend {
     /// many were read.
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(crate) fn read_small_pushed(&self, cancel: &std::sync::atomic::AtomicBool) -> usize {
-        let until = std::time::Instant::now() + EXTENSION_TIME;
+        let until = web_time::Instant::now() + EXTENSION_TIME;
         let mut read = crate::sync::jmap::Heard::default();
         let mut done = 0;
         for (kind, id) in self.take_dav_pushed() {

@@ -105,7 +105,7 @@ impl Rig {
                 return status;
             }
             assert!(started.elapsed() < WAIT, "status stayed {status:?}");
-            std::thread::sleep(Duration::from_millis(2));
+            crate::sys::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -121,7 +121,7 @@ impl Rig {
                 "no call {n}: {:?}",
                 self.log.lock().unwrap().calls
             );
-            std::thread::sleep(Duration::from_millis(2));
+            crate::sys::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -217,7 +217,7 @@ fn a_pause_the_engine_cant_make_stops_and_goes_on_from_the_word() {
     assert_eq!(&status.text[12..18], "world.");
     // The first utterance's events no longer count.
     rig.emit(Event::Done(id));
-    std::thread::sleep(Duration::from_millis(30));
+    crate::sys::thread::sleep(Duration::from_millis(30));
     assert_eq!(rig.player.status().index, 0);
 }
 
@@ -406,7 +406,7 @@ fn stopping_forgets_the_script_and_gives_the_sound_back() {
     assert_eq!(rig.call(2), Call::Idle);
     // Nothing to go on with.
     rig.player.toggle();
-    std::thread::sleep(Duration::from_millis(30));
+    crate::sys::thread::sleep(Duration::from_millis(30));
     assert_eq!(rig.calls().len(), 3);
 }
 
@@ -423,7 +423,7 @@ fn playing_again_replaces_what_was_read_and_counts_a_new_run() {
     assert_eq!(status.run, first + 1);
     // The old utterance's end changes nothing.
     rig.emit(Event::Done(old));
-    std::thread::sleep(Duration::from_millis(30));
+    crate::sys::thread::sleep(Duration::from_millis(30));
     assert_eq!(rig.player.status().state, State::Playing);
 }
 
@@ -466,7 +466,7 @@ fn dropping_the_player_stops_the_engine() {
     let started = Instant::now();
     while !log.lock().unwrap().calls.contains(&Call::Stop) {
         assert!(started.elapsed() < WAIT);
-        std::thread::sleep(Duration::from_millis(2));
+        crate::sys::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -540,7 +540,7 @@ fn the_engine_is_told_what_is_read_once_a_run() {
     let started = Instant::now();
     while titles.lock().unwrap().0.len() < 2 {
         assert!(started.elapsed() < WAIT);
-        std::thread::sleep(Duration::from_millis(2));
+        crate::sys::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(titles.lock().unwrap().0, ["Lunch", "Dinner"]);
 }

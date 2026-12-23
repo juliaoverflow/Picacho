@@ -1512,7 +1512,7 @@ impl MailApp {
                 self.details_open = !self.details_open;
                 if self.details_open {
                     self.details_anim += 1;
-                    self.details_at = Some(std::time::Instant::now());
+                    self.details_at = Some(web_time::Instant::now());
                     self.load_details(cx);
                 }
             }

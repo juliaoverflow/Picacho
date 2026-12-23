@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-automation-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-automation-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -183,7 +183,7 @@ fn dry_runs_check_but_do_nothing() {
     ));
     assert_eq!(host.done(), (0, 0, 0));
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn changes_with_a_key_are_done_once() {
         Reply::Synced { .. }
     ));
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -281,7 +281,7 @@ fn non_interactive_messages_dont_wait_for_unlocking() {
         ));
     }
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn cancelled_requests_are_not_done() {
     );
     assert_eq!(host.done(), (1, 0, 0));
     drop(host);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 /// Another process answering the same data directory (the window after the
@@ -454,7 +454,7 @@ fn answered_keys_outlive_the_process() {
         Begun::Fresh(_)
     ));
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn a_retry_through_another_host_is_answered_as_the_first_time() {
     assert_eq!(again, first);
     assert_eq!(host.done(), (0, 0, 0), "not opened again");
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -521,5 +521,5 @@ fn the_store_keeps_answers_within_bounds() {
     assert!(store.replay_entry("b1", now + 20_003).unwrap().is_none());
     assert!(store.replay_entry("b2", now + 20_003).unwrap().is_some());
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }

@@ -454,7 +454,7 @@ pub fn chat(endpoint: &Endpoint, reach: Reach, chat: &Chat, cancel: &AtomicBool)
     let request = authorized(client.post(url), endpoint).json(&body);
     let (pieces, received) = mpsc::channel::<String>();
     let (done, finished) = mpsc::channel::<Result<String>>();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("picacho-model-server".into())
         .spawn(move || {
             let answer = (|| {

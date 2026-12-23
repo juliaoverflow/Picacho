@@ -174,7 +174,7 @@ fn author_is_sent_to_lists_identical_to_from() {
 /// Which addresses are lists' is known from the mail they sent.
 #[test]
 fn lists_written_to_are_known_from_their_mail() {
-    let path = std::env::temp_dir().join(format!("picacho-lists-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-lists-{}", uuid::Uuid::new_v4()));
     let store = crate::manage::store::Store::open(&path).unwrap();
     let mut post = mail(
         "From: ana@example.org\r\nList-Unsubscribe: <https://lists.example.net/u>\r\nDate: Mon, 23 Nov 2026 10:00:00 +0000\r\n\r\nHi\r\n",
@@ -196,5 +196,5 @@ fn lists_written_to_are_known_from_their_mail() {
     assert!(!known("b", &["users@lists.example.net"]));
     assert!(!known("a", &[]));
     drop(store);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
 }

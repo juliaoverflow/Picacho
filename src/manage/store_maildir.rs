@@ -503,7 +503,7 @@ impl Store {
         tx.commit()?;
         drop(db);
         for path in replaced {
-            let _ = std::fs::remove_file(&path);
+            let _ = crate::sys::fs::remove_file(&path);
         }
         match failed {
             Some(e) => Err(e),
@@ -574,7 +574,7 @@ impl Store {
         if !self.maildir_root.exists() || !table_exists(&self.read(), "maildir_gone")? {
             return Ok(0);
         }
-        let now = std::time::SystemTime::now();
+        let now = web_time::SystemTime::now();
         let mut removed = 0;
         let old: Vec<std::path::PathBuf> = maildir::files(&self.maildir_root, SWEEP_FILES)
             .into_iter()
@@ -605,7 +605,7 @@ impl Store {
                 orphans
             };
             for path in orphans {
-                if std::fs::remove_file(path).is_ok() {
+                if crate::sys::fs::remove_file(path).is_ok() {
                     removed += 1;
                 }
             }
@@ -753,7 +753,7 @@ mod tests {
     /// the whole table.
     #[test]
     fn what_is_left_to_move_is_found_by_its_index() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-store-md-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-store-md-{}", uuid::Uuid::new_v4()));
         let s = store(&dir);
         s.set_maildir(true)?;
         let db = s.read();
@@ -767,13 +767,13 @@ mod tests {
         );
         drop(db);
         drop(s);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
     #[test]
     fn sources_move_to_the_tree_follow_their_messages_and_come_back() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-store-md-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-store-md-{}", uuid::Uuid::new_v4()));
         let s = store(&dir);
         let a = account();
         s.save_account(&a)?;
@@ -798,7 +798,7 @@ mod tests {
         assert_eq!(s.raw(&m1.id)?.as_deref(), Some(&raw1[..]));
         assert_eq!(s.raw_head(&m2.id, 7)?.as_deref(), Some(&b"Subject"[..]));
         let inbox = s.maildir_root().join("ana@example.com/cur");
-        assert_eq!(std::fs::read_dir(&inbox)?.count(), 2);
+        assert_eq!(crate::sys::fs::read_dir(&inbox)?.count(), 2);
 
         // Read and starred, then moved to Archive: its file follows.
         let mut moved = m2.clone();
@@ -809,7 +809,7 @@ mod tests {
         s.save_messages(std::slice::from_ref(&moved))?;
         while s.maildir_step()? {}
         let archive = s.maildir_root().join("ana@example.com/.Archive/cur");
-        let names: Vec<String> = std::fs::read_dir(&archive)?
+        let names: Vec<String> = crate::sys::fs::read_dir(&archive)?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
@@ -820,7 +820,7 @@ mod tests {
         // Removed: its file goes.
         s.commit_changes(std::slice::from_ref(&m1), true)?;
         while s.maildir_step()? {}
-        assert_eq!(std::fs::read_dir(&inbox)?.count(), 0);
+        assert_eq!(crate::sys::fs::read_dir(&inbox)?.count(), 0);
 
         // Off: back in the database, and the tree goes.
         s.set_maildir(false)?;
@@ -830,13 +830,14 @@ mod tests {
         assert_eq!(s.raw(&m2.id)?.as_deref(), Some(&raw2[..]));
         assert!(!s.maildir_root().exists());
         drop(s);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
     #[test]
     fn maildir_storage_isnt_kept_beside_an_encrypted_database() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-store-mde-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-store-mde-{}", uuid::Uuid::new_v4()));
         let s = store(&dir);
         let a = account();
         s.save_account(&a)?;
@@ -850,13 +851,14 @@ mod tests {
         assert_eq!(s.raw(&m.id)?.as_deref(), Some(&raw[..]));
         assert!(s.set_maildir(true).is_err());
         drop(s);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
     #[test]
     fn lookups_by_file_use_the_index() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-store-mdq-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-store-mdq-{}", uuid::Uuid::new_v4()));
         let s = store(&dir);
         s.set_maildir(true)?;
         let plan: Vec<String> = {
@@ -873,27 +875,28 @@ mod tests {
         };
         assert!(plan.iter().any(|d| d.contains("maildir_refs")), "{plan:?}");
         drop(s);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
     #[test]
     fn files_nothing_names_are_swept() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-store-mds-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-store-mds-{}", uuid::Uuid::new_v4()));
         let s = store(&dir);
         s.set_maildir(true)?;
         let stray = maildir::deliver(&s.maildir_root().join("x@y"), b"Subject: x\r\n\r\n", "")?;
         // Too new to tell from one being written.
         assert_eq!(s.maildir_sweep()?, 0);
-        let old = std::time::SystemTime::now() - maildir::ORPHAN_AGE * 2;
-        std::fs::File::options()
+        let old = web_time::SystemTime::now() - maildir::ORPHAN_AGE * 2;
+        crate::sys::fs::File::options()
             .write(true)
             .open(&stray)?
             .set_modified(old)?;
         assert_eq!(s.maildir_sweep()?, 1);
         assert!(!stray.exists());
         drop(s);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

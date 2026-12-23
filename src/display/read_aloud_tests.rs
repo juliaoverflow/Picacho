@@ -43,7 +43,7 @@ fn status_until(
     cx: &mut VisualTestContext,
     until: impl Fn(&speech::Status) -> bool,
 ) -> speech::Status {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     loop {
         cx.run_until_parked();
         let status = view.update(cx, |this, cx| {
@@ -58,7 +58,7 @@ fn status_until(
             started.elapsed() < std::time::Duration::from_secs(5),
             "the status stayed {status:?}"
         );
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::sys::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

@@ -34,12 +34,12 @@ pub(super) struct Crm {
     pub(super) cadences: Vec<Cadence>,
     /// Where they stand, as last read.
     touch: Vec<Touch>,
-    touch_read: Option<std::time::Instant>,
+    touch_read: Option<web_time::Instant>,
     touch_reading: bool,
     /// Asked for again while being read: read once more after.
     touch_again: bool,
     /// When the window last looked for people to nudge about.
-    nudge_checked: Option<std::time::Instant>,
+    nudge_checked: Option<web_time::Instant>,
     /// The list is being read again, for changes made elsewhere.
     cadences_reading: bool,
 }
@@ -195,7 +195,7 @@ impl MailApp {
             |b| Ok((b.keep_in_touch_status()?, b.keep_in_touch())),
             |this, result, cx| {
                 this.crm.touch_reading = false;
-                this.crm.touch_read = Some(std::time::Instant::now());
+                this.crm.touch_read = Some(web_time::Instant::now());
                 match result {
                     Ok((touch, cadences)) => {
                         this.crm.touch = touch;
@@ -225,7 +225,7 @@ impl MailApp {
         {
             return;
         }
-        self.crm.nudge_checked = Some(std::time::Instant::now());
+        self.crm.nudge_checked = Some(web_time::Instant::now());
         self.crm.touch_reading = true;
         let now = chrono::Utc::now().timestamp();
         self.task(
@@ -233,7 +233,7 @@ impl MailApp {
             move |b| Ok((b.claim_nudges(now)?, b.keep_in_touch())),
             |this, result, cx| {
                 this.crm.touch_reading = false;
-                this.crm.touch_read = Some(std::time::Instant::now());
+                this.crm.touch_read = Some(web_time::Instant::now());
                 if std::mem::take(&mut this.crm.touch_again) {
                     this.read_touch(true, cx);
                 }

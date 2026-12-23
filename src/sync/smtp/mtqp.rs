@@ -448,11 +448,11 @@ Status: 4.4.1 (No answer from host)\r\n\
     fn serve(
         greeting: &str,
         answers: Vec<(&'static str, String)>,
-    ) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+    ) -> (u16, crate::sys::thread::JoinHandle<Vec<String>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let greeting = greeting.to_owned();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             socket.write_all(greeting.as_bytes()).unwrap();
             let mut reader = BufReader::new(socket.try_clone().unwrap());

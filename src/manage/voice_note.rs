@@ -541,13 +541,13 @@ mod desktop {
     /// own until told to stop.
     pub(super) struct Inner {
         stop: mpsc::Sender<()>,
-        thread: std::thread::JoinHandle<Result<()>>,
+        thread: crate::sys::thread::JoinHandle<Result<()>>,
     }
 
     pub(super) fn start(shared: &Arc<Shared>) -> Result<Inner> {
         let (stop, stopped) = mpsc::channel();
         let theirs = shared.clone();
-        let thread = std::thread::Builder::new()
+        let thread = crate::sys::thread::Builder::new()
             .name("voice-note".into())
             .spawn(move || {
                 let result = record(&theirs, stopped);
@@ -667,7 +667,7 @@ mod desktop {
                 ..PlayStatus::default()
             }));
             let theirs = status.clone();
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("voice-note-player".into())
                 .spawn(move || {
                     if play(clip, from, heard, &theirs).is_err() {

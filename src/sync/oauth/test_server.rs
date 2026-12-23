@@ -4,7 +4,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(crate) struct Request {
     pub method: String,
@@ -44,11 +45,11 @@ pub(crate) fn json(status: u16, body: serde_json::Value) -> Reply {
 pub(crate) fn serve(
     count: usize,
     respond: impl Fn(&Request) -> Reply + Send + 'static,
-) -> (String, std::thread::JoinHandle<Vec<Request>>) {
+) -> (String, crate::sys::thread::JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     listener.set_nonblocking(true).unwrap();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         while seen.len() < count {
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -57,7 +58,7 @@ pub(crate) fn serve(
                     Ok((s, _)) => break s,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(Instant::now() < deadline, "fewer requests than expected");
-                        std::thread::sleep(Duration::from_millis(10));
+                        crate::sys::thread::sleep(Duration::from_millis(10));
                     }
                     Err(e) => panic!("{e}"),
                 }
@@ -203,7 +204,7 @@ impl TlsServer {
             Arc::<AtomicBool>::default(),
         );
         let (keep, stopping) = (seen.clone(), stop.clone());
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
                 if stopping.load(Ordering::SeqCst) {
                     return;

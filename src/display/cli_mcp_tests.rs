@@ -88,8 +88,8 @@ impl std::io::Write for Written {
 /// paths hold 104 bytes at most).
 fn test_dir(name: &str) -> PathBuf {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let dir = std::env::temp_dir().join(format!("picacho-{name}-{}", &id[..12]));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-{name}-{}", &id[..12]));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -178,7 +178,7 @@ fn tools_are_asked_of_the_running_picacho() {
     );
     assert_eq!(*clients.lock().unwrap(), [Client::Mcp, Client::Mcp]);
     instance::release(&socket);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// Where Picacho can't be reached, a call says so as its result.
@@ -224,9 +224,9 @@ fn a_stopped_call_is_no_longer_waited_for() {
         client: Client::Mcp,
         ..Asked::new(Asking::Status {})
     };
-    let since = std::time::Instant::now();
+    let since = web_time::Instant::now();
     let stop_at = since + Duration::from_millis(300);
-    let answered = reaching.ask_until(asked, &mut |_| {}, &|| std::time::Instant::now() >= stop_at);
+    let answered = reaching.ask_until(asked, &mut |_| {}, &|| web_time::Instant::now() >= stop_at);
     assert!(
         since.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -257,7 +257,7 @@ fn a_stopped_call_is_no_longer_waited_for() {
     opened.notify_all();
     reaching.close();
     instance::release(&socket);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// Reaching a Picacho that can do otherwise than the tools were listed

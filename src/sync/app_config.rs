@@ -935,7 +935,7 @@ mod tests {
     #[test]
     fn values_are_kept_in_the_keychain_and_outside_changes_are_found() {
         let path =
-            std::env::temp_dir().join(format!("picacho-app-config-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-app-config-{}", uuid::Uuid::new_v4()));
         let store = crate::manage::store::Store::open(&path).unwrap();
         let values = BTreeMap::from([
             (
@@ -973,6 +973,6 @@ mod tests {
         assert_eq!(store.preference(PREFERENCE), None);
         assert_eq!(keychain::read(&record.id()).unwrap(), None);
         drop(store);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
     }
 }

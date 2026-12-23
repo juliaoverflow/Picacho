@@ -251,7 +251,7 @@ mod system {
                 }
             }
             // Another app has it open, as briefly as apps do.
-            std::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
+            crate::sys::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
         }
     }
 }

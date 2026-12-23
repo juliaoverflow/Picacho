@@ -311,7 +311,7 @@ impl Backend {
                 && old.source != Some(Source::Icon)
                 && let Some(file) = old.file
             {
-                let _ = std::fs::remove_file(self.senders_folder().join(file));
+                let _ = crate::sys::fs::remove_file(self.senders_folder().join(file));
             }
         }
     }
@@ -346,7 +346,7 @@ impl Backend {
                 if source != Source::Icon
                     && let Some(file) = &e.file
                 {
-                    let _ = std::fs::remove_file(folder.join(file));
+                    let _ = crate::sys::fs::remove_file(folder.join(file));
                 }
                 self.store
                     .remove_sender_row(&format!("{ADDRESS}{address}"))?;
@@ -360,7 +360,7 @@ impl Backend {
         if source == Source::Icon {
             for (_, e) in self.entries(DOMAIN) {
                 if let Some(file) = e.file {
-                    let _ = std::fs::remove_file(folder.join(file));
+                    let _ = crate::sys::fs::remove_file(folder.join(file));
                 }
             }
             self.store.clear_sender_rows(DOMAIN)?;
@@ -378,7 +378,7 @@ impl Backend {
         }
         let folder = self.senders_folder();
         if folder.is_dir() {
-            std::fs::remove_dir_all(&folder)?;
+            crate::sys::fs::remove_dir_all(&folder)?;
         }
         Ok(())
     }
@@ -392,14 +392,14 @@ impl Backend {
             if e.source != Some(Source::Icon)
                 && let Some(file) = &e.file
             {
-                let _ = std::fs::remove_file(folder.join(file));
+                let _ = crate::sys::fs::remove_file(folder.join(file));
             }
             self.store
                 .remove_sender_row(&format!("{ADDRESS}{address}"))?;
         }
         if let Some(domain) = icon_domain(address) {
             if let Some(file) = self.entry(DOMAIN, &domain).and_then(|e| e.file) {
-                let _ = std::fs::remove_file(folder.join(file));
+                let _ = crate::sys::fs::remove_file(folder.join(file));
             }
             self.store.remove_sender_row(&format!("{DOMAIN}{domain}"))?;
         }
@@ -485,7 +485,7 @@ impl Backend {
         let folder = self.senders_folder();
         let next = std::sync::atomic::AtomicUsize::new(0);
         // Each lookup mostly waits on a server: several at once.
-        std::thread::scope(|s| {
+        crate::sys::thread::scope(|s| {
             for _ in 0..MAX_PARALLEL.min(wanted.len()) {
                 s.spawn(|| {
                     loop {
@@ -546,7 +546,7 @@ impl Backend {
             .collect();
         let found = Mutex::new(HashMap::new());
         let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|s| {
+        crate::sys::thread::scope(|s| {
             for _ in 0..MAX_PARALLEL.min(wanted.len()) {
                 s.spawn(|| {
                     loop {
@@ -638,7 +638,7 @@ impl Backend {
             if let Some(file) = kept_file(Source::Own, key) {
                 return Some(Some((file, Source::Own)));
             }
-            if let Ok(bytes) = std::fs::read(path)
+            if let Ok(bytes) = crate::sys::fs::read(path)
                 && let Ok(file) = self.keep_picture(&bytes, false)
             {
                 return keep(file, Source::Own, Vec::new(), key);
@@ -783,7 +783,7 @@ impl Backend {
             && let Some(file) = old.file
             && Some(&file) != entry.file.as_ref()
         {
-            let _ = std::fs::remove_file(self.senders_folder().join(file));
+            let _ = crate::sys::fs::remove_file(self.senders_folder().join(file));
         }
         self.save_entry(ADDRESS, address, &entry);
     }
@@ -1087,7 +1087,7 @@ impl Backend {
         if let Some(old) = self.entry(DOMAIN, &domain).and_then(|e| e.file)
             && Some(&old) != file.as_ref()
         {
-            let _ = std::fs::remove_file(self.senders_folder().join(old));
+            let _ = crate::sys::fs::remove_file(self.senders_folder().join(old));
         }
         self.save_entry(
             DOMAIN,
@@ -1131,7 +1131,7 @@ impl Backend {
             )
         };
         let folder = self.senders_folder();
-        std::fs::create_dir_all(&folder)?;
+        crate::sys::fs::create_dir_all(&folder)?;
         let file = format!("{}.png", uuid::Uuid::new_v4().simple());
         image.save_with_format(folder.join(&file), image::ImageFormat::Png)?;
         Ok(file)

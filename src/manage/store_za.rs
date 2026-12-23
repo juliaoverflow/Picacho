@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn rows_follow_their_messages() {
-        let path = std::env::temp_dir().join(format!("picacho-za-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-za-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&path).unwrap();
         let mail = Mail {
             id: "acc:za:e1".into(),
@@ -234,6 +234,6 @@ mod tests {
         store.save_za_mailbox_state("acc", "m1", None).unwrap();
         assert_eq!(store.za_mailbox_state("acc", "m1").unwrap(), None);
         drop(store);
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::sys::fs::remove_dir_all(&path);
     }
 }

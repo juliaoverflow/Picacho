@@ -24,7 +24,7 @@ fn gmail(b: &Backend, port: u16) -> Result<Account> {
 }
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-pim-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-pim-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -298,7 +298,7 @@ fn calendars_of_several_sources_are_read_together_and_changed_where_they_are() -
     assert_eq!(b.calendar_server().unwrap().google_account, a.id);
     assert_eq!(b.default_calendar().unwrap().href, "google:ana@example.org");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -378,7 +378,7 @@ fn contacts_of_several_sources_are_read_together_and_changed_where_they_are() ->
     let names: Vec<String> = b.contacts().into_iter().map(|c| c.name).collect();
     assert_eq!(names, ["Cy"]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -464,7 +464,7 @@ fn a_new_contact_goes_to_the_address_book_chosen() -> Result<()> {
     );
     assert_eq!(of(&di.uid).as_deref(), Some("Work"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -563,7 +563,7 @@ fn contacts_changed_offline_wait_for_the_connection() -> Result<()> {
     );
     assert_eq!(cards[0].phones, ["555 0100"]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -641,7 +641,7 @@ fn what_an_app_wrote_that_the_account_drops_is_kept_aside() -> Result<()> {
             .preference(&format!("dav_server_overlay@{}", cal.id))
             .is_none()
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -683,6 +683,6 @@ fn rdate_periods_go_to_google_as_changed_occurrences() -> Result<()> {
     b.save_event(saved.event.clone(), None)?;
     assert_eq!(google_events.lock().unwrap().len(), patches);
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }

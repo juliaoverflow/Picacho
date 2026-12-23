@@ -95,7 +95,7 @@ fn a_redirect_goes_on_unchanged_with_resent_fields() -> Result<()> {
     // Marked forwarded.
     assert!(b.store.message(&m.id)?.unwrap().forwarded);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -130,7 +130,7 @@ fn a_redirect_is_from_the_address_it_was_sent_to() -> Result<()> {
         Some("<team@example.com>")
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -163,7 +163,7 @@ fn nothing_is_sent_for_bad_addresses_drafts_or_another_accounts_mail() -> Result
     assert!(seen.transactions.is_empty(), "{seen:#?}");
     assert!(!b.store.message(&m.id)?.unwrap().forwarded);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 

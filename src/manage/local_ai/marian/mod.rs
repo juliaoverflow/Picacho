@@ -17,14 +17,15 @@ pub mod spm;
 
 use super::{Kind, Model};
 use crate::manage::store::Store;
+use crate::sys::fs::File;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
-use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Where every Envoy Translate model is published, in Picacho's models on
 /// Hugging Face (`local_ai::MODELS_URL`).
@@ -426,11 +427,11 @@ fn watch() {
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("envoy-idle".into())
         .spawn(|| {
             loop {
-                std::thread::sleep(IDLE_CHECK);
+                crate::sys::thread::sleep(IDLE_CHECK);
                 let mut all = lock();
                 let mut gone = Vec::new();
                 let mut i = 0;

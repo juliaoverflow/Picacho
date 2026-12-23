@@ -18,29 +18,12 @@
 use super::der;
 use anyhow::{Context, Result, bail, ensure};
 use openssl::x509::X509;
-use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, Mutex};
 use zeroize::Zeroizing;
 
-/// An identity whose key is on a token.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TokenIdentity {
-    /// The PKCS#11 module that reaches the token (a library's path).
-    pub module: String,
-    /// The token's serial number and label, as it gives them.
-    pub serial: String,
-    pub label: String,
-    /// The private key's CKA_ID, hex.
-    pub key_id: String,
-    /// The certificate (first) and any others of its chain, PEM.
-    pub chain: String,
-}
+pub use super::types::TokenIdentity;
 
 impl TokenIdentity {
-    /// The PIN's id (`manage/hardware.rs`): one per token.
-    pub fn pin_id(&self) -> String {
-        format!("pkcs11:{}#{}", self.module, self.serial)
-    }
     pub fn certificate(&self) -> Option<X509> {
         X509::stack_from_pem(self.chain.as_bytes())
             .ok()?
@@ -113,7 +96,7 @@ pub fn suggested_modules() -> Vec<String> {
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return Vec::new();
     }
-    type Found = Option<(std::time::Instant, Vec<String>)>;
+    type Found = Option<(web_time::Instant, Vec<String>)>;
     static FOUND: std::sync::Mutex<Found> = std::sync::Mutex::new(None);
     let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, modules)) = found.as_ref()
@@ -122,7 +105,7 @@ pub fn suggested_modules() -> Vec<String> {
         return modules.clone();
     }
     let modules = existing_modules();
-    *found = Some((std::time::Instant::now(), modules.clone()));
+    *found = Some((web_time::Instant::now(), modules.clone()));
     modules
 }
 
@@ -131,7 +114,7 @@ fn existing_modules() -> Vec<String> {
     present(
         candidate_modules(),
         |p| p.is_file(),
-        |p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned()),
+        |p| crate::sys::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned()),
     )
 }
 
@@ -268,7 +251,7 @@ fn candidate_modules() -> Vec<std::path::PathBuf> {
         .cloned()
         .collect();
     for config in ["/etc/pkcs11/modules", "/usr/share/p11-kit/modules"] {
-        let Ok(entries) = std::fs::read_dir(config) else {
+        let Ok(entries) = crate::sys::fs::read_dir(config) else {
             continue;
         };
         for entry in entries.flatten().take(MAX_P11KIT_FILES) {
@@ -297,7 +280,7 @@ fn candidate_modules() -> Vec<std::path::PathBuf> {
 fn read_small(path: &std::path::Path) -> Option<String> {
     use std::io::Read as _;
     let mut text = String::new();
-    std::fs::File::open(path)
+    crate::sys::fs::File::open(path)
         .ok()?
         .take(MAX_P11KIT_FILE)
         .read_to_string(&mut text)

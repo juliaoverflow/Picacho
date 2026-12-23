@@ -6,7 +6,7 @@ struct Temp(std::path::PathBuf, Option<Store>);
 impl Drop for Temp {
     fn drop(&mut self) {
         drop(self.1.take());
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 impl std::ops::Deref for Temp {
@@ -17,7 +17,7 @@ impl std::ops::Deref for Temp {
 }
 
 fn store() -> Temp {
-    let dir = std::env::temp_dir().join(format!("picacho-assist-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-assist-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let store = Store::open_with_keys(&dir, keys).unwrap();
     Temp(dir, Some(store))
@@ -27,8 +27,8 @@ fn store() -> Temp {
 /// (`plan` only looks for it).
 fn place_model(store: &Store) -> std::path::PathBuf {
     let path = local_ai::models_dir(store).join(local_ai::SUMMARIES.file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"GGUF").unwrap();
+    crate::sys::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::sys::fs::write(&path, b"GGUF").unwrap();
     path
 }
 
@@ -377,7 +377,8 @@ fn without_a_model_qwen3_is_offered_to_download() {
         .set_preference(local_ai::ENABLED_PREFERENCE, "true")
         .unwrap();
     store.set_preference(ENABLED_PREFERENCE, "true").unwrap();
-    std::fs::remove_file(local_ai::models_dir(&store).join(local_ai::SUMMARIES.file)).unwrap();
+    crate::sys::fs::remove_file(local_ai::models_dir(&store).join(local_ai::SUMMARIES.file))
+        .unwrap();
     let cancel = AtomicBool::new(false);
     let e = write(
         &store,
@@ -624,7 +625,7 @@ fn real_qwen3_helps_write() {
         let ids = runner
             .prompt_turns(&instructions, &examples, &parts, max)
             .unwrap();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let raw = runner
             .answer_seeded(&ids, max, seed(0), task.temperature(), &cancel)
             .unwrap();

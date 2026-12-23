@@ -17,7 +17,8 @@ use crate::manage::backend::watch::pause;
 use crate::sync::ldap;
 use crate::sync::wire::Interrupter;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Waits after a failure, doubling up to the longest, each give or take a
 /// quarter: a server that restarts isn't asked by everyone at once.
@@ -66,7 +67,7 @@ pub(in crate::manage) struct Watch {
     hold: Arc<Hold>,
     /// The source's settings it was started with (`settings_of`).
     of: String,
-    thread: std::thread::Thread,
+    thread: crate::sys::thread::Thread,
 }
 
 /// What a listening thread shares with whoever stops it.
@@ -201,7 +202,7 @@ impl Backend {
         let hold = Arc::new(Hold::default());
         let backend = self.clone();
         let (held, settings, source) = (hold.clone(), of.clone(), id.to_owned());
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name(format!("ldap-watch-{id}"))
             .spawn(move || {
                 let ended = backend.in_contacts_source(&source, || {

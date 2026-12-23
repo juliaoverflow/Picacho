@@ -3,7 +3,7 @@ use crate::sync::tuta::templates::Entry;
 
 fn backend() -> Backend {
     let path =
-        std::env::temp_dir().join(format!("picacho-tuta-templates-{}", uuid::Uuid::new_v4()));
+        crate::sys::temp_dir().join(format!("picacho-tuta-templates-{}", uuid::Uuid::new_v4()));
     let keys = std::sync::Arc::new(crate::manage::vault::MemoryKeys::default());
     Backend::new(std::sync::Arc::new(
         Store::open_with_keys(&path, keys).expect("a store"),

@@ -13,7 +13,7 @@ pub(super) fn hardware_address() -> Option<String> {
     const MAX_TABLE: u64 = 256 * 1024;
     let read = |path| {
         let mut text = String::new();
-        let file = std::fs::File::open(path).ok()?;
+        let file = crate::sys::fs::File::open(path).ok()?;
         file.take(MAX_TABLE).read_to_string(&mut text).ok()?;
         Some(text)
     };

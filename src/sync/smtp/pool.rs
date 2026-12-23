@@ -16,7 +16,8 @@ use super::{Endpoint, Patience, ServerLimits, Session, open};
 use crate::sync::wire::Wire;
 use anyhow::Result;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) type Tls = native_tls::TlsStream<Wire>;
 
@@ -301,7 +302,7 @@ fn goodbye(mut session: Session<Tls>) {
 fn reaper_running() -> bool {
     static STARTED: OnceLock<bool> = OnceLock::new();
     *STARTED.get_or_init(|| {
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("smtp-pool".into())
             .spawn(reap)
             .is_ok()

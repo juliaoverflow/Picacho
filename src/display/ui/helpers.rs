@@ -179,7 +179,7 @@ thread_local! {
     /// Motion is reduced (Settings → General, or the system): spinners
     /// stand still.
     pub(super) static STILL: Cell<bool> = const { Cell::new(false) };
-    pub(super) static SPIN_EPOCH: std::time::Instant = std::time::Instant::now();
+    pub(super) static SPIN_EPOCH: web_time::Instant = web_time::Instant::now();
 }
 /// What the search's code mail and package updates were worked out for
 /// (`MailApp::load_mail_kinds`).
@@ -218,7 +218,7 @@ pub(super) const UNDO_SHOWN: Duration = Duration::from_secs(8);
 pub(super) const CLOSING_BREATH: Duration = Duration::from_millis(1400);
 /// The least time the closing cover shows, so it's seen rather than a
 /// flicker when there's nothing to wait for.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub(super) const CLOSING_SHOWN: Duration = Duration::from_millis(450);
 /// What the closing cover says (see `MailApp::begin_closing`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -871,7 +871,7 @@ pub(super) fn queue_write<T: Send + 'static>(
     });
     let writes = WRITES.get_or_init(|| {
         let (sender, receiver) = std::sync::mpsc::channel::<Write>();
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name("picacho-ui-writes".into())
             .spawn(move || {
                 for write in receiver {

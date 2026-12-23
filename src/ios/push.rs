@@ -129,7 +129,7 @@ pub unsafe extern "C" fn picacho_ios_data_dir(out: *mut u8, cap: usize) -> usize
     super::guarded("picacho_ios_data_dir", 0, move || {
         super::init();
         let Some(dir) = data_dir() else { return 0 };
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        if let Err(e) = crate::sys::fs::create_dir_all(&dir) {
             log::error!("couldn't make the data directory: {e}");
             return 0;
         }
@@ -174,7 +174,7 @@ pub unsafe extern "C" fn picacho_ios_push_token(token: *const u8, len: usize, sa
         let bytes = unsafe { std::slice::from_raw_parts(token, len) };
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         // Off the main thread: opening the store may take a moment.
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-push-token".into())
             .spawn(move || match super::opened_backend() {
                 Some(backend) => apns_push::device_token(&backend, &hex, sandbox),
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn picacho_ios_push_token(token: *const u8, len: usize, sa
 pub extern "C" fn picacho_ios_became_active() {
     super::guarded("picacho_ios_became_active", (), move || {
         if let Some(backend) = super::opened_backend() {
-            let _ = std::thread::Builder::new()
+            let _ = crate::sys::thread::Builder::new()
                 .name("picacho-outside-writes".into())
                 .spawn(move || {
                     backend.store.refresh_after_outside_writes();
@@ -330,7 +330,7 @@ pub unsafe extern "C" fn picacho_nse_receive(
         }
         // Safety: as the caller promises.
         let payload = unsafe { std::slice::from_raw_parts(payload, len) }.to_vec();
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-nse".into())
             .spawn(move || {
                 let _turn = NSE_TURN.lock().unwrap_or_else(|e| e.into_inner());

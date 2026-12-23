@@ -245,7 +245,7 @@ mod tests {
     use crate::sync::trust::Upgrade;
 
     fn store() -> (Store, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("picacho-diag-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-diag-{}", uuid::Uuid::new_v4()));
         (Store::open(&dir).unwrap(), dir)
     }
 
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(store.sync_runs("b", 10).unwrap().len(), 1);
         assert_eq!(store.sync_runs("a", 5).unwrap().len(), 5);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -299,7 +299,7 @@ mod tests {
         let kept = store.sync_runs("a", 1).unwrap();
         assert_eq!(kept[0].error.as_ref().unwrap().chars().count(), MOST_ERROR);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -351,6 +351,6 @@ mod tests {
         assert!(store.sync_runs("a", 10).unwrap().is_empty());
         assert!(store.observations().unwrap().1.is_empty());
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

@@ -52,7 +52,7 @@ pub fn read_maildir(
 ) -> Result<usize> {
     let mut files: Vec<(u64, String, PathBuf, bool)> = Vec::new();
     for (sub, new) in [("cur", false), ("new", true)] {
-        let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir.join(sub)) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -74,13 +74,15 @@ pub fn read_maildir(
     files.sort();
     let mut too_large = 0;
     for (_, name, path, new) in files {
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = crate::sys::fs::metadata(&path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         if size > limit as u64 {
             too_large += 1;
             add(None)?;
             continue;
         }
-        let Ok(raw) = std::fs::read(&path) else {
+        let Ok(raw) = crate::sys::fs::read(&path) else {
             add(None)?;
             continue;
         };
@@ -164,13 +166,18 @@ pub fn read_emlx_folder(
     });
     let mut too_large = 0;
     for path in files {
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = crate::sys::fs::metadata(&path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         if size > limit as u64 + 64 * 1024 {
             too_large += 1;
             add(None)?;
             continue;
         }
-        match std::fs::read(&path).ok().and_then(|b| parse_emlx(&b)) {
+        match crate::sys::fs::read(&path)
+            .ok()
+            .and_then(|b| parse_emlx(&b))
+        {
             Some((raw, status)) if raw.len() <= limit => add(Some(MboxMessage {
                 raw: super::archive::into_crlf(raw),
                 received: None,
@@ -188,7 +195,7 @@ fn emlx_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > MAX_DEPTH || out.len() >= MAX_FILES {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
@@ -217,7 +224,7 @@ pub fn count_messages(dir: &Path) -> usize {
     if is_maildir(dir) {
         ["cur", "new"]
             .iter()
-            .filter_map(|s| std::fs::read_dir(dir.join(s)).ok())
+            .filter_map(|s| crate::sys::fs::read_dir(dir.join(s)).ok())
             .map(|e| e.flatten().count())
             .sum()
     } else {
@@ -245,21 +252,21 @@ mod tests {
 
     #[test]
     fn a_maildir_is_read_oldest_first_with_its_marks() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-maildir-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-maildir-{}", uuid::Uuid::new_v4()));
         for sub in ["cur", "new", "tmp"] {
-            std::fs::create_dir_all(dir.join(sub))?;
+            crate::sys::fs::create_dir_all(dir.join(sub))?;
         }
-        std::fs::write(
+        crate::sys::fs::write(
             dir.join("cur/1700000002.b.host:2,S"),
             "Subject: second\n\nB\n",
         )?;
-        std::fs::write(
+        crate::sys::fs::write(
             dir.join("cur/1700000001.a.host:2,F"),
             "Subject: first\n\nA\n",
         )?;
-        std::fs::write(dir.join("new/1700000003.c.host"), "Subject: third\n\nC\n")?;
-        std::fs::write(dir.join("cur/1700000004.d.host:2,"), vec![b'x'; 200])?;
-        std::fs::write(dir.join("tmp/1700000005.e.host"), "Subject: not yet\n\n")?;
+        crate::sys::fs::write(dir.join("new/1700000003.c.host"), "Subject: third\n\nC\n")?;
+        crate::sys::fs::write(dir.join("cur/1700000004.d.host:2,"), vec![b'x'; 200])?;
+        crate::sys::fs::write(dir.join("tmp/1700000005.e.host"), "Subject: not yet\n\n")?;
         assert!(is_maildir(&dir));
         assert_eq!(count_messages(&dir), 4);
         let mut got = Vec::new();
@@ -274,7 +281,7 @@ mod tests {
         assert!(found[0].status.unwrap().flagged);
         assert!(found[1].status.unwrap().read);
         assert!(!found[2].status.unwrap().read);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -295,13 +302,13 @@ mod tests {
         assert!(parse_emlx(b"9999\nshort").is_none());
         assert!(!is_emlx(b"Subject: x\n\n"));
 
-        let dir = std::env::temp_dir().join(format!("picacho-emlx-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-emlx-{}", uuid::Uuid::new_v4()));
         let messages = dir.join("Inbox.mbox/ABC/Data/1/Messages");
-        std::fs::create_dir_all(&messages)?;
-        std::fs::write(messages.join("12.emlx"), &file)?;
-        std::fs::write(messages.join("3.emlx"), &file)?;
-        std::fs::create_dir_all(dir.join("Inbox.mbox/Sub.mbox/Messages"))?;
-        std::fs::write(dir.join("Inbox.mbox/Sub.mbox/Messages/1.emlx"), &file)?;
+        crate::sys::fs::create_dir_all(&messages)?;
+        crate::sys::fs::write(messages.join("12.emlx"), &file)?;
+        crate::sys::fs::write(messages.join("3.emlx"), &file)?;
+        crate::sys::fs::create_dir_all(dir.join("Inbox.mbox/Sub.mbox/Messages"))?;
+        crate::sys::fs::write(dir.join("Inbox.mbox/Sub.mbox/Messages/1.emlx"), &file)?;
         let mut got = 0;
         read_emlx_folder(&dir.join("Inbox.mbox"), 1 << 20, &mut |m| {
             assert!(m.is_some());
@@ -309,7 +316,7 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(got, 2, "the nested mailbox is a mailbox of its own");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

@@ -203,7 +203,7 @@ pub(super) struct RichEditor {
     pending: Option<Rc<rt::Style>>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    last_edit: Option<(EditKind, std::time::Instant, Pos)>,
+    last_edit: Option<(EditKind, web_time::Instant, Pos)>,
     /// Counts edits.
     pub(super) revision: u64,
     focus: FocusHandle,
@@ -239,7 +239,7 @@ pub(super) struct RichEditor {
     drag_point: Option<Point<Pixels>>,
     autoscrolling: bool,
     /// When a finger last touched it: a press then is a tap.
-    last_touch: Option<std::time::Instant>,
+    last_touch: Option<web_time::Instant>,
     /// The selection a touch made, which shows handles while it lasts.
     touch_range: Option<Selection>,
     /// The handle a finger is dragging.
@@ -420,7 +420,7 @@ impl RichEditor {
     // Editing, with undo.
 
     fn begin(&mut self, kind: EditKind) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         // Typing (or deleting) on from where the last of it ended is one step.
         let coalesce = matches!(kind, EditKind::Typing | EditKind::Deleting)
             && self.sel.is_empty()
@@ -2688,7 +2688,7 @@ const SHARED_HTML_MAX: usize = 48 * 1024 * 1024;
 /// Puts `html` (and `text`, for apps that take only text) on the system
 /// clipboard; false where it can't (tests, which leave the computer's
 /// clipboard alone), leaving the text to GPUI's clipboard.
-#[cfg(not(any(target_os = "android", target_os = "ios", test)))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm", test)))]
 fn write_clipboard_html(html: &str, text: &str) -> bool {
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_html(html, Some(text)))
@@ -2704,7 +2704,7 @@ fn write_clipboard_html(html: &str, text: &str) -> bool {
 fn write_clipboard_html(html: &str, text: &str) -> bool {
     rich_clipboard_ios::write_html(html, text)
 }
-#[cfg(test)]
+#[cfg(any(target_family = "wasm", test))]
 fn write_clipboard_html(_: &str, _: &str) -> bool {
     false
 }
@@ -5171,7 +5171,7 @@ impl RichText {
         window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
             if phase.capture() {
                 if event.phase == TouchPhase::Started {
-                    editor.update(cx, |e, _| e.last_touch = Some(std::time::Instant::now()));
+                    editor.update(cx, |e, _| e.last_touch = Some(web_time::Instant::now()));
                 }
                 return;
             }

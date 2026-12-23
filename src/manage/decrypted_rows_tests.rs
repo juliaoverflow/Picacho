@@ -76,7 +76,7 @@ fn drafts_keep_their_label_and_kind_on_the_server() -> Result<()> {
     let copied = b.draft_parts(&a, "copy", &raw, false)?;
     assert!(copied.voice_note.is_empty() && copied.context.is_none());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -119,7 +119,7 @@ fn a_hidden_label_shows_only_decrypted() -> Result<()> {
     b.label_answer(&mut answer, &row);
     assert_eq!(answer.security_label, Some(secret()));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -136,7 +136,7 @@ fn signed_documents_in_encrypted_mail_are_noticed_when_it_is_read() -> Result<()
     let (ring, _) = keyring_for(&["Ana <ana@example.com>"])?;
     b.set_keyring(ring.clone())?;
     let file = |name: &str| {
-        std::fs::read(format!(
+        crate::sys::fs::read(format!(
             "{}/tests/fixtures/esign/later/{name}",
             env!("CARGO_MANIFEST_DIR")
         ))
@@ -190,7 +190,7 @@ fn signed_documents_in_encrypted_mail_are_noticed_when_it_is_read() -> Result<()
     cancel.cancel();
     assert!(b.check_document(&a, &read, signed[0], &cancel).is_err());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -224,7 +224,7 @@ fn a_label_is_protected_as_the_other_headers_are() -> Result<()> {
         );
     }
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -237,7 +237,7 @@ fn sending_through_proton_with_a_label_is_refused() -> Result<()> {
     let error = format!("{:#}", b.send(&a, &draft(&a, "refused")).unwrap_err());
     assert!(error.contains("can’t send security labels"), "{error}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -271,7 +271,7 @@ fn mail_to_a_known_list_carries_author() -> Result<()> {
         .collect();
     assert_eq!(authors, [true, false]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -295,6 +295,6 @@ fn older_mail_is_read_again_for_them() -> Result<()> {
     assert_eq!(row.security_label(), now.security_label());
     assert!(row.starred && row.body.is_some());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

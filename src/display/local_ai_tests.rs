@@ -76,8 +76,8 @@ fn mailbox() -> (Arc<Store>, String) {
 
 fn install(store: &Store) {
     let dir = local_ai::models_dir(store);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(local_ai::test_model("otp-v2.bin"), dir.join("otp-v2.bin")).unwrap();
+    crate::sys::fs::create_dir_all(&dir).unwrap();
+    crate::sys::fs::copy(local_ai::test_model("otp-v2.bin"), dir.join("otp-v2.bin")).unwrap();
 }
 
 #[gpui::test]

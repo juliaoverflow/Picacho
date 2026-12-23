@@ -367,7 +367,7 @@ impl FoundCalendar {
         match &self.source {
             CalendarSource::Thunderbird { db, id } => thunderbird::read_calendar(db, id),
             CalendarSource::File(path) => {
-                let meta = std::fs::metadata(path)?;
+                let meta = crate::sys::fs::metadata(path)?;
                 ensure!(
                     meta.is_file() && meta.len() <= ical_text::MOST_CALENDAR as u64,
                     t!(
@@ -375,7 +375,7 @@ impl FoundCalendar {
                         path = path.display().to_string()
                     )
                 );
-                let bytes = std::fs::read(path)?;
+                let bytes = crate::sys::fs::read(path)?;
                 Ok((crate::sync::carddav::files::decode(&bytes), 0))
             }
             CalendarSource::Pst { file, folder } => outlook::read_pst_calendar(file, folder),
@@ -397,7 +397,7 @@ fn ical_folder(dir: &Path) -> Result<(String, usize)> {
     const MAX_FILES: usize = 100_000;
     const MAX_DEPTH: usize = 4;
     fn files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
@@ -435,7 +435,7 @@ fn ical_folder(dir: &Path) -> Result<(String, usize)> {
             left_out += 1;
             continue;
         }
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Ok(bytes) = crate::sys::fs::read(&path) else {
             left_out += 1;
             continue;
         };
@@ -555,11 +555,11 @@ fn watch_kept() {
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("import-kept".into())
         .spawn(|| {
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(60));
+                crate::sys::thread::sleep(std::time::Duration::from_secs(60));
                 if !forget_kept(true) {
                     WATCHING.store(false, Ordering::Release);
                     crate::manage::memory::release_unused();
@@ -584,14 +584,14 @@ const MAX_SIGNATURE_FILE: u64 = 64 * 1024;
 /// nothing of the system's, apps' data or Picacho's own).
 fn signature_file(path: &Path, inside: &Path) -> Option<String> {
     use std::io::Read as _;
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    let meta = crate::sys::fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_SIGNATURE_FILE {
         return None;
     }
-    let resolved = std::fs::canonicalize(path).ok()?;
-    let in_profile = std::fs::canonicalize(inside).is_ok_and(|d| resolved.starts_with(d));
+    let resolved = crate::sys::fs::canonicalize(path).ok()?;
+    let in_profile = crate::sys::fs::canonicalize(inside).is_ok_and(|d| resolved.starts_with(d));
     let file = if in_profile {
-        std::fs::File::open(&resolved).ok()?
+        crate::sys::fs::File::open(&resolved).ok()?
     } else {
         crate::manage::attachment_files::Rules::here()
             .open_attachable(path)
@@ -702,7 +702,7 @@ pub fn scan_path(path: &Path) -> Result<FoundProfile> {
             path: vec![name],
             source: MailSource::Mbox(path.to_owned()),
             messages: 0,
-            bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+            bytes: crate::sys::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
         });
         return Ok(profile);
     }
@@ -758,7 +758,7 @@ fn files_in(dir: &Path, names: Vec<String>, depth: usize, out: &mut Vec<FoundMai
             bytes: 0,
         });
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -797,7 +797,7 @@ fn files_in(dir: &Path, names: Vec<String>, depth: usize, out: &mut Vec<FoundMai
 fn looks_like_mbox(path: &Path) -> bool {
     use std::io::Read as _;
     let mut start = [0u8; 5];
-    std::fs::File::open(path)
+    crate::sys::fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut start))
         .is_ok()
         && &start == b"From "
@@ -805,7 +805,7 @@ fn looks_like_mbox(path: &Path) -> bool {
 
 /// A file's size, 0 when unknown.
 fn size_of(path: &Path) -> u64 {
-    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+    crate::sys::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
 /// vCard text escaped as a property value.
@@ -1603,14 +1603,14 @@ mod tests {
     /// link, nor from where secrets are kept, nor past its size.
     #[test]
     fn signature_files_are_read_only_where_signatures_are() {
-        let root = std::env::temp_dir().join(format!("picacho-sig-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-sig-{}", uuid::Uuid::new_v4()));
         let profile = root.join("profile");
         let secrets = root.join(".ssh");
-        std::fs::create_dir_all(&profile).unwrap();
-        std::fs::create_dir_all(&secrets).unwrap();
-        std::fs::write(profile.join("sig.txt"), "-- \nAna").unwrap();
-        std::fs::write(secrets.join("id_ed25519"), "PRIVATE KEY").unwrap();
-        std::fs::write(profile.join("big.txt"), vec![b'x'; 65 * 1024]).unwrap();
+        crate::sys::fs::create_dir_all(&profile).unwrap();
+        crate::sys::fs::create_dir_all(&secrets).unwrap();
+        crate::sys::fs::write(profile.join("sig.txt"), "-- \nAna").unwrap();
+        crate::sys::fs::write(secrets.join("id_ed25519"), "PRIVATE KEY").unwrap();
+        crate::sys::fs::write(profile.join("big.txt"), vec![b'x'; 65 * 1024]).unwrap();
         assert_eq!(
             signature_file(&profile.join("sig.txt"), &profile).as_deref(),
             Some("-- \nAna")
@@ -1623,7 +1623,7 @@ mod tests {
             std::os::unix::fs::symlink(secrets.join("id_ed25519"), &link).unwrap();
             assert_eq!(signature_file(&link, &profile), None);
         }
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1671,16 +1671,16 @@ mod tests {
 
     #[test]
     fn chosen_folders_of_mail_files_are_found() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-found-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-found-{}", uuid::Uuid::new_v4()));
         for sub in ["cur", "new", "tmp", ".Work/cur", ".Work/new", ".Work/tmp"] {
-            std::fs::create_dir_all(dir.join(sub))?;
+            crate::sys::fs::create_dir_all(dir.join(sub))?;
         }
-        std::fs::write(dir.join("cur/1.a:2,S"), "Subject: a\n\na\n")?;
-        std::fs::write(
+        crate::sys::fs::write(dir.join("cur/1.a:2,S"), "Subject: a\n\na\n")?;
+        crate::sys::fs::write(
             dir.join("old.mbox"),
             "From a@b Mon Jan  1 00:00:00 2024\nSubject: x\n\nx\n",
         )?;
-        std::fs::write(dir.join("notes.txt"), "not mail")?;
+        crate::sys::fs::write(dir.join("notes.txt"), "not mail")?;
         let found = scan_path(&dir)?;
         let labels: Vec<String> = found.mailboxes.iter().map(FoundMailbox::label).collect();
         let top = file_label(&dir);
@@ -1693,7 +1693,7 @@ mod tests {
             ]
         );
         assert_eq!(found.mailboxes[0].messages, 1);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1743,12 +1743,12 @@ mod tests {
     fn found_mailboxes_import_into_local_folders() -> Result<()> {
         use super::super::archive::write_mbox_message;
         let root =
-            std::env::temp_dir().join(format!("picacho-found-local-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-found-local-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(
             &root.join("data"),
         )?));
         let files = root.join("other-app");
-        std::fs::create_dir_all(&files)?;
+        crate::sys::fs::create_dir_all(&files)?;
         // An mbox, as Thunderbird keeps one: a read message, an unread
         // flagged one, one marked deleted, and the first again.
         let one = b"From: a@x\r\nSubject: One\r\nMessage-ID: <1@x>\r\nStatus: RO\r\n\r\none\r\n";
@@ -1759,13 +1759,13 @@ mod tests {
             write_mbox_message(&mut mbox, raw, "a@x", 1_704_103_200)?;
         }
         let inbox = files.join("Inbox");
-        std::fs::write(&inbox, &mbox)?;
+        crate::sys::fs::write(&inbox, &mbox)?;
         // A Maildir beside it, a subfolder of the inbox there.
         let receipts = files.join("Receipts");
         for sub in ["cur", "new", "tmp"] {
-            std::fs::create_dir_all(receipts.join(sub))?;
+            crate::sys::fs::create_dir_all(receipts.join(sub))?;
         }
-        std::fs::write(
+        crate::sys::fs::write(
             receipts.join("cur/1.a:2,S"),
             "From: shop@x\nSubject: Receipt\nMessage-ID: <r@x>\n\nPaid\n",
         )?;
@@ -1843,7 +1843,7 @@ mod tests {
         assert!(stopped.stopped && stopped.ok());
         assert_eq!(stopped.moved.done, 0);
         drop(b);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 
@@ -1853,13 +1853,13 @@ mod tests {
     #[test]
     fn takeout_labels_import_into_local_folders_in_one_pass() -> Result<()> {
         let root =
-            std::env::temp_dir().join(format!("picacho-takeout-local-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-takeout-local-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(
             &root.join("data"),
         )?));
-        std::fs::create_dir_all(&root)?;
+        crate::sys::fs::create_dir_all(&root)?;
         let file = root.join("All mail.mbox");
-        std::fs::write(&file, takeout::tests::sample_mbox())?;
+        crate::sys::fs::write(&file, takeout::tests::sample_mbox())?;
         let found = scan_path(&file)?;
         assert_eq!(found.app, App::GoogleTakeout);
         assert_eq!(units(&found.mailboxes), [vec![0, 1, 2, 3, 4]]);
@@ -1899,7 +1899,7 @@ mod tests {
             b.import_found(&ImportInto::LocalFolders, &found.mailboxes, &stop, &|_| {})?;
         assert!(stopped.stopped && stopped.moved.done == 0);
         drop(b);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 
@@ -1977,10 +1977,11 @@ mod tests {
     #[test]
     fn thunderbird_calendars_import_into_a_calendar() -> Result<()> {
         use crate::sync::caldav;
-        let root = std::env::temp_dir().join(format!("picacho-found-cal-{}", uuid::Uuid::new_v4()));
+        let root =
+            crate::sys::temp_dir().join(format!("picacho-found-cal-{}", uuid::Uuid::new_v4()));
         let profile = root.join("abc.default");
-        std::fs::create_dir_all(profile.join("calendar-data"))?;
-        std::fs::write(
+        crate::sys::fs::create_dir_all(profile.join("calendar-data"))?;
+        crate::sys::fs::write(
             profile.join("prefs.js"),
             "user_pref(\"calendar.registry.home.type\", \"storage\");\nuser_pref(\"calendar.registry.home.name\", \"Home\");\n",
         )?;
@@ -2115,7 +2116,7 @@ mod tests {
         );
         assert!(again.ok(), "{again:?}");
         drop(b);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 
@@ -2123,7 +2124,7 @@ mod tests {
     #[test]
     fn a_stopped_calendar_import_does_nothing() -> Result<()> {
         let root =
-            std::env::temp_dir().join(format!("picacho-found-stop-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-found-stop-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&root)?));
         let calendars = [FoundCalendar {
             name: "Nowhere".into(),
@@ -2146,7 +2147,7 @@ mod tests {
                 .is_some_and(|e| e.contains("Nowhere"))
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 }

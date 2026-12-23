@@ -237,10 +237,10 @@ fn high_contrast(colors: &KdeColors) -> bool {
 /// A file's text, if it is a regular file no larger than `MAX_CONFIG_BYTES`.
 fn read_bounded(path: &Path) -> Option<String> {
     // Checked before opening too: opening a FIFO would wait for a writer.
-    if !std::fs::metadata(path).ok()?.is_file() {
+    if !crate::sys::fs::metadata(path).ok()?.is_file() {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
+    let file = crate::sys::fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
         return None;
@@ -562,16 +562,16 @@ ColorScheme=HighContrast
 
     #[test]
     fn bounded_reads() {
-        let dir = std::env::temp_dir().join(format!("picacho-contrast-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-contrast-{}", std::process::id()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let small = dir.join("kdeglobals");
-        std::fs::write(&small, BREEZE_DARK).unwrap();
+        crate::sys::fs::write(&small, BREEZE_DARK).unwrap();
         assert_eq!(read_bounded(&small).as_deref(), Some(BREEZE_DARK));
         let large = dir.join("large");
-        std::fs::write(&large, vec![b'#'; MAX_CONFIG_BYTES as usize + 1]).unwrap();
+        crate::sys::fs::write(&large, vec![b'#'; MAX_CONFIG_BYTES as usize + 1]).unwrap();
         assert_eq!(read_bounded(&large), None);
         assert_eq!(read_bounded(&dir), None);
         assert_eq!(read_bounded(&dir.join("missing")), None);
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::sys::fs::remove_dir_all(&dir).unwrap();
     }
 }

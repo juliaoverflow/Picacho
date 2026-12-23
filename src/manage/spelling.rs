@@ -195,8 +195,8 @@ impl Spelling {
             return;
         }
         // A list grown past reason isn't read whole into memory.
-        let readable = std::fs::metadata(&path).is_ok_and(|m| m.len() <= 8 << 20);
-        if readable && let Ok(text) = std::fs::read_to_string(&path) {
+        let readable = crate::sys::fs::metadata(&path).is_ok_and(|m| m.len() <= 8 << 20);
+        if readable && let Ok(text) = crate::sys::fs::read_to_string(&path) {
             personal.words.extend(
                 text.lines()
                     .map(str::trim)
@@ -296,7 +296,7 @@ impl Spelling {
                 let mut words: Vec<&String> = words.iter().collect();
                 words.sort();
                 let text: String = words.iter().map(|w| format!("{w}\n")).collect();
-                if let Err(e) = std::fs::write(path, text) {
+                if let Err(e) = crate::sys::fs::write(path, text) {
                     eprintln!("The learned word couldn't be kept: {e:#}");
                 }
             }
@@ -534,7 +534,7 @@ const NAMES: &[(&str, &str)] = &[
     ("zu", "isiZulu"),
 ];
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 fn platform() -> Option<Arc<dyn Speller>> {
     None
 }
@@ -765,7 +765,7 @@ mod windows_speller {
         pub fn new(tags: Vec<String>, fallback: bool) -> Option<Self> {
             let (asks, questions) = mpsc::channel::<Ask>();
             let (ready_tx, ready) = mpsc::channel::<bool>();
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("spelling".into())
                 .spawn(move || {
                     // SAFETY: this thread's own apartment, entered once and
@@ -870,7 +870,7 @@ mod windows_speller {
     /// The languages the system can check, asked on a thread of its own
     /// (an apartment entered and left for it).
     pub fn supported() -> Vec<String> {
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("spelling-languages".into())
             .spawn(|| {
                 let entered = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
@@ -1036,7 +1036,7 @@ mod hunspell {
     pub fn available() -> Vec<(String, PathBuf)> {
         let mut out: Vec<(String, PathBuf)> = Vec::new();
         for folder in folders() {
-            let Ok(entries) = std::fs::read_dir(&folder) else {
+            let Ok(entries) = crate::sys::fs::read_dir(&folder) else {
                 continue;
             };
             for e in entries.flatten().take(4096) {
@@ -1071,12 +1071,12 @@ mod hunspell {
 
     fn read(dic: &Path) -> Option<spellbook::Dictionary> {
         let aff = dic.with_extension("aff");
-        let small = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.len() <= LARGEST);
+        let small = |p: &Path| crate::sys::fs::metadata(p).is_ok_and(|m| m.len() <= LARGEST);
         if !small(dic) || !small(&aff) {
             return None;
         }
-        let aff = std::fs::read_to_string(aff).ok()?;
-        let words = std::fs::read_to_string(dic).ok()?;
+        let aff = crate::sys::fs::read_to_string(aff).ok()?;
+        let words = crate::sys::fs::read_to_string(dic).ok()?;
         spellbook::Dictionary::new(&aff, &words).ok()
     }
 

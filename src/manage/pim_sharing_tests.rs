@@ -100,7 +100,7 @@ fn google(state: Arc<M<Google>>) -> test_server::Server {
 
 #[test]
 fn google_calendars_and_workspace_contacts_are_shared() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("picacho-share-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-share-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         access_token: "token".into(),
@@ -221,7 +221,7 @@ fn google_calendars_and_workspace_contacts_are_shared() -> Result<()> {
     b.store.save_account(&personal)?;
     assert!(!b.shares_address_books());
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -277,7 +277,7 @@ fn microsoft_365_calendars_are_shared_but_not_its_address_books() -> Result<()> 
         t!("manage-contacts-microsoft-365-doesnt-share-address-books")
     );
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -345,7 +345,7 @@ fn exchange_calendars_and_contacts_are_shared() -> Result<()> {
     b.share_address_book(book, "cy@corp.example", None)?;
     assert!(b.address_book_shares(book)?.is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -356,7 +356,7 @@ fn exchange_calendars_and_contacts_are_shared() -> Result<()> {
 /// until contacts are connected again. Sharing finds them too.
 #[test]
 fn a_workspace_directory_is_searched_and_its_refusal_remembered() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("picacho-gdir-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-gdir-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         access_token: "token".into(),
@@ -433,6 +433,6 @@ fn a_workspace_directory_is_searched_and_its_refusal_remembered() -> Result<()> 
     b.store.save_account(&personal)?;
     assert!(!b.searches_server_contacts());
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }

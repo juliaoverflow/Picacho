@@ -4,7 +4,7 @@
 //! (`ChosenFile`).
 use super::local_folders::FileStamp;
 use super::*;
-use std::fs::File;
+use crate::sys::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ impl ChosenFile {
     /// `path`, just chosen.
     pub fn now(path: PathBuf) -> Self {
         // Of a link, the file it leads to is what was agreed to.
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = crate::sys::fs::canonicalize(&path).unwrap_or(path);
         let was = FileStamp::of(&path).ok();
         Self { path, was }
     }
@@ -50,7 +50,7 @@ impl Unfinished {
 impl Drop for Unfinished {
     fn drop(&mut self) {
         if let Some(path) = &self.0 {
-            let _ = std::fs::remove_file(path);
+            let _ = crate::sys::fs::remove_file(path);
         }
     }
 }
@@ -97,8 +97,8 @@ pub(crate) fn save_as<T>(to: &ChosenFile, contents: &mut dyn Contents<T>) -> Res
     ));
     let (made, file) = Unfinished::new(&beside)?;
     let out = fill(&beside, file, contents)?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        let _ = std::fs::set_permissions(&beside, meta.permissions());
+    if let Ok(meta) = crate::sys::fs::metadata(path) {
+        let _ = crate::sys::fs::set_permissions(&beside, meta.permissions());
     }
     // One at a time, so that two agreed to replace the same file don't
     // both find it as it was.
@@ -108,7 +108,7 @@ pub(crate) fn save_as<T>(to: &ChosenFile, contents: &mut dyn Contents<T>) -> Res
         FileStamp::of(path).ok() == Some(was),
         t!("manage-saving-file-changed", path = shown())
     );
-    std::fs::rename(&beside, path)?;
+    crate::sys::fs::rename(&beside, path)?;
     made.keep();
     #[cfg(unix)]
     if let Some(dir) = path.parent()

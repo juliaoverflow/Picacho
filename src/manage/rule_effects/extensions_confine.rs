@@ -53,7 +53,7 @@ pub fn available() -> Confinement {
 
 /// The folders an extension may write to: its `data` folder and `writes_to`.
 pub fn writable(data: &Path, writes_to: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out = vec![std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf())];
+    let mut out = vec![crate::sys::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf())];
     out.extend(writes_to.iter().cloned());
     out
 }

@@ -171,10 +171,10 @@ fn locking_from_the_command_line_needs_the_lock_on(cx: &mut TestAppContext) {
 fn new_messages_from_the_command_line_open_with_their_files(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     let home = view.read_with(cx, |this, _| this.accounts[1].id.clone());
-    let dir = std::env::temp_dir().join(format!("picacho-cli-compose-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-cli-compose-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("notes.txt");
-    std::fs::write(&file, "notes").unwrap();
+    crate::sys::fs::write(&file, "notes").unwrap();
     let compose = Compose {
         from: Some("home@example.com".into()),
         to: vec!["ana@example.com".into(), "bo@example.com".into()],
@@ -201,11 +201,11 @@ fn new_messages_from_the_command_line_open_with_their_files(cx: &mut TestAppCont
     // changing the original afterwards changes nothing that's sent.
     assert_eq!(draft.attachments.len(), 1);
     let copy = &draft.attachments[0];
-    assert_ne!(copy, &std::fs::canonicalize(&file).unwrap());
+    assert_ne!(copy, &crate::sys::fs::canonicalize(&file).unwrap());
     assert!(copy.ends_with("notes.txt"), "{copy:?}");
-    std::fs::write(&file, "changed").unwrap();
+    crate::sys::fs::write(&file, "changed").unwrap();
     assert_eq!(crate::manage::sealed_files::read(copy).unwrap(), b"notes");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// A draft a program wrote opens from its link (`picacho open`) in a

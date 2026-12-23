@@ -45,7 +45,7 @@ pub(super) struct SmtpFixture {
     /// Serves the same certificate, for another fixture server.
     pub(super) acceptor: native_tls::TlsAcceptor,
     stop: Arc<std::sync::atomic::AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<crate::sys::thread::JoinHandle<()>>,
 }
 pub(super) type Script = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 impl SmtpFixture {
@@ -58,13 +58,13 @@ impl SmtpFixture {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (seen2, stop2) = (seen.clone(), stop.clone());
         let shared = acceptor.clone();
-        let thread = std::thread::spawn(move || {
+        let thread = crate::sys::thread::spawn(move || {
             loop {
                 let socket = match listener.accept() {
                     Ok((socket, _)) => socket,
                     Err(_) if stop2.load(std::sync::atomic::Ordering::SeqCst) => break,
                     Err(_) => {
-                        std::thread::sleep(Duration::from_millis(10));
+                        crate::sys::thread::sleep(Duration::from_millis(10));
                         continue;
                     }
                 };
@@ -276,7 +276,7 @@ fn bcc_never_goes_out_but_stays_in_sent() -> Result<()> {
     let handshake = outgoing.handshake.as_ref().expect("its handshake is noted");
     assert_eq!(handshake.upgrade, crate::sync::trust::Upgrade::Smtp);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -407,7 +407,7 @@ fn encrypted_bcc_recipients_each_get_their_own_copy() -> Result<()> {
         "{sent}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -445,7 +445,7 @@ fn encrypted_mail_to_bcc_alone_goes_to_each() -> Result<()> {
         "{sent}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -459,7 +459,7 @@ fn smime_bcc_copies_open_only_for_their_own_recipient() -> Result<()> {
     let (b, a, path) = smtp_account(&fixture)?;
     let smime_fixture = |name: &str| -> Result<String> {
         let path = format!("{}/tests/fixtures/smime/{name}", env!("CARGO_MANIFEST_DIR"));
-        Ok(std::fs::read_to_string(path)?)
+        Ok(crate::sys::fs::read_to_string(path)?)
     };
     // A fixture person's certificate and key, as `import_identity` keeps them.
     let person = |name: &str| -> Result<Certificates> {
@@ -524,7 +524,7 @@ fn smime_bcc_copies_open_only_for_their_own_recipient() -> Result<()> {
         assert!(opens(&t.message, &mine), "{address}'s copy, by the sender");
     }
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -589,7 +589,7 @@ fn encrypted_bcc_is_refused_where_the_service_sends_one_copy() -> Result<()> {
         }
     }
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -599,8 +599,8 @@ fn burl_imap(
     listener: TcpListener,
     acceptor: native_tls::TlsAcceptor,
     stop: Arc<std::sync::atomic::AtomicBool>,
-) -> std::thread::JoinHandle<Vec<(String, Vec<u8>)>> {
-    std::thread::spawn(move || {
+) -> crate::sys::thread::JoinHandle<Vec<(String, Vec<u8>)>> {
+    crate::sys::thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
         let mut seen = Vec::new();
         let mut uid = 0;
@@ -609,7 +609,7 @@ fn burl_imap(
                 Ok((socket, _)) => socket,
                 Err(_) if stop.load(std::sync::atomic::Ordering::SeqCst) => break,
                 Err(_) => {
-                    std::thread::sleep(Duration::from_millis(10));
+                    crate::sys::thread::sleep(Duration::from_millis(10));
                     continue;
                 }
             };
@@ -705,7 +705,7 @@ fn burl_is_used_only_without_bcc() -> Result<()> {
     a.smtp_port = smtp.port;
     a.incoming_port = imap_port;
     let attachment = path.join("large.bin");
-    std::fs::write(&attachment, vec![b'x'; 1024 * 1024 + 10])?;
+    crate::sys::fs::write(&attachment, vec![b'x'; 1024 * 1024 + 10])?;
     let d = Draft {
         id: "burl".into(),
         account: a.id.clone(),
@@ -760,7 +760,7 @@ fn burl_is_used_only_without_bcc() -> Result<()> {
         &appends[1][..200]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -800,7 +800,7 @@ fn declared_size_matches_what_is_sent() -> Result<()> {
         let fixture = SmtpFixture::start(ehlo, no_script())?;
         let (b, a, path) = smtp_account(&fixture)?;
         let forwarded = path.join("original.eml");
-        std::fs::write(
+        crate::sys::fs::write(
             &forwarded,
             "From: x@example.com\nSubject: old\n\nline one\nline two\n".repeat(20),
         )?;
@@ -825,7 +825,7 @@ fn declared_size_matches_what_is_sent() -> Result<()> {
             .parse()?;
         assert_eq!(declared, t.message.len(), "{}", t.mail);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -863,7 +863,7 @@ fn scheduled_mail_isnt_handed_over_past_the_servers_last_date() -> Result<()> {
         seen.commands
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -900,7 +900,7 @@ fn deliver_by_mode_and_trace_reach_mail_from() -> Result<()> {
             None => assert!(!mail.contains("BY="), "{mail}"),
         }
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -957,7 +957,7 @@ fn delivery_report_options_reach_the_envelope() -> Result<()> {
         assert!(t.mail.contains(&format!(" {ret} ENVID=dsn")), "{}", t.mail);
         assert!(t.rcpt[0].contains(&format!(" {notify} ")), "{:?}", t.rcpt);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -1004,7 +1004,7 @@ fn each_message_chooses_its_receipts_and_headers() -> Result<()> {
         // Picacho's own notes on the draft stay out of what's sent.
         assert!(!headers.contains("X-Picacho-Options"), "{headers}");
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -1024,7 +1024,7 @@ fn downloaded_delivery_reports_are_read() -> Result<()> {
     b.store.save_download(&other, plain)?;
     assert_eq!(b.delivery_report(&other), Some(None));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1097,7 +1097,7 @@ fn inline_pictures_survive_the_drafts_folder_and_go_out_related() -> Result<()> 
     let text = String::from_utf8_lossy(sent);
     assert!(!text.contains("file:"), "{text}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1184,7 +1184,7 @@ fn html_drafts_keep_their_formatting_and_pictures_through_drafts() -> Result<()>
     assert_eq!(related.subparts[1].get_body_raw()?, b"\x89PNG-cat");
     assert!(!String::from_utf8_lossy(sent).contains("file:"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1237,7 +1237,7 @@ fn hand_written_drafts_and_their_options_come_back_from_drafts() -> Result<()> {
     assert_eq!(back.delivery_receipt, Some(false));
     assert_eq!(back.headers, d.headers);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1272,10 +1272,10 @@ fn other_apps_html_drafts_open_with_their_formatting() -> Result<()> {
     assert!(d.html.contains("src=\"file:image-1.png\""), "{}", d.html);
     assert!(d.html.contains("width=\"20\""), "{}", d.html);
     assert_eq!(d.attachments.len(), 1);
-    assert_eq!(std::fs::read(&d.attachments[0])?, b"\x89PNG\r\n");
+    assert_eq!(crate::sys::fs::read(&d.attachments[0])?, b"\x89PNG\r\n");
     assert!(d.body.starts_with("Hello there"), "{}", d.body);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1333,7 +1333,7 @@ fn mail_opens_as_a_new_draft_with_only_what_it_shows() -> Result<()> {
             .all(|p| p.starts_with(b.draft_files(&id)))
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1350,7 +1350,7 @@ fn undecryptable_mail_doesnt_open_as_a_new_draft() -> Result<()> {
     assert!(b.draft_as_new(&a, &m, &id).is_err());
     assert!(!b.draft_files(&id).exists());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1361,7 +1361,7 @@ fn undecryptable_mail_doesnt_open_as_a_new_draft() -> Result<()> {
 #[test]
 fn sealed_drafts_keep_their_attachments_encrypted_on_disk() -> Result<()> {
     use crate::manage::openpgp::{Keyring, test_key};
-    let path = std::env::temp_dir().join(format!("pinal-sealed-draft-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("pinal-sealed-draft-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Arc::default();
     let store = Arc::new(Store::open_with_keys(&path, keys)?);
     store.set_encrypted(true)?;
@@ -1376,7 +1376,7 @@ fn sealed_drafts_keep_their_attachments_encrypted_on_disk() -> Result<()> {
     )?;
     b.set_keyring(ring)?;
     let picked = path.join("budget.txt");
-    std::fs::write(&picked, b"Secret budget figures")?;
+    crate::sys::fs::write(&picked, b"Secret budget figures")?;
     let d = Draft {
         id: "sealed-up".into(),
         account: a.id.clone(),
@@ -1394,7 +1394,7 @@ fn sealed_drafts_keep_their_attachments_encrypted_on_disk() -> Result<()> {
     assert_eq!(back.attachments.len(), 1);
     let file = &back.attachments[0];
     assert_eq!(file.file_name().unwrap(), "budget.txt");
-    let on_disk = std::fs::read(file)?;
+    let on_disk = crate::sys::fs::read(file)?;
     assert!(
         !on_disk.windows(6).any(|w| w == b"Secret"),
         "kept encrypted"
@@ -1424,17 +1424,21 @@ fn sealed_drafts_keep_their_attachments_encrypted_on_disk() -> Result<()> {
     // The database decrypted: the file is plain again, the draft the same.
     let before = back.fingerprint();
     b.store.set_encrypted(false)?;
-    assert_eq!(std::fs::read(file)?, b"Secret budget figures");
+    assert_eq!(crate::sys::fs::read(file)?, b"Secret budget figures");
     assert_eq!(back.fingerprint(), before);
     // And encrypted again: sealed in place.
     b.store.set_encrypted(true)?;
-    assert!(!std::fs::read(file)?.windows(6).any(|w| w == b"Secret"));
+    assert!(
+        !crate::sys::fs::read(file)?
+            .windows(6)
+            .any(|w| w == b"Secret")
+    );
     assert_eq!(
         crate::manage::sealed_files::read(file)?,
         b"Secret budget figures"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1466,7 +1470,7 @@ fn too_large_messages_share_their_files_as_links() -> Result<()> {
         &serde_json::to_string(&options)?,
     )?;
     let video = path.join("video.bin");
-    std::fs::write(&video, vec![9u8; 600_000])?;
+    crate::sys::fs::write(&video, vec![9u8; 600_000])?;
     let photo = path.join("photo.jpg");
     let mut img = image::RgbImage::new(1200, 900);
     for (x, y, p) in img.enumerate_pixels_mut() {
@@ -1474,7 +1478,7 @@ fn too_large_messages_share_their_files_as_links() -> Result<()> {
     }
     let mut bytes = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(&img)?;
-    std::fs::write(&photo, &bytes)?;
+    crate::sys::fs::write(&photo, &bytes)?;
     let d = Draft {
         id: "large".into(),
         account: a.id.clone(),
@@ -1507,9 +1511,12 @@ fn too_large_messages_share_their_files_as_links() -> Result<()> {
             .any(|r| r.starts_with("PUT ") && r.contains("video.bin"))
     );
     // The draft's own files are as they were.
-    assert_eq!(std::fs::metadata(&photo)?.len() as usize, bytes.len());
+    assert_eq!(
+        crate::sys::fs::metadata(&photo)?.len() as usize,
+        bytes.len()
+    );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1543,7 +1550,7 @@ fn drafts_from_a_plus_address_go_from_it_again() -> Result<()> {
         b"From: you+news@elsewhere.example\r\nTo: ana@example.org\r\nSubject: x\r\n\r\nHi\r\n";
     assert!(b.draft_from(&a, "theirs", theirs)?.plus_tag.is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1595,7 +1602,7 @@ fn raw_sends_keep_to_the_servers_limits() -> Result<()> {
         .count();
     assert_eq!(hellos, 2, "{:?}", seen.commands);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1635,7 +1642,7 @@ fn raw_sends_take_too_many_recipients_in_another_transaction() -> Result<()> {
     );
     assert!(seen.commands.iter().any(|c| c == "RSET"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1655,7 +1662,7 @@ fn raw_binary_messages_go_as_binarymime() -> Result<()> {
     assert!(t.mail.contains(" BODY=BINARYMIME"), "{}", t.mail);
     assert_eq!(t.message, bytes);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1682,7 +1689,7 @@ fn solicitations_say_so_to_servers_that_screen_them() -> Result<()> {
             None => assert!(!mail.contains("SOLICIT"), "{mail}"),
         }
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -1705,9 +1712,9 @@ fn sends_reuse_a_kept_session_until_it_expires() -> Result<()> {
     assert_eq!(testing::idle_to(fixture.port), 1);
     // Left too long: the reaper says goodbye.
     testing::expire_idle_to(fixture.port);
-    let waited = std::time::Instant::now();
+    let waited = web_time::Instant::now();
     while testing::idle_to(fixture.port) > 0 && waited.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(testing::idle_to(fixture.port), 0);
     send_raw(&b, &a, &["cy@example.com"], b"Subject: 3\r\n\r\nThree\r\n")?;
@@ -1729,7 +1736,7 @@ fn sends_reuse_a_kept_session_until_it_expires() -> Result<()> {
     assert_eq!(quits, 2, "{:?}", seen.commands);
     assert!(seen.commands.iter().any(|c| c == "RSET"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1755,7 +1762,7 @@ fn kept_sessions_that_fail_or_are_spent_arent_used() -> Result<()> {
         .count();
     assert_eq!(hellos, 2, "{:?}", seen.commands);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
 
     let fixture = SmtpFixture::start(
         "250-fixture\r\n250-LIMITS MAILMAX=1\r\n250 AUTH PLAIN\r\n",
@@ -1769,7 +1776,7 @@ fn kept_sessions_that_fail_or_are_spent_arent_used() -> Result<()> {
     let quits = seen.commands.iter().filter(|c| *c == "QUIT").count();
     assert_eq!(quits, 2, "{:?}", seen.commands);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1791,16 +1798,19 @@ fn relayed_mail_the_inbox_cant_take_waits() -> Result<()> {
         format!("{e:#}").contains(&t!("manage-extras-relayed-mail-waits", count = 2)),
         "{e:#}"
     );
-    let mut files: Vec<_> = std::fs::read_dir(&queue)?
+    let mut files: Vec<_> = crate::sys::fs::read_dir(&queue)?
         .flatten()
         .map(|e| e.path())
         .collect();
     files.sort();
     assert_eq!(files.len(), 2);
-    assert_eq!(std::fs::read(&files[0])?, b"Subject: 1\r\n\r\nOne\r\n");
+    assert_eq!(
+        crate::sys::fs::read(&files[0])?,
+        b"Subject: 1\r\n\r\nOne\r\n"
+    );
     b.remove_account(&a.id)?;
     assert!(!queue.exists());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

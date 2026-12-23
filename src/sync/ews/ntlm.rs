@@ -312,8 +312,8 @@ pub fn authenticate(
 ) -> Vec<u8> {
     let time = timestamp_in(&challenge.target_info).unwrap_or_else(|| {
         // Windows time: 100 ns since 1601.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() / 100) as u64;
         (now + 116_444_736_000_000_000).to_le_bytes()
     });

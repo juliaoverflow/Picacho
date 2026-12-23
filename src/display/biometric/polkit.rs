@@ -428,11 +428,11 @@ mod tests {
         };
         let (_polkit, seen) = serve(&bus, reply(false, true, &[]), None);
         let (mut asking, mut answer, _status, cancel) = super::super::test_asking();
-        let cancelling = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
+        let cancelling = crate::sys::thread::spawn(move || {
+            crate::sys::thread::sleep(Duration::from_millis(200));
             drop(cancel);
         });
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         authenticate_with(&mut asking, bus.connect(), NAME);
         cancelling.join().unwrap();
         assert_eq!(answer.try_recv(), Ok(Some(Err(Failure::Cancelled))));
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     #[ignore]
     fn asks_the_system_bus() {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let offered = available();
         assert!(started.elapsed() < PROBE_TIMEOUT + Duration::from_secs(1));
         eprintln!("polkit action {ACTION} offered: {offered}");

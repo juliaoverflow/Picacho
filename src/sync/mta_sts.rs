@@ -12,7 +12,8 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Policies larger than this are refused (RFC 8461 suggests 64 KB).
 const POLICY_LIMIT: u64 = 64 * 1024;
@@ -345,7 +346,7 @@ pub(crate) fn unprotected(domains: &[String]) -> Vec<String> {
         .iter()
         .map(|_| std::sync::Mutex::new(false))
         .collect();
-    std::thread::scope(|scope| {
+    crate::sys::thread::scope(|scope| {
         for _ in 0..CHECKERS.min(unique.len()) {
             scope.spawn(|| {
                 loop {

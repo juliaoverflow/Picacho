@@ -9,10 +9,10 @@ type Reply = (u16, String, String);
 fn server(
     count: usize,
     respond: impl Fn(&str, &str, &str) -> Reply + Send + 'static,
-) -> (String, std::thread::JoinHandle<Vec<String>>) {
+) -> (String, crate::sys::thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         for stream in listener.incoming().take(count) {
             let mut stream = stream.unwrap();

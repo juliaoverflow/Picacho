@@ -5,7 +5,7 @@ use crate::sync::ical::Event;
 /// A backend with a CalDAV server at `base`, its calendars Home and
 /// Work, and event "a" in Home.
 fn backend(base: &str) -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-edits-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-edits-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -154,7 +154,7 @@ fn an_event_being_edited_is_locked_on_its_server() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -272,7 +272,7 @@ fn an_event_is_shown_in_a_second_calendar_and_taken_out_of_it() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -336,7 +336,7 @@ fn locks_left_behind_are_released() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -462,7 +462,7 @@ fn tasks_are_locked_bound_and_copied() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -554,7 +554,7 @@ fn notes_are_locked_and_copied_between_notebooks() -> Result<()> {
     let seen = server.join().unwrap();
     assert_eq!(seen.len(), 4);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -655,6 +655,6 @@ fn contacts_are_locked_bound_and_unbound() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

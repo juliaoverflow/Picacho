@@ -200,3 +200,4 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [iPad windows (multitasking, Stage Manager)](architecture/ipad-windows.md): `project.yml`
 - [Linux packages](architecture/linux-packages.md): `scripts/package-linux.sh`, `scripts/release/l10n.py`, `scripts/release/appdir.py`
 - [The `picacho` command on each system](architecture/picacho-command.md): `src/main.rs`, `src/shim/main.rs`, `main_tests.rs`
+- Files, threads, the clock and the temporary folder go through `src/sys.rs` (`crate::sys::fs`, `crate::sys::thread`, `crate::sys::temp_dir`, `web_time`), which the browser build replaces: `src/web/`, `web/README.md`

@@ -159,7 +159,7 @@ fn tasks_notes_and_cards_go_to_their_apps_columns_and_back() {
 #[test]
 fn android_asks_for_its_collections_and_items_and_hands_back_changes() -> Result<()> {
     use serde_json::{Value, json};
-    let path = std::env::temp_dir().join(format!("picacho-bridge-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-bridge-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&path, Arc::new(MemoryKeys::default()))?;
     let b = Arc::new(Backend::new(Arc::new(store)));
     let call =
@@ -283,7 +283,7 @@ fn android_asks_for_its_collections_and_items_and_hands_back_changes() -> Result
     b.set_android_bridge(false)?;
     assert!(call(json!({"op": "items", "collection": notes.id}))["error"].is_string());
     assert!(b.android_bridge().chosen.is_empty());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -319,7 +319,7 @@ fn write_a_store_for_a_device() -> Result<()> {
     })?;
     if let Ok(pem) = std::env::var("PICACHO_BRIDGE_CA") {
         let mut trust = crate::sync::trust::saved(&b.store);
-        trust.add_authorities(&std::fs::read(pem)?, true, false)?;
+        trust.add_authorities(&crate::sys::fs::read(pem)?, true, false)?;
         crate::sync::trust::save(&b.store, &trust)?;
         // Picacho opens on its first-run screens until it has a mail
         // account, and Settings is past them: one that never connects.

@@ -53,9 +53,10 @@ use hickory_resolver::{
 use std::{
     net::{IpAddr, SocketAddr, UdpSocket},
     sync::{Arc, Mutex, MutexGuard, OnceLock, atomic::Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::time::{timeout, timeout_at};
+use web_time::Instant;
 
 /// The zone a resolver describes itself under (§8.1). Asked only of the
 /// system's resolvers, and never for addresses.
@@ -196,7 +197,7 @@ fn uplinks() -> Vec<NameServerConfig> {
     /// The most of the file read.
     const MAX_FILE: u64 = 64 * 1024;
     let mut text = Vec::new();
-    std::fs::File::open("/run/systemd/resolve/resolv.conf")
+    crate::sys::fs::File::open("/run/systemd/resolve/resolv.conf")
         .and_then(|file| file.take(MAX_FILE).read_to_end(&mut text))
         .ok()
         .and_then(|_| hickory_resolver::system_conf::parse_resolv_conf(&text).ok())

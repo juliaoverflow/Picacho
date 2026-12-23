@@ -270,7 +270,7 @@ pub fn dir_for(store: &Store) -> PathBuf {
 
 /// Whether `path` is a directory itself, not a link to one.
 fn real_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+    crate::sys::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
 /// The extensions installed in `root` (`dir_for`), by name, and the
@@ -279,7 +279,7 @@ fn real_dir(path: &Path) -> bool {
 pub fn installed(root: &Path) -> (Vec<Extension>, Vec<(String, String)>) {
     let mut found = Vec::new();
     let mut problems = Vec::new();
-    let Ok(entries) = std::fs::read_dir(root) else {
+    let Ok(entries) = crate::sys::fs::read_dir(root) else {
         return (found, problems);
     };
     let mut ids: Vec<String> = entries
@@ -337,12 +337,12 @@ pub fn find(root: &Path, id: &str) -> Result<Extension> {
     );
     let manifest = dir.join(MANIFEST);
     let bad = |why: String| anyhow!(t!("rule-effects-extension-manifest", id = id, why = why));
-    let meta = std::fs::symlink_metadata(&manifest).map_err(|e| bad(e.to_string()))?;
+    let meta = crate::sys::fs::symlink_metadata(&manifest).map_err(|e| bad(e.to_string()))?;
     if !meta.is_file() || meta.len() > MAX_MANIFEST {
         return Err(bad(MANIFEST.to_owned()));
     }
     let mut text = Vec::new();
-    std::fs::File::open(&manifest)
+    crate::sys::fs::File::open(&manifest)
         .and_then(|f| f.take(MAX_MANIFEST + 1).read_to_end(&mut text))
         .map_err(|e| bad(e.to_string()))?;
     if text.len() as u64 > MAX_MANIFEST {
@@ -422,11 +422,11 @@ fn writable_path(written: &str, data: &Path) -> Result<PathBuf> {
                 .any(|c| matches!(c, std::path::Component::ParentDir)),
         "{written} isn't a full path"
     );
-    let path =
-        std::fs::canonicalize(&expanded).with_context(|| format!("{written} isn't there"))?;
+    let path = crate::sys::fs::canonicalize(&expanded)
+        .with_context(|| format!("{written} isn't there"))?;
     ensure!(path.is_dir(), "{written} isn't a folder");
     ensure!(path.parent().is_some(), "{written} is a whole disk");
-    let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
+    let data = crate::sys::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
     ensure!(
         !path.starts_with(&data) && !data.starts_with(&path),
         "{written} overlaps Picacho's data folder"
@@ -450,8 +450,8 @@ fn program_path(dir: &Path, word: &str) -> Result<PathBuf> {
     if !relative {
         return Ok(path.to_path_buf());
     }
-    let inside = std::fs::canonicalize(dir)?;
-    let program = std::fs::canonicalize(dir.join(path))
+    let inside = crate::sys::fs::canonicalize(dir)?;
+    let program = crate::sys::fs::canonicalize(dir.join(path))
         .with_context(|| format!("{word} isn't in the extension's folder"))?;
     ensure!(
         program.starts_with(&inside) && program.is_file(),
@@ -975,23 +975,23 @@ fn run_raw(e: &Extension, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> 
     // extension that doesn't read its input, or writes much, mustn't hold
     // this one up.
     if let Some(mut stdin) = child.stdin.take() {
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let _ = stdin.write_all(&input);
         });
     }
     let (out_tx, out_rx) = mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let _ = out_tx.send(read_bounded(stdout, MAX_OUTPUT, false));
         });
     }
     let (err_tx, err_rx) = mpsc::channel();
     if let Some(stderr) = child.stderr.take() {
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let _ = err_tx.send(read_bounded(stderr, MAX_ERRORS, true).0);
         });
     }
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = web_time::Instant::now() + timeout;
     let mut output: Option<(Vec<u8>, bool)> = None;
     let status = loop {
         if output.is_none()
@@ -1010,14 +1010,14 @@ fn run_raw(e: &Extension, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> 
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if std::time::Instant::now() >= deadline {
+        if web_time::Instant::now() >= deadline {
             stop(&mut child, &group);
             bail!(t!(
                 "rule-effects-extension-took-too-long",
                 name = e.name.clone()
             ));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     };
     let output = match output {
         Some(read) => read,
@@ -1183,7 +1183,7 @@ pub fn invoke_all(
 ) -> Vec<Result<Reply>> {
     let mut out = Vec::with_capacity(runs.len());
     for chunk in runs.chunks(PARALLEL) {
-        let answers: Vec<Result<Reply>> = std::thread::scope(|scope| {
+        let answers: Vec<Result<Reply>> = crate::sys::thread::scope(|scope| {
             let handles: Vec<_> = chunk
                 .iter()
                 .map(|r| {

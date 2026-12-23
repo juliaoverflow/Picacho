@@ -170,7 +170,7 @@ fn suggested_times_are_at_most_two_a_day() {
 
 #[test]
 fn replies_by_mail_settle_a_poll_for_you_to_pick() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
     let mut a = Account::new(Provider::Imap);
@@ -229,13 +229,13 @@ fn replies_by_mail_settle_a_poll_for_you_to_pick() -> Result<()> {
     b.forget_meeting_poll("abc234")?;
     assert!(b.meeting_polls().is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     Ok(())
 }
 
 #[test]
 fn polls_are_checked_before_sending_anything() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
     let mut a = Account::new(Provider::Imap);
@@ -275,13 +275,13 @@ fn polls_are_checked_before_sending_anything() -> Result<()> {
     }));
     assert!(b.meeting_polls().is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     Ok(())
 }
 
 #[test]
 fn a_poll_another_process_claimed_isnt_sent_again() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
     let now = chrono::Utc::now().timestamp();
@@ -318,7 +318,7 @@ fn a_poll_another_process_claimed_isnt_sent_again() -> Result<()> {
     // Picking a time someone is sending now is refused.
     assert!(b.schedule_meeting_poll("claim2", 1).is_err());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     Ok(())
 }
 
@@ -368,7 +368,7 @@ fn a_vpoll_reply_is_a_ballot() {
 /// once; a poll decided says its winner.
 #[test]
 fn calendar_apps_votes_and_refreshes_are_read_from_mail() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-polls-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
     let mut a = Account::new(Provider::Imap);
@@ -438,6 +438,6 @@ fn calendar_apps_votes_and_refreshes_are_read_from_mail() -> Result<()> {
     assert_eq!(decided.winner, Some(2));
     assert!(decided.closed());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     Ok(())
 }

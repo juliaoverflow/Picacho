@@ -51,13 +51,13 @@ impl Backend {
         let mut read = Vec::new();
         for path in paths {
             ensure!(
-                std::fs::metadata(path)?.len() <= LARGEST_FILE,
+                crate::sys::fs::metadata(path)?.len() <= LARGEST_FILE,
                 t!(
                     "manage-calendar-files-too-large",
                     path = path.display().to_string()
                 )
             );
-            let bytes = std::fs::read(path)?;
+            let bytes = crate::sys::fs::read(path)?;
             read.extend(ical::parse_file(&bytes).events);
         }
         ensure!(!read.is_empty(), t!("manage-calendar-files-no-events"));
@@ -181,7 +181,7 @@ impl Backend {
             .iter()
             .map(|s| files::object_of(&s.event, &s.overrides))
             .collect();
-        std::fs::write(
+        crate::sys::fs::write(
             path,
             files::bundle(objects.iter().map(String::as_str), &name),
         )?;
@@ -242,7 +242,7 @@ mod tests {
     use crate::sync::caldav;
 
     fn backend() -> Result<(Backend, std::path::PathBuf)> {
-        let path = std::env::temp_dir().join(format!("picacho-ics-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-ics-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -312,7 +312,7 @@ mod tests {
         };
         calendar_at(&b, port, &home, std::slice::from_ref(&lunch))?;
         let file = path.with_extension("ics");
-        std::fs::write(&file, FILE)?;
+        crate::sys::fs::write(&file, FILE)?;
 
         let done = b.import_ics(std::slice::from_ref(&file), None)?;
         assert_eq!((done.added, done.replaced, done.failed), (1, 1, 0));
@@ -339,7 +339,7 @@ mod tests {
 
         let out = path.with_extension("out.ics");
         assert_eq!(b.export_ics(Some(&home), &out)?, 2);
-        let text = std::fs::read_to_string(&out)?;
+        let text = crate::sys::fs::read_to_string(&out)?;
         assert!(text.contains("X-WR-CALNAME:Home"));
         let back = ical::parse(&text);
         assert_eq!(back.events.len(), 3, "{text}");
@@ -352,11 +352,11 @@ mod tests {
         );
 
         // A file without events says so.
-        std::fs::write(&file, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")?;
+        crate::sys::fs::write(&file, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")?;
         assert!(b.import_ics(std::slice::from_ref(&file), None).is_err());
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_file(&out);
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::sys::fs::remove_file(&file);
+        let _ = crate::sys::fs::remove_file(&out);
+        let _ = crate::sys::fs::remove_dir_all(&path);
         Ok(())
     }
 
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(daily.overrides[0].summary, "daily");
         server.join().unwrap();
         assert!(bodies.lock().unwrap()[1].contains("RECURRENCE-ID"));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::sys::fs::remove_dir_all(&path);
         Ok(())
     }
 }

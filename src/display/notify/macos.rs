@@ -209,11 +209,11 @@ fn category(center: &UNUserNotificationCenter, buttons: &[(&'static str, &'stati
 /// its own store, so it gets a copy.
 fn attachment(image: &std::path::Path) -> Option<Retained<UNNotificationAttachment>> {
     let extension = image.extension().and_then(|e| e.to_str()).unwrap_or("png");
-    let copy = std::env::temp_dir().join(format!(
+    let copy = crate::sys::temp_dir().join(format!(
         "picacho-notification-{}.{extension}",
         uuid::Uuid::new_v4()
     ));
-    std::fs::copy(image, &copy).ok()?;
+    crate::sys::fs::copy(image, &copy).ok()?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(&copy.to_string_lossy()));
     // SAFETY: no options.
     let attachment = unsafe {
@@ -224,7 +224,7 @@ fn attachment(image: &std::path::Path) -> Option<Retained<UNNotificationAttachme
         )
     };
     if attachment.is_err() {
-        let _ = std::fs::remove_file(&copy);
+        let _ = crate::sys::fs::remove_file(&copy);
     }
     attachment.ok()
 }

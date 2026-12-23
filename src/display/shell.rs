@@ -90,9 +90,9 @@ impl WindowHost {
         if self.jobs.unbounded_send(job(reply)).is_err() {
             return Reply::failed(Failure::Unavailable, "");
         }
-        let deadline = std::time::Instant::now() + wait;
+        let deadline = web_time::Instant::now() + wait;
         loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = deadline.saturating_duration_since(web_time::Instant::now());
             match answer.recv_timeout(left.min(CANCEL_EVERY)) {
                 Ok(reply) => return reply,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {

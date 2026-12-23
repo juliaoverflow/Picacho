@@ -255,7 +255,7 @@ fn real_qwen3_reads_action_items() {
         let prompt = runner
             .prompt_parts(&instructions(today), &turn, ANSWER_TOKENS)
             .unwrap();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let answer = runner
             .answer_seeded(
                 &prompt,

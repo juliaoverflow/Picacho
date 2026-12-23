@@ -2,7 +2,7 @@
 use super::*;
 
 fn backend() -> Backend {
-    let path = std::env::temp_dir().join(format!("picacho-proton-cal-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-proton-cal-{}", uuid::Uuid::new_v4()));
     let keys = std::sync::Arc::new(crate::manage::vault::MemoryKeys::default());
     Backend::new(std::sync::Arc::new(
         Store::open_with_keys(&path, keys).expect("a store"),

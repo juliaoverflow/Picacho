@@ -382,7 +382,7 @@ fn long_folded_values_are_read_quickly() {
         text.push_str("\r\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     }
     text.push_str("\r\n\r\nEND:VCARD\r\n");
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let cards = parse_vcards(&text);
     assert_eq!(cards.len(), 1);
     assert_eq!(

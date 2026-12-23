@@ -332,12 +332,26 @@ impl MailApp {
     /// read that way, signing in again to open it here.
     fn zero_access_rows(&self, a: &Account, cx: &Context<Self>) -> Vec<AnyElement> {
         use crate::sync::za::grant::Mode;
-        let Some(za) = a
-            .zero_access
-            .as_ref()
-            .filter(|_| a.service == Service::Pinal)
-        else {
+        if a.service != Service::Pinal {
             return Vec::new();
+        }
+        let privacy = format!("{}/account#privacy", crate::sync::oauth::pinal_origin());
+        let Some(za) = &a.zero_access else {
+            return vec![
+                self.setting_row(
+                    t!("zero-access-off"),
+                    t!("zero-access-off-about"),
+                    self.button(
+                        format!("za-privacy-{}", a.id),
+                        t!("zero-access-privacy-tab"),
+                        "",
+                        Action::OpenUrl(privacy),
+                        false,
+                        cx,
+                    ),
+                )
+                .into_any_element(),
+            ];
         };
         let c = self.colors();
         let mode = match za.mode {
@@ -349,7 +363,6 @@ impl MailApp {
         } else {
             t!("zero-access-read-sealed")
         };
-        let privacy = format!("{}/account#privacy", crate::sync::oauth::pinal_origin());
         let mut rows = vec![
             self.setting_row(
                 t!("zero-access-title"),

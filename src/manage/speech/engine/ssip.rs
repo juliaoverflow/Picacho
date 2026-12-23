@@ -36,7 +36,8 @@ use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long a PAUSE may take to stop at the next word before it is given
 /// up for a CANCEL.
@@ -202,7 +203,7 @@ impl Ssip {
         let (paused, pauses) = mpsc::sync_channel(WAITING_REPLIES);
         let shared = Arc::new(Mutex::new(Shared::default()));
         let theirs = shared.clone();
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("speech-dispatcher".into())
             .spawn(move || read_loop(reader, &sender, &paused, &theirs, &events))?;
         let mut ssip = Self {
@@ -686,7 +687,7 @@ fn addresses() -> Vec<Address> {
 /// made can't be listening in place of Speech Dispatcher).
 fn ours(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
+    let Ok(meta) = crate::sys::fs::symlink_metadata(path) else {
         return false;
     };
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -742,7 +743,7 @@ fn spawn(program: &Path) -> bool {
         match child.try_wait() {
             Ok(Some(_)) => return true,
             Ok(None) if started.elapsed() < SPAWN_WAIT => {
-                std::thread::sleep(Duration::from_millis(50));
+                crate::sys::thread::sleep(Duration::from_millis(50));
             }
             _ => {
                 let _ = child.kill();
@@ -773,7 +774,7 @@ fn connect() -> anyhow::Result<Conn> {
             if let Some(conn) = addresses.iter().find_map(connect_to) {
                 return Ok(conn);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            crate::sys::thread::sleep(Duration::from_millis(100));
         }
     }
     anyhow::bail!(missing_reason())

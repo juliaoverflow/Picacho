@@ -20,7 +20,7 @@ impl MailApp {
         crate::manage::widgets::publish_soon(self.backend.store.clone());
         // What was worded once: the app's menus, the tray's.
         cx.set_menus(menus());
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
         super::super::tray::relabel();
         // iOS's notification buttons, and the text fields' placeholders.
         #[cfg(target_os = "ios")]
@@ -128,7 +128,7 @@ impl MailApp {
             .store
             .set_preference_soon(STARTUP_PREFERENCE, if on { "true" } else { "false" });
         cx.notify();
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
         {
             let dir = self.backend.store.path.clone();
             cx.spawn(async move |this, cx| {
@@ -167,7 +167,7 @@ impl MailApp {
         self.backend
             .store
             .set_preference_soon(TRAY_PREFERENCE, if on { "true" } else { "false" });
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
         cx.defer(shell::update_tray);
         cx.notify();
     }

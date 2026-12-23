@@ -6,7 +6,8 @@
 use super::*;
 use crate::manage::backend::team::{self, Replying, Status, TeamNote, ThreadState};
 use gpui::EntityId;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often the open conversation's notes and who is replying are read
 /// again while it stays open.

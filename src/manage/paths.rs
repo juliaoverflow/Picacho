@@ -199,7 +199,7 @@ const CACHED: [&str; 4] = ["attachments", "bimi", "crls-fetched", "senders"];
 fn same_path(a: &Path, b: &Path) -> bool {
     a == b
         || matches!(
-            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (crate::sys::fs::canonicalize(a), crate::sys::fs::canonicalize(b)),
             (Ok(a), Ok(b)) if a == b
         )
 }
@@ -211,7 +211,7 @@ pub fn logs_dir() -> Option<PathBuf> {
     let dir = match layout()? {
         Layout::Xdg(dirs) => xdg_state_dir(&dirs),
         Layout::Home(root) if home_env().is_some() => root.join("logs"),
-        Layout::Home(_) => std::env::temp_dir().join("Picacho"),
+        Layout::Home(_) => crate::sys::temp_dir().join("Picacho"),
     };
     create_private(&dir).ok()?;
     Some(dir)
@@ -285,8 +285,8 @@ fn prepare_home(root: &Path, elsewhere: bool) {
         }
         move_into(old.data_dir(), &data);
         // Emptied by the moves above (Windows keeps settings apart).
-        let _ = std::fs::remove_dir(old_config);
-        let _ = std::fs::remove_dir(old.data_dir());
+        let _ = crate::sys::fs::remove_dir(old_config);
+        let _ = crate::sys::fs::remove_dir(old.data_dir());
     }
     move_into(&data.join("models"), &models);
     for dir in [&data, &config, &models] {
@@ -309,10 +309,10 @@ pub fn start_log(name: &str) {
     }
     let Some(dir) = logs_dir() else { return };
     let path = dir.join(format!("{name}.log"));
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        let _ = std::fs::rename(&path, dir.join(format!("{name}.old.log")));
+    if crate::sys::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
+        let _ = crate::sys::fs::rename(&path, dir.join(format!("{name}.old.log")));
     }
-    let Ok(file) = std::fs::OpenOptions::new()
+    let Ok(file) = crate::sys::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
@@ -329,7 +329,7 @@ pub fn start_log(name: &str) {
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
-fn redirect_stderr(file: std::fs::File) {
+fn redirect_stderr(file: crate::sys::fs::File) {
     use std::os::fd::AsRawFd as _;
     // SAFETY: both descriptors are open; standard error now refers to the
     // log, which stays open after `file` is dropped.
@@ -339,7 +339,7 @@ fn redirect_stderr(file: std::fs::File) {
 }
 
 #[cfg(windows)]
-fn redirect_stderr(file: std::fs::File) {
+fn redirect_stderr(file: crate::sys::fs::File) {
     use std::os::windows::io::IntoRawHandle as _;
     // Rust's standard error asks for the handle on every write. The handle
     // is kept open for the rest of the process.
@@ -357,15 +357,15 @@ fn redirect_stderr(file: std::fs::File) {
     target_os = "freebsd",
     target_os = "macos"
 )))]
-fn redirect_stderr(_file: std::fs::File) {}
+fn redirect_stderr(_file: crate::sys::fs::File) {}
 
 /// Creates `dir` (and its parents), readable by this user alone.
 pub(crate) fn create_private(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    crate::sys::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        crate::sys::fs::set_permissions(dir, crate::sys::fs::Permissions::from_mode(0o700))?;
     }
     #[cfg(windows)]
     let _ = crate::display::windows::restrict_to_user(dir);
@@ -384,15 +384,15 @@ fn move_into(from: &Path, to: &Path) {
         eprintln!("Picacho: couldn't create {}: {e}", parent.display());
         return;
     }
-    if std::fs::rename(from, to).is_ok() {
+    if crate::sys::fs::rename(from, to).is_ok() {
         return;
     }
     match copy_all(from, to) {
         Ok(()) => {
             let removed = if from.is_dir() {
-                std::fs::remove_dir_all(from)
+                crate::sys::fs::remove_dir_all(from)
             } else {
-                std::fs::remove_file(from)
+                crate::sys::fs::remove_file(from)
             };
             if let Err(e) = removed {
                 eprintln!(
@@ -403,7 +403,7 @@ fn move_into(from: &Path, to: &Path) {
         }
         Err(e) => {
             // Half a copy would hide the original from the next try.
-            let _ = std::fs::remove_dir_all(to).or_else(|_| std::fs::remove_file(to));
+            let _ = crate::sys::fs::remove_dir_all(to).or_else(|_| crate::sys::fs::remove_file(to));
             eprintln!(
                 "Picacho: couldn't move {} to {}: {e}",
                 from.display(),
@@ -415,11 +415,11 @@ fn move_into(from: &Path, to: &Path) {
 
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     if !from.is_dir() {
-        std::fs::copy(from, to)?;
+        crate::sys::fs::copy(from, to)?;
         return Ok(());
     }
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
+    crate::sys::fs::create_dir_all(to)?;
+    for entry in crate::sys::fs::read_dir(from)? {
         let entry = entry?;
         copy_all(&entry.path(), &to.join(entry.file_name()))?;
     }
@@ -432,40 +432,40 @@ mod tests {
 
     #[test]
     fn moves_keep_what_is_there_and_cross_into_new_folders() -> std::io::Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-paths-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-paths-{}", uuid::Uuid::new_v4()));
         let old = dir.join("old");
-        std::fs::create_dir_all(old.join("models/tbs"))?;
-        std::fs::write(old.join("mail.sqlite3"), "mail")?;
-        std::fs::write(old.join("models/tbs/model.bin"), "model")?;
+        crate::sys::fs::create_dir_all(old.join("models/tbs"))?;
+        crate::sys::fs::write(old.join("mail.sqlite3"), "mail")?;
+        crate::sys::fs::write(old.join("models/tbs/model.bin"), "model")?;
         move_into(&old, &dir.join("root/data"));
         move_into(&dir.join("root/data/models"), &dir.join("root/models"));
         assert!(!old.exists());
         assert_eq!(
-            std::fs::read_to_string(dir.join("root/data/mail.sqlite3"))?,
+            crate::sys::fs::read_to_string(dir.join("root/data/mail.sqlite3"))?,
             "mail"
         );
         assert_eq!(
-            std::fs::read_to_string(dir.join("root/models/tbs/model.bin"))?,
+            crate::sys::fs::read_to_string(dir.join("root/models/tbs/model.bin"))?,
             "model"
         );
         assert!(!dir.join("root/data/models").exists());
 
         // Never over what is there.
-        std::fs::write(dir.join("other"), "other")?;
+        crate::sys::fs::write(dir.join("other"), "other")?;
         move_into(&dir.join("other"), &dir.join("root/data/mail.sqlite3"));
         assert_eq!(
-            std::fs::read_to_string(dir.join("root/data/mail.sqlite3"))?,
+            crate::sys::fs::read_to_string(dir.join("root/data/mail.sqlite3"))?,
             "mail"
         );
         assert!(dir.join("other").exists());
 
         // A copy, as across disks, removes what it copied.
-        std::fs::create_dir_all(dir.join("copy/a"))?;
-        std::fs::write(dir.join("copy/a/b"), "b")?;
+        crate::sys::fs::create_dir_all(dir.join("copy/a"))?;
+        crate::sys::fs::write(dir.join("copy/a/b"), "b")?;
         copy_all(&dir.join("copy"), &dir.join("copied"))?;
-        assert_eq!(std::fs::read_to_string(dir.join("copied/a/b"))?, "b");
+        assert_eq!(crate::sys::fs::read_to_string(dir.join("copied/a/b"))?, "b");
 
-        std::fs::remove_dir_all(&dir)
+        crate::sys::fs::remove_dir_all(&dir)
     }
 
     #[test]

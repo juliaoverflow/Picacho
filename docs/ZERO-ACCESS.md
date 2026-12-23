@@ -275,18 +275,19 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
   `src/sync/za/summary.rs`, so the server serves them in Open mode as mail it
   sealed (pinned by a test against the same vectors).
 - **Grant** (`src/sync/za/grant.rs`): `zk_pub` in the authorize request; the
-  confirmation code is six digits of SHA-256("pinal-za/v1 grant-code:" ‖ pub),
-  shown as "482 913" while the browser is open. The grant read from
-  `GET /api/keys/grants/<id>` is
-  `{v: 1, id, pub, userId, identityKey, created, expires?, services: {mail: {mode, version, keys: {"<v>": {pub, sealed, sig}}}}, sig}`:
-  `sig` is Ed25519 over `"pinal-za/v1 grant\n" ‖ canonical(grant − sig)`, each
-  key's `sig` over `"pinal-za/v1 service-key\n" ‖ canonical({pub, service, version})`,
-  `sealed` is HPKE to `zk_pub` with info `"pinal-za/v1 grant"` and AAD
-  `"grant:<id>:mail:<v>"`. Picacho checks the id, `pub`, `userId` (the ID
-  token's `sub`), the times, both signatures and that each opened private
-  key's public half is the published `pub`; the identity key is pinned at
-  the first grant (trust on first use) and a grant signed by another is
-  refused. No `mail` entry (or 404): the account isn't zero-access.
+  confirmation code is za.js's `confirmationCode(pub)`, shown as "482 913"
+  while the browser is open. `GET /api/keys/grants/<id>` answers
+  `{ "payload", "clientId" }`: `payload` is HPKE to `zk_pub` with info
+  `"pinal-za/v1 grant"` and AAD `"grant:<client id>"`, over the JSON the
+  consent screen signed (Pinal Accounts' `src/lib/za/vault.svelte.js`,
+  `grant`), whose services' keys each carry their own signed `record`.
+  Picacho checks both signatures (Ed25519 over the canonical JSON without
+  `sig`), the client, the user (the ID token's `sub`), that each record is
+  for its key, service and version, and that each private key has the
+  published public half. The identity key is pinned at the first grant
+  (trust on first use) and a grant signed by another is refused.
+  No `mail` entry (or 404): the account isn't zero-access.
+  `tests/fixtures/za-js-vectors.json` was made by za.js itself.
 - **Keys at rest**: `Secret::za_keys` (version → private key) and
   `Secret::za_identity`, in the keychain with the tokens. The account keeps
   only the mode, current version, the server's account number (the AAD's

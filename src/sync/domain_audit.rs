@@ -266,7 +266,7 @@ pub(crate) fn spf(domain: &str) -> anyhow::Result<Option<Spf>> {
     // The tree: each included domain's own terms count toward the limit.
     let mut seen: Vec<String> = vec![domain.to_owned()];
     let mut depth = 0;
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     while !next.is_empty()
         && depth < MOST_SPF_DEPTH
         && seen.len() < MOST_SPF_NAMES

@@ -8,7 +8,7 @@ use crate::sync::dav_server::http::Gate;
 use std::io::{Read, Write};
 
 fn backend() -> Result<(Arc<Backend>, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-dav-server-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-dav-server-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&path, Arc::new(MemoryKeys::default()))?;
     Ok((Arc::new(Backend::new(Arc::new(store))), path))
 }
@@ -100,16 +100,16 @@ fn everything_is_off_until_chosen() -> Result<()> {
     let (app, password) = b.add_dav_app("Evolution", false, Vec::new())?;
     assert!(doors.open(&app.user, &password).is_some());
     let wrapped = path.join(crate::manage::vault_keys::FILE);
-    std::fs::write(&wrapped, b"{}")?;
+    crate::sys::fs::write(&wrapped, b"{}")?;
     assert!(b.store_on_security_keys());
     assert!(doors.open(&app.user, &password).is_none());
     b.set_dav_enabled(false)?;
     assert!(b.set_dav_enabled(true).is_err());
     assert!(b.set_android_bridge(true).is_err());
     assert!(!b.android_bridge().enabled);
-    std::fs::remove_file(&wrapped)?;
+    crate::sys::fs::remove_file(&wrapped)?;
     b.set_dav_enabled(true)?;
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -311,7 +311,7 @@ fn apps_read_and_write_contacts_and_notes_on_this_computer() -> Result<()> {
     b.set_dav_refuse_locked(true)?;
     assert!(b.dav_settings().refuse_locked);
     drop(server);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -441,7 +441,7 @@ fn sync_tokens_hold_across_restarts_and_apps_make_notebooks() -> Result<()> {
         .open(&reader.user, &reader_password)
         .unwrap();
     assert_eq!(reading.collections()?.len(), 1);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -542,7 +542,7 @@ fn picachos_own_dav_clients_sync_with_it() -> Result<()> {
             .all(|n| n.journal.summary != "Ideas")
     );
     drop(server);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -640,7 +640,7 @@ fn macs_get_a_profile_setting_up_calendar_and_contacts() {
 #[ignore = "serves for recording an app: PICACHO_RECORD_*"]
 fn serve_for_recording_an_app() -> Result<()> {
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k}"));
-    let path = std::env::temp_dir().join(format!("picacho-record-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-record-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&path, Arc::new(MemoryKeys::default()))?;
     let mut b = Backend::new(Arc::new(store));
     b.test_secret = Some(crate::manage::model::Secret {
@@ -677,7 +677,7 @@ fn serve_for_recording_an_app() -> Result<()> {
         }
     }
     let (app, password) = b.add_dav_app("Recorded", false, Vec::new())?;
-    std::fs::write(
+    crate::sys::fs::write(
         var("PICACHO_RECORD_OUT"),
         serde_json::to_string_pretty(&serde_json::json!({
             "user": app.user, "password": password, "collections": items,
@@ -688,10 +688,10 @@ fn serve_for_recording_an_app() -> Result<()> {
         Arc::new(Doors::new(b.clone())),
     )?;
     println!("serving on {}", server.port());
-    std::thread::sleep(std::time::Duration::from_secs(
+    crate::sys::thread::sleep(std::time::Duration::from_secs(
         var("PICACHO_RECORD_SECONDS").parse()?,
     ));
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -876,7 +876,7 @@ fn apps_patch_copy_move_and_bind_items_on_this_computer() -> Result<()> {
     );
     assert!(b.user_note(&two.href, "note-1").is_none());
     assert!(b.store.preference(BINDINGS).is_none(), "nothing left kept");
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -996,7 +996,7 @@ fn apps_share_collections_with_each_other_only_when_let() -> Result<()> {
         .status,
         200
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1069,7 +1069,7 @@ fn locks_hold_across_requests_and_files_go_with_their_items() -> Result<()> {
     assert_eq!(gone.status, 204);
     assert!(mine.attachment(&id)?.is_none());
     assert!(mine.locks().on(&item).is_empty());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
 
     // A calendar item's file, through the repository as the server keeps
     // it: bounded, readable by apps seeing its collection, forgotten.
@@ -1118,7 +1118,7 @@ fn locks_hold_across_requests_and_files_go_with_their_items() -> Result<()> {
     assert!(repo.attachment(&id)?.is_none());
     assert!(b.store.preference(&format!("{ATTACHMENT}{id}")).is_none());
     assert!(b.store.preference(ATTACHMENTS).is_none());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1152,7 +1152,7 @@ fn free_busy_needs_a_calendar_seen_and_your_addresses_are_said() -> Result<()> {
         r.body = br#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-user-address-set/></d:prop></d:propfind>"#.to_vec();
     }));
     assert!(principal.contains("<d:href>mailto:ana@example.org</d:href>"));
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1208,7 +1208,7 @@ fn collections_say_their_zone_and_room_and_only_writers_schedule() -> Result<()>
     assert!(!read_only.schedules());
     assert_eq!(read_only.quota(&one.id)?.unwrap().available, Some(0));
     assert!(free_space(&path).is_some_and(|f| f > 0));
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1257,7 +1257,7 @@ fn locks_hold_across_restarts_until_let_go() -> Result<()> {
     assert!(b.store.preference(LOCKS).is_none(), "nothing left kept");
     let theirs = doors.open(&other.user, &other_password).unwrap();
     assert_eq!(put(&*theirs, None), 204);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1281,7 +1281,7 @@ fn notebooks_take_the_colours_apps_give() -> Result<()> {
         r.body = br#"<d:propfind xmlns:d="DAV:" xmlns:ic="http://apple.com/ns/ical/"><d:prop><ic:calendar-color/></d:prop></d:propfind>"#.to_vec();
     }));
     assert!(read.contains(">#FF8800<"), "{read}");
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1304,7 +1304,8 @@ fn a_note_moves_whole_on_its_caldav_server() -> Result<()> {
     );
     let served = crate::sync::dav_server::http::serve(0, Arc::new(Doors::new(b.clone())))?;
 
-    let a_path = std::env::temp_dir().join(format!("picacho-dav-server-{}", uuid::Uuid::new_v4()));
+    let a_path =
+        crate::sys::temp_dir().join(format!("picacho-dav-server-{}", uuid::Uuid::new_v4()));
     let mut a = Backend::new(Arc::new(Store::open_with_keys(
         &a_path,
         Arc::new(MemoryKeys::default()),
@@ -1378,7 +1379,7 @@ fn a_note_moves_whole_on_its_caldav_server() -> Result<()> {
     assert_eq!(b.notebook(&second.href).unwrap().color, "#336699");
     assert_eq!(a.notebook(&to.id).unwrap().color, "#336699");
     drop(served);
-    let _ = std::fs::remove_dir_all(a_path);
-    let _ = std::fs::remove_dir_all(b_path);
+    let _ = crate::sys::fs::remove_dir_all(a_path);
+    let _ = crate::sys::fs::remove_dir_all(b_path);
     Ok(())
 }

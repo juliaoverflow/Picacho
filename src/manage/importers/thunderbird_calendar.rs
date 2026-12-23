@@ -142,14 +142,14 @@ fn files(prefs: &HashMap<String, Pref>) -> Vec<FoundCalendar> {
         else {
             continue;
         };
-        let Ok(meta) = std::fs::metadata(&path) else {
+        let Ok(meta) = crate::sys::fs::metadata(&path) else {
             continue;
         };
         if !meta.is_file() || meta.len() > ical_text::MOST_CALENDAR as u64 {
             continue;
         }
         // Counted by its components, without reading it as events yet.
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Ok(bytes) = crate::sys::fs::read(&path) else {
             continue;
         };
         let text = crate::sync::carddav::files::decode(&bytes);
@@ -811,8 +811,8 @@ pub(in crate::manage::backend::importers) mod tests {
 
     #[test]
     fn thunderbirds_calendar_reads_as_icalendar() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-tb-cal-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join("calendar-data"))?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-tb-cal-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(dir.join("calendar-data"))?;
         sample_database(&dir.join("calendar-data/local.sqlite"))?;
         let prefs = HashMap::from([
             (
@@ -830,7 +830,7 @@ pub(in crate::manage::backend::importers) mod tests {
         ]);
         // A calendar kept in a file, beside the database's.
         let file = dir.join("Birthdays.ics");
-        std::fs::write(
+        crate::sys::fs::write(
             &file,
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART;VALUE=DATE:20240101\r\nSUMMARY:Bo\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         )?;
@@ -897,7 +897,7 @@ pub(in crate::manage::backend::importers) mod tests {
         assert!(!report.completed);
         let done = tasks.iter().find(|t| t.uid == "done@tb").unwrap();
         assert!(done.completed);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

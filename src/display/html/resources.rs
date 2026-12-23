@@ -472,7 +472,7 @@ impl Resources {
                     trackers: self.trackers.clone(),
                     policy: self.policy.clone(),
                 };
-                let _ = std::thread::Builder::new()
+                let _ = crate::sys::thread::Builder::new()
                     .name("picacho-fetch".into())
                     .spawn(move || fetch_all(&rx, client.as_ref(), &proxies, &shared));
             }
@@ -1016,7 +1016,7 @@ mod tests {
     fn names_resolve_through_the_filter() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             use std::io::Write as _;
             if let Ok((mut s, _)) = server.accept() {
                 let mut buf = [0u8; 1024];

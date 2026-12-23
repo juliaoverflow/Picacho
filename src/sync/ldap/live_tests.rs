@@ -16,7 +16,8 @@
 use super::*;
 use crate::sync::ldap::persist::{Listening, listen};
 use crate::sync::ldap::sort::Order;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(crate) struct Live {
     pub url: String,
@@ -122,7 +123,7 @@ impl Live {
         assert!(!suffix.is_empty(), "PICACHO_LDAP_URL needs a base DN");
         let own = uuid::Uuid::new_v4().simple().to_string();
         let live = Self {
-            ca: std::fs::read(var("PICACHO_LDAP_CA")).unwrap(),
+            ca: crate::sys::fs::read(var("PICACHO_LDAP_CA")).unwrap(),
             user: var("PICACHO_LDAP_USER"),
             password: var("PICACHO_LDAP_PASSWORD"),
             admin: (
@@ -350,11 +351,11 @@ fn a_real_directory_is_listened_to() {
         &["Ana Silva", "Bo Ek", "Cy Twombly"],
     );
     // Quiet for a few whiles, each a question answered beside the search.
-    let quiet = std::thread::spawn({
+    let quiet = crate::sys::thread::spawn({
         let mut other = live.admin();
         let dn = live.dn("ana");
         move || {
-            std::thread::sleep(Duration::from_secs(2));
+            crate::sys::thread::sleep(Duration::from_secs(2));
             other.delete(&dn)
         }
     });

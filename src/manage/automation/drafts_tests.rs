@@ -19,7 +19,7 @@ struct Agent {
 
 impl Agent {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("picacho-drafts-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-drafts-{}", uuid::Uuid::new_v4()));
         let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Arc::new(crate::manage::automation::letting_programs(
             Store::open_with_keys(&dir, keys).unwrap(),
@@ -40,7 +40,7 @@ impl Agent {
 
 impl Drop for Agent {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -432,7 +432,7 @@ fn drafts_need_their_tier() {
             false
         }
     }
-    let dir = std::env::temp_dir().join(format!("picacho-drafts-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-drafts-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let bare = Bare(crate::manage::automation::letting_programs(
         Store::open_with_keys(&dir, keys).unwrap(),
@@ -447,7 +447,7 @@ fn drafts_need_their_tier() {
         Failure::Unavailable
     );
     drop(bare);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -625,22 +625,22 @@ fn a_drafts_files_are_its_own_copies() {
     let agent = Agent::new();
     let ana = account(Provider::Imap, "ana@work.example");
     agent.store().save_account(&ana).unwrap();
-    let outside = std::env::temp_dir().join(format!("picacho-agent-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&outside).unwrap();
+    let outside = crate::sys::temp_dir().join(format!("picacho-agent-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&outside).unwrap();
     let (notes, slides) = (outside.join("notes.txt"), outside.join("slides.pdf"));
-    std::fs::write(&notes, b"notes").unwrap();
-    std::fs::write(&slides, b"%PDF").unwrap();
+    crate::sys::fs::write(&notes, b"notes").unwrap();
+    crate::sys::fs::write(&slides, b"%PDF").unwrap();
     let draft = created(agent.ask(Request::DraftCreate(DraftCreate {
         attachments: vec![notes.clone()],
         ..DraftCreate::default()
     })));
     assert_eq!(draft.attachments, ["notes.txt"]);
     // The program's file may go: the draft keeps its copy.
-    std::fs::remove_file(&notes).unwrap();
+    crate::sys::fs::remove_file(&notes).unwrap();
     let saved = agent.store().draft(&draft.id).unwrap().unwrap();
     let first = saved.attachments[0].clone();
     assert!(first.starts_with(&agent.store().path), "{first:?}");
-    assert_eq!(std::fs::read(&first).unwrap(), b"notes");
+    assert_eq!(crate::sys::fs::read(&first).unwrap(), b"notes");
     // Replaced: the new file copied, the old copy gone.
     let changed = created(agent.ask(Request::DraftUpdate(DraftUpdate {
         id: draft.id.clone(),
@@ -657,7 +657,7 @@ fn a_drafts_files_are_its_own_copies() {
         id: draft.id.clone(),
     }));
     assert!(!folder.exists());
-    let _ = std::fs::remove_dir_all(&outside);
+    let _ = crate::sys::fs::remove_dir_all(&outside);
 }
 
 #[test]

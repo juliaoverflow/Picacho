@@ -29,7 +29,7 @@ const AUDIT_EVERY: i64 = 86_400;
 const ASK_KT_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// When each account was last asked whether its audit is due, by id.
-static ASKED: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
+static ASKED: Mutex<Vec<(String, web_time::Instant)>> = Mutex::new(Vec::new());
 
 /// What Settings shows of a Proton account's security.
 #[derive(Clone, Debug, Default)]
@@ -302,7 +302,7 @@ impl Backend {
                 return;
             }
             asked.retain(|(id, _)| *id != a.id);
-            asked.push((a.id.clone(), std::time::Instant::now()));
+            asked.push((a.id.clone(), web_time::Instant::now()));
         }
         if !crate::sync::proton::kt::data_current(now)
             || !self.with_proton(a, |s| s.kt_on()).unwrap_or(false)

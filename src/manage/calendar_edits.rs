@@ -581,7 +581,7 @@ impl Backend {
         }
         let (done, wait) = std::sync::mpsc::channel();
         let backend = self.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-unlock".into())
             .spawn(move || {
                 for (key, held) in held {

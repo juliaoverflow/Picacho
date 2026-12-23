@@ -23,11 +23,11 @@ impl KeyFile {
     /// The file at `path`, `None` where it can't be read or is too large
     /// to be one.
     pub(super) fn read(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
+        let meta = crate::sys::fs::metadata(path).ok()?;
         if !meta.is_file() || meta.len() > MAX_FILE {
             return None;
         }
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = crate::sys::fs::read(path).ok()?;
         Some(Self::parse(&String::from_utf8_lossy(&bytes)))
     }
 

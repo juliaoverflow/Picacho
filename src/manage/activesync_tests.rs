@@ -179,7 +179,7 @@ fn an_exchange_server_without_ews_is_reached_through_activesync() -> Result<()> 
         assert_eq!(f.eas.acknowledged, ["1"]);
     }
     drop(b);
-    let _ = std::fs::remove_file(path);
+    let _ = crate::sys::fs::remove_file(path);
     Ok(())
 }
 
@@ -204,6 +204,6 @@ fn an_exchange_account_with_ews_keeps_ews() -> Result<()> {
     assert!(b.check_ews(&mut other, &wrong).is_err());
     assert!(!other.activesync());
     drop(b);
-    let _ = std::fs::remove_file(path);
+    let _ = crate::sys::fs::remove_file(path);
     Ok(())
 }

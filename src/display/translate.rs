@@ -1511,11 +1511,11 @@ fn install_models(
         let step = AtomicU64::new(0);
         let finished = std::sync::atomic::AtomicBool::new(false);
         // Progress across every model, read while each downloads.
-        std::thread::scope(|s| -> anyhow::Result<()> {
+        crate::sys::thread::scope(|s| -> anyhow::Result<()> {
             s.spawn(|| {
                 while !finished.load(Ordering::Relaxed) {
                     received.store(done + step.load(Ordering::Relaxed), Ordering::Relaxed);
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    crate::sys::thread::sleep(std::time::Duration::from_millis(100));
                 }
             });
             let installed = model.install(store, &step);

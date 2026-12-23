@@ -110,8 +110,8 @@ fn turning_off_keeps_the_model_summaries_use(cx: &mut TestAppContext) {
     turn_on(&view, cx);
     act(&view, Action::Summary(SummaryAction::SetOn(true)), cx);
     let path = local_ai::models_dir(&store).join(local_ai::SUMMARIES.file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"GGUF").unwrap();
+    crate::sys::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::sys::fs::write(&path, b"GGUF").unwrap();
     act(&view, Action::Writing(WritingAction::SetOn(false)), cx);
     assert!(path.exists(), "summaries still use it");
     act(&view, Action::Writing(WritingAction::SetOn(true)), cx);

@@ -5,7 +5,7 @@ fn check(contents: &[u8], signed: &[u8]) -> Signed {
 }
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
+    crate::sys::fs::read(format!(
         "{}/tests/fixtures/esign/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))

@@ -159,8 +159,8 @@ fn off_runtime<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     if tokio::runtime::Handle::try_current().is_err() {
         return work();
     }
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
+    crate::sys::thread::scope(|scope| {
+        crate::sys::thread::Builder::new()
             .name("proton-push-keychain".into())
             .spawn_scoped(scope, work)
             .expect("start a keychain thread")
@@ -740,7 +740,7 @@ mod tests {
     /// looked for in the keychain again.
     #[test]
     fn handled_pushes_are_kept_outside_the_keychain() {
-        let path = std::env::temp_dir().join(format!("picacho-push-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-push-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(crate::manage::store::Store::open(&path).unwrap());
         let _ = CACHE.set(store.clone());
         let store = Keychain::cache().unwrap();
@@ -778,7 +778,7 @@ mod tests {
         );
         store.flush();
         drop(store);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
     }
 
     #[test]

@@ -152,7 +152,7 @@ pub(super) struct LocalView {
     watch_starting: Option<std::path::PathBuf>,
     watch_loop: bool,
     /// When the tree was last polled, and whether a poll runs.
-    polled: std::time::Instant,
+    polled: web_time::Instant,
     polling: bool,
     /// The preview's HTML, and whether it's shown (`None`: as Settings →
     /// Reading says) and its remote content allowed (for this message).
@@ -195,7 +195,7 @@ impl LocalView {
             watch: None,
             watch_starting: None,
             watch_loop: false,
-            polled: std::time::Instant::now(),
+            polled: web_time::Instant::now(),
             polling: false,
             html: cx.new(HtmlView::new),
             html_choice: None,
@@ -811,7 +811,7 @@ impl MailApp {
                 }
                 view.watch_starting = None;
                 view.watch = Some(Arc::new(watch));
-                view.polled = std::time::Instant::now();
+                view.polled = web_time::Instant::now();
                 if !view.watch_loop {
                     view.watch_loop = true;
                     cx.spawn(async move |this, cx| {
@@ -854,7 +854,7 @@ impl MailApp {
         }
         if !self.local_view.polling && self.local_view.polled.elapsed() >= watch.poll_every() {
             self.local_view.polling = true;
-            self.local_view.polled = std::time::Instant::now();
+            self.local_view.polled = web_time::Instant::now();
             let polled = cx.background_executor().spawn(async move { watch.poll() });
             cx.spawn(async move |this, cx| {
                 polled.await;
@@ -1502,7 +1502,7 @@ impl MailApp {
                 cx,
                 move |b| {
                     let raw = b.local_source(&folder, &unique)?;
-                    std::fs::write(target.path(), raw)?;
+                    crate::sys::fs::write(target.path(), raw)?;
                     target.commit()?;
                     Ok(target.shown())
                 },
@@ -1620,7 +1620,7 @@ impl MailApp {
                 cx,
                 move |b| {
                     let bytes = b.local_attachment(&folder, &unique, part)?;
-                    std::fs::write(target.path(), bytes)?;
+                    crate::sys::fs::write(target.path(), bytes)?;
                     crate::manage::backend::opened::mark_from_internet(target.path());
                     target.commit()?;
                     Ok(target.shown())

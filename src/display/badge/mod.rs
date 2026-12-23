@@ -149,7 +149,7 @@ pub(crate) fn refresh(store: &Arc<Store>) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn start(store: &Arc<Store>) {
     let store = store.clone();
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-badge-start".into())
         .spawn(move || {
             let Some(snapshot) = crate::manage::widgets::read_cached(&store.path) else {
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn the_preference_is_on_unless_turned_off() {
-        let dir = std::env::temp_dir().join(format!("picacho-badge-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-badge-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir).unwrap();
         assert!(enabled(&store));
         store.set_preference_soon(PREFERENCE, "false");
@@ -305,6 +305,6 @@ mod tests {
         store.set_preference_soon(PREFERENCE, "true");
         assert!(enabled(&store));
         drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 }

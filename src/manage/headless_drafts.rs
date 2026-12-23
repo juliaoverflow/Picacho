@@ -138,8 +138,8 @@ impl Backend {
                 }
             })?;
         let dir = self.draft_files(id);
-        std::fs::create_dir_all(&dir)?;
-        let mut used: std::collections::HashSet<String> = std::fs::read_dir(&dir)?
+        crate::sys::fs::create_dir_all(&dir)?;
+        let mut used: std::collections::HashSet<String> = crate::sys::fs::read_dir(&dir)?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().to_lowercase())
             .collect();
@@ -153,7 +153,7 @@ impl Backend {
             let target = dir.join(distinct_name(&name, &mut used));
             if let Err(e) = crate::manage::sealed_files::copy_file_into(file, &target, found.size) {
                 for made in &kept {
-                    let _ = std::fs::remove_file(made);
+                    let _ = crate::sys::fs::remove_file(made);
                 }
                 return Err(e.context(t!("manage-headless-drafts-couldnt-attach", name = name)));
             }
@@ -173,17 +173,17 @@ impl Backend {
             // Unknown: nothing is removed.
             Err(_) => return,
         };
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(&dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             if !attached.iter().any(|a| a == &path) {
-                let _ = std::fs::remove_file(&path);
+                let _ = crate::sys::fs::remove_file(&path);
             }
         }
         // Gone when empty.
-        let _ = std::fs::remove_dir(&dir);
+        let _ = crate::sys::fs::remove_dir(&dir);
     }
 
     /// Starts `draft` as the window's Reply (Reply All with

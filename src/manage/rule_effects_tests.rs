@@ -174,7 +174,7 @@ fn arriving_mail_is_forwarded_redirected_and_answered_once() -> Result<()> {
     // The server's changes still happen.
     assert!(b.store.message(&m.id)?.unwrap().starred);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -221,7 +221,7 @@ fn rules_dont_answer_or_resend_the_accounts_own_automatic_mail() -> Result<()> {
     assert!(seen.transactions[0].rcpt[0].contains("qa@example.com"));
     assert!(seen.transactions[0].text().contains("Invoice 2"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -254,7 +254,7 @@ fn delete_forever_removes_without_trash() -> Result<()> {
     assert!(b.store.message(&keep.id)?.is_some());
     fixture.finish();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -322,6 +322,6 @@ fn after_sending_rules_see_the_message_as_sent() -> Result<()> {
     assert!(starred[0].to.contains("cy@client.example"));
     assert!(!b.store.has_pending_sent(&a.id)?);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

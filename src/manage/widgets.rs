@@ -1349,7 +1349,7 @@ pub fn filtered_trips<'a>(
 /// the current `SCHEMA_VERSION`.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub fn read_cached(dir: &Path) -> Option<Snapshot> {
-    let bytes = std::fs::read(dir.join(SNAPSHOT_FILE)).ok()?;
+    let bytes = crate::sys::fs::read(dir.join(SNAPSHOT_FILE)).ok()?;
     let snap: Snapshot = serde_json::from_slice(&bytes).ok()?;
     (snap.version >= SCHEMA_VERSION).then_some(snap)
 }
@@ -1571,13 +1571,13 @@ fn content_digest(snapshot: &Snapshot, local_day: i32) -> [u8; 32] {
 /// interfere with each other and unchanged refreshes stay cheap.
 static LAST_PUBLISHED: Mutex<Option<HashMap<PathBuf, [u8; 32]>>> = Mutex::new(None);
 /// Live desktop widget windows subscribed to snapshot updates.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 static SUBSCRIBERS: Mutex<Vec<futures::channel::mpsc::UnboundedSender<Snapshot>>> =
     Mutex::new(Vec::new());
 
 /// Subscribes to newly published widget snapshots (used by the desktop widget
 /// window to refresh live).
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn subscribe() -> futures::channel::mpsc::UnboundedReceiver<Snapshot> {
     let (tx, rx) = futures::channel::mpsc::unbounded();
     SUBSCRIBERS
@@ -1721,12 +1721,12 @@ fn reload_macos_widgets() {
 
 /// Atomically writes `json` to `dir/widget-snapshot.json` (`0600` on Unix).
 pub fn write_snapshot_file(dir: &Path, json: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
+    crate::sys::fs::create_dir_all(dir)?;
     let target = dir.join(SNAPSHOT_FILE);
     let partial = dir.join(format!("{SNAPSHOT_FILE}.partial"));
     {
         use std::io::Write as _;
-        let mut opts = std::fs::OpenOptions::new();
+        let mut opts = crate::sys::fs::OpenOptions::new();
         opts.create(true).write(true).truncate(true);
         #[cfg(unix)]
         {
@@ -1741,7 +1741,7 @@ pub fn write_snapshot_file(dir: &Path, json: &[u8]) -> std::io::Result<PathBuf> 
         file.write_all(json)?;
         file.sync_all()?;
     }
-    std::fs::rename(&partial, &target)?;
+    crate::sys::fs::rename(&partial, &target)?;
     Ok(target)
 }
 
@@ -1804,7 +1804,7 @@ fn publish_inner(store: &Store, force: bool) -> bool {
     #[cfg(target_os = "macos")]
     publish_macos(json.as_bytes());
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     {
         let mut subs = SUBSCRIBERS.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain(|tx| tx.unbounded_send(snap.clone()).is_ok());
@@ -1836,13 +1836,13 @@ pub fn publish_soon(store: Arc<Store>) {
         map.insert(store.path.clone(), false);
     }
     let path = store.path.clone();
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("picacho-widgets".into())
         .spawn(move || {
             // Scanning every account's mail at launch: after the window.
             crate::manage::memory::lower_priority();
             loop {
-                std::thread::sleep(PUBLISH_DELAY);
+                crate::sys::thread::sleep(PUBLISH_DELAY);
                 publish(&store);
                 let mut guard = SCHEDULED.lock().unwrap_or_else(|e| e.into_inner());
                 let map = guard.get_or_insert_with(HashMap::new);
@@ -1870,7 +1870,8 @@ mod redact_tests {
     /// redacted, unless asked otherwise; hiding mail outside Picacho wins.
     #[test]
     fn an_encrypted_database_keeps_mail_out_of_widgets() {
-        let dir = std::env::temp_dir().join(format!("widgets-encrypted-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::sys::temp_dir().join(format!("widgets-encrypted-{}", uuid::Uuid::new_v4()));
         let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Store::open_with_keys(&dir, keys).unwrap();
         assert!(!redacts(&store));
@@ -1881,7 +1882,7 @@ mod redact_tests {
         crate::manage::applock::set_hides_contents(&store, true).unwrap();
         assert!(redacts(&store));
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1950,7 +1951,7 @@ mod tests {
     use crate::manage::model::{Provider, demo_mail};
 
     fn temp_store() -> (Arc<Store>, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("picacho-widgets-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-widgets-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Store::open(&dir).unwrap());
         (store, dir)
     }
@@ -2138,7 +2139,7 @@ mod tests {
         assert_eq!(unread_only[0].id, "work:inbox:1");
 
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// A widget set to a quiet account, or to its unread mail alone, has
@@ -2196,7 +2197,7 @@ mod tests {
             "sorted newest first"
         );
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2269,7 +2270,7 @@ mod tests {
         assert_eq!(inbox_unread(&store), 3);
         assert!(!snap.workspaces[0].on);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2354,7 +2355,7 @@ mod tests {
         assert_eq!(snap.events[1].start, now + 3600 + 86_400);
 
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2363,7 +2364,8 @@ mod tests {
         assert!(publish(&store), "first publish writes snapshot");
         let file = dir.join(SNAPSHOT_FILE);
         assert!(file.is_file());
-        let parsed: Snapshot = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let parsed: Snapshot =
+            serde_json::from_slice(&crate::sys::fs::read(&file).unwrap()).unwrap();
         assert_eq!(parsed.version, SCHEMA_VERSION);
         assert!(
             !publish(&store),
@@ -2373,11 +2375,12 @@ mod tests {
 
         store.set_preference("accent", "purple").unwrap();
         assert!(publish(&store), "accent change triggers publish");
-        let updated: Snapshot = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let updated: Snapshot =
+            serde_json::from_slice(&crate::sys::fs::read(&file).unwrap()).unwrap();
         assert_eq!(updated.accent_key, "purple");
 
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2517,7 +2520,7 @@ mod tests {
         assert_eq!(snap2.receipts[0].merchant, "Coffee 7");
 
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2587,7 +2590,7 @@ mod tests {
         assert!(snap.trips.is_empty());
         assert_eq!(snap.trip_total(None), 0);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// A background check that changes nothing parcels or receipts look at
@@ -2662,7 +2665,7 @@ mod tests {
         assert_eq!(fewer.packages.len(), 3);
 
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2803,6 +2806,6 @@ mod tests {
         assert_eq!(cached.packages.len(), 14);
 
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

@@ -832,8 +832,8 @@ fn action_items_fall_back_to_the_rules_when_the_model_cant_read(cx: &mut TestApp
         .set_preference(local_ai::ENABLED_PREFERENCE, "true")
         .unwrap();
     let dir = local_ai::models_dir(&store);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(local_ai::SUMMARIES.file), b"not the model").unwrap();
+    crate::sys::fs::create_dir_all(&dir).unwrap();
+    crate::sys::fs::write(dir.join(local_ai::SUMMARIES.file), b"not the model").unwrap();
     assert!(crate::manage::action_items::model::available(&store));
     let (view, cx) = open(store, cx);
     act(

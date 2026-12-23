@@ -357,7 +357,7 @@ fn mail_from_before_a_renewal_doesnt_override_the_new_certificate() {
     let mut raw = b"From: ana@example.org\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n".to_vec();
     raw.extend(multipart_signed(content, &signature, "sha-256"));
     // Certificates count time in seconds.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::sys::thread::sleep(std::time::Duration::from_millis(1100));
     let new = certificate(&gcm_first());
 
     let mut bo = others(&[&new]);

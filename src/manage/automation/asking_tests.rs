@@ -15,7 +15,7 @@ struct Agent {
 
 impl Agent {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("picacho-asking-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-asking-{}", uuid::Uuid::new_v4()));
         let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Arc::new(crate::manage::automation::letting_programs(
             Store::open_with_keys(&dir, keys).unwrap(),
@@ -87,7 +87,7 @@ impl Agent {
 
 impl Drop for Agent {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -114,10 +114,10 @@ impl Host for Agent {
 
 /// A model server on loopback answering one request with `content`; what
 /// it was sent comes back through the handle.
-fn model_server(content: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+fn model_server(content: &'static str) -> (u16, crate::sys::thread::JoinHandle<String>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(10)))

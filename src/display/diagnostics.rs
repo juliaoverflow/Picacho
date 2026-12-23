@@ -113,7 +113,7 @@ impl DevUi {
 /// A log's last `LOG_LINES` lines, if there's a log.
 fn tail(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = crate::sys::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let start = len.saturating_sub(LOG_TAIL_BYTES);
     file.seek(SeekFrom::Start(start)).ok()?;
@@ -243,7 +243,7 @@ impl MailApp {
                 );
             }
             DevAction::OpenFolder(dir) => {
-                let opened = std::fs::create_dir_all(&dir)
+                let opened = crate::sys::fs::create_dir_all(&dir)
                     .map_err(anyhow::Error::from)
                     .and_then(|()| open::that_detached(&dir).map_err(anyhow::Error::from));
                 if let Err(e) = opened {
@@ -620,17 +620,17 @@ mod tests {
 
     #[test]
     fn a_logs_tail_is_its_last_lines() {
-        let dir = std::env::temp_dir().join(format!("picacho-tail-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-tail-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("picacho.log");
         let text: String = (0..100).map(|i| format!("line {i}\n")).collect();
-        std::fs::write(&path, text).unwrap();
+        crate::sys::fs::write(&path, text).unwrap();
         let tail = tail(&path).unwrap();
         assert_eq!(tail.lines().count(), LOG_LINES);
         assert!(tail.starts_with("line 60"));
         assert!(tail.ends_with("line 99"));
         assert_eq!(super::tail(&dir.join("missing.log")), None);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

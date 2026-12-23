@@ -75,7 +75,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Preference: when digests are written, as a JSON list of `Schedule`s.
 pub const SCHEDULE_PREFERENCE: &str = "summarize_digest_schedule";
@@ -1195,8 +1196,8 @@ fn with_deadline<R>(
     };
     let flag = AtomicBool::new(false);
     let done = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let watcher = std::thread::Builder::new()
+    crate::sys::thread::scope(|scope| {
+        let watcher = crate::sys::thread::Builder::new()
             .name("picacho-digest-clock".into())
             .spawn_scoped(scope, || {
                 while !done.load(Ordering::Acquire) {
@@ -1204,7 +1205,7 @@ fn with_deadline<R>(
                         flag.store(true, Ordering::Relaxed);
                         return;
                     }
-                    std::thread::park_timeout(Duration::from_millis(50));
+                    crate::sys::thread::park_timeout(Duration::from_millis(50));
                 }
             });
         let watcher = match watcher {

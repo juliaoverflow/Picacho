@@ -424,7 +424,7 @@ impl MailApp {
             this.task(
                 cx,
                 move |_| {
-                    std::fs::write(target.path(), &bytes)?;
+                    crate::sys::fs::write(target.path(), &bytes)?;
                     crate::manage::backend::opened::mark_from_internet(target.path());
                     target.commit()?;
                     Ok(())

@@ -56,7 +56,7 @@ fn start(capability: &str) -> Result<(Server, serde_json::Value)> {
 #[ignore = "requires local Dovecot 2.4, Python 3, OpenSSL and loopback sockets"]
 fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
     let (_server, config) = start("")?;
-    let cert = std::fs::read(
+    let cert = crate::sys::fs::read(
         config["certificate"]
             .as_str()
             .context("Missing test certificate")?,
@@ -116,7 +116,7 @@ fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
     assert_eq!(b.sync(&a, Folder::Archive, 300)?.len(), 1);
     assert_eq!(observe(&config)?["imap"].as_array().unwrap().len(), 2);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -129,7 +129,7 @@ fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
 fn dovecot_matches_without_its_extensions() -> Result<()> {
     for capability in ["IMAP4rev1", ""] {
         let (_server, config) = start(capability)?;
-        let cert = std::fs::read(config["certificate"].as_str().context("certificate")?)?;
+        let cert = crate::sys::fs::read(config["certificate"].as_str().context("certificate")?)?;
         let account = |a: &mut Account| a.incoming_port = config["imap"].as_u64().unwrap() as u16;
         let (b, mut a, path) = protocol_tests::backend(&cert)?;
         account(&mut a);
@@ -218,12 +218,12 @@ fn dovecot_matches_without_its_extensions() -> Result<()> {
         // A watch, stopped while it waits.
         let b = Arc::new(b);
         b.watch_inbox(&a, |_| {});
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        crate::sys::thread::sleep(std::time::Duration::from_millis(500));
         b.stop_watching(&a.id);
         b.disconnect(&a.id);
         other.disconnect(&o.id);
-        std::fs::remove_dir_all(path)?;
-        std::fs::remove_dir_all(other_path)?;
+        crate::sys::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(other_path)?;
     }
     Ok(())
 }

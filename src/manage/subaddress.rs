@@ -619,7 +619,7 @@ mod tests {
     /// and drafts without a tag, are as they were.
     #[test]
     fn refused_plus_addresses_are_said_and_noted() -> anyhow::Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = crate::manage::store::Store::open(&p)?;
         let a = account();
         let tagged = Draft {
@@ -688,7 +688,7 @@ mod tests {
         store.set_preference(REFUSED_PREFERENCE, "{not json")?;
         assert!(refused_addresses(&store).is_empty());
         drop(store);
-        let _ = std::fs::remove_dir_all(&p);
+        let _ = crate::sys::fs::remove_dir_all(&p);
         Ok(())
     }
 

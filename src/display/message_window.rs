@@ -1276,10 +1276,10 @@ fn read_email_file(path: &std::path::Path) -> anyhow::Result<Mail> {
     // Only a regular file: opening a FIFO or a device named .eml would wait
     // (or read) forever. Checked again on the file opened.
     anyhow::ensure!(
-        std::fs::metadata(path)?.is_file(),
+        crate::sys::fs::metadata(path)?.is_file(),
         t!("message-window-not-an-email-file")
     );
-    let file = std::fs::File::open(path)?;
+    let file = crate::sys::fs::File::open(path)?;
     let limit = if named_msg {
         MAX_MSG_FILE
     } else {
@@ -1352,32 +1352,32 @@ mod tests {
     /// within it opens.
     #[test]
     fn email_files_are_refused_by_size_before_being_read() -> anyhow::Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-eml-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-eml-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let huge = dir.join("huge.eml");
-        std::fs::File::create(&huge)?.set_len(MAX_EMAIL_FILE + 1)?;
+        crate::sys::fs::File::create(&huge)?.set_len(MAX_EMAIL_FILE + 1)?;
         let err = read_email_file(&huge).unwrap_err();
         assert_eq!(err.to_string(), t!("message-window-the-file-is-too-large"));
         let msg = dir.join("large.msg");
-        std::fs::File::create(&msg)?.set_len(MAX_MSG_FILE + 1)?;
+        crate::sys::fs::File::create(&msg)?.set_len(MAX_MSG_FILE + 1)?;
         assert_eq!(
             read_email_file(&msg).unwrap_err().to_string(),
             t!("message-window-the-file-is-too-large")
         );
         let small = dir.join("small.eml");
-        std::fs::write(
+        crate::sys::fs::write(
             &small,
             b"From: ana@example.com\r\nSubject: Hello\r\n\r\nHi\r\n",
         )?;
         assert_eq!(read_email_file(&small)?.subject, "Hello");
         // A folder named like an email file isn't one.
         let folder = dir.join("folder.eml");
-        std::fs::create_dir_all(&folder)?;
+        crate::sys::fs::create_dir_all(&folder)?;
         assert_eq!(
             read_email_file(&folder).unwrap_err().to_string(),
             t!("message-window-not-an-email-file")
         );
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

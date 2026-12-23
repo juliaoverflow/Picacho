@@ -547,7 +547,7 @@ pub struct Session {
     /// over HTTP/1.1 (`SOCKET_*`).
     socket_way: std::sync::atomic::AtomicU8,
     /// Until when requests go over HTTP, after the WebSocket failed.
-    socket_rest_until: Mutex<Option<std::time::Instant>>,
+    socket_rest_until: Mutex<Option<web_time::Instant>>,
     /// The next request's id over the WebSocket (RFC 8887 §4.3.1).
     next_request: std::sync::atomic::AtomicU64,
     /// The session reads a mail account (`account_id`); without, it is a
@@ -1948,7 +1948,7 @@ impl Session {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             match *rest {
-                Some(until) if std::time::Instant::now() < until => return None,
+                Some(until) if web_time::Instant::now() < until => return None,
                 Some(_) => *rest = None,
                 None => {}
             }
@@ -2085,7 +2085,7 @@ impl Session {
         *self
             .socket_rest_until
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + SOCKET_REST);
+            .unwrap_or_else(|e| e.into_inner()) = Some(web_time::Instant::now() + SOCKET_REST);
     }
     /// The `Authorization` header's value, for connections made outside
     /// `http` (the WebSockets).
@@ -5052,7 +5052,7 @@ impl<'a> Watched<'a> {
         silence: Duration,
     ) -> Self {
         let (tx, chunks) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let mut buf = vec![0; 8192];
             // Ends with the body, or once nobody reads (the receiver gone);
             // a dead connection's read ends at the request's own timeout.
@@ -5075,7 +5075,7 @@ impl std::io::Read for Watched<'_> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         use std::sync::mpsc::RecvTimeoutError;
         if self.at >= self.pending.len() {
-            let since = std::time::Instant::now();
+            let since = web_time::Instant::now();
             loop {
                 if self.stop.load(std::sync::atomic::Ordering::Acquire) {
                     return Ok(0);
@@ -5495,9 +5495,9 @@ impl Session {
         }
         // Followed anew now and then, as `listen_for`'s callers expect it
         // to end.
-        let until = std::time::Instant::now() + Duration::from_secs(10 * 60);
+        let until = web_time::Instant::now() + Duration::from_secs(10 * 60);
         let result = (|| -> Result<()> {
-            while std::time::Instant::now() < until && !stop.load(Ordering::Acquire) {
+            while web_time::Instant::now() < until && !stop.load(Ordering::Acquire) {
                 let text = match pushed.recv_timeout(Duration::from_secs(1)) {
                     Ok(text) => text,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -5626,7 +5626,7 @@ fn bounded_parallel<T: Sync, R: Send>(
     }
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
-    std::thread::scope(|scope| {
+    crate::sys::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
@@ -6550,7 +6550,7 @@ mod tests {
         let out = bounded_parallel(&items, 3, |n| {
             let now = running.fetch_add(1, Ordering::SeqCst) + 1;
             most.fetch_max(now, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(2));
+            crate::sys::thread::sleep(Duration::from_millis(2));
             running.fetch_sub(1, Ordering::SeqCst);
             n * 2
         });
@@ -6659,12 +6659,12 @@ mod tests {
         struct Silent;
         impl std::io::Read for Silent {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                std::thread::sleep(Duration::from_secs(60));
+                crate::sys::thread::sleep(Duration::from_secs(60));
                 Ok(0)
             }
         }
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let mut reader = Watched::new(Silent, &stop, Duration::from_millis(1500));
         let e = reader.read(&mut [0; 16]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
@@ -6750,13 +6750,13 @@ mod tests {
         let slots = Slots::new(2);
         let running = AtomicUsize::new(0);
         let most = AtomicUsize::new(0);
-        std::thread::scope(|scope| {
+        crate::sys::thread::scope(|scope| {
             for _ in 0..8 {
                 scope.spawn(|| {
                     let _turn = slots.take();
                     let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                     most.fetch_max(now, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(5));
+                    crate::sys::thread::sleep(Duration::from_millis(5));
                     running.fetch_sub(1, Ordering::SeqCst);
                 });
             }

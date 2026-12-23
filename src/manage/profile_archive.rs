@@ -378,7 +378,7 @@ impl<R: Read> Read for OpenReader<R> {
 /// Whether the file at `path` is a sealed archive (by its first bytes).
 pub fn is_sealed(path: &Path) -> bool {
     let mut magic = [0u8; 16];
-    std::fs::File::open(path)
+    crate::sys::fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut magic))
         .is_ok()
         && &magic == MAGIC
@@ -387,7 +387,7 @@ pub fn is_sealed(path: &Path) -> bool {
 /// Opens the sealed archive at `from` with `passphrase` into the ZIP file
 /// `to` (written whole, then named; never left half-written).
 pub fn open_sealed(from: &Path, to: &Path, passphrase: &str) -> Result<()> {
-    let file = std::io::BufReader::new(std::fs::File::open(from)?);
+    let file = std::io::BufReader::new(crate::sys::fs::File::open(from)?);
     let mut reader = OpenReader::new(file, passphrase)?;
     write_partial(to, |out| {
         std::io::copy(&mut reader, out)?;
@@ -400,10 +400,10 @@ pub fn open_sealed(from: &Path, to: &Path, passphrase: &str) -> Result<()> {
 /// however `write` ends short of that.
 fn write_partial(
     path: &Path,
-    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> Result<()>,
+    write: impl FnOnce(&mut std::io::BufWriter<crate::sys::fs::File>) -> Result<()>,
 ) -> Result<()> {
     let partial = path.with_extension(format!("{}.partial", uuid::Uuid::new_v4().simple()));
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -412,7 +412,7 @@ fn write_partial(
     impl Drop for Partial<'_> {
         fn drop(&mut self) {
             if !self.1 {
-                let _ = std::fs::remove_file(self.0);
+                let _ = crate::sys::fs::remove_file(self.0);
             }
         }
     }
@@ -420,7 +420,7 @@ fn write_partial(
     let mut out = std::io::BufWriter::new(file);
     write(&mut out)?;
     out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-    std::fs::rename(&partial, path)?;
+    crate::sys::fs::rename(&partial, path)?;
     cleanup.1 = true;
     Ok(())
 }
@@ -1145,7 +1145,7 @@ mod tests {
     /// settings, and reads back as a ZIP file; sealed, it opens again.
     #[test]
     fn an_archive_holds_the_whole_profile() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-full-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-full-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         let mut a = Account::new(Provider::Pop3);
         a.id = "a1".into();
@@ -1154,7 +1154,7 @@ mod tests {
         b.store.set_preference("theme", "dark")?;
         let one = b"From: Ana <ana@example.org>\r\nSubject: Kept\r\nDate: Mon, 1 Jan 2024 10:00:00 +0000\r\nMessage-ID: <1@x>\r\n\r\nFrom the archive\r\n";
         let eml = path.join("one.eml");
-        std::fs::write(&eml, one)?;
+        crate::sys::fs::write(&eml, one)?;
         let stop = AtomicBool::new(false);
         let inbox = Mailbox::Standard(Folder::Inbox);
         assert_eq!(
@@ -1194,7 +1194,7 @@ mod tests {
             progress.done.load(Ordering::Relaxed),
             progress.total.load(Ordering::Relaxed)
         );
-        let read = |file: std::fs::File| -> Result<HashMap<String, Vec<u8>>> {
+        let read = |file: crate::sys::fs::File| -> Result<HashMap<String, Vec<u8>>> {
             let mut zip = zip::ZipArchive::new(file)?;
             let mut files = HashMap::new();
             for i in 0..zip.len() {
@@ -1206,7 +1206,7 @@ mod tests {
             }
             Ok(files)
         };
-        let files = read(std::fs::File::open(&out)?)?;
+        let files = read(crate::sys::fs::File::open(&out)?)?;
         let root = files
             .keys()
             .find(|k| k.ends_with("/manifest.json"))
@@ -1261,13 +1261,13 @@ mod tests {
         assert!(summary.sealed);
         assert!(is_sealed(&sealed));
         assert!(!is_sealed(&out));
-        let bytes = std::fs::read(&sealed)?;
+        let bytes = crate::sys::fs::read(&sealed)?;
         assert!(!bytes.windows(16).any(|w| w == b"From the archive"));
         let opened = path.join("opened.zip");
         assert!(open_sealed(&sealed, &opened, "wrong horse!").is_err());
         assert!(!opened.exists());
         open_sealed(&sealed, &opened, "correct horse")?;
-        let files = read(std::fs::File::open(&opened)?)?;
+        let files = read(crate::sys::fs::File::open(&opened)?)?;
         assert!(
             files
                 .keys()
@@ -1289,12 +1289,12 @@ mod tests {
         );
         assert!(!stopped.exists());
         assert!(
-            std::fs::read_dir(&path)?
+            crate::sys::fs::read_dir(&path)?
                 .flatten()
                 .all(|e| !e.file_name().to_string_lossy().ends_with(".partial"))
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 

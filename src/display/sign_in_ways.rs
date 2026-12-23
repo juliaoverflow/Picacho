@@ -271,7 +271,7 @@ fn read_key_file(path: &std::path::Path) -> anyhow::Result<SigningKey> {
     use std::io::Read as _;
     let max = crate::sync::oauth::jose::MAX_KEY_FILE;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    crate::sys::fs::File::open(path)?
         .take(max as u64 + 1)
         .read_to_end(&mut bytes)?;
     let text = zeroize::Zeroizing::new(String::from_utf8(bytes).unwrap_or_default());
@@ -303,14 +303,14 @@ mod tests {
     struct Written(std::path::PathBuf);
     impl Drop for Written {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
     fn written(text: &str) -> (Written, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("picacho-key-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-key-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("key");
-        std::fs::write(&path, text).unwrap();
+        crate::sys::fs::write(&path, text).unwrap();
         (Written(dir), path)
     }
 

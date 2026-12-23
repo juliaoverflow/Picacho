@@ -34,7 +34,7 @@ pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
             let (late, recheck) =
                 std::sync::mpsc::sync_channel::<(crate::manage::organize::Organizing, String)>(1);
             let (backend, account, id) = (fetching.clone(), a.clone(), message.to_owned());
-            let _ = std::thread::Builder::new()
+            let _ = crate::sys::thread::Builder::new()
                 .name("proton-pushed-mail".into())
                 .spawn(move || {
                     let Some(backend) = backend.upgrade() else {
@@ -181,7 +181,7 @@ pub fn plain_backend(store: Arc<Store>) -> Arc<Backend> {
 
 /// Runs the app on this system's own GPUI platform. `instance` answers
 /// later launches of Picacho (see `instance`).
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn run(store: Arc<Store>, instance: Option<super::super::instance::Listener>) {
     // Closing the last window may leave Picacho running in the background;
     // the shell decides, and quits when it doesn't.
@@ -192,7 +192,7 @@ pub fn run(store: Arc<Store>, instance: Option<super::super::instance::Listener>
 
 /// Runs the recovery window (`recovery`) when the store in `path` couldn't
 /// be opened, with `error`; once it opens, Picacho starts as `run` does.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn run_recovery(
     path: std::path::PathBuf,
     error: anyhow::Error,
@@ -227,7 +227,7 @@ pub fn run_recovery(
 /// Runs the Profile Manager (`profiles`) before Picacho starts: once a
 /// profile is chosen, Picacho starts on it as `run` does (or hands it to a
 /// Picacho already running it). `requests` go to the profile started.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn run_profile_manager(registry: crate::manage::profiles::Registry, requests: Vec<String>) {
     let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
     app.on_reopen(|cx| {
@@ -251,7 +251,7 @@ pub fn run_profile_manager(registry: crate::manage::profiles::Registry, requests
 /// app delegate) with `backend`. On iOS this returns once the window is set
 /// up to open; the host app's delegate then opens it
 /// (`gpui_ios_did_finish_launching`).
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 pub fn run_on(app: Application, backend: Arc<Backend>) {
     start(app, move |cx| open_app_window(backend, cx));
 }
@@ -259,7 +259,7 @@ pub fn run_on(app: Application, backend: Arc<Backend>) {
 /// Runs the recovery window (`recovery`) on a phone's platform when its
 /// store couldn't be opened, with `error`. `open` tries again, and on
 /// success gives the backend Picacho then opens with.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 pub fn run_recovery_on(
     app: Application,
     path: std::path::PathBuf,
@@ -282,11 +282,14 @@ pub fn run_recovery_on(
 }
 
 /// Opens a phone's mail window; the app ends with it.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 pub(super) fn open_app_window(backend: Arc<Backend>, cx: &mut App) {
     let opened = open_main_window(backend, cx);
     cx.spawn(async move |_| {
         opened.await.expect("Could not open the mail window");
+        // The page takes its loading screen away.
+        #[cfg(target_family = "wasm")]
+        crate::web::page::ready();
     })
     .detach();
     cx.on_window_closed(|cx, _| {
@@ -317,6 +320,9 @@ pub(super) fn start(app: Application, open: impl FnOnce(&mut App) + 'static) {
     super::super::windows::register_default_app_if_unclaimed();
     let launch = move |cx: &mut gpui::App| {
         gpui_component::init(cx);
+        // The browser's fonts and storage (`web::page`).
+        #[cfg(target_family = "wasm")]
+        crate::web::page::init(cx);
         prompt::install(cx);
         shortcuts::save_base(cx);
         #[cfg(all(feature = "stalls", target_os = "linux"))]
@@ -336,7 +342,7 @@ pub(super) fn start(app: Application, open: impl FnOnce(&mut App) + 'static) {
         // way a changed shortcuts file is bound again, so the two never differ.
         shortcuts::reload(cx);
         // Phones have no shortcuts file to edit.
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
         shortcuts::watch(cx);
         open(cx);
     };
@@ -379,8 +385,12 @@ pub(super) fn open_main_window(
     let window = cx.open_window(
         WindowOptions {
             // A phone's window is the whole screen.
-            window_bounds: (!cfg!(any(target_os = "android", target_os = "ios")))
-                .then_some(WindowBounds::Windowed(bounds)),
+            window_bounds: (!cfg!(any(
+                target_os = "android",
+                target_os = "ios",
+                target_family = "wasm"
+            )))
+            .then_some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(360.), px(320.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Picacho".into()),
@@ -403,13 +413,13 @@ pub(super) fn open_main_window(
                 focus.focus(window, cx);
             }
             let close_view = view.downgrade();
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             window.on_window_should_close(cx, move |window, cx| {
                 close_view
                     .update(cx, |this, cx| this.ask_to_close(window, cx))
                     .unwrap_or(true)
             });
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
             window.on_window_should_close(cx, move |_, cx| {
                 close_view
                     .update(cx, |this, cx| {
@@ -434,6 +444,25 @@ pub(super) fn open_main_window(
             .ok_or_else(|| anyhow::anyhow!("the mail window opened without its view"))?;
         Ok((window.into(), view))
     })
+}
+
+/// The topbar's logo and name: Picacho's, or in a web page the site's
+/// (`picachoHost.brand`), such as Pinal Mail's.
+pub(super) fn brand() -> (&'static str, &'static str) {
+    #[cfg(target_family = "wasm")]
+    {
+        let host = crate::web::page::host();
+        (host.brand_icon.as_str(), host.brand_name.as_str())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    ("brand/picacho.svg", "Picacho")
+}
+/// Room kept at the topbar's trailing end for a web page's own controls.
+pub(super) fn topbar_inset() -> f32 {
+    #[cfg(target_family = "wasm")]
+    return crate::web::page::topbar_inset();
+    #[cfg(not(target_family = "wasm"))]
+    0.
 }
 
 /// The menu bar. On macOS the first menu is the application menu.

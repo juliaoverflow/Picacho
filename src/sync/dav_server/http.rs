@@ -36,7 +36,7 @@ pub trait Gate: Send + Sync + 'static {
 pub struct Server {
     port: u16,
     stop: Option<futures::channel::oneshot::Sender<()>>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<crate::sys::thread::JoinHandle<()>>,
 }
 
 impl Server {
@@ -98,7 +98,7 @@ pub fn serve(port: u16, gate: Arc<dyn Gate>) -> Result<Server> {
         l.set_nonblocking(true)?;
     }
     let (stop, stopped) = futures::channel::oneshot::channel::<()>();
-    let thread = std::thread::Builder::new()
+    let thread = crate::sys::thread::Builder::new()
         .name("dav-server".into())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_multi_thread()

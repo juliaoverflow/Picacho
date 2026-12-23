@@ -904,12 +904,12 @@ impl Backend {
         let files = self.draft_files(&draft.id);
         let ics = files.join("poll.ics");
         let request = vpoll::request(&poll.vpoll(&a.email, &a.name), false);
-        std::fs::create_dir_all(&files)?;
+        crate::sys::fs::create_dir_all(&files)?;
         let sent = crate::manage::sealed_files::write(&ics, request.as_bytes()).and_then(|()| {
             draft.attachments.push(ics.clone());
             self.send(&a, &draft)
         });
-        let _ = std::fs::remove_dir_all(&files);
+        let _ = crate::sys::fs::remove_dir_all(&files);
         sent?;
         let kept = poll.clone();
         self.update_polls(|polls| polls.push(kept))?;

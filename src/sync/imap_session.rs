@@ -789,11 +789,13 @@ mod tests {
     /// A loopback server greeting with PREAUTH that answers IDLE with a
     /// go-ahead, then `during` (if anything) after a moment, and DONE with
     /// OK. Returns the lines it heard.
-    fn idle_server(during: &'static str) -> (u16, Vec<u8>, std::thread::JoinHandle<Vec<String>>) {
+    fn idle_server(
+        during: &'static str,
+    ) -> (u16, Vec<u8>, crate::sys::thread::JoinHandle<Vec<String>>) {
         let (cert, acceptor) = crate::manage::backend::protocol_tests_tls().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(10)))
@@ -822,7 +824,7 @@ mod tests {
                     "IDLE" => {
                         write!(r.get_mut(), "+ idling\r\n").unwrap();
                         if !during.is_empty() {
-                            std::thread::sleep(Duration::from_millis(100));
+                            crate::sys::thread::sleep(Duration::from_millis(100));
                             write!(r.get_mut(), "{during}").unwrap();
                         }
                         idling = Some(tag.to_owned());

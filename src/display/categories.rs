@@ -150,13 +150,13 @@ pub(super) struct Sorting {
     looking: bool,
     /// When rows not held were last all looked through for a whole look
     /// and none was left to take (`sort_in_background`).
-    unheld_done: Option<std::time::Instant>,
+    unheld_done: Option<web_time::Instant>,
     /// What was found in mail before (`Store::looks`) has been read: until
     /// then, nothing is looked at closely again.
     looks_loaded: bool,
     /// The accounts' list revisions when who is known was last read, and
     /// when.
-    known_read: Option<(Vec<u64>, std::time::Instant)>,
+    known_read: Option<(Vec<u64>, web_time::Instant)>,
     known_loading: bool,
     /// Settings → Local AI → Sort the inbox: the inbox category model
     /// sorts too. Its model downloading, how far it has got, and what went
@@ -448,7 +448,7 @@ impl MailApp {
                 if part {
                     this.sorting.wanted = true;
                 } else {
-                    this.sorting.unheld_done = Some(std::time::Instant::now());
+                    this.sorting.unheld_done = Some(web_time::Instant::now());
                 }
                 // What it found changes those messages' verdicts alone.
                 for (id, ..) in &found {
@@ -520,7 +520,7 @@ impl MailApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.sorting.known_loading = false;
-                this.sorting.known_read = Some((revisions, std::time::Instant::now()));
+                this.sorting.known_read = Some((revisions, web_time::Instant::now()));
                 if *this.sorting.sorter.known != known {
                     this.sorting.sorter_mut().known = Arc::new(known);
                     this.filter(cx);

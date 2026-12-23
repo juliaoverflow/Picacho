@@ -495,7 +495,7 @@ mod tests {
     use super::*;
 
     fn store() -> (Store, PathBuf) {
-        let path = std::env::temp_dir().join(format!("picacho-pins-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-pins-{}", uuid::Uuid::new_v4()));
         (Store::open(&path).unwrap(), path)
     }
     fn row(id: &str, remote: &str, message_id: &str) -> Mail {
@@ -539,7 +539,7 @@ mod tests {
         s.set_local_pins(&[on_server], false)?;
         assert!(s.local_pins()?.is_empty());
         drop(s);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 
@@ -562,7 +562,7 @@ mod tests {
             Some(&Mailbox::Remote("Newer".into()).key())
         );
         drop(s);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 
@@ -589,7 +589,7 @@ mod tests {
         assert!(s.message("a:INBOX:1:1")?.is_some());
         assert!(s.message("a:INBOX:1:2")?.is_none());
         drop(s);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 
@@ -611,7 +611,7 @@ mod tests {
         // Again: nothing more.
         assert_eq!(s.adopt_legacy_pins(&keys, 3)?, 0);
         drop(s);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 
@@ -648,7 +648,7 @@ mod tests {
         assert!(s.thread_override_rows()?.is_empty(), "rolled back");
         s.remove_account("a")?;
         drop(s);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 }

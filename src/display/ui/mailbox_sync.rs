@@ -139,8 +139,7 @@ impl MailApp {
         }
         let inbox = mailbox == Mailbox::Standard(Folder::Inbox);
         if inbox {
-            self.last_check
-                .insert(id.clone(), std::time::Instant::now());
+            self.last_check.insert(id.clone(), web_time::Instant::now());
         }
         let visible = self.lists_mailbox(&id, &key);
         if visible {

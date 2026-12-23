@@ -691,7 +691,7 @@ impl Session {
             if read.is_some_and(|at| at.elapsed() < READ_LOGS_EVERY) {
                 return Ok(false);
             }
-            *read = Some(std::time::Instant::now());
+            *read = Some(web_time::Instant::now());
         }
         const MAX_FOLLOWED_CALENDARS: usize = 50;
         const MAX_LOG_PAGES: usize = 10;
@@ -713,7 +713,7 @@ impl Session {
                     .take(MAX_FOLLOWED_CALENDARS)
                     .collect();
                 *self.calendars_followed.lock().unwrap() =
-                    Some((std::time::Instant::now(), ids.clone()));
+                    Some((web_time::Instant::now(), ids.clone()));
                 self.calendar_cursors
                     .lock()
                     .unwrap()

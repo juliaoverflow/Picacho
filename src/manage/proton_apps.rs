@@ -101,10 +101,10 @@ impl Backend {
             s.pass_file(vault, item, file)
         })?;
         let partial = to.with_extension("picacho-part");
-        std::fs::write(&partial, &*data)
-            .and_then(|()| std::fs::rename(&partial, to))
+        crate::sys::fs::write(&partial, &*data)
+            .and_then(|()| crate::sys::fs::rename(&partial, to))
             .inspect_err(|_| {
-                let _ = std::fs::remove_file(&partial);
+                let _ = crate::sys::fs::remove_file(&partial);
             })?;
         Ok(())
     }

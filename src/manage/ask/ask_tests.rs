@@ -14,12 +14,12 @@ struct Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 
 fn fixture() -> Fixture {
-    let dir = std::env::temp_dir().join(format!("picacho-ask-e2e-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-ask-e2e-{}", uuid::Uuid::new_v4()));
     let store =
         Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default())).unwrap();
     let b = Backend::new(Arc::new(store));
@@ -55,10 +55,10 @@ fn mail(a: &Account, n: u32, subject: &str, body: &str) -> Mail {
 
 /// A model server on loopback answering one request with `content`
 /// streamed; what it was sent comes back through the handle.
-fn model_server(content: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+fn model_server(content: &'static str) -> (u16, crate::sys::thread::JoinHandle<String>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))

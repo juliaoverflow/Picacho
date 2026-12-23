@@ -5,8 +5,8 @@ use std::prelude::v1::test;
 struct Dir(std::path::PathBuf);
 impl Dir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("picacho-series-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = crate::sys::temp_dir().join(format!("picacho-series-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
     fn path(&self) -> &std::path::Path {
@@ -15,7 +15,7 @@ impl Dir {
 }
 impl Drop for Dir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -298,7 +298,7 @@ fn files_are_read_in_the_order_of_their_names() {
     let dir = Dir::new();
     let write = |name: &str, text: &str| {
         let path = dir.path().join(name);
-        std::fs::write(&path, text).unwrap();
+        crate::sys::fs::write(&path, text).unwrap();
         path
     };
     let second = write(
@@ -343,12 +343,12 @@ fn git_writes_the_series_of_a_range() {
         // No Git here to try it with.
         return;
     }
-    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    crate::sys::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
     git(&["add", "a.txt"]).unwrap();
     git(&["commit", "-qm", "first"]).unwrap();
-    std::fs::write(dir.path().join("a.txt"), "one\ntwo\n").unwrap();
+    crate::sys::fs::write(dir.path().join("a.txt"), "one\ntwo\n").unwrap();
     git(&["commit", "-qam", "a: add two"]).unwrap();
-    std::fs::write(dir.path().join("a.txt"), "one\ntwo  \nthree\n").unwrap();
+    crate::sys::fs::write(dir.path().join("a.txt"), "one\ntwo  \nthree\n").unwrap();
     git(&["commit", "-qam", "a: add three"]).unwrap();
     let text = from_git(dir.path(), "-2").unwrap();
     let parsed = parse(&text).unwrap();

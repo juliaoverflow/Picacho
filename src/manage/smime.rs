@@ -52,6 +52,10 @@ pub use capabilities::learn_capabilities;
 #[cfg(test)]
 use learning::learn;
 pub use learning::learn_from_message;
+pub use token::TokenIdentity;
+/// The certificates kept and what reading a message found: plain data,
+/// which the browser build (without OpenSSL) shares.
+mod types;
 use openssl::cms::{CMSOptions, CmsContentInfo};
 use openssl::pkey::{PKey, Private};
 use openssl::stack::Stack;
@@ -60,8 +64,7 @@ use openssl::x509::{
     X509,
     store::{X509StoreBuilder, X509StoreRef},
 };
-use serde::{Deserialize, Serialize};
-pub use token::TokenIdentity;
+pub use types::*;
 
 #[cfg_attr(test, allow(dead_code))]
 const ENTRY: &str = "smime:certificates";
@@ -77,194 +80,8 @@ pub(crate) fn without_tokens(json: &str) -> Option<String> {
     serde_json::to_string(&certificates).ok()
 }
 
-/// Your identities and others' certificates, as PEM.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Certificates {
-    /// Your own: (certificate chain, private key), each PEM.
-    #[serde(default)]
-    pub own: Vec<(String, String)>,
-    /// Other people's certificates, from signed mail they sent or imported.
-    #[serde(default)]
-    pub others: Vec<String>,
-    /// What the holders of `others` last announced they can decrypt (RFC
-    /// 8551 §2.7.1), from their signed mail.
-    #[serde(default)]
-    pub capabilities: Vec<capabilities::Capabilities>,
-    /// Your identities whose private keys are on PKCS#11 tokens: their
-    /// certificates and where the keys are (`token.rs`). Nothing secret.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tokens: Vec<TokenIdentity>,
-    /// The certificates that issued `others` (PEM), from the signed mail
-    /// they came in: where their revocation lists are found and checked
-    /// (`Backend::smime_revocation`). Never trusted to vouch for anyone: an
-    /// issuer is only taken for a certificate its key signed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub issuers: Vec<String>,
-}
-
 /// The most issuers kept (`Certificates::issuers`).
 const MAX_ISSUERS: usize = 200;
-
-/// One certificate, as Settings lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CertInfo {
-    pub fingerprint: String,
-    pub emails: Vec<String>,
-    pub subject: String,
-    pub issuer: String,
-    /// Unix seconds.
-    pub expires: i64,
-    pub own: bool,
-    /// Its key is on this token (its label), not here.
-    pub token: Option<String>,
-    /// Its key's algorithm ("RSA 2048", "ML-KEM-768"); empty if unknown.
-    pub key: String,
-    pub post_quantum: bool,
-}
-
-/// What S/MIME found when a message was read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Verdict {
-    pub decrypted: bool,
-    /// The message as a whole: see `overall` for how its signers add up.
-    pub signature: Signature,
-    /// Each signature's own result: outer layers first, and within one in
-    /// the order the message lists them.
-    pub signers: Vec<Signer>,
-    /// A certs-only message's certificates (RFC 8551 §3.6), as PEM, for
-    /// importing when asked. They vouch for nothing by being sent.
-    pub certificates: Vec<String>,
-    /// RFC 9788 §4.4.2: the protected From is for another address than the
-    /// outer one, and no valid signer's certificate is for it. As for
-    /// OpenPGP (see `openpgp::from_mismatch`); the outer From stays the one
-    /// shown.
-    pub from_mismatch: Option<crate::manage::openpgp::FromMismatch>,
-    /// The SMIMECapabilities (RFC 8551 §2.5.2) each signer whose signature
-    /// matches announced, for `learn_capabilities`.
-    pub capabilities: Vec<capabilities::Capabilities>,
-    /// Each signer whose signature matches, by its certificate (DER), with
-    /// the certificates the message carried: what revocation is checked
-    /// for, and where (RFC 5280 §4.2.1.13), when the user asks.
-    pub checked: Vec<Vec<u8>>,
-    pub carried: Vec<Vec<u8>>,
-    /// The CRLs the message carried (DER), kept for later checks where
-    /// they are their issuer's and current (RFC 8550 §2.1).
-    pub crls: Vec<Vec<u8>>,
-    /// For a signer whose signature matched, by its certificate (DER), the
-    /// certificate they want mail encrypted to where it isn't theirs (RFC
-    /// 8551 §2.5.3), for `learn_from_message`.
-    pub encryption: Vec<(Vec<u8>, Vec<u8>)>,
-}
-
-impl Verdict {
-    /// The message details' signature line and whether it is all good:
-    /// the signature's own label, with RFC 9788 §4.4.2's From warning
-    /// when there is one (as `openpgp::Verdict::signature_line`).
-    pub fn signature_line(&self) -> Option<(String, bool)> {
-        let signed = (self.signature != Signature::None).then(|| self.signature.label());
-        let good = self.signature.good() && self.from_mismatch.is_none();
-        match (signed, &self.from_mismatch) {
-            (Some(s), Some(w)) => Some((format!("{s}. {}", w.label()), good)),
-            (Some(s), None) => Some((s, good)),
-            (None, Some(w)) => Some((w.label(), good)),
-            (None, None) => None,
-        }
-    }
-}
-
-/// One SignerInfo's result (RFC 5652 §5.3).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Signer {
-    /// The address in the signer's certificate (its subject's name where
-    /// it has none, `holder`), or "an unknown signer" when the message
-    /// doesn't carry it.
-    pub address: String,
-    pub result: SignerResult,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SignerResult {
-    /// The signature matches, by a certificate a trusted authority issued.
-    Good,
-    /// The signature matches; no trusted authority vouches for it.
-    Untrusted,
-    /// The signature matches, but its certificate's key, or the key of an
-    /// authority above it, is RSA or DSA under 2048 bits (RFC 8550 §6).
-    Weak,
-    /// The message doesn't carry the signer's certificate, so the
-    /// signature couldn't be checked.
-    Unverified,
-    /// The signature matches, but a supplied revocation list (RFC 5280
-    /// §5.3.1) lists the certificate.
-    Revoked,
-    /// The signature doesn't match the content, or its certificate isn't
-    /// one for signing mail.
-    Bad,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Signature {
-    #[default]
-    None,
-    /// Signed by this address, with a certificate a trusted authority issued.
-    Good(String),
-    /// The signature matches, but no trusted authority vouches for the certificate.
-    Untrusted(String),
-    /// The signature matches, but a key in its certificate's chain is too
-    /// short to trust (RFC 8550 §6: the user is warned).
-    Weak(String),
-    /// The signature matches, but the certificate isn't for the address the
-    /// message says it is from: someone else signed it.
-    OtherSender(String),
-    /// The signature matches with a certificate for the Sender, not the
-    /// From: `who` sent it for the person shown (RFC 8550 §3). `vouched`
-    /// where a trusted authority vouches for the certificate.
-    OnBehalf { who: String, vouched: bool },
-    /// Signed, but the message doesn't carry the certificate of anyone who
-    /// signed it, so no signature could be checked.
-    Unverified,
-    /// The signature matches, but a revocation list its authority issued
-    /// (RFC 5280 §5) says the certificate was withdrawn.
-    Revoked(String),
-    /// The signature doesn't match: the message was changed, or forged.
-    Bad,
-}
-
-impl Signature {
-    pub fn label(&self) -> String {
-        match self {
-            Self::None => t!("manage-smime-not-signed").into(),
-            Self::Good(who) => t!("manage-smime-signed-by-s-mime", who = who),
-            Self::Untrusted(who) => {
-                t!("manage-smime-signed-by-s-mime-with-a", who = who)
-            }
-            Self::Weak(who) => t!("manage-smime-signed-by-s-mime-weak-key", who = who),
-            Self::OnBehalf { who, vouched: true } => {
-                t!("manage-smime-signed-by-s-mime-on-behalf", who = who)
-            }
-            Self::OnBehalf {
-                who,
-                vouched: false,
-            } => {
-                t!(
-                    "manage-smime-signed-by-s-mime-on-behalf-untrusted",
-                    who = who
-                )
-            }
-            Self::OtherSender(who) => {
-                t!("manage-smime-signed-by-s-mime-who-isnt", who = who)
-            }
-            Self::Revoked(who) => {
-                t!("manage-smime-signed-by-s-mime-whose-certificate", who = who)
-            }
-            Self::Unverified => t!("manage-smime-signed-with-s-mime-by-a").into(),
-            Self::Bad => t!("manage-smime-the-s-mime-signature-doesnt-match").into(),
-        }
-    }
-    pub fn good(&self) -> bool {
-        matches!(self, Self::Good(_))
-    }
-}
 
 /// A certificate's email addresses (`address::of`), in the form they are
 /// compared in (`address_key`).
@@ -1518,7 +1335,7 @@ impl CrlCheck {
     fn cached_store(&self) -> Result<std::sync::Arc<openssl::x509::store::X509Store>> {
         type Key = (
             u64,
-            Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>,
+            Vec<(std::path::PathBuf, u64, Option<web_time::SystemTime>)>,
         );
         type Kept = Option<(Key, std::sync::Arc<openssl::x509::store::X509Store>)>;
         static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
@@ -1528,7 +1345,7 @@ impl CrlCheck {
             .files
             .iter()
             .map(|f| {
-                let meta = std::fs::metadata(f).ok();
+                let meta = crate::sys::fs::metadata(f).ok();
                 (
                     f.clone(),
                     meta.as_ref().map_or(0, |m| m.len()),
@@ -2525,7 +2342,7 @@ pub(crate) mod tests {
     /// The fixtures tests/fixtures/smime/make.sh makes with the openssl CLI.
     fn fixture(name: &str) -> Vec<u8> {
         let path = format!("{}/tests/fixtures/smime/{name}", env!("CARGO_MANIFEST_DIR"));
-        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+        crate::sys::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
     }
 
     /// A fixture identity: its certificate and key, as `import_identity`
@@ -3034,7 +2851,7 @@ pub(crate) mod tests {
             child.stdin.take().unwrap().write_all(input)?;
         }
         let read = |mut pipe: Box<dyn std::io::Read + Send>| {
-            std::thread::spawn(move || {
+            crate::sys::thread::spawn(move || {
                 let mut out = Vec::new();
                 let _ = pipe.read_to_end(&mut out);
                 out
@@ -3042,16 +2859,16 @@ pub(crate) mod tests {
         };
         let stdout = read(Box::new(child.stdout.take().unwrap()));
         let stderr = read(Box::new(child.stderr.take().unwrap()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = web_time::Instant::now() + std::time::Duration::from_secs(30);
         let status = loop {
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            if std::time::Instant::now() > deadline {
+            if web_time::Instant::now() > deadline {
                 let _ = child.kill();
                 break child.wait()?;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::sys::thread::sleep(std::time::Duration::from_millis(20));
         };
         Ok(std::process::Output {
             status,
@@ -3063,10 +2880,10 @@ pub(crate) mod tests {
     /// Runs the `openssl` CLI (`smime` or `cms`) to verify `signed`
     /// against the fixtures' authority, under a deadline.
     fn openssl_cli_verifies(command: &str, signed: &[u8]) -> bool {
-        let dir = std::env::temp_dir().join(format!("picacho-smime-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-smime-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let message = dir.join("signed.eml");
-        std::fs::write(&message, signed).unwrap();
+        crate::sys::fs::write(&message, signed).unwrap();
         let ca = format!("{}/tests/fixtures/smime/ca.pem", env!("CARGO_MANIFEST_DIR"));
         let message = message.to_string_lossy().into_owned();
         let output = openssl_cli(
@@ -3084,7 +2901,7 @@ pub(crate) mod tests {
             ],
             None,
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         output.is_ok_and(|o| o.status.success())
     }
 
@@ -3495,10 +3312,10 @@ pub(crate) mod tests {
     /// certificate and key, under a deadline: what it decrypted, or `None`
     /// where it couldn't.
     fn openssl_cli_decrypts(message: &[u8], who: &str) -> Option<String> {
-        let dir = std::env::temp_dir().join(format!("picacho-smime-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-smime-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("encrypted.eml");
-        std::fs::write(&path, message).unwrap();
+        crate::sys::fs::write(&path, message).unwrap();
         let fixtures = format!("{}/tests/fixtures/smime", env!("CARGO_MANIFEST_DIR"));
         let path = path.to_string_lossy().into_owned();
         let output = openssl_cli(
@@ -3514,7 +3331,7 @@ pub(crate) mod tests {
             ],
             None,
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         let output = output.ok().filter(|o| o.status.success())?;
         Some(String::from_utf8_lossy(&output.stdout).into_owned())
     }

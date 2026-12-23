@@ -702,11 +702,11 @@ mod tests {
         // to Picacho's connection, as the device.
         let spoofer = async_io::block_on(bus.connect()).unwrap();
         let (mut asking, mut answer, _status, cancel) = super::super::test_asking();
-        let spoofing = std::thread::spawn({
+        let spoofing = crate::sys::thread::spawn({
             let seen = seen.clone();
             move || {
                 for _ in 0..15 {
-                    std::thread::sleep(Duration::from_millis(40));
+                    crate::sys::thread::sleep(Duration::from_millis(40));
                     let claimer = seen.lock().unwrap().claimer.clone();
                     let _ = async_io::block_on(spoofer.emit_signal(
                         claimer.as_deref(),
@@ -744,7 +744,7 @@ mod tests {
     #[test]
     #[ignore]
     fn probes_the_system_bus() {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let found = available();
         assert!(started.elapsed() < PROBE_TIMEOUT + Duration::from_secs(1));
         eprintln!("fprintd fingerprint available: {found}");

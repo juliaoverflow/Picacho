@@ -888,7 +888,7 @@ impl MailApp {
         }
         // A hardware keyboard was connected or went away: Settings and
         // the command palette follow (see `hardware_keyboard`).
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
         {
             let mut changes = crate::display::hardware_keyboard::changes();
             cx.spawn(async move |this, cx| {
@@ -1131,7 +1131,7 @@ impl MailApp {
             menu_focus: cx.focus_handle(),
             menu_focus_pending: false,
             pending_link: None,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             widget_window: None,
             modal: None,
             dark,

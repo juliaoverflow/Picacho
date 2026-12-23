@@ -942,7 +942,7 @@ impl Host for NoHost {
 
 #[test]
 fn hello_answers_what_this_picacho_is() {
-    let dir = std::env::temp_dir().join(format!("picacho-hello-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-hello-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let host = NoHost(crate::manage::automation::letting_programs(
         Store::open_with_keys(&dir, keys).unwrap(),
@@ -961,7 +961,7 @@ fn hello_answers_what_this_picacho_is() {
     assert_eq!(hello.protocol, PROTOCOL);
     assert_eq!(hello.capabilities, CAPABILITIES);
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]

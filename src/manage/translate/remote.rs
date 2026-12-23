@@ -6,7 +6,8 @@ use super::{Service, keys};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Pieces sent in one request: DeepL takes 50 texts and 128 KiB a request.
 const BATCH: usize = 50;

@@ -178,7 +178,7 @@ fn reminders_and_contacts_go_to_ios_and_back() {
 }
 
 fn store() -> (std::path::PathBuf, Arc<Backend>) {
-    let path = std::env::temp_dir().join(format!("picacho-ios-bridge-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-ios-bridge-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&path, Arc::new(MemoryKeys::default())).unwrap();
     (path, Arc::new(Backend::new(Arc::new(store))))
 }
@@ -377,7 +377,7 @@ fn a_contacts_copy_goes_both_ways() -> Result<()> {
     }
     b.set_ios_bridge(false)?;
     assert!(b.ios_bridge().chosen.is_empty());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -450,7 +450,7 @@ fn the_contact_provider_pages_contacts_and_tells_what_changed() -> Result<()> {
     b.set_ios_bridge_collection(&book.id, Some(Target::ContactsCopy))?;
     let gone = call(json!({"op": "provider_changes", "generation": now}));
     assert_eq!(gone["deleted"].as_array().unwrap().len(), 2, "{gone}");
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 

@@ -403,7 +403,7 @@ pub fn watch(backend: Arc<Backend>) {
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(move || {
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("android-bridge".into())
             .spawn(move || {
                 // Brought up to date once at start (an update, a restore,
@@ -417,7 +417,7 @@ pub fn watch(backend: Arc<Backend>) {
                     crate::manage::store::journal_revision(),
                 );
                 loop {
-                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    crate::sys::thread::sleep(std::time::Duration::from_secs(20));
                     if !backend.android_bridge().enabled {
                         continue;
                     }

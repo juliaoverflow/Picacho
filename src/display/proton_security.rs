@@ -796,7 +796,7 @@ fn read_key_file(path: &std::path::Path) -> anyhow::Result<String> {
     use std::io::Read as _;
     const MOST: u64 = 256 * 1024;
     let mut text = String::new();
-    std::fs::File::open(path)?
+    crate::sys::fs::File::open(path)?
         .take(MOST + 1)
         .read_to_string(&mut text)
         .map_err(|_| anyhow::anyhow!(t!("sync-proton-security-not-a-private-key")))?;
@@ -820,14 +820,14 @@ mod tests {
 
     #[test]
     fn key_files_are_read_within_bounds() {
-        let dir = std::env::temp_dir().join(format!("picacho-keyfile-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-keyfile-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let small = dir.join("k.asc");
-        std::fs::write(&small, "-----BEGIN PGP PRIVATE KEY BLOCK-----\n").unwrap();
+        crate::sys::fs::write(&small, "-----BEGIN PGP PRIVATE KEY BLOCK-----\n").unwrap();
         assert!(read_key_file(&small).is_ok());
         let big = dir.join("big.asc");
-        std::fs::write(&big, vec![b'a'; 256 * 1024 + 1]).unwrap();
+        crate::sys::fs::write(&big, vec![b'a'; 256 * 1024 + 1]).unwrap();
         assert!(read_key_file(&big).is_err());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

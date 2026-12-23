@@ -211,7 +211,7 @@ pub fn start(store: Arc<Store>, open: fn(String)) {
     STARTED.call_once(move || {
         #[cfg(windows)]
         windows_search::init(&store.path);
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name("system-search".into())
             .spawn(move || work(&store));
         if let Err(e) = started {
@@ -333,7 +333,7 @@ fn run_round(store: &Store) -> Result<()> {
         let waiting = store.system_search_waiting()?;
         set_status(|s| s.waiting = waiting);
         // The cache and the system's indexer get room in between.
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sys::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
 }
@@ -457,13 +457,13 @@ pub fn link_for_file(path: &std::path::Path) -> Option<String> {
     #[cfg(windows)]
     {
         use std::io::Read as _;
-        let folder = std::fs::canonicalize(windows_search::folder()?).ok()?;
-        let path = std::fs::canonicalize(path).ok()?;
+        let folder = crate::sys::fs::canonicalize(windows_search::folder()?).ok()?;
+        let path = crate::sys::fs::canonicalize(path).ok()?;
         if !path.starts_with(&folder) {
             return None;
         }
         let mut head = Vec::new();
-        std::fs::File::open(&path)
+        crate::sys::fs::File::open(&path)
             .ok()?
             .take(16 * 1024)
             .read_to_end(&mut head)
@@ -677,7 +677,7 @@ mod tests {
     #[test]
     fn encrypted_mailboxes_are_kept_out() {
         use crate::manage::model::{Account, Provider};
-        let dir = std::env::temp_dir().join(format!("picacho-kept-out-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-kept-out-{}", uuid::Uuid::new_v4()));
         let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Store::open_with_keys(&dir, keys).unwrap();
         let mut ids = Vec::new();
@@ -695,7 +695,7 @@ mod tests {
         assert!(!kept.contains(&ids[0]));
         assert!(kept.contains(&ids[1]) && kept.contains(&ids[2]), "{kept:?}");
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -792,8 +792,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_search_files_follow_their_messages() -> Result<()> {
-        let store_dir = std::env::temp_dir().join(format!("picacho-ws-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&store_dir)?;
+        let store_dir = crate::sys::temp_dir().join(format!("picacho-ws-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&store_dir)?;
         windows_search::init(&store_dir);
         let folder = windows_search::folder().unwrap().to_owned();
         assert!(
@@ -818,14 +818,14 @@ mod tests {
         assert!(path.is_file());
         assert_eq!(link_for_file(&path).as_deref(), Some(entry().link.as_str()));
         // Dated as the message, for search results' order.
-        let modified = std::fs::metadata(&path)?.modified()?;
+        let modified = crate::sys::fs::metadata(&path)?.modified()?;
         assert_eq!(
-            modified.duration_since(std::time::UNIX_EPOCH)?.as_secs(),
+            modified.duration_since(web_time::UNIX_EPOCH)?.as_secs(),
             1_700_000_000
         );
         // An email file elsewhere opens as itself.
         let elsewhere = store_dir.join("note.eml");
-        std::fs::copy(&path, &elsewhere)?;
+        crate::sys::fs::copy(&path, &elsewhere)?;
         assert_eq!(link_for_file(&elsewhere), None);
         // A new subject is a new name; the old file goes.
         let mut renamed = entry();
@@ -846,7 +846,7 @@ mod tests {
         let _ = windows_search::warning();
         windows_search::clear()?;
         assert!(!folder.exists() && !windows_search::has_leftovers());
-        let _ = std::fs::remove_dir_all(&store_dir);
+        let _ = crate::sys::fs::remove_dir_all(&store_dir);
         Ok(())
     }
 
@@ -871,7 +871,7 @@ mod tests {
     fn the_store_follows_what_the_index_did() -> Result<()> {
         use crate::manage::model::{Folder, Mail};
         let dir =
-            std::env::temp_dir().join(format!("picacho-system-index-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-system-index-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir)?;
         let mail = |id: &str, date: i64| Mail {
             id: id.into(),
@@ -926,7 +926,7 @@ mod tests {
         );
         assert!(items.iter().all(|i| i.listed.is_none()));
         drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         Ok(())
     }
 
@@ -936,7 +936,7 @@ mod tests {
     fn the_store_queues_changes_while_on() -> Result<()> {
         use crate::manage::model::{Folder, Mail};
         let dir =
-            std::env::temp_dir().join(format!("picacho-system-search-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-system-search-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir)?;
         let mail = |id: &str, subject: &str| Mail {
             id: id.into(),
@@ -1009,7 +1009,7 @@ mod tests {
         store.save_messages(&[mail("m3", "Third")])?;
         assert_eq!(store.system_search_waiting()?, 0);
         drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

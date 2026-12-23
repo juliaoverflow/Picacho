@@ -65,7 +65,7 @@ fn apply(dir: &Path, name: &str, on: bool) -> std::io::Result<bool> {
     }
     let path = services_dir()?.join(format!("{name}.service"));
     if !on {
-        return match std::fs::remove_file(&path) {
+        return match crate::sys::fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
@@ -75,16 +75,16 @@ fn apply(dir: &Path, name: &str, on: bool) -> std::io::Result<bool> {
     // once it ends.
     let exe = crate::display::appimage::launcher()?;
     let text = service(name, &exe, dir)?;
-    if std::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
+    if crate::sys::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(false);
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::sys::fs::create_dir_all(parent)?;
     }
     // Written beside it and renamed, so the bus never reads half a file.
     let partial = path.with_extension("partial");
-    std::fs::write(&partial, text.as_bytes())?;
-    std::fs::rename(&partial, &path)?;
+    crate::sys::fs::write(&partial, text.as_bytes())?;
+    crate::sys::fs::rename(&partial, &path)?;
     Ok(true)
 }
 

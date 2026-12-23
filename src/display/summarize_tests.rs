@@ -92,8 +92,8 @@ fn turn_on(store: &Store) {
 /// It isn't the model: asking it fails.
 fn place_model(store: &Store) -> std::path::PathBuf {
     let path = local_ai::models_dir(store).join(local_ai::SUMMARIES.file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"GGUF").unwrap();
+    crate::sys::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::sys::fs::write(&path, b"GGUF").unwrap();
     path
 }
 

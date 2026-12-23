@@ -39,8 +39,9 @@ use candle_core::quantized::tokenizer::TokenizerFromGguf;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokenizers::Tokenizer;
+use web_time::Instant;
 
 // Every request fits the positions the network computes.
 const _: () = assert!(CONTEXT_TOKENS <= net::MAX_POSITIONS);
@@ -390,7 +391,7 @@ fn runner(store: &Store) -> Result<Arc<Mutex<Runner>>> {
     // The file installed is the published one, checked when downloaded;
     // one of another size was changed since.
     ensure!(
-        std::fs::metadata(&path).is_ok_and(|m| m.len() == model.size),
+        crate::sys::fs::metadata(&path).is_ok_and(|m| m.len() == model.size),
         won_t_load()
     );
     let runner = Arc::new(Mutex::new(Runner::load(&path).with_context(won_t_load)?));
@@ -410,11 +411,11 @@ fn watch() {
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("qwen3-idle".into())
         .spawn(|| {
             loop {
-                std::thread::sleep(IDLE_CHECK);
+                crate::sys::thread::sleep(IDLE_CHECK);
                 let mut loaded = lock(&LOADED);
                 let idle = match loaded.as_ref() {
                     None => true,
@@ -473,7 +474,7 @@ fn take(
             Ok(r) => break r,
             Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
-                std::thread::sleep(Duration::from_millis(50))
+                crate::sys::thread::sleep(Duration::from_millis(50))
             }
         }
     };

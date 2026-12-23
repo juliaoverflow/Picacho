@@ -145,7 +145,7 @@ fn serve(
 ) -> Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let Some(mut p) = Peer::accept(&listener, &acceptor) else {
                 continue;
@@ -323,7 +323,7 @@ impl Drop for Fixture {
         for port in self.ports {
             let _ = std::net::TcpStream::connect(("127.0.0.1", port));
         }
-        let _ = std::fs::remove_dir_all(&self.path);
+        let _ = crate::sys::fs::remove_dir_all(&self.path);
     }
 }
 
@@ -692,7 +692,7 @@ impl Drop for ApiFixture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
-        let _ = std::fs::remove_dir_all(&self.path);
+        let _ = crate::sys::fs::remove_dir_all(&self.path);
     }
 }
 
@@ -701,7 +701,7 @@ fn api_fixture(from: Account, destination: World) -> Result<ApiFixture> {
     let destination = Arc::new(StdMutex::new(destination));
     let (cert, acceptor) = tls_fixture()?;
     let port = serve(destination.clone(), stop.clone(), acceptor)?;
-    let path = std::env::temp_dir().join(format!("picacho-move-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-move-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_certificate = Some(cert);
     b.test_secret = Some(Secret {
@@ -1018,6 +1018,6 @@ fn zero_access_mail_moves_out() -> Result<()> {
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = std::net::TcpStream::connect(("127.0.0.1", port));
-    let _ = std::fs::remove_dir_all(&path);
+    let _ = crate::sys::fs::remove_dir_all(&path);
     result
 }

@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn a_challenge_is_noted_for_the_account_whose_token_it_refuses() -> Result<()> {
         use crate::sync::oauth::step_up::{Holder, refused, wanted};
-        let path = std::env::temp_dir().join(format!("picacho-step-up-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-step-up-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         let account = |email: &str| Account {
             id: email.into(),
@@ -174,7 +174,7 @@ mod tests {
         assert!(wanted(&Holder::account(&ana)).is_some());
         assert!(wanted(&Holder::account(&bo)).is_none());
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -185,7 +185,7 @@ mod tests {
     fn exchange_is_shown_the_certificate_a_token_is_bound_to() -> Result<()> {
         use crate::sync::oauth::test_server::{TlsServer, json};
         let server = TlsServer::start(|_| json(500, serde_json::json!({})));
-        let path = std::env::temp_dir().join(format!("picacho-bound-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-bound-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_certificate = Some(server.certificate.clone());
         let mut account = Account {
@@ -218,7 +218,7 @@ mod tests {
             }
         }
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 }

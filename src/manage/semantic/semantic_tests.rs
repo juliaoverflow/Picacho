@@ -9,7 +9,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Fixture {
-        let dir = std::env::temp_dir().join(format!("picacho-semantic-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-semantic-{}", uuid::Uuid::new_v4()));
         let store =
             Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))
                 .unwrap();
@@ -19,7 +19,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 

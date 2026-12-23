@@ -12,8 +12,9 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use uuid::Uuid;
+use web_time::Instant;
 
 fn uuid(n: u32) -> Uuid {
     Uuid::from_u128(u128::from(n))
@@ -167,10 +168,10 @@ fn a_quiet_server_is_asked_and_a_silent_one_given_up() {
     let mut l = Listener::new(100);
     let (mut listening, _) = l.listen(&f);
     let asked = f.seen().searches.len();
-    std::thread::scope(|s| {
+    crate::sys::thread::scope(|s| {
         s.spawn(|| {
             // Longer than a few quiet whiles.
-            std::thread::sleep(Duration::from_millis(1500));
+            crate::sys::thread::sleep(Duration::from_millis(1500));
             f.edit(|people| people.truncate(1));
         });
         assert!(l.hear(&mut listening));
@@ -201,9 +202,9 @@ fn stopping_ends_a_wait_at_once_and_says_goodbye() {
         panic!("not listening");
     };
     let stop = AtomicBool::new(false);
-    std::thread::scope(|s| {
+    crate::sys::thread::scope(|s| {
         s.spawn(|| {
-            std::thread::sleep(Duration::from_millis(100));
+            crate::sys::thread::sleep(Duration::from_millis(100));
             stop.store(true, Ordering::Release);
             held.lock().unwrap().as_ref().unwrap().stop();
         });
@@ -214,7 +215,7 @@ fn stopping_ends_a_wait_at_once_and_says_goodbye() {
     let waited = Instant::now();
     while f.seen().unbinds == 0 {
         assert!(waited.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(5));
+        crate::sys::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(f.seen().abandons, 1);
     // Told to go no further: no password is sent.

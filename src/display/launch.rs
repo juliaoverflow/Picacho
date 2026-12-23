@@ -24,7 +24,7 @@ pub const NOTIFICATION: &str = "notification:";
 /// process (`resident`) hands queued requests to the newly started main
 /// window without exposing addresses, bodies or notification targets in
 /// command-line arguments.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 const PENDING_FILE: &str = "pending-launch.json";
 
 /// Whether `arg` is something Picacho opens: a `mailto:` address, an
@@ -72,6 +72,7 @@ pub fn request(arg: &str) -> Option<String> {
         return path.is_file().then(|| format!("attach:{}", path.display()));
     }
     let path = match arg.get(..7) {
+        #[cfg(not(target_family = "wasm"))]
         Some(p) if p.eq_ignore_ascii_case("file://") => {
             url::Url::parse(arg).ok()?.to_file_path().ok()?
         }
@@ -84,7 +85,7 @@ pub fn request(arg: &str) -> Option<String> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("eml") || e.eq_ignore_ascii_case("msg"));
     (email_file && path.is_file()).then(|| {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = crate::sys::fs::canonicalize(&path).unwrap_or(path);
         format!("file:{}", path.display())
     })
 }
@@ -92,7 +93,7 @@ pub fn request(arg: &str) -> Option<String> {
 /// What the command line asked to open: a data directory (`--data-dir`),
 /// a profile or the Profile Manager (`--profile <name>`,
 /// `--profile-manager`), and the requests (`request`).
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 #[derive(Debug, Default)]
 pub struct Args {
     pub data_dir: Option<PathBuf>,
@@ -102,7 +103,7 @@ pub struct Args {
 
 /// Ends the options: every argument after it is something to open, never
 /// a flag (a file's association passes its path after it).
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub const END_OF_OPTIONS: &str = "--";
 
 /// Opens the one link that follows (a `mailto:` or `picacho:` link, never
@@ -110,7 +111,7 @@ pub const END_OF_OPTIONS: &str = "--";
 /// run, as Windows puts a link in their command without escaping its
 /// quotes, so the link could otherwise end and arguments of its own (a
 /// `--data-dir`) follow.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub const LINK_FLAG: &str = "--link";
 
 /// Parses OS command-line arguments (after argv[0]), extracting an optional
@@ -118,7 +119,7 @@ pub const LINK_FLAG: &str = "--link";
 /// their values into [`request`], and safely skipping non-UTF-8 arguments
 /// instead of panicking. After `--` only requests are read; after
 /// `--link <link>` nothing more.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Args {
     use crate::manage::profiles::{MANAGER_FLAG, PROFILE_FLAG};
     let mut data_dir = None;
@@ -188,13 +189,13 @@ pub fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Args {
 /// (`0600` on Unix, atomic rename) so the background process can hand them
 /// over to the newly spawned window process without putting private URLs or
 /// notification payloads in process command-line arguments.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn save_pending(dir: &Path, requests: &[String]) -> std::io::Result<()> {
     if requests.is_empty() {
         return Ok(());
     }
     let path = dir.join(PENDING_FILE);
-    let mut all: Vec<String> = std::fs::read(&path)
+    let mut all: Vec<String> = crate::sys::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
@@ -211,7 +212,7 @@ pub fn save_pending(dir: &Path, requests: &[String]) -> std::io::Result<()> {
     let partial = dir.join(format!("{PENDING_FILE}.partial"));
     {
         use std::io::Write as _;
-        let mut opts = std::fs::OpenOptions::new();
+        let mut opts = crate::sys::fs::OpenOptions::new();
         opts.create(true).write(true).truncate(true);
         #[cfg(unix)]
         {
@@ -222,18 +223,18 @@ pub fn save_pending(dir: &Path, requests: &[String]) -> std::io::Result<()> {
         file.write_all(&json)?;
         file.sync_all()?;
     }
-    std::fs::rename(&partial, &path)
+    crate::sys::fs::rename(&partial, &path)
 }
 
 /// Reads and immediately removes any requests handed over by the background
 /// process via [`save_pending`], re-validating every entry.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn load_pending(dir: &Path) -> Vec<String> {
     let path = dir.join(PENDING_FILE);
-    let Ok(bytes) = std::fs::read(&path) else {
+    let Ok(bytes) = crate::sys::fs::read(&path) else {
         return Vec::new();
     };
-    let _ = std::fs::remove_file(&path);
+    let _ = crate::sys::fs::remove_file(&path);
     serde_json::from_slice::<Vec<String>>(&bytes)
         .unwrap_or_default()
         .into_iter()
@@ -365,10 +366,10 @@ mod tests {
         assert_eq!(link_request("picacho://callback?code=1&state=2"), None);
         assert_eq!(link_request("tech.pinal.picacho:/oauth?code=1"), None);
         // Nor files, notifications or attachments, whatever the link says.
-        let dir = std::env::temp_dir().join(format!("picacho-link-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-link-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let eml = dir.join("note.eml");
-        std::fs::write(&eml, "Subject: Hi\r\n\r\nHello").unwrap();
+        crate::sys::fs::write(&eml, "Subject: Hi\r\n\r\nHello").unwrap();
         let file_url = url::Url::from_file_path(&eml).unwrap().to_string();
         assert!(request(&file_url).is_some());
         assert_eq!(link_request(&file_url), None);
@@ -395,7 +396,7 @@ mod tests {
             link_request(&format!("mailto:{}", "a".repeat(MAX_REQUEST))),
             None
         );
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::sys::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -459,12 +460,12 @@ mod tests {
         assert!(request(&target(Some("digest:2026-12-02|today|a"))).is_some());
         assert!(request(&target(Some("event:2026-12-02|x|standup"))).is_none());
         assert!(request(&target(Some("task:"))).is_none());
-        let dir = std::env::temp_dir().join(format!("picacho-launch-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-launch-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let eml = dir.join("note.eml");
         let msg = dir.join("outlook.msg");
-        std::fs::write(&eml, "Subject: Hi\r\n\r\nHello").unwrap();
-        std::fs::write(&msg, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1").unwrap();
+        crate::sys::fs::write(&eml, "Subject: Hi\r\n\r\nHello").unwrap();
+        crate::sys::fs::write(&msg, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1").unwrap();
         let eml_req = request(eml.to_str().unwrap()).unwrap();
         assert!(eml_req.starts_with("file:"));
         // Idempotent when forwarded over IPC (`open file:/path/to/note.eml`).
@@ -480,16 +481,16 @@ mod tests {
             request(&attach).is_some(),
             cfg!(any(target_os = "android", target_os = "ios"))
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     #[test]
     fn parse_args_extracts_data_dir_and_requests() {
-        let dir = std::env::temp_dir().join(format!("picacho-args-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-args-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let msg = dir.join("sample.msg");
-        std::fs::write(&msg, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1").unwrap();
+        crate::sys::fs::write(&msg, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1").unwrap();
         let args = vec![
             std::ffi::OsString::from(super::super::resident::DATA_DIR_FLAG),
             dir.as_os_str().to_owned(),
@@ -519,12 +520,12 @@ mod tests {
         assert_eq!(reqs[0], "mailto:bo@example.com");
         assert!(reqs[1].starts_with("file:") && reqs[1].ends_with("sample.msg"));
         assert_eq!(reqs[2], "picacho://widget/panel");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 
     /// What a link association's command gets when the link had quotes in
     /// it (Windows doesn't escape them): no flag of the link's own is read.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     #[test]
     fn links_and_files_after_their_markers_bring_no_flags() {
         let os = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
@@ -552,24 +553,24 @@ mod tests {
         assert!(!parsed.profiles.manager);
         assert_eq!(parsed.requests, vec!["mailto:bo@example.com".to_owned()]);
         // A link's place takes no file.
-        let dir = std::env::temp_dir().join(format!("picacho-link-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-link-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let eml = dir.join("a.eml");
-        std::fs::write(&eml, "Subject: A\r\n\r\nBody").unwrap();
+        crate::sys::fs::write(&eml, "Subject: A\r\n\r\nBody").unwrap();
         let parsed = parse_args(vec![LINK_FLAG.into(), eml.as_os_str().to_owned()]);
         assert!(parsed.requests.is_empty());
         let parsed = parse_args(vec![END_OF_OPTIONS.into(), eml.as_os_str().to_owned()]);
         assert_eq!(parsed.requests.len(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     #[test]
     fn pending_handover_round_trips_and_clears_file() {
-        let dir = std::env::temp_dir().join(format!("picacho-pending-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-pending-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let eml = dir.join("a.eml");
-        std::fs::write(&eml, "Subject: A\r\n\r\nBody").unwrap();
+        crate::sys::fs::write(&eml, "Subject: A\r\n\r\nBody").unwrap();
         let file_req = request(eml.to_str().unwrap()).unwrap();
         save_pending(&dir, &["mailto:one@example.com".into(), file_req.clone()]).unwrap();
         save_pending(&dir, &["mailto:two@example.com".into()]).unwrap();
@@ -603,6 +604,6 @@ mod tests {
         );
         save_pending(&dir, std::slice::from_ref(&compose)).unwrap();
         assert_eq!(load_pending(&dir), vec![compose]);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 }

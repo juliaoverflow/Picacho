@@ -160,7 +160,7 @@ impl Tree {
         if self.layout == Layout::MaildirPlus {
             found.push(FolderPath(vec![INBOX.to_owned()]));
         }
-        if let Ok(entries) = std::fs::read_dir(&self.root) {
+        if let Ok(entries) = crate::sys::fs::read_dir(&self.root) {
             for e in entries.flatten() {
                 if found.len() >= MAX_FOLDERS {
                     break;
@@ -349,7 +349,7 @@ impl Tree {
     /// ignores case), or anything else at its directory.
     pub fn taken(&self, path: &FolderPath) -> bool {
         let name = path.name().to_lowercase();
-        std::fs::symlink_metadata(self.dir(path)).is_ok()
+        crate::sys::fs::symlink_metadata(self.dir(path)).is_ok()
             || self
                 .children(path.parent().as_ref())
                 .iter()

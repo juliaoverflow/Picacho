@@ -230,8 +230,8 @@ mod tests {
             client.read_exact(&mut buf)?;
             assert_eq!(&buf, b"hi");
             let interrupter = client.interruptible()?;
-            let stopper = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(200));
+            let stopper = crate::sys::thread::spawn(move || {
+                crate::sys::thread::sleep(Duration::from_millis(200));
                 interrupter.stop();
             });
             let began = Instant::now();

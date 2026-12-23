@@ -12,8 +12,9 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 /// A value set in Settings → Developer, else the build's (which the
 /// same environment variable overrides at run time in development builds
@@ -562,7 +563,7 @@ fn pinal_accounts() -> String {
         origin.trim_end_matches('/').into()
     }
 }
-fn pinal_client_id() -> String {
+pub(crate) fn pinal_client_id() -> String {
     let id = setting("PICACHO_PINAL_CLIENT_ID");
     if id.is_empty() {
         "pinal-picacho-production".into()
@@ -960,15 +961,19 @@ impl Browser {
         #[cfg(test)]
         if let Some(visit) = *TEST_BROWSER.lock().unwrap() {
             let url = url.clone();
-            let visitor = std::thread::spawn(move || visit(url));
+            let visitor = crate::sys::thread::spawn(move || visit(url));
             let code = self.wait(cancel);
             let _ = visitor.join();
             return code;
         }
+        #[cfg(not(target_family = "wasm"))]
         open::that(url.as_str()).map_err(|e| {
             anyhow::Error::new(NoBrowser(e.to_string()))
                 .context(t!("sync-oauth-could-not-open-the-system-browser"))
         })?;
+        #[cfg(target_family = "wasm")]
+        crate::web::open_url(url.as_str())
+            .with_context(|| t!("sync-oauth-could-not-open-the-system-browser"))?;
         self.wait(cancel)
     }
     /// On Android, in a Custom Tab over Picacho (or the browser), with the
@@ -1004,7 +1009,7 @@ impl Browser {
                 }
             }
             let Some(listener) = &self.listener else {
-                std::thread::sleep(Duration::from_millis(100));
+                crate::sys::thread::sleep(Duration::from_millis(100));
                 continue;
             };
             match listener.accept() {
@@ -1040,7 +1045,7 @@ impl Browser {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(100))
+                    crate::sys::thread::sleep(Duration::from_millis(100))
                 }
                 // A connection that went away before it was taken, or a
                 // signal: neither ends the sign-in (both happen on busy
@@ -1053,7 +1058,7 @@ impl Browser {
                             | std::io::ErrorKind::ConnectionReset
                     ) =>
                 {
-                    std::thread::sleep(Duration::from_millis(20))
+                    crate::sys::thread::sleep(Duration::from_millis(20))
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -2164,7 +2169,7 @@ pub(crate) fn pinal_driven(
 ) -> Result<PinalSignedIn> {
     let request = pinal_request("", false, ask)?;
     let url = request.url.clone();
-    let visitor = std::thread::spawn(move || visit(url));
+    let visitor = crate::sys::thread::spawn(move || visit(url));
     let code = request.browser.wait(&AtomicBool::new(false));
     let _ = visitor.join();
     pinal_redeem(&request, &code?)
@@ -2635,11 +2640,11 @@ mod tests {
     fn http_server(
         count: usize,
         respond: impl Fn(&str, &str, &str) -> (u16, String) + Send + 'static,
-    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    ) -> (String, crate::sys::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let handle = std::thread::spawn(move || {
+        let handle = crate::sys::thread::spawn(move || {
             let mut seen = Vec::new();
             let mut deadline = Instant::now() + Duration::from_secs(30);
             let incoming = std::iter::from_fn(|| {
@@ -2656,7 +2661,7 @@ mod tests {
                                 Instant::now() < deadline,
                                 "the test made fewer requests than expected"
                             );
-                            std::thread::sleep(Duration::from_millis(10));
+                            crate::sys::thread::sleep(Duration::from_millis(10));
                         }
                         Err(e) => panic!("{e}"),
                     }
@@ -3415,7 +3420,7 @@ mod tests {
             .unwrap()
             .port();
         let state = browser.state.clone();
-        let visit = std::thread::spawn(move || {
+        let visit = crate::sys::thread::spawn(move || {
             for query in [
                 "state=wrong&code=forged".to_owned(),
                 format!("state={state}&code=real"),
@@ -3459,7 +3464,7 @@ mod tests {
         assert!(e.to_string().contains(&port.to_string()), "{e}");
         assert!(authorize_dropbox("https://x", " ", Arc::new(AtomicBool::new(false))).is_err());
         let state = browser.state.clone();
-        let visit = std::thread::spawn(move || {
+        let visit = crate::sys::thread::spawn(move || {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             write!(
                 s,
@@ -3491,7 +3496,7 @@ mod tests {
             .unwrap()
             .port();
         let state = browser.state.clone();
-        let visit = std::thread::spawn(move || {
+        let visit = crate::sys::thread::spawn(move || {
             let mut s = std::net::TcpStream::connect(("::1", port)).unwrap();
             write!(
                 s,

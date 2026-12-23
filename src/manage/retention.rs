@@ -677,7 +677,7 @@ pub fn empty_on_exit(backend: &Arc<Backend>, accounts: &[Account], budget: Durat
         let backend = backend.clone();
         let a = a.clone();
         let done = done.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-empty-on-exit".into())
             .spawn(move || {
                 let mut removed = 0;
@@ -698,10 +698,10 @@ pub fn empty_on_exit(backend: &Arc<Backend>, accounts: &[Account], budget: Durat
         }
     }
     drop(done);
-    let deadline = std::time::Instant::now() + budget;
+    let deadline = web_time::Instant::now() + budget;
     let mut removed = 0;
     for _ in 0..started {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let left = deadline.saturating_duration_since(web_time::Instant::now());
         match results.recv_timeout(left) {
             Ok(n) => removed += n,
             // Out of time: the rest are left (each deletion is whole).
@@ -1194,11 +1194,12 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             drop(self.1.take());
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
     fn backend() -> Temp {
-        let dir = std::env::temp_dir().join(format!("picacho-retention-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-retention-{}", uuid::Uuid::new_v4()));
         let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Store::open_with_keys(&dir, keys).unwrap();
         Temp(dir, Some(Arc::new(Backend::new(Arc::new(store)))))

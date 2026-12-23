@@ -3619,7 +3619,7 @@ fn absolute_files(files: &mut [PathBuf]) -> Result<(), Problem> {
         // resolved: Picacho then refuses a link, `..` and what's out of
         // bounds (`attachment_files::Rules`).
         let absolute = request_path(path);
-        if !std::fs::metadata(&absolute).is_ok_and(|m| m.is_file()) {
+        if !crate::sys::fs::metadata(&absolute).is_ok_and(|m| m.is_file()) {
             let shown = automation::clean(&path.display().to_string());
             let mut problem = Problem::new(
                 "not_a_file",
@@ -3656,7 +3656,7 @@ fn read_limited(source: &Source, limit: usize, non_interactive: bool) -> Result<
             stdin.lock().take(most).read_to_end(&mut bytes)
         }
         Source::File(path) => {
-            std::fs::File::open(path).and_then(|f| f.take(most).read_to_end(&mut bytes))
+            crate::sys::fs::File::open(path).and_then(|f| f.take(most).read_to_end(&mut bytes))
         }
     }
     .map_err(Unread::Io)?;
@@ -3718,7 +3718,7 @@ fn exchange(
     }
     for attempt in 0..RETRIES {
         if attempt > 0 {
-            std::thread::sleep(RETRY_EVERY);
+            crate::sys::thread::sleep(RETRY_EVERY);
         }
         match instance::ask(dir, asked.clone(), wait) {
             instance::Exchange::Answered(answered) => return Ok(negotiated(&asked, answered)),
@@ -5842,7 +5842,7 @@ fn attach_console() {
                 if !unset(handle) {
                     continue;
                 }
-                if let Ok(console) = std::fs::OpenOptions::new()
+                if let Ok(console) = crate::sys::fs::OpenOptions::new()
                     .read(true)
                     .write(true)
                     .open("CONOUT$")
@@ -6111,7 +6111,7 @@ mod tests {
     #[test]
     fn unread_from_the_snapshot_keeps_to_pause_and_is_noted_for_the_log() {
         use crate::manage::widgets::{self, AccountSummary, Snapshot};
-        let dir = std::env::temp_dir().join(format!("picacho-cli-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-cli-{}", uuid::Uuid::new_v4()));
         let write = |paused: bool| {
             let mut snapshot = Snapshot::empty("blue", 1);
             let work: AccountSummary = serde_json::from_value(serde_json::json!({
@@ -6157,7 +6157,7 @@ mod tests {
             Some(Reply::failed(Failure::Paused, ""))
         );
         // Both noted beside the database, the account by its address.
-        let noted = std::fs::read_to_string(dir.join(automation::PENDING_FILE)).unwrap();
+        let noted = crate::sys::fs::read_to_string(dir.join(automation::PENDING_FILE)).unwrap();
         let lines: Vec<serde_json::Value> = noted
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -6167,13 +6167,13 @@ mod tests {
         assert_eq!(lines[0]["account"], "work@example.com");
         assert_eq!(lines[0]["status"], "ok");
         assert_eq!(lines[1]["status"], "paused");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn status_from_the_snapshot_counts_only_where_allowed() {
         use crate::manage::widgets::{self, AccountSummary, Snapshot};
-        let dir = std::env::temp_dir().join(format!("picacho-cli-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-cli-{}", uuid::Uuid::new_v4()));
         let write = |scope: automation::Scope, paused: bool| {
             let mut snapshot = Snapshot::empty("blue", 1);
             for (id, unread) in [("a1", 3), ("a2", 4)] {
@@ -6229,33 +6229,33 @@ mod tests {
             ..Asked::new(Request::Status {})
         };
         assert_eq!(from_snapshot(&dir, &dry), None);
-        let noted = std::fs::read_to_string(dir.join(automation::PENDING_FILE)).unwrap();
+        let noted = crate::sys::fs::read_to_string(dir.join(automation::PENDING_FILE)).unwrap();
         assert_eq!(noted.lines().count(), 3);
         assert!(noted.lines().all(|l| {
             serde_json::from_str::<serde_json::Value>(l).unwrap()["command"] == "status"
         }));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn bodies_are_read_within_limits() {
-        let dir = std::env::temp_dir().join(format!("picacho-cli-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-cli-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let text = dir.join("body.txt");
-        std::fs::write(&text, "Hello\nthere").unwrap();
+        crate::sys::fs::write(&text, "Hello\nthere").unwrap();
         let file_body = Source::File(text.clone());
         assert_eq!(
             read_body(&file_body, automation::MAX_BODY, false).unwrap(),
             "Hello\nthere"
         );
-        std::fs::write(&text, vec![b'x'; automation::MAX_BODY + 1]).unwrap();
+        crate::sys::fs::write(&text, vec![b'x'; automation::MAX_BODY + 1]).unwrap();
         assert_eq!(
             read_body(&file_body, automation::MAX_BODY, false)
                 .unwrap_err()
                 .status,
             USAGE
         );
-        std::fs::write(&text, [0xff, 0xfe]).unwrap();
+        crate::sys::fs::write(&text, [0xff, 0xfe]).unwrap();
         assert_eq!(
             read_body(&file_body, automation::MAX_BODY, false)
                 .unwrap_err()
@@ -6264,7 +6264,7 @@ mod tests {
         );
         // Files to attach are found from where the command was typed.
         let file = dir.join("a.txt");
-        std::fs::write(&file, "a").unwrap();
+        crate::sys::fs::write(&file, "a").unwrap();
         let prepared = complete(
             Request::Compose(Compose {
                 attachments: vec![file.clone()],
@@ -6284,7 +6284,7 @@ mod tests {
             false,
         );
         assert_eq!(missing.unwrap_err().status, USAGE);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 }
 

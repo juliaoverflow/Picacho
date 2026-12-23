@@ -23,7 +23,7 @@ fn server(
 ) -> ResolverConfig {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = socket.local_addr().unwrap().port();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok((n, from)) = socket.recv_from(&mut buf) {
             let query = Message::from_vec(&buf[..n]).unwrap();

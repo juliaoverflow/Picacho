@@ -26,7 +26,8 @@ use anyhow::Result;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long what a server took is remembered: long enough for a day's
 /// connections, short enough to notice a server's upgrade.

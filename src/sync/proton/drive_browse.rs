@@ -277,16 +277,16 @@ impl Session {
         let report = match report {
             Ok(r) => r,
             Err(e) => {
-                let _ = std::fs::remove_file(&partial);
+                let _ = crate::sys::fs::remove_file(&partial);
                 return Err(e).context(t!("sync-proton-drive-download-failed"));
             }
         };
         if report.sha1_matches == Some(false) {
-            let _ = std::fs::remove_file(&partial);
+            let _ = crate::sys::fs::remove_file(&partial);
             anyhow::bail!(t!("sync-proton-drive-damaged"));
         }
-        std::fs::rename(&partial, to).inspect_err(|_| {
-            let _ = std::fs::remove_file(&partial);
+        crate::sys::fs::rename(&partial, to).inspect_err(|_| {
+            let _ = crate::sys::fs::remove_file(&partial);
         })?;
         Ok(match report.manifest {
             Verification::Valid => Signed::Verified,
@@ -304,12 +304,12 @@ impl Session {
             .map(|n| n.to_string_lossy().into_owned())
             .and_then(|n| valid_name(&n))
             .with_context(|| t!("sync-proton-drive-bad-name"))?;
-        let meta = std::fs::metadata(from)?;
+        let meta = crate::sys::fs::metadata(from)?;
         ensure!(meta.is_file(), t!("sync-proton-drive-not-a-file"));
         let modified = meta
             .modified()
             .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
             .and_then(|d| i64::try_from(d.as_secs()).ok());
         block_on(async {
             let name = client

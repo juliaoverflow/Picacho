@@ -253,7 +253,7 @@ impl MailApp {
         }
         let backend = self.backend.clone();
         let (done, finished) = std::sync::mpsc::channel();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-redirect-on-quit".into())
             .spawn(move || {
                 for p in pending {

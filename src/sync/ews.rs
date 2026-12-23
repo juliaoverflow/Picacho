@@ -2530,7 +2530,7 @@ impl Session {
         // a pause after each, and after a few in a row, a failure.
         let mut quick_ends = 0;
         while !stop.load(Ordering::Acquire) {
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             let request = Self::envelope(&format!(
                 "<m:GetStreamingEvents><m:SubscriptionIds><t:SubscriptionId>{}</t:SubscriptionId></m:SubscriptionIds><m:ConnectionTimeout>{minutes}</m:ConnectionTimeout></m:GetStreamingEvents>",
                 esc(&subscription)
@@ -2589,7 +2589,7 @@ impl Session {
                     quick_ends < 5,
                     t!("sync-ews-exchange-wont-hold-the-stream-open")
                 );
-                std::thread::sleep(QUICK_PAUSE);
+                crate::sys::thread::sleep(QUICK_PAUSE);
             } else {
                 quick_ends = 0;
             }

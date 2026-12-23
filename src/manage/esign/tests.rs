@@ -4,7 +4,7 @@ use super::*;
 use crate::manage::smime::revocation::FakeFetcher;
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
+    crate::sys::fs::read(format!(
         "{}/tests/fixtures/esign/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
@@ -28,7 +28,7 @@ const EE: &str = "https://lists.example.org/ee.xml";
 struct Folder(std::path::PathBuf);
 impl Folder {
     fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("picacho-esign-{}", uuid::Uuid::new_v4())))
+        Self(crate::sys::temp_dir().join(format!("picacho-esign-{}", uuid::Uuid::new_v4())))
     }
     fn lists(&self) -> Lists {
         let lotl = X509::from_pem(&fixture("certs/lotl.pem")).unwrap();
@@ -37,7 +37,7 @@ impl Folder {
 }
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -310,10 +310,10 @@ fn lists_are_downloaded_when_asked_for_and_kept() {
     assert_eq!(good.asked.lock().unwrap().len(), 2);
     // The file changed on disk: its signature is checked again.
     let kept = folder.0.join("lists/EE.xml");
-    let changed = String::from_utf8(std::fs::read(&kept).unwrap())
+    let changed = String::from_utf8(crate::sys::fs::read(&kept).unwrap())
         .unwrap()
         .replacen("ForeSeals", "ForeCastle", 1);
-    std::fs::write(&kept, changed).unwrap();
+    crate::sys::fs::write(&kept, changed).unwrap();
     assert!(lists.country("EE", None, SIGNED).is_err());
     assert!(lists.country("EE", Some(&good), SIGNED).is_ok());
     // Past its time: no longer gone by.

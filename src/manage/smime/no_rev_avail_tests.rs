@@ -76,7 +76,7 @@ fn with(
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/smime/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    crate::sys::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 /// An identity for `email` whose issuer, not among the certificates,
@@ -155,7 +155,7 @@ fn revocation_isnt_looked_up() {
     let (ca_key, key) = (ec(), ec());
     let ca = authority(&ca_key);
     let cache = CrlCache {
-        folder: std::env::temp_dir().join("picacho-no-rev-avail-unused"),
+        folder: crate::sys::temp_dir().join("picacho-no-rev-avail-unused"),
     };
     let now = chrono::Utc::now().timestamp();
     for (extensions, asked) in [

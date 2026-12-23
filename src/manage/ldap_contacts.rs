@@ -14,7 +14,8 @@
 use super::*;
 use crate::sync::ldap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Where the last read of a directory left off (`ldap::State`), as JSON.
 /// By its name it stays out of backups, as `contacts_synced` does.

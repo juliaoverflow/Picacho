@@ -4,16 +4,16 @@ use std::io::Write as _;
 struct Dir(PathBuf);
 impl Dir {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("picacho-saving-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-saving-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
     fn files(&self) -> Vec<(String, String)> {
-        let mut out: Vec<_> = std::fs::read_dir(&self.0)
+        let mut out: Vec<_> = crate::sys::fs::read_dir(&self.0)
             .unwrap()
             .map(|f| f.unwrap())
             .map(|f| {
-                let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+                let text = crate::sys::fs::read_to_string(f.path()).unwrap_or_default();
                 (f.file_name().into_string().unwrap(), text)
             })
             .collect();
@@ -23,7 +23,7 @@ impl Dir {
 }
 impl Drop for Dir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 fn text(text: &'static str) -> impl FnMut(&mut File) -> Result<()> {
@@ -62,7 +62,7 @@ fn a_save_that_fails_leaves_nothing() -> Result<()> {
     assert!(save_as(&ChosenFile::now(path.clone()), &mut fails).is_err());
     assert!(save_in(&dir.0, "a.pdf", &mut fails).is_err());
     assert_eq!(dir.files(), []);
-    std::fs::write(&path, "there")?;
+    crate::sys::fs::write(&path, "there")?;
     assert!(save_as(&ChosenFile::now(path), &mut fails).is_err());
     assert_eq!(dir.files(), [("a.pdf".into(), "there".into())]);
     Ok(())
@@ -72,11 +72,11 @@ fn a_save_that_fails_leaves_nothing() -> Result<()> {
 #[test]
 fn names_taken_are_numbered() -> Result<()> {
     let dir = Dir::new();
-    std::fs::write(dir.0.join("a.pdf"), "there")?;
+    crate::sys::fs::write(dir.0.join("a.pdf"), "there")?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.0.join("nowhere"), dir.0.join("a (2).pdf"))?;
     #[cfg(not(unix))]
-    std::fs::write(dir.0.join("a (2).pdf"), "")?;
+    crate::sys::fs::write(dir.0.join("a (2).pdf"), "")?;
     let (path, ()) = save_in(&dir.0, "a.pdf", &mut text("new"))?;
     assert_eq!(path, dir.0.join("a (3).pdf"));
     assert!(!dir.0.join("nowhere").exists());

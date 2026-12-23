@@ -24,7 +24,7 @@ pub fn read_reply_files(paths: &[std::path::PathBuf]) -> Result<Vec<ReplyFile>> 
     let mut left = MAX_REPLY_FILE_BYTES;
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-        let file = std::fs::File::open(path)
+        let file = crate::sys::fs::File::open(path)
             .with_context(|| t!("manage-reply-file-unreadable", name = path.display()))?;
         let meta = file.metadata()?;
         ensure!(

@@ -3,7 +3,7 @@ use crate::manage::store::Store;
 use std::sync::{Arc, Mutex};
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-reminders-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-reminders-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(crate::manage::model::Secret {
         password: "secret".into(),
@@ -115,7 +115,7 @@ fn snoozes_wait_here_where_the_calendar_cant_keep_them() -> Result<()> {
     b.dismiss_reminder(&again[0].reminder)?;
     assert!(b.due_reminders(now + 901).is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -207,7 +207,7 @@ fn caldav_reminders_follow_the_defaults_and_are_dismissed_on_the_server() -> Res
     b.with_task_defaults(&cals[0].href, &mut undated);
     assert!(undated.alarms.is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -248,6 +248,6 @@ fn reminders_dismissed_elsewhere_are_taken_back() -> Result<()> {
     // Said once.
     assert!(b.withdrawn_reminders(now + 2).is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

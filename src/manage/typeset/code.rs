@@ -13,9 +13,10 @@ use super::CodeTheme;
 use crate::manage::richtext::Color;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use syntect::highlighting::{FontStyle, HighlightIterator, HighlightState, Highlighter, Theme};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
+use web_time::Instant;
 
 /// The longest line colored, in bytes; from a longer one on, the block is
 /// left as it is (minified code, a base64 dump).

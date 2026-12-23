@@ -16,8 +16,8 @@ fn keyword_server(
     listener: TcpListener,
     acceptor: native_tls::TlsAcceptor,
     keywords: bool,
-) -> std::thread::JoinHandle<Vec<String>> {
-    std::thread::spawn(move || {
+) -> crate::sys::thread::JoinHandle<Vec<String>> {
+    crate::sys::thread::spawn(move || {
         let mut stores = Vec::new();
         let flags = Arc::new(Mutex::new(
             vec![
@@ -136,7 +136,7 @@ fn imap_keywords_are_read_set_and_cleared_with_the_star() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -170,7 +170,7 @@ fn imap_keywords_are_only_removed_where_new_ones_arent_kept() -> Result<()> {
         ["UID STORE 7 -FLAGS.SILENT ($muted)"]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -180,8 +180,8 @@ fn imap_keywords_are_only_removed_where_new_ones_arent_kept() -> Result<()> {
 fn memo_server(
     listener: TcpListener,
     acceptor: native_tls::TlsAcceptor,
-) -> std::thread::JoinHandle<Vec<String>> {
-    std::thread::spawn(move || {
+) -> crate::sys::thread::JoinHandle<Vec<String>> {
+    crate::sys::thread::spawn(move || {
         let mut heard = Vec::new();
         let mut selected = String::new();
         let mut memo: Option<(u32, String)> = Some((3, "Call Bo on Tuesday".into()));
@@ -330,6 +330,6 @@ fn memos_are_read_replaced_and_removed_over_imap() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

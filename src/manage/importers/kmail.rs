@@ -133,7 +133,7 @@ pub(super) fn scan_dir(dir: &Path) -> Option<FoundProfile> {
     let name = file_label(dir);
     let mut profile = FoundProfile::new(App::KMail, name.clone(), dir);
     kmail_folders(dir, vec![name], true, 0, &mut profile.mailboxes);
-    let kmails = std::fs::read_dir(dir).ok()?.flatten().any(|e| {
+    let kmails = crate::sys::fs::read_dir(dir).ok()?.flatten().any(|e| {
         let n = e.file_name().to_string_lossy().into_owned();
         n.starts_with('.') && n.ends_with(".directory")
     }) || (dir.join("inbox").is_dir() && dir.join("sent-mail").is_dir());
@@ -144,7 +144,7 @@ pub(super) fn scan_dir(dir: &Path) -> Option<FoundProfile> {
 /// (`akonadi_<kind>_resource_<n>rc`), by the resource's name.
 fn resources(config: &Path, kind: &str) -> Vec<(String, KeyFile)> {
     let prefix = format!("akonadi_{kind}_resource_");
-    let Ok(entries) = std::fs::read_dir(config) else {
+    let Ok(entries) = crate::sys::fs::read_dir(config) else {
         return Vec::new();
     };
     let mut out: Vec<(String, KeyFile)> = entries
@@ -565,7 +565,7 @@ pub(super) fn kmail_folders(
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -615,7 +615,7 @@ pub(super) fn kmail_folders(
 fn vcard_files(dir: &Path) -> Vec<Packed> {
     const MAX_FILES: usize = 100_000;
     fn walk(dir: &Path, depth: usize, out: &mut Vec<Packed>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir) else {
             return;
         };
         let mut entries: Vec<_> = entries.flatten().collect();
@@ -647,7 +647,7 @@ fn vcard_files(dir: &Path) -> Vec<Packed> {
 /// How many events and tasks an iCalendar file has.
 fn ics_counts(path: &Path) -> (usize, usize) {
     let count = |needle: &[u8]| {
-        std::fs::File::open(path)
+        crate::sys::fs::File::open(path)
             .map(|f| {
                 packed::count_in(
                     &[],
@@ -678,7 +678,7 @@ fn ics_file(path: &Path, name: &str) -> Option<FoundCalendar> {
 /// How many events and tasks a folder of iCalendar files has.
 fn ics_folder_counts(dir: &Path) -> (usize, usize) {
     const MAX_FILES: usize = 100_000;
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return (0, 0);
     };
     entries
@@ -942,7 +942,7 @@ pub(super) mod akonadi {
                         add(None)?;
                         continue;
                     }
-                    match std::fs::read(&path) {
+                    match crate::sys::fs::read(&path) {
                         Ok(b) => b,
                         Err(_) => {
                             add(None)?;
@@ -993,8 +993,8 @@ pub(super) mod akonadi {
              INSERT INTO PimItemFlagRelation VALUES (100, 1), (101, 1), (101, 2);",
         )?;
         let files = db.parent().unwrap().join("file_db_data/02");
-        std::fs::create_dir_all(&files)?;
-        std::fs::write(files.join("101_r0"), "Subject: two\n\ntwo")?;
+        crate::sys::fs::create_dir_all(&files)?;
+        crate::sys::fs::write(files.join("101_r0"), "Subject: two\n\ntwo")?;
         Ok(())
     }
 }
@@ -1004,14 +1004,14 @@ mod tests {
     use super::*;
 
     fn write(path: &Path, text: &str) -> Result<()> {
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(path, text)?;
+        crate::sys::fs::create_dir_all(path.parent().unwrap())?;
+        crate::sys::fs::write(path, text)?;
         Ok(())
     }
 
     #[test]
     fn a_kmail_setup_is_read() -> Result<()> {
-        let home = std::env::temp_dir().join(format!("picacho-kmail-{}", uuid::Uuid::new_v4()));
+        let home = crate::sys::temp_dir().join(format!("picacho-kmail-{}", uuid::Uuid::new_v4()));
         let config = home.join(".config");
         let data = home.join(".local/share");
         write(
@@ -1058,17 +1058,17 @@ mod tests {
             "sent-mail/new",
             "sent-mail/tmp",
         ] {
-            std::fs::create_dir_all(local.join(sub))?;
+            crate::sys::fs::create_dir_all(local.join(sub))?;
         }
-        std::fs::write(local.join("inbox/cur/1.a:2,S"), "Subject: a\n\na\n")?;
-        std::fs::write(
+        crate::sys::fs::write(local.join("inbox/cur/1.a:2,S"), "Subject: a\n\na\n")?;
+        crate::sys::fs::write(
             local.join(".inbox.directory/Receipts/new/2.b"),
             "Subject: b\n\nb\n",
         )?;
-        std::fs::write(local.join("sent-mail/cur/3.c:2,S"), "Subject: c\n\nc\n")?;
+        crate::sys::fs::write(local.join("sent-mail/cur/3.c:2,S"), "Subject: c\n\nc\n")?;
         // Akonadi's database, with the IMAP account's cached messages.
         let db = data.join("akonadi/akonadi.db");
-        std::fs::create_dir_all(db.parent().unwrap())?;
+        crate::sys::fs::create_dir_all(db.parent().unwrap())?;
         akonadi::sample(&db)?;
         // An address book and a calendar.
         write(
@@ -1170,7 +1170,7 @@ mod tests {
         // The Maildir alone.
         let alone = scan_dir(&local).expect("a KMail Maildir");
         assert_eq!(alone.mailboxes.len(), 3);
-        let _ = std::fs::remove_dir_all(home);
+        let _ = crate::sys::fs::remove_dir_all(home);
         Ok(())
     }
 

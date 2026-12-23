@@ -205,7 +205,7 @@ where
 fn start() -> Option<mpsc::Sender<Job>> {
     let (tx, rx) = mpsc::channel::<Job>();
     let (opened_tx, opened_rx) = mpsc::channel::<std::result::Result<(), String>>();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("picacho-keyring".into())
         .spawn(move || {
             // Kept for the process's life, as the thread is.

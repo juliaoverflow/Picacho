@@ -7,7 +7,7 @@ const SECOND: i64 = 1_795_510_800;
 const CHANGED: i64 = 1_796_115_600;
 
 fn backend(base: &str) -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-attach-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-attach-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -81,7 +81,7 @@ fn attachments_are_changed_for_one_repeat_or_all() -> Result<()> {
     check_managed_target(&stored, Some("m2"), Some(CHANGED))?;
     // Refused here, before the server is asked.
     let file = path.join("notes.txt");
-    std::fs::write(&file, "new notes")?;
+    crate::sys::fs::write(&file, "new notes")?;
     assert!(b.attach_to_event("e", &file, Some("m9"), None).is_err());
     assert!(
         b.remove_event_attachment("e", "m1", Some(SECOND + 60))
@@ -107,6 +107,6 @@ fn attachments_are_changed_for_one_repeat_or_all() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

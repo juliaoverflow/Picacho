@@ -4,14 +4,14 @@ use crate::manage::store::Store;
 struct Dir(PathBuf);
 impl Drop for Dir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
 fn backend() -> (Dir, Backend) {
     let dir =
-        std::env::temp_dir().join(format!("picacho-senders-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+        crate::sys::temp_dir().join(format!("picacho-senders-{}", uuid::Uuid::new_v4().simple()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = std::sync::Arc::default();
     let store = Store::open_with_keys(&dir, keys).unwrap();
     (Dir(dir), Backend::new(std::sync::Arc::new(store)))

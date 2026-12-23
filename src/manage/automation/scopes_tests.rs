@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-scopes-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-scopes-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (Store::open_with_keys(&dir, keys).unwrap(), dir)
 }
@@ -176,7 +176,7 @@ fn settings_default_to_hiding_codes_and_secrets_and_keep_to_their_limits() {
     assert!(huge.save(&store).is_err());
     assert_eq!(AutomationSettings::load(&store).excluded.len(), 600);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn programs_get_nothing_until_the_person_chooses() {
     );
     assert_eq!(Gate::load(&store, Client::Cli).scope(), Scope::ReadMetadata);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn the_snapshot_carries_what_programs_may_count() {
     assert_eq!(gate.admit(Scope::ReadMetadata), Ok(()));
     assert_eq!(refused(gate.admit(Scope::ReadBody)).0, Failure::Scope);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn mail_kept_in_memory_is_told_without_its_source() {
     };
     assert!(kept_in_memory(&store, &in_proton, &zero, false));
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// Every request through `answer`: tiers, allowlists, folders, mail kept
@@ -647,7 +647,7 @@ fn requests_keep_to_the_tier_the_accounts_and_the_folders() {
     );
     drop(_policy);
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -707,7 +707,7 @@ fn allowed_folders_are_kept_bounded() {
     let json = serde_json::to_string(&AutomationSettings::default()).unwrap();
     assert!(!json.contains("allowed_folders"), "{json}");
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// The App Lock holds for every operation that reads or changes what
@@ -767,7 +767,7 @@ fn the_lock_keeps_every_read_and_change_behind_it() {
         Reply::Unread(_)
     ));
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// Settings → Privacy's choices, saved by the window's process, hold at
@@ -775,7 +775,7 @@ fn the_lock_keeps_every_read_and_change_behind_it() {
 /// request reads them from the database.
 #[test]
 fn settings_saved_in_one_process_hold_at_once_in_another() {
-    let dir = std::env::temp_dir().join(format!("picacho-scopes-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-scopes-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let window = Store::open_with_keys(&dir, keys.clone()).unwrap();
     let background = Store::open_with_keys(&dir, keys).unwrap();
@@ -789,7 +789,7 @@ fn settings_saved_in_one_process_hold_at_once_in_another() {
     assert_eq!(gate.scope(), Scope::Off);
     assert_eq!(refused(gate.admit(Scope::ReadMetadata)).0, Failure::Scope);
     drop((window, background));
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// What a program that isn't Picacho's own asks is `Client::Other`'s,
@@ -825,12 +825,12 @@ fn another_program_cant_say_it_is_picachos_command_line() {
     );
     drop(host);
     // Noted as another program's, whatever it said.
-    let noted = std::env::temp_dir().join(format!("picacho-noted-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&noted).unwrap();
+    let noted = crate::sys::temp_dir().join(format!("picacho-noted-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&noted).unwrap();
     let busy = Reply::failed(Failure::Busy, "");
     note_refused_json(&noted, &write(&Asked::new(Request::Lock {})), &busy, false);
     note_unreadable(&noted, Some(r#"{"client":"cli"}"#), &busy, false);
-    let entries: Vec<AuditEntry> = std::fs::read_to_string(noted.join(PENDING_FILE))
+    let entries: Vec<AuditEntry> = crate::sys::fs::read_to_string(noted.join(PENDING_FILE))
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -840,6 +840,6 @@ fn another_program_cant_say_it_is_picachos_command_line() {
         entries.iter().all(|e| e.client == Client::Other),
         "{entries:?}"
     );
-    let _ = std::fs::remove_dir_all(&noted);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&noted);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }

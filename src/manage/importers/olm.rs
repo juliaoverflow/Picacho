@@ -86,7 +86,7 @@ pub(super) fn scan() -> Vec<FoundProfile> {
         .into_iter()
         .flatten()
     {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -639,9 +639,9 @@ type FolderIndex = HashMap<String, Vec<usize>>;
 /// another (rather than going through every name again for each).
 fn folder_index(
     file: &Path,
-    zip: &zip::ZipArchive<std::io::BufReader<std::fs::File>>,
+    zip: &zip::ZipArchive<std::io::BufReader<crate::sys::fs::File>>,
 ) -> Arc<FolderIndex> {
-    let meta = std::fs::metadata(file).ok();
+    let meta = crate::sys::fs::metadata(file).ok();
     let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
     {
@@ -651,7 +651,7 @@ fn folder_index(
             && *l == len
             && *m == modified
         {
-            *used = std::time::Instant::now();
+            *used = web_time::Instant::now();
             return index.clone();
         }
     }
@@ -680,7 +680,7 @@ fn folder_index(
         len,
         modified,
         index.clone(),
-        std::time::Instant::now(),
+        web_time::Instant::now(),
     ));
     super::watch_kept();
     index
@@ -691,9 +691,9 @@ fn folder_index(
 type KeptIndex = (
     PathBuf,
     u64,
-    Option<std::time::SystemTime>,
+    Option<web_time::SystemTime>,
     Arc<FolderIndex>,
-    std::time::Instant,
+    web_time::Instant,
 );
 static LAST: std::sync::Mutex<Option<KeptIndex>> = std::sync::Mutex::new(None);
 
@@ -714,7 +714,7 @@ pub(super) fn forget_index(idle_only: bool) -> bool {
 fn message_of(
     email: Node<'_, '_>,
     name: &str,
-    zip: &mut zip::ZipArchive<std::io::BufReader<std::fs::File>>,
+    zip: &mut zip::ZipArchive<std::io::BufReader<crate::sys::fs::File>>,
     limit: usize,
 ) -> Result<Option<MboxMessage>> {
     let f = Fields::of(email);
@@ -853,7 +853,7 @@ fn message_of(
 /// the account's part. `Ok(Some(None))` where it isn't in the archive (it
 /// was left out of the export); `Ok(None)` where it's larger than `most`.
 fn attachment_data(
-    zip: &mut zip::ZipArchive<std::io::BufReader<std::fs::File>>,
+    zip: &mut zip::ZipArchive<std::io::BufReader<crate::sys::fs::File>>,
     message: &str,
     url: &str,
     most: usize,
@@ -1424,8 +1424,8 @@ mod tests {
 
     #[test]
     fn an_olm_archive_is_found_and_read() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-olm-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-olm-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let file = dir.join("Archive.olm");
         sample_olm(&file)?;
         assert!(is_olm(&file));
@@ -1535,7 +1535,7 @@ mod tests {
         assert_eq!(todos.len(), 2);
         assert!(tasks.contains("DUE;VALUE=DATE:20240201"));
         assert!(tasks.contains("STATUS:COMPLETED"));
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 

@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn contacts_kept_here_are_merged_and_their_groups_follow() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-merge-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-merge-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         for c in [
             card("a", "Ana López", &["ana@example.org"], &[]),
@@ -417,7 +417,7 @@ mod tests {
         assert!(group.members.contains(&kept.uid));
         assert!(b.duplicate_contacts().is_empty());
         assert!(b.merge_contacts(&[kept.uid]).is_err());
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::sys::fs::remove_dir_all(&path);
         Ok(())
     }
 }

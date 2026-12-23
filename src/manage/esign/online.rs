@@ -6,7 +6,8 @@ use crate::manage::smime::revocation::RevocationFetcher;
 use anyhow::{Result, bail};
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long requests are begun for, all of a document's signatures
 /// together. Each has a timeout of its own (`HttpFetcher`).

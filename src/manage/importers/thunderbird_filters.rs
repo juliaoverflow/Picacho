@@ -486,11 +486,11 @@ pub(super) fn read(
     emails: Vec<String>,
 ) -> Option<FoundFilters> {
     let file = dir.join("msgFilterRules.dat");
-    let meta = std::fs::symlink_metadata(&file).ok()?;
+    let meta = crate::sys::fs::symlink_metadata(&file).ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE {
         return None;
     }
-    let bytes = std::fs::read(&file).ok()?;
+    let bytes = crate::sys::fs::read(&file).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let (rules, left_out) = rules_of(&text, &server.to_ascii_lowercase());
     if rules.is_empty() && left_out == 0 {

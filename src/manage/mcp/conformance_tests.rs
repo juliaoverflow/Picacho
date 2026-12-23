@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Where this module's golden files are.
 const GOLDEN: &str = "src/manage/mcp/golden";
@@ -77,7 +78,7 @@ impl Host for Agent {
 
 impl Drop for Agent {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -115,7 +116,7 @@ impl Picacho for Live {
 /// A store of the test's (`name` in its folder's name), its keys in
 /// memory.
 pub(super) fn open_store(name: &str) -> (Store, PathBuf, Arc<crate::manage::vault::MemoryKeys>) {
-    let dir = std::env::temp_dir().join(format!("picacho-mcp-{name}-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-mcp-{name}-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(
@@ -181,8 +182,8 @@ struct Lines {
 pub(super) struct Pipes {
     input: Option<std::io::PipeWriter>,
     lines: Arc<Lines>,
-    serving: Option<std::thread::JoinHandle<()>>,
-    reading: Option<std::thread::JoinHandle<()>>,
+    serving: Option<crate::sys::thread::JoinHandle<()>>,
+    reading: Option<crate::sys::thread::JoinHandle<()>>,
     next: i64,
 }
 
@@ -190,7 +191,7 @@ impl Pipes {
     pub fn start(picacho: Arc<dyn Picacho>, config: Config) -> Self {
         let (stdin_reader, stdin_writer) = std::io::pipe().unwrap();
         let (stdout_reader, stdout_writer) = std::io::pipe().unwrap();
-        let serving = std::thread::spawn(move || {
+        let serving = crate::sys::thread::spawn(move || {
             serve(
                 std::io::BufReader::new(stdin_reader),
                 Box::new(stdout_writer),
@@ -200,7 +201,7 @@ impl Pipes {
         });
         let lines = Arc::new(Lines::default());
         let into = lines.clone();
-        let reading = std::thread::spawn(move || {
+        let reading = crate::sys::thread::spawn(move || {
             let mut out = std::io::BufReader::new(stdout_reader);
             loop {
                 let mut line = Vec::new();

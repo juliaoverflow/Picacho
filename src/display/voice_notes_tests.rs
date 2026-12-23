@@ -43,10 +43,10 @@ fn marking_up_a_picture_redacts_the_drafts_copy(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
     let composer = view.read_with(cx, |this, _| this.composers[0].clone());
-    let dir = std::env::temp_dir().join(format!("picacho-markup-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-markup-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let mine = dir.join("account.png");
-    std::fs::write(&mine, white_png(100, 50)).unwrap();
+    crate::sys::fs::write(&mine, white_png(100, 50)).unwrap();
     composer.update_in(cx, |c, w, cx| {
         c.set_formatted(false, w, cx);
         c.add_files(vec![mine.clone()], cx);
@@ -86,7 +86,7 @@ fn marking_up_a_picture_redacts_the_drafts_copy(cx: &mut TestAppContext) {
     assert_eq!(sent.len(), 1);
     assert_ne!(sent[0], mine, "a copy of the draft's own");
     assert_eq!(sent[0].file_name(), mine.file_name());
-    assert_eq!(std::fs::read(&mine).unwrap(), white_png(100, 50));
+    assert_eq!(crate::sys::fs::read(&mine).unwrap(), white_png(100, 50));
     let bytes = crate::manage::sealed_files::read(&sent[0]).unwrap();
     let out = image::load_from_memory(&bytes).unwrap().to_rgb8();
     assert_eq!(out.get_pixel(30, 25).0, [0, 0, 0]);
@@ -95,7 +95,7 @@ fn marking_up_a_picture_redacts_the_drafts_copy(cx: &mut TestAppContext) {
         [255, 255, 255],
         "the highlight undone"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// A picture in a formatted message is marked up from the toolbar while
@@ -106,8 +106,8 @@ fn a_picture_in_the_text_is_marked_up_and_renamed(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
     let composer = view.read_with(cx, |this, _| this.composers[0].clone());
-    let dir = std::env::temp_dir().join(format!("picacho-markup-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-markup-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let gif = dir.join("chart.gif");
     let mut bytes = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
@@ -120,7 +120,7 @@ fn a_picture_in_the_text_is_marked_up_and_renamed(cx: &mut TestAppContext) {
         image::ImageFormat::Gif,
     )
     .unwrap();
-    std::fs::write(&gif, &bytes).unwrap();
+    crate::sys::fs::write(&gif, &bytes).unwrap();
     composer.update_in(cx, |c, w, cx| {
         c.set_formatted(true, w, cx);
         c.add_files(vec![gif.clone()], cx);
@@ -161,7 +161,7 @@ fn a_picture_in_the_text_is_marked_up_and_renamed(cx: &mut TestAppContext) {
     let out = crate::manage::sealed_files::read(&files[0]).unwrap();
     assert_eq!(image::load_from_memory(&out).unwrap().width(), 20);
     assert!(gif.exists(), "yours is left alone");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// A voice note still being attached holds sending back.

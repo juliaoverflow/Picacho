@@ -473,7 +473,7 @@ impl Client {
         let mut seen = std::collections::HashSet::new();
         let mut first = 0;
         while first < MAX_PAGES {
-            let pages: Vec<Result<Vec<ReverseAlias>>> = std::thread::scope(|scope| {
+            let pages: Vec<Result<Vec<ReverseAlias>>> = crate::sys::thread::scope(|scope| {
                 let running: Vec<_> = (first..(first + AT_ONCE).min(MAX_PAGES))
                     .map(|page| scope.spawn(move || self.contacts_page(alias, page)))
                     .collect();
@@ -521,7 +521,7 @@ impl Client {
         let mut out = Vec::new();
         let mut first = 0;
         while first < MAX_PAGES {
-            let pages: Vec<Result<Vec<Activity>>> = std::thread::scope(|scope| {
+            let pages: Vec<Result<Vec<Activity>>> = crate::sys::thread::scope(|scope| {
                 let running: Vec<_> = (first..(first + AT_ONCE).min(MAX_PAGES))
                     .map(|page| scope.spawn(move || self.activity_page(alias, page)))
                     .collect();

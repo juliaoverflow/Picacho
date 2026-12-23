@@ -1766,7 +1766,7 @@ mod tests {
     use crate::manage::store::Store;
 
     fn backend() -> Result<(Backend, std::path::PathBuf)> {
-        let path = std::env::temp_dir().join(format!("picacho-offline-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-offline-{}", uuid::Uuid::new_v4()));
         Ok((Backend::new(Arc::new(Store::open(&path)?)), path))
     }
     fn offline() -> anyhow::Error {
@@ -1844,7 +1844,7 @@ mod tests {
         b.replay_queue(&a.id, Some(&a), |_| Ok(()))?;
         assert_eq!(b.queued_messages(&a.id), 0);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -1904,7 +1904,7 @@ mod tests {
         b.dismiss_offline_problems(&a.id)?;
         assert!(b.offline_problems(&a.id).is_empty());
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -1930,7 +1930,7 @@ mod tests {
         }
         assert!(b.enqueue(&queue, delete(0)).is_err(), "too many rows");
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -1965,7 +1965,7 @@ mod tests {
         b.drop_queued(&queue, "a", |_| true)?;
         assert!(!b.waiting_for(&queue, "a"));
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -2230,7 +2230,7 @@ mod tests {
         b.retarget_folder(&a, "Work/Taxes", "Work/Tax", "/")?;
         assert!(b.store.folders(&a.id).iter().any(|f| f.name == "Work/Tax"));
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -2273,7 +2273,7 @@ mod tests {
         }
         let _ = offline();
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 }

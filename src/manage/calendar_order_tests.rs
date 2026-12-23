@@ -24,7 +24,7 @@ fn a_calendar_moves_on_the_server_and_here() -> Result<()> {
         )
     });
     let base = format!("http://127.0.0.1:{port}");
-    let path = std::env::temp_dir().join(format!("picacho-order-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-order-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -87,7 +87,7 @@ fn a_calendar_moves_on_the_server_and_here() -> Result<()> {
     assert!(b.move_calendar(&format!("{base}/bo/"), false).is_err());
     assert_eq!(server.join().unwrap().len(), 2);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -169,7 +169,7 @@ struct Ordered {
     base: String,
     home: Arc<StdMutex<Home>>,
     seen: Arc<StdMutex<Vec<String>>>,
-    server: Option<std::thread::JoinHandle<crate::sync::dav::Seen>>,
+    server: Option<crate::sys::thread::JoinHandle<crate::sync::dav::Seen>>,
 }
 impl Ordered {
     /// `count`: the requests made, the first listing among them.
@@ -181,7 +181,7 @@ impl Ordered {
             s.lock().unwrap().push(format!("{method} {path}"));
             h.lock().unwrap().answer(method, path, body)
         });
-        let path = std::env::temp_dir().join(format!("picacho-order-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-order-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -228,7 +228,7 @@ impl Ordered {
     fn end(mut self) -> Result<()> {
         self.server.take().unwrap().join().unwrap();
         drop(self.b);
-        std::fs::remove_dir_all(self.path)?;
+        crate::sys::fs::remove_dir_all(self.path)?;
         Ok(())
     }
 }

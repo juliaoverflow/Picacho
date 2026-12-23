@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-audit-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-audit-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -171,7 +171,7 @@ fn every_answer_is_recorded_without_what_was_asked() {
         assert!(!kept.contains(private), "{private} in {kept}");
     }
     drop(host);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn pause_refuses_everything_about_mail_and_keeps_the_choices() {
         ["ok", "ok", "ok", "paused", "paused", "paused", "paused"]
     );
     drop(host);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn pause_is_saved_only_when_on_and_reaches_the_widgets_snapshot() {
         serde_json::from_str(r#"{"scope":"read_metadata","accounts":[]}"#).unwrap();
     assert!(!older.paused);
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn the_log_keeps_only_the_newest() {
     clear_audit_log(&store).unwrap();
     assert!(audit_log(&store, 10).unwrap().is_empty());
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn entries_noted_without_the_database_are_taken_in_once() {
     // What Picacho couldn't have written is left out.
     {
         use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new()
+        let mut f = crate::sys::fs::OpenOptions::new()
             .append(true)
             .open(dir.join(PENDING_FILE))
             .unwrap();
@@ -382,7 +382,7 @@ fn entries_noted_without_the_database_are_taken_in_once() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(dir.join(PENDING_FILE))
+        let mode = crate::sys::fs::metadata(dir.join(PENDING_FILE))
             .unwrap()
             .permissions()
             .mode();
@@ -392,7 +392,12 @@ fn entries_noted_without_the_database_are_taken_in_once() {
     assert_eq!(log, vec![noted.clone()]);
     // Emptied in place (never removed, so a line being noted isn't lost
     // with it).
-    assert_eq!(std::fs::metadata(dir.join(PENDING_FILE)).unwrap().len(), 0);
+    assert_eq!(
+        crate::sys::fs::metadata(dir.join(PENDING_FILE))
+            .unwrap()
+            .len(),
+        0
+    );
     // Taken in once only.
     assert_eq!(audit_log(&store, 10).unwrap().len(), 1);
     // Recording takes in what was noted meanwhile too.
@@ -403,12 +408,22 @@ fn entries_noted_without_the_database_are_taken_in_once() {
     for _ in 0..(MAX_PENDING_BYTES as usize / 60 + 100) {
         record_pending(&dir, noted.clone()).unwrap();
     }
-    assert!(std::fs::metadata(dir.join(PENDING_FILE)).unwrap().len() <= MAX_PENDING_BYTES);
+    assert!(
+        crate::sys::fs::metadata(dir.join(PENDING_FILE))
+            .unwrap()
+            .len()
+            <= MAX_PENDING_BYTES
+    );
     clear_audit_log(&store).unwrap();
-    assert_eq!(std::fs::metadata(dir.join(PENDING_FILE)).unwrap().len(), 0);
+    assert_eq!(
+        crate::sys::fs::metadata(dir.join(PENDING_FILE))
+            .unwrap()
+            .len(),
+        0
+    );
     assert!(audit_log(&store, 10).unwrap().is_empty());
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[cfg(unix)]
@@ -416,17 +431,23 @@ fn entries_noted_without_the_database_are_taken_in_once() {
 fn a_link_in_the_noted_file_s_place_isnt_followed() {
     let (store, dir) = temp_store();
     let elsewhere = dir.join("elsewhere");
-    std::fs::write(&elsewhere, "kept\n").unwrap();
+    crate::sys::fs::write(&elsewhere, "kept\n").unwrap();
     std::os::unix::fs::symlink(&elsewhere, dir.join(PENDING_FILE)).unwrap();
     let reply = Reply::Unread(UnreadReport::default());
     let noted = entry(&dir, Client::Cli, "unread", String::new(), &reply);
     assert!(record_pending(&dir, noted).is_err());
-    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept\n");
+    assert_eq!(
+        crate::sys::fs::read_to_string(&elsewhere).unwrap(),
+        "kept\n"
+    );
     // Read past: a link isn't the file, and its target is left alone.
     assert!(audit_log(&store, 10).unwrap().is_empty());
-    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept\n");
+    assert_eq!(
+        crate::sys::fs::read_to_string(&elsewhere).unwrap(),
+        "kept\n"
+    );
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -482,7 +503,7 @@ fn changes_not_allowed_are_recorded_and_never_done() {
             .contains(&"protocol.confirmation".to_owned())
     );
     drop(host);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -553,7 +574,7 @@ fn fingerprints_say_only_whether_it_changed_and_arent_recorded() {
     assert_eq!(host.done.load(Ordering::SeqCst), 0);
     assert!(audit_log(&host.store, 10).unwrap().is_empty());
     drop(host);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -570,7 +591,7 @@ fn what_was_noted_stays_until_the_database_holds_it() {
     assert!(failed.is_err());
     assert_eq!(audit_log(&store, 10).unwrap(), vec![noted.clone()]);
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -582,7 +603,7 @@ fn lines_noted_while_the_file_is_taken_in_are_kept() {
     let writers: Vec<_> = (0..8)
         .map(|_| {
             let (dir, noted) = (dir.clone(), noted.clone());
-            std::thread::spawn(move || {
+            crate::sys::thread::spawn(move || {
                 for _ in 0..20 {
                     record_pending(&dir, noted.clone()).unwrap();
                 }
@@ -599,7 +620,7 @@ fn lines_noted_while_the_file_is_taken_in_are_kept() {
     taken += with_pending(&dir, |entries| Ok(entries.len())).unwrap();
     assert_eq!(taken, 1 + 8 * 20, "every line taken in exactly once");
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -684,13 +705,13 @@ fn refusals_before_a_host_are_noted_with_nothing_of_the_request() {
     );
     assert!(!format!("{log:?}").contains("secret"));
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn a_log_from_before_profile_ids_gains_their_column() {
-    let dir = std::env::temp_dir().join(format!("picacho-audit-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-audit-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     {
         let db = rusqlite::Connection::open(dir.join("mail.sqlite3")).unwrap();
         db.execute_batch(
@@ -717,5 +738,5 @@ fn a_log_from_before_profile_ids_gains_their_column() {
     );
     assert_eq!(audit_log(&store, 1).unwrap()[0].profile_id, "work-1");
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }

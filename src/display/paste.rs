@@ -105,7 +105,7 @@ pub(super) fn html_to_markdown(html: &str) -> Option<String> {
 }
 
 /// The system clipboard's HTML, when it has some.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 fn clipboard_html() -> Option<String> {
     arboard::Clipboard::new().ok()?.get().html().ok()
 }
@@ -113,6 +113,12 @@ fn clipboard_html() -> Option<String> {
 #[cfg(target_os = "android")]
 fn clipboard_html() -> Option<String> {
     crate::android::clipboard_html()
+}
+
+/// A page reads only the clipboard's text, through GPUI.
+#[cfg(target_family = "wasm")]
+fn clipboard_html() -> Option<String> {
+    None
 }
 
 fn strikethrough(

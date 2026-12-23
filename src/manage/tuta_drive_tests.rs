@@ -50,7 +50,7 @@ fn link_edits_become_changes() {
 
 #[test]
 fn links_are_managed_only_for_a_tuta_drive_set_up() {
-    let dir = std::env::temp_dir().join(format!("picacho-tuta-links-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-tuta-links-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let backend = Backend::new(Arc::new(Store::open_with_keys(&dir, keys).unwrap()));
     let proton = CloudStorage {
@@ -62,7 +62,7 @@ fn links_are_managed_only_for_a_tuta_drive_set_up() {
     // A Tuta Drive whose account is gone.
     assert!(backend.tuta_drive_links(&storage(false)).is_err());
     drop(backend);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -89,9 +89,9 @@ fn tuta_drive_is_an_accounts_own_storage() {
 #[test]
 fn a_tuta_drive_file_is_opened_to_be_read_as_it_goes() {
     use safe_email_bridge::blob::UploadSource;
-    let path = std::env::temp_dir().join(format!("picacho-tuta-drive-{}", uuid::Uuid::new_v4()));
-    std::fs::write(&path, b"hello").unwrap();
+    let path = crate::sys::temp_dir().join(format!("picacho-tuta-drive-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::write(&path, b"hello").unwrap();
     let opened = source(&path);
-    let _ = std::fs::remove_file(&path);
+    let _ = crate::sys::fs::remove_file(&path);
     assert_eq!(opened.unwrap().len(), 5);
 }

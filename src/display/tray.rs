@@ -161,7 +161,7 @@ pub(super) fn follow(store: &crate::manage::store::Store) {
     }
     FOLLOWING.call_once(|| {
         let mut updates = crate::manage::widgets::subscribe();
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-tray-status".into())
             .spawn(move || {
                 while let Some(snapshot) = futures::executor::block_on(updates.next()) {
@@ -200,7 +200,7 @@ mod platform {
         /// caller's thread: the bus must never hold up opening the window.
         pub(in crate::display) fn opening(&self) {
             let handle = self.handle.clone();
-            std::thread::spawn(move || {
+            crate::sys::thread::spawn(move || {
                 handle.update(|sni| sni.opening = true);
             });
         }
@@ -236,7 +236,7 @@ mod platform {
         }
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let _ = tx.send(());
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("tray-update".into())
             .spawn(move || {
                 while rx.recv().is_ok() {
@@ -288,7 +288,7 @@ mod platform {
             if let Some(token) = ksni::current_xdg_activation_token() {
                 return Some(token);
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::sys::thread::sleep(std::time::Duration::from_millis(1));
         }
         None
     }

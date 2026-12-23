@@ -78,7 +78,8 @@ pub fn release_unused_soon() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         use std::sync::atomic::{AtomicU64, Ordering};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use web_time::Instant;
         const EVERY: Duration = Duration::from_secs(10);
         static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
         // Milliseconds after `START` of the last trim, plus one (0: none yet).
@@ -96,7 +97,7 @@ pub fn release_unused_soon() {
         {
             return;
         }
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-trim".into())
             .spawn(release_unused);
     }
@@ -116,7 +117,7 @@ pub struct Expiring<T: 'static> {
 
 struct ExpiringSlot<T> {
     value: Option<std::sync::Arc<T>>,
-    used: Option<std::time::Instant>,
+    used: Option<web_time::Instant>,
     /// Whether it's in `REAPED` (from its first use on).
     listed: bool,
 }
@@ -140,7 +141,7 @@ fn list_for_reaping(value: &'static dyn Reap) {
     let first = reaped.is_empty();
     reaped.push(value);
     if first {
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-expire".into())
             .stack_size(256 * 1024)
             .spawn(reap);
@@ -202,7 +203,7 @@ impl<T: Send + Sync + 'static> Expiring<T> {
     /// no one holds it.
     pub fn get(&'static self) -> std::sync::Arc<T> {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        slot.used = Some(std::time::Instant::now());
+        slot.used = Some(web_time::Instant::now());
         if let Some(value) = &slot.value {
             return value.clone();
         }
@@ -284,10 +285,10 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&first, &again));
         assert_eq!(MADE.load(Ordering::Relaxed), 1);
         drop((first, again));
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = web_time::Instant::now() + Duration::from_secs(5);
         while TABLE.is_kept() {
-            assert!(std::time::Instant::now() < deadline, "let go");
-            std::thread::sleep(Duration::from_millis(10));
+            assert!(web_time::Instant::now() < deadline, "let go");
+            crate::sys::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(TABLE.get().len(), 1024);
         assert_eq!(MADE.load(Ordering::Relaxed), 2);

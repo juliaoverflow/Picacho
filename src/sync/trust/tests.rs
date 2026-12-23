@@ -149,7 +149,7 @@ struct Server {
     stop: Arc<AtomicBool>,
     /// Connections that got as far as a finished handshake.
     secured: Arc<AtomicUsize>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<crate::sys::thread::JoinHandle<()>>,
 }
 impl Server {
     fn start(acceptor: native_tls::TlsAcceptor, speaks: Speaks) -> Self {
@@ -160,18 +160,18 @@ impl Server {
         let secured = Arc::new(AtomicUsize::new(0));
         let (stopping, counting) = (stop.clone(), secured.clone());
         let acceptor = Arc::new(acceptor);
-        let thread = std::thread::spawn(move || {
+        let thread = crate::sys::thread::spawn(move || {
             while !stopping.load(Ordering::Relaxed) {
                 let socket = match listener.accept() {
                     Ok((s, _)) => s,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
+                        crate::sys::thread::sleep(Duration::from_millis(5));
                         continue;
                     }
                     Err(_) => break,
                 };
                 let (acceptor, counting) = (acceptor.clone(), counting.clone());
-                std::thread::spawn(move || {
+                crate::sys::thread::spawn(move || {
                     socket.set_nonblocking(false).unwrap();
                     socket
                         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -444,7 +444,7 @@ fn settings_survive_saving_and_drop_what_doesnt_read() {
 /// Saved in the database, and read back as saved.
 #[test]
 fn settings_are_saved_in_the_store() {
-    let path = std::env::temp_dir().join(format!("picacho-trust-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-trust-{}", uuid::Uuid::new_v4()));
     let store = crate::manage::store::Store::open(&path).unwrap();
     assert_eq!(saved(&store), Settings::default());
     let root = make("Saved Root", &[], true, None, -1, 365);
@@ -454,14 +454,14 @@ fn settings_are_saved_in_the_store() {
     assert_eq!(saved(&store), s);
     assert!(store.preference(PREFERENCE).unwrap().contains("der"));
     drop(store);
-    let _ = std::fs::remove_dir_all(&path);
+    let _ = crate::sys::fs::remove_dir_all(&path);
 }
 
 #[test]
 fn a_server_hanging_up_mid_handshake_is_tried_again() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
         let mut hello = [0u8; 16];
         let _ = s.read(&mut hello);
@@ -985,14 +985,14 @@ fn client_cert_server_speaking(leaf: &Made, ca: &Made, http: bool) -> (u16, Arc<
     let port = listener.local_addr().unwrap().port();
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         for stream in listener.incoming() {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
             let Ok(stream) = stream else { continue };
             let acceptor = acceptor.clone();
-            std::thread::spawn(move || {
+            crate::sys::thread::spawn(move || {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 if let Ok(mut tls) = acceptor.accept(stream) {
                     if http {
@@ -1134,11 +1134,11 @@ fn recording_server(leaf: &Made, http: bool) -> (u16, Arc<AtomicUsize>) {
     let acceptor = Arc::new(b.build());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
             let acceptor = acceptor.clone();
-            std::thread::spawn(move || {
+            crate::sys::thread::spawn(move || {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 if let Ok(mut tls) = acceptor.accept(stream) {
                     if http {
@@ -1204,7 +1204,7 @@ fn client_certificates_go_only_to_the_excepted_certificate() {
         } else {
             assert!(result.is_err());
             // Give the server's side a moment to finish.
-            std::thread::sleep(Duration::from_millis(200));
+            crate::sys::thread::sleep(Duration::from_millis(200));
             assert_eq!(
                 presented.load(Ordering::SeqCst),
                 0,
@@ -1235,7 +1235,7 @@ fn client_certificates_go_only_to_the_excepted_certificate() {
             .add_exception("127.0.0.1", port, &real.der())
             .unwrap();
         assert!(get(&web(active(settings)), port).is_err());
-        std::thread::sleep(Duration::from_millis(200));
+        crate::sys::thread::sleep(Duration::from_millis(200));
         assert_eq!(presented.load(Ordering::SeqCst), 0);
     }
     // One naming the server's address: verified first, then presented;
@@ -1255,7 +1255,7 @@ fn client_certificates_go_only_to_the_excepted_certificate() {
             assert!(presented.load(Ordering::SeqCst) >= 1);
         } else {
             assert!(result.is_err());
-            std::thread::sleep(Duration::from_millis(200));
+            crate::sys::thread::sleep(Duration::from_millis(200));
             assert_eq!(
                 presented.load(Ordering::SeqCst),
                 0,

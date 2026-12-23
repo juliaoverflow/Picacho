@@ -230,7 +230,7 @@ impl PrintPreview {
             #[cfg(not(test))]
             let drawn = {
                 let (sent, received) = futures::channel::oneshot::channel();
-                let started = std::thread::Builder::new()
+                let started = crate::sys::thread::Builder::new()
                     .name("print-preview".into())
                     .spawn(move || {
                         let _ = sent.send(work());

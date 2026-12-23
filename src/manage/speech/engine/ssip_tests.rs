@@ -16,17 +16,17 @@ struct TempDir(PathBuf);
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
 fn temp_dir() -> TempDir {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::sys::temp_dir().join(format!(
         "picacho-ssip-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
     ));
-    std::fs::create_dir_all(&dir).unwrap();
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     TempDir(dir)
 }
 
@@ -42,7 +42,7 @@ fn server_pausing(pauses: bool, after_speak: impl Fn(&mut UnixStream) + Send + '
     let listener = UnixListener::bind(&path).unwrap();
     let sent = Arc::new(Mutex::new(Vec::new()));
     let log = sent.clone();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else {
             return;
         };
@@ -231,7 +231,7 @@ fn a_server_that_doesnt_answer_breaks_the_connection() {
     let dir = temp_dir();
     let path = dir.0.join("silent.sock");
     let listener = UnixListener::bind(&path).unwrap();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         // Accepts, reads, never answers.
         let (mut stream, _) = listener.accept().unwrap();
         let mut buf = [0u8; 256];

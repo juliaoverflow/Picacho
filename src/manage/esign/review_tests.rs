@@ -301,7 +301,7 @@ fn what_references_write_out_is_paid_for_once() {
 /// properties beside the first.
 #[test]
 fn the_certificate_signed_is_the_one_judged() {
-    let file = std::fs::read_to_string(concat!(
+    let file = crate::sys::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/esign/xml/enveloped.xml"
     ))
@@ -322,7 +322,7 @@ fn the_certificate_signed_is_the_one_judged() {
 #[test]
 fn unsigned_content_beside_what_is_signed_shows() {
     let read = |name: &str| {
-        std::fs::read_to_string(format!(
+        crate::sys::fs::read_to_string(format!(
             "{}/tests/fixtures/esign/xml/{name}",
             env!("CARGO_MANIFEST_DIR")
         ))
@@ -469,13 +469,13 @@ fn lists_are_kept_only_for_as_long_as_they_are_who_they_should_be_by() {
     use super::trusted_list::{Journal, LOTL_URL, Signers};
     use crate::manage::smime::revocation::FakeFetcher;
     let fixture = |name: &str| {
-        std::fs::read(format!(
+        crate::sys::fs::read(format!(
             "{}/tests/fixtures/esign/{name}",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap()
     };
-    let folder = std::env::temp_dir().join(format!("picacho-pivot-{}", uuid::Uuid::new_v4()));
+    let folder = crate::sys::temp_dir().join(format!("picacho-pivot-{}", uuid::Uuid::new_v4()));
     let first = X509::from_pem(&fixture("certs/lotl.pem")).unwrap();
     let pivot = "https://ec.europa.eu/tools/lotl/eu-lotl-pivot-2.xml";
     let lotl = fixture("lists/lotl-pivoted.xml");
@@ -490,7 +490,7 @@ fn lists_are_kept_only_for_as_long_as_they_are_who_they_should_be_by() {
         (pivot, fixture("lists/eu-lotl-pivot-2.xml")),
     ]);
     assert!(lists.lotl(Some(&well), NOW).is_ok());
-    let _ = std::fs::remove_dir_all(&folder);
+    let _ = crate::sys::fs::remove_dir_all(&folder);
 
     let world = World::new(&[], &[]);
     world.list(NOW);

@@ -11,7 +11,8 @@
 use anyhow::{Result, bail, ensure};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The largest photo read: a contact's picture is tens of kilobytes; a
 /// server could otherwise send without end.
@@ -278,7 +279,7 @@ pub fn request(
     }
     q.waiting.push_back((url, Box::new(tls), sender));
     if q.workers < MAX_PARALLEL {
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name("contact-photos".into())
             .spawn(work);
         match started {

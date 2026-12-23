@@ -23,12 +23,12 @@ pub(super) fn fixture(
     Backend,
     Account,
     PathBuf,
-    std::thread::JoinHandle<Vec<String>>,
+    crate::sys::thread::JoinHandle<Vec<String>>,
 )> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         // One connection: a failed operation drops it, which ends this.
         if let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -141,7 +141,7 @@ fn messagelimit_takes_fetches_up_where_they_stopped() -> Result<()> {
     b.disconnect(&a.id);
     assert_eq!(server.join().unwrap().len(), 3);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -218,7 +218,7 @@ fn savelimit_splits_a_batch_and_keeps_what_went() -> Result<()> {
     let appends = seen.iter().filter(|c| c.starts_with("APPEND")).count();
     assert_eq!(appends, 3, "{seen:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -299,7 +299,7 @@ fn offline_changes_keep_what_changed_elsewhere() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -369,7 +369,7 @@ fn a_refused_resync_asks_changes_and_removals_by_fetch() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -408,7 +408,7 @@ fn links_fetch_plainly_and_can_all_be_revoked() -> Result<()> {
     let seen = server.join().unwrap();
     assert_eq!(seen, [format!("URLFETCH \"{url}\""), "RESETKEY".to_owned()]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -450,7 +450,7 @@ fn storage_limits_are_read_and_set() -> Result<()> {
     b.disconnect(&a.id);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -488,7 +488,7 @@ fn folder_sizes_say_what_is_marked_deleted() -> Result<()> {
     b.disconnect(&a.id);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -519,7 +519,7 @@ fn remote_mailboxes_are_listed_with_rlist() -> Result<()> {
     b.disconnect(&a.id);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -552,7 +552,7 @@ fn selection_options_list_remote_and_special_use_folders() -> Result<()> {
     let seen = server.join().unwrap();
     assert_eq!(seen.len(), 2, "{seen:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -585,7 +585,7 @@ fn binary_parts_come_decoded_in_pieces() -> Result<()> {
     b.disconnect(&a.id);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -617,7 +617,7 @@ fn anonymous_signs_in_with_a_trace() -> Result<()> {
         )]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -653,7 +653,7 @@ fn ntlm_signs_in_where_nothing_else_is_offered() -> Result<()> {
     b.disconnect(&a.id);
     assert_eq!(server.join().unwrap().len(), 1);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -717,7 +717,7 @@ fn a_resumed_replay_knows_what_it_changed_before() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -763,6 +763,6 @@ fn signing_in_again_names_the_connections_own_server() -> Result<()> {
     server.join().unwrap();
     assert_eq!(*names.lock().unwrap(), [true, true]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

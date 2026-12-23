@@ -40,7 +40,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Settings → General: instant notifications ("false" turns them off).
 pub const PREFERENCE: &str = "instant_notifications";
@@ -722,7 +723,7 @@ pub fn start(backend: &Arc<Backend>) {
         let _ = jobs.try_send(Job::Reconcile);
     }
     let weak = Arc::downgrade(backend);
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("relay-push".into())
         .spawn(move || {
             loop {
@@ -908,7 +909,7 @@ mod tests {
 
     #[test]
     fn endpoints_are_kept_bounded() {
-        let dir = std::env::temp_dir().join(format!("picacho-relay-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-relay-{}", uuid::Uuid::new_v4()));
         let store = crate::manage::store::Store::open(&dir).unwrap();
         let mut kept = BTreeMap::new();
         for i in 0..(MOST_ENDPOINTS + 5) {
@@ -935,6 +936,6 @@ mod tests {
         store.set_preference(PREFERENCE, "false").unwrap();
         assert!(!enabled(&store));
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

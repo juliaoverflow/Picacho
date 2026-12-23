@@ -371,11 +371,11 @@ fn rules_of(text: &str) -> (Vec<(Rule, Option<String>)>, usize) {
 /// accounts' by UID), the rest for every account. `None` where there's no
 /// file, or nothing in it.
 pub(super) fn read(path: &Path, emails: &HashMap<String, String>) -> Option<Vec<FoundFilters>> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    let meta = crate::sys::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = crate::sys::fs::read(path).ok()?;
     let (rules, mut left_out) = rules_of(&String::from_utf8_lossy(&bytes));
     if rules.is_empty() && left_out == 0 {
         return None;
@@ -502,10 +502,10 @@ mod tests {
         assert_eq!(spam.conditions[1].header, "X-Spam");
         assert_eq!(spam.actions, [RuleAction::Spam]);
 
-        let dir = std::env::temp_dir().join(format!("picacho-evof-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-evof-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("filters.xml");
-        std::fs::write(&file, FILTERS).unwrap();
+        crate::sys::fs::write(&file, FILTERS).unwrap();
         let emails = HashMap::from([("acc1".to_owned(), "ana@example.org".to_owned())]);
         let found = read(&file, &emails).unwrap();
         assert_eq!(found.len(), 2);
@@ -513,7 +513,7 @@ mod tests {
         assert_eq!(found[0].rules.len(), 1);
         assert_eq!(found[0].left_out, 3);
         assert_eq!(found[1].name, "ana@example.org");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

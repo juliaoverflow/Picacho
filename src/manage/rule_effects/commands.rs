@@ -287,7 +287,7 @@ fn queue() -> std::sync::mpsc::SyncSender<Job> {
         let rx = Arc::new(Mutex::new(rx));
         for n in 0..WORKERS {
             let rx = rx.clone();
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::sys::thread::Builder::new()
                 .name(format!("rule-command-{n}"))
                 .spawn(move || {
                     loop {
@@ -360,17 +360,17 @@ fn run_for(job: &mut Job, timeout: Duration) -> Result<Option<i32>> {
     // input mustn't hold this one up. Stopped, its pipe closes and the
     // write ends.
     let writer = match (child.stdin.take(), job.input.take()) {
-        (Some(mut stdin), Some(input)) => Some(std::thread::spawn(move || {
+        (Some(mut stdin), Some(input)) => Some(crate::sys::thread::spawn(move || {
             let _ = stdin.write_all(&input);
         })),
         _ => None,
     };
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = web_time::Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Ok(status.code());
         }
-        if std::time::Instant::now() >= deadline {
+        if web_time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
             break Err(anyhow!(t!(
@@ -378,7 +378,7 @@ fn run_for(job: &mut Job, timeout: Duration) -> Result<Option<i32>> {
                 program = job.program.clone()
             )));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sys::thread::sleep(Duration::from_millis(50));
     };
     if let Some(writer) = writer {
         let _ = writer.join();
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn commands_are_allowed_on_this_computer_only_when_approved() {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p).unwrap();
         assert!(!approved(&store, "notify-send hi"));
         approve(&store, ["notify-send hi"]);
@@ -473,14 +473,14 @@ mod tests {
             None
         );
         drop(store);
-        let _ = std::fs::remove_dir_all(p);
+        let _ = crate::sys::fs::remove_dir_all(p);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_command_gets_the_message_and_is_stopped_when_too_long() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("rule-command-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("rule-command-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let out = dir.join("out.txt");
         // The script reads its environment and input; the message's words
         // never reach the command line.
@@ -495,19 +495,19 @@ mod tests {
         let mut job = Job::new(&command, env, Some(b"raw message".to_vec()))?;
         assert_eq!(run_for(&mut job, Duration::from_secs(10))?, Some(0));
         assert_eq!(
-            std::fs::read_to_string(&out)?,
+            crate::sys::fs::read_to_string(&out)?,
             "$(touch pwned); hi|raw message"
         );
         assert!(!std::path::Path::new("pwned").exists());
         // One that runs on is stopped.
         let mut slow = Job::new("sleep 30", Vec::new(), Some(vec![0; 1 << 20]))?;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         assert!(run_for(&mut slow, Duration::from_millis(300)).is_err());
         assert!(started.elapsed() < Duration::from_secs(10));
         // One that isn't there says so.
         let mut missing = Job::new("/nonexistent/picacho-test-program", Vec::new(), None)?;
         assert!(run_for(&mut missing, Duration::from_secs(1)).is_err());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

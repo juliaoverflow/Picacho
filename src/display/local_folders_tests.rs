@@ -246,7 +246,7 @@ fn the_preview_draws_html_and_deleting_goes_to_the_trash(cx: &mut TestAppContext
     let backend = view.read_with(cx, |this, _| this.backend.clone());
     let folder = backend.create_local_folder(None, "News").unwrap();
     let file = backend.store.path.join("news.eml");
-    std::fs::write(&file, HTML).unwrap();
+    crate::sys::fs::write(&file, HTML).unwrap();
     backend
         .import_into_local(&[file], &folder, &AtomicBool::new(false))
         .unwrap();
@@ -409,10 +409,10 @@ fn changes_another_app_makes_show_on_the_page(cx: &mut TestAppContext) {
     let (view, cx, store, _) = seeded(cx);
     let mail = store.path.join("Mail");
     for sub in ["cur", "new", "tmp"] {
-        std::fs::create_dir_all(mail.join("INBOX").join(sub)).unwrap();
+        crate::sys::fs::create_dir_all(mail.join("INBOX").join(sub)).unwrap();
     }
-    std::fs::write(mail.join("INBOX/.uidvalidity"), "1\n1\n").unwrap();
-    std::fs::write(mail.join("INBOX/cur/1700000000.R1.host,U=1:2,S"), ONE).unwrap();
+    crate::sys::fs::write(mail.join("INBOX/.uidvalidity"), "1\n1\n").unwrap();
+    crate::sys::fs::write(mail.join("INBOX/cur/1700000000.R1.host,U=1:2,S"), ONE).unwrap();
     let chosen = mail.clone();
     view.update(cx, |this, cx| this.set_local_location(Some(chosen), cx));
     cx.run_until_parked();
@@ -430,7 +430,7 @@ fn changes_another_app_makes_show_on_the_page(cx: &mut TestAppContext) {
         assert!(v.synced && v.root_chosen);
         assert_eq!(v.messages.len(), 1);
         let watch = v.watch.as_ref().expect("watched once read");
-        assert_eq!(watch.root(), std::fs::canonicalize(&mail).unwrap());
+        assert_eq!(watch.root(), crate::sys::fs::canonicalize(&mail).unwrap());
         let menu = this.local_location_entries();
         assert!(
             menu.iter().any(|e| matches!(
@@ -444,13 +444,13 @@ fn changes_another_app_makes_show_on_the_page(cx: &mut TestAppContext) {
 
     // mbsync delivers: noticed (by the system, else by polling), and read
     // again once the tree has been quiet a moment.
-    std::fs::write(mail.join("INBOX/new/1700000100.R2.host,U=2"), TWO).unwrap();
+    crate::sys::fs::write(mail.join("INBOX/new/1700000100.R2.host,U=2"), TWO).unwrap();
     let watch = view.read_with(cx, |this, _| this.local_view.watch.clone().unwrap());
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !watch.poll() && !watch.pending() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
+    let deadline = web_time::Instant::now() + Duration::from_secs(10);
+    while !watch.poll() && !watch.pending() && web_time::Instant::now() < deadline {
+        crate::sys::thread::sleep(Duration::from_millis(50));
     }
-    std::thread::sleep(crate::manage::local_watch::QUIET + Duration::from_millis(200));
+    crate::sys::thread::sleep(crate::manage::local_watch::QUIET + Duration::from_millis(200));
     view.update(cx, |this, cx| this.local_watch_tick(cx));
     cx.run_until_parked();
     view.read_with(cx, |this, _| {

@@ -4,7 +4,7 @@ impl MailApp {
     /// Each account and mailbox has its own in-flight request. UI work and
     /// another account's slow server never suppress a due inbox check.
     pub(super) fn check_due(&mut self, cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         for a in self.accounts.clone() {
             let every = Duration::from_secs(u64::from(a.sync.refresh_minutes) * 60);
             if a.sync.refresh_minutes == 0
@@ -378,7 +378,7 @@ impl MailApp {
                     self.selected = None;
                     self.read_generation += 1;
                 }
-                let until = std::time::Instant::now() + NOTIFIED_WAIT;
+                let until = web_time::Instant::now() + NOTIFIED_WAIT;
                 self.open_listed = Some((self.load_generation, message.clone(), until));
                 if open {
                     self.refresh(cx);
@@ -448,7 +448,7 @@ impl MailApp {
             .is_some_and(|(generation, message, until)| {
                 *generation == self.load_generation
                     && message == asked
-                    && std::time::Instant::now() <= *until
+                    && web_time::Instant::now() <= *until
             });
         if !waited || self.selected.is_some() {
             return;
@@ -462,7 +462,7 @@ impl MailApp {
         if !listed && !belongs {
             // Filed elsewhere (a filter, a rule): its own mailbox opens,
             // and it opens once listed there.
-            let until = std::time::Instant::now() + NOTIFIED_WAIT;
+            let until = web_time::Instant::now() + NOTIFIED_WAIT;
             self.open_mailbox(Some(found.account.to_string()), found.mailbox(), w, cx);
             self.open_listed = Some((self.load_generation, found.id, until));
             return;

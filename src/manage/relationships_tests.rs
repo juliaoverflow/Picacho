@@ -17,7 +17,7 @@ fn mail(id: &str, folder: Folder, from: &str, to: &str, date: i64) -> Mail {
 }
 
 fn backend() -> Result<(std::path::PathBuf, Backend)> {
-    let dir = std::env::temp_dir().join(format!("picacho-crm-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-crm-{}", uuid::Uuid::new_v4()));
     let store = Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
     let mut a = Account::new(Provider::Imap);
@@ -291,6 +291,6 @@ fn keeping_in_touch_follows_sent_mail_and_nudges_once() -> Result<()> {
     assert!(b.keep_in_touch().is_empty());
     assert!(b.store.preference(PREFERENCE).is_none());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     Ok(())
 }

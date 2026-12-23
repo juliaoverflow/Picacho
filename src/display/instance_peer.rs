@@ -36,7 +36,7 @@ const REPLACED: &str = " (deleted)";
 pub(super) fn comparable(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     let path = PathBuf::from(text.strip_suffix(REPLACED).unwrap_or(&text));
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let path = crate::sys::fs::canonicalize(&path).unwrap_or(path);
     if cfg!(windows) {
         PathBuf::from(path.to_string_lossy().to_lowercase())
     } else {
@@ -84,7 +84,7 @@ fn program(stream: &Stream) -> Option<PathBuf> {
     if r != 0 || cred.pid <= 0 {
         return None;
     }
-    std::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok()
+    crate::sys::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -298,8 +298,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_peer_is_told_by_its_program() {
-        let dir = std::env::temp_dir().join(format!("picacho-peer-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-peer-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let _ours = std::os::unix::net::UnixStream::connect(&path).unwrap();
@@ -320,6 +320,6 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 }

@@ -491,7 +491,7 @@ pub fn summary(doc: &Value) -> String {
 
 /// Picacho's own lines from the end of a log (and panics), scrubbed.
 pub fn log_excerpt(path: &Path, r: &Redactor) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = crate::sys::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let start = len.saturating_sub(LOG_TAIL_BYTES);
     file.seek(SeekFrom::Start(start)).ok()?;
@@ -556,7 +556,7 @@ connecting to those servers sees, and what diagnosing needs.
 pub fn write(path: &Path, inputs: &Inputs<'_>) -> Result<()> {
     let written = write_zip(path, inputs);
     if written.is_err() {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::sys::fs::remove_file(path);
     }
     written
 }
@@ -565,7 +565,7 @@ fn write_zip(path: &Path, inputs: &Inputs<'_>) -> Result<()> {
     let r = Redactor::new(inputs.accounts);
     let created = chrono::Utc::now().timestamp();
     let doc = document(inputs, &r, created);
-    let mut open = std::fs::OpenOptions::new();
+    let mut open = crate::sys::fs::OpenOptions::new();
     open.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
@@ -624,10 +624,10 @@ mod tests {
     #[test]
     fn the_bundle_holds_diagnostics_without_secrets_people_or_mail() {
         let a = account();
-        let dir = std::env::temp_dir().join(format!("picacho-bundle-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-bundle-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("picacho.log");
-        std::fs::write(
+        crate::sys::fs::write(
             &log,
             "noise from a library about ana.lima@example.com\n\
              Picacho: couldn't sync: a1 LOGIN ana.lima@example.com hunter22\n\
@@ -698,10 +698,13 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            let mode = crate::sys::fs::metadata(&path)
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o077, 0, "{mode:o}");
         }
-        let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut archive = zip::ZipArchive::new(crate::sys::fs::File::open(&path).unwrap()).unwrap();
         let mut everything = String::new();
         let mut names = Vec::new();
         for i in 0..archive.len() {
@@ -754,7 +757,7 @@ mod tests {
         assert_eq!(doc["accounts"][0]["runs"][0]["retried"], true);
         assert_eq!(doc["accounts"][0]["stats"]["failing_for"], 1);
         let _ = RunStats::default();
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// The calendar and contacts sources that use no mail account have a
@@ -820,15 +823,15 @@ mod tests {
     fn log_excerpts_are_bounded() {
         let a = account();
         let r = Redactor::new(std::slice::from_ref(&a));
-        let dir = std::env::temp_dir().join(format!("picacho-log-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-log-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("big.log");
         let line = format!("Picacho: {}\n", "x".repeat(2000));
-        std::fs::write(&log, line.repeat(1000)).unwrap();
+        crate::sys::fs::write(&log, line.repeat(1000)).unwrap();
         let excerpt = log_excerpt(&log, &r).unwrap();
         assert!(excerpt.lines().count() <= LOG_LINES);
         assert!(excerpt.lines().all(|l| l.chars().count() <= LOG_LINE + 1));
         assert_eq!(log_excerpt(&dir.join("missing.log"), &r), None);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

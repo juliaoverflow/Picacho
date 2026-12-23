@@ -27,7 +27,8 @@ use archive::{Archive, zip_entries, zip_read};
 use legacy::Legacy;
 use mailparse::MailHeaderMap;
 use std::io::Read;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(crate) use rtf::{code_page, rtf_html, rtf_text};
 
@@ -1529,7 +1530,7 @@ pub(crate) mod tests {
         z.extend(central_len.to_le_bytes());
         z.extend(central_at.to_le_bytes());
         z.extend(0u16.to_le_bytes());
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         assert_eq!(zip_entries(&z).len(), count as usize);
         let _ = office_text(&z, POWERPOINT, &mut u64::MAX.clone());
         assert!(

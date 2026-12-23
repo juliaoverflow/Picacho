@@ -29,8 +29,9 @@ use std::{
     hash::Hash,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::{Arc, Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 /// The longest all of one message's checks may take.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -1960,7 +1961,7 @@ mod tests {
         // Nothing here needs DNS: no signature, no recorded arrival, and
         // no From domain for DMARC.
         let raw = b"From: someone\r\nSubject: Hi\r\n\r\nHello\r\n";
-        let checked = std::thread::spawn(move || {
+        let checked = crate::sys::thread::spawn(move || {
             (0..2)
                 .map(|_| {
                     let mut details = Details::default();

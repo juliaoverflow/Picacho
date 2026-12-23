@@ -8,7 +8,8 @@
 //! Gnuk, SoloKeys, Token2. Readers working at the TPDU or character level
 //! need T=0/T=1 done here and are refused.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The CCID class descriptor's type, and its length.
 const CCID_DESCRIPTOR: u8 = 0x21;

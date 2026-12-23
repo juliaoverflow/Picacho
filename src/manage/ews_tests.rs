@@ -4,7 +4,7 @@ use super::*;
 use crate::sync::ews::tests::{Fake, serve};
 
 pub(super) fn setup(port: u16) -> Result<(Backend, Account, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-ews-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-ews-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -243,10 +243,10 @@ fn exchange_accounts_read_change_and_send_through_ews() -> Result<()> {
     );
 
     // Imported mail arrives as mail.
-    let dir = std::env::temp_dir().join(format!("picacho-ews-import-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = crate::sys::temp_dir().join(format!("picacho-ews-import-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir)?;
     let eml = dir.join("old.eml");
-    std::fs::write(
+    crate::sys::fs::write(
         &eml,
         b"From: x@example.org\r\nSubject: From the archive\r\n\r\nOld.\r\n",
     )?;
@@ -291,8 +291,8 @@ fn exchange_accounts_read_change_and_send_through_ews() -> Result<()> {
     // IMAP is never tried.
     assert!(b.with_imap(&a, |_| Ok(())).is_err());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -399,7 +399,7 @@ fn exchange_calendars_contacts_and_directory_through_ews() -> Result<()> {
                 .any(|r| r.reminder.uid == "weekly-1" && r.reminder.fires == until)
         );
         drop(b2);
-        let _ = std::fs::remove_dir_all(path2);
+        let _ = crate::sys::fs::remove_dir_all(path2);
     }
     // A new event: made from iCalendar.
     let made = b.save_event(
@@ -499,7 +499,7 @@ fn exchange_calendars_contacts_and_directory_through_ews() -> Result<()> {
     assert_eq!(b.search_server_contacts("cy")?, 1);
     assert!(b.contacts().iter().any(|c| c.emails == ["cy@corp.example"]));
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -530,7 +530,7 @@ fn exchange_snoozes_and_wakes_mail() -> Result<()> {
                 .any(|i| i.subject == "Later please" && i.folder == snoozed)
         );
     }
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    crate::sys::thread::sleep(std::time::Duration::from_millis(1500));
     let woken = b.wake_due(&a)?;
     assert_eq!(woken.len(), 1);
     {
@@ -545,7 +545,7 @@ fn exchange_snoozes_and_wakes_mail() -> Result<()> {
     let rows = b.store.summaries(&a.id, Mailbox::Standard(Folder::Inbox))?;
     assert!(rows.iter().any(|m| m.subject == "Later please" && m.unread));
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -573,7 +573,7 @@ fn exchange_streams_new_mail_and_says_how_much_it_takes() -> Result<()> {
     let quota = b.quota(&a)?.expect("a size");
     assert_eq!((quota.used_kib, quota.limit_kib), (size as u64 / 1024, 0));
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -641,8 +641,8 @@ fn exchange_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
         .collect();
     assert_eq!(ids, ["<later@corp.example>"]);
     drop((b, b2));
-    let _ = std::fs::remove_dir_all(path);
-    let _ = std::fs::remove_dir_all(path2);
+    let _ = crate::sys::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path2);
     Ok(())
 }
 
@@ -893,7 +893,7 @@ fn exchange_tasks_lists_and_repeating_tasks_through_ews() -> Result<()> {
             .any(|f| home.href.ends_with(&f.id))
     );
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -953,7 +953,7 @@ fn exchange_tasks_as_a_task_service() -> Result<()> {
     b.remove_calendar_source(&id)?;
     assert!(b.calendar_tasks().is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -979,7 +979,7 @@ fn exchange_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
         [&listed(&report), &listed(&memo), &listed(&large)],
         &counts,
     )?;
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1090,7 +1090,7 @@ fn programs_triage_exchange_mail_and_put_it_back() -> Result<()> {
     assert_eq!(back.unchanged, [archived.affected[1].id.clone()]);
     assert_eq!(item("Later please").0, "f-inbox");
     drop(agent);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 

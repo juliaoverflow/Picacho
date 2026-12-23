@@ -13,23 +13,24 @@
 //!    `GET /api/keys/grants/<id>`, `id = b64url(SHA-256("pinal-za/v1 grant-id:" ‖ zk_pub))`,
 //!    and checks it (`verify`).
 //!
-//! A grant, as Picacho reads it:
+//! What it answers is `{ "payload": "<base64url>", "clientId": … }`: HPKE base
+//! mode to `zk_pub`, with info `"pinal-za/v1 grant"` and AAD
+//! `"grant:<client id>"`, over JSON the browser signed (`grant` in Pinal
+//! Accounts' `src/lib/za/vault.svelte.js`):
 //!
 //! ```json
-//! { "v": 1, "id": "<grant id>", "pub": "<zk_pub>", "userId": "<sub>",
-//!   "identityKey": "<Ed25519 public key>", "created": 1764460800, "expires": 1764461400,
-//!   "services": { "mail": { "mode": "private", "version": 2, "keys": {
-//!       "1": { "pub": "<X25519>", "sealed": "<HPKE(zk_pub, private key)>", "sig": "<Ed25519>" },
-//!       "2": { … } } } },
+//! { "v": 1, "user": "<sub>", "identity": "<Ed25519 public key>",
+//!   "client": "<client id>", "issued": "…", "device": "…",
+//!   "services": { "mail": { "mode": "private", "version": 2, "rotating": false, "keys": [
+//!       { "version": 2, "pub": "<X25519>", "priv": "<X25519>",
+//!         "record": { "v": 1, "user": "<sub>", "service": "mail", "version": 2,
+//!                     "publicKey": "<X25519>", "created": "…", "sig": "<Ed25519>" } } ] } },
 //!   "sig": "<Ed25519>" }
 //! ```
 //!
-//! - `sig` signs `"pinal-za/v1 grant\n" ‖ canonical(grant without sig)`;
-//!   each key's `sig` signs `"pinal-za/v1 service-key\n" ‖ canonical({"pub", "service", "version"})`,
-//!   both with the account's identity key (base64url throughout).
-//! - `sealed` is HPKE base mode to `zk_pub` with info `"pinal-za/v1 grant"`
-//!   and AAD `"grant:<id>:<service>:<version>"`; the private key it opens
-//!   to must have `pub` as its public half.
+//! - Each `sig` signs the canonical JSON of the object it is in, without
+//!   itself, with the account's identity key (base64url throughout). So a
+//!   grant the server sealed to `zk_pub` itself is refused.
 //! - The identity key is pinned the first time (trust on first use, in the
 //!   keychain with the keys); a grant signed by another one is refused.
 //!
@@ -50,8 +51,6 @@ pub const MAIL: &str = "mail";
 const MOST_GRANT: usize = 256 * 1024;
 /// The most key versions a service may carry in one grant.
 const MOST_VERSIONS: usize = 64;
-/// How far a grant's times may be ahead of this computer's clock.
-const SKEW: i64 = 24 * 3600;
 
 /// The keypair one sign-in asks for its grant with. Its private half is
 /// zeroized when dropped and never written anywhere.
@@ -100,12 +99,10 @@ pub fn grant_id(public: &[u8; 32]) -> String {
     b64(&h.finalize())
 }
 
+/// za.js's `confirmationCode` of the public key.
 pub fn code(public: &[u8; 32]) -> String {
-    let mut h = Sha256::new();
-    h.update(b"pinal-za/v1 grant-code:");
-    h.update(public);
-    let d = h.finalize();
-    let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
+    let d = Sha256::digest(public);
+    let n = u32::from_be_bytes([0, d[0], d[1], d[2]]) % 1_000_000;
     format!("{:03} {:03}", n / 1000, n % 1000)
 }
 
@@ -175,16 +172,17 @@ fn write_canonical(v: &Value, out: &mut String, depth: usize) -> Result<()> {
     Ok(())
 }
 
-fn verify_signature(identity: &VerifyingKey, label: &str, body: &Value, sig: &str) -> Result<()> {
-    let sig = unb64(sig)
-        .ok()
-        .filter(|s| s.len() == 64)
+/// Checks the `sig` in `record`, which signs the rest of it.
+fn verify_record(identity: &VerifyingKey, record: &Value) -> Result<()> {
+    let mut body = record.clone();
+    let sig = body
+        .as_object_mut()
+        .and_then(|o| o.remove("sig"))
+        .and_then(|s| unb64(s.as_str()?).ok())
         .ok_or_else(bad_signature)?;
     let sig = Signature::from_slice(&sig).map_err(|_| bad_signature())?;
-    let mut message = format!("pinal-za/v1 {label}\n").into_bytes();
-    message.extend(canonical(body)?.into_bytes());
     identity
-        .verify_strict(&message, &sig)
+        .verify_strict(canonical(&body)?.as_bytes(), &sig)
         .map_err(|_| bad_signature())
 }
 fn bad_signature() -> anyhow::Error {
@@ -202,42 +200,54 @@ fn key32(s: &str) -> Result<[u8; 32]> {
         .map_err(|_| anyhow!(t!("zero-access-grant-malformed", field = "key")))
 }
 
-/// Checks a grant fetched for `key` and opens its mail keys: made for this
-/// key and this account (`user_id`, the ID token's `sub`, when known), in
-/// date, signed by the account's identity key (the one pinned, if any),
+/// Opens and checks a grant fetched for `key`: sealed to this key for the
+/// app `client_id`, of this account (`user_id`, the ID token's `sub`, when
+/// known), signed by the account's identity key (the one pinned, if any),
 /// each service key signed too and opening to its published public half.
 /// None when the grant doesn't cover mail (its services aren't
 /// zero-access).
 pub fn verify(
-    grant: &Value,
+    answer: &Value,
     key: &SignInKey,
+    client_id: &str,
     user_id: &str,
     pinned: Option<&[u8; 32]>,
-    now: i64,
 ) -> Result<Option<Grant>> {
+    verify_for(MAIL, answer, key, client_id, user_id, pinned)
+}
+
+fn verify_for(
+    service: &str,
+    answer: &Value,
+    key: &SignInKey,
+    client_id: &str,
+    user_id: &str,
+    pinned: Option<&[u8; 32]>,
+) -> Result<Option<Grant>> {
+    let opened = crypto::open(
+        &key.private,
+        &unb64(text(answer, "payload")?)?,
+        "pinal-za/v1 grant",
+        &format!("grant:{client_id}"),
+    )
+    .map_err(|e| e.context(t!("zero-access-grant-for-another-sign-in")))?;
+    // Not `serde_json`'s error, which can quote what it read.
+    let grant: Value = serde_json::from_slice(&opened)
+        .map_err(|_| anyhow!(t!("zero-access-grant-malformed", field = "payload")))?;
     ensure!(
         grant["v"].as_u64() == Some(1),
         t!("zero-access-grant-unsupported")
     );
-    let id = text(grant, "id")?;
     ensure!(
-        id == key.grant_id() && text(grant, "pub")? == key.zk_pub(),
+        text(&grant, "client")? == client_id,
         t!("zero-access-grant-for-another-sign-in")
     );
-    let owner = text(grant, "userId")?;
+    let owner = text(&grant, "user")?;
     ensure!(
         user_id.is_empty() || owner == user_id,
         t!("zero-access-grant-for-another-account")
     );
-    let created = grant["created"].as_i64().unwrap_or(0);
-    ensure!(
-        created <= now + SKEW,
-        t!("zero-access-grant-malformed", field = "created")
-    );
-    if let Some(expires) = grant["expires"].as_i64() {
-        ensure!(expires + SKEW >= now, t!("zero-access-grant-expired"));
-    }
-    let identity_bytes = key32(text(grant, "identityKey")?)?;
+    let identity_bytes = key32(text(&grant, "identity")?)?;
     if let Some(pinned) = pinned {
         ensure!(
             *pinned == identity_bytes,
@@ -245,63 +255,47 @@ pub fn verify(
         );
     }
     let identity = VerifyingKey::from_bytes(&identity_bytes).map_err(|_| bad_signature())?;
-    let mut body = grant.clone();
-    let sig = body
-        .as_object_mut()
-        .and_then(|o| o.remove("sig"))
-        .and_then(|s| s.as_str().map(str::to_owned))
-        .ok_or_else(bad_signature)?;
-    verify_signature(&identity, "grant", &body, &sig)?;
-    let Some(mail) = grant["services"].get(MAIL).filter(|m| !m.is_null()) else {
+    verify_record(&identity, &grant)?;
+    let Some(granted) = grant["services"].get(service).filter(|m| !m.is_null()) else {
         return Ok(None);
     };
-    let mode = match text(mail, "mode")? {
+    let mode = match text(granted, "mode")? {
         "private" => Mode::Private,
         "open" => Mode::Open,
         other => bail!(t!("zero-access-grant-unknown-mode", mode = other)),
     };
-    let version = mail["version"]
+    let version = granted["version"]
         .as_u64()
         .filter(|v| (1..=u64::from(u32::MAX)).contains(v))
         .with_context(|| t!("zero-access-grant-malformed", field = "version"))?;
-    let keys = mail["keys"]
-        .as_object()
+    let keys = granted["keys"]
+        .as_array()
         .with_context(|| t!("zero-access-grant-malformed", field = "keys"))?;
     ensure!(
         !keys.is_empty() && keys.len() <= MOST_VERSIONS,
         t!("zero-access-grant-malformed", field = "keys")
     );
     let mut ring = KeyRing::default();
-    for (v, entry) in keys {
-        let v: u64 = v
-            .parse()
-            .ok()
+    for entry in keys {
+        let v = entry["version"]
+            .as_u64()
             .filter(|v| (1..=version).contains(v))
             .with_context(|| t!("zero-access-grant-malformed", field = "keys"))?;
-        let public = key32(text(entry, "pub")?)?;
-        verify_signature(
-            &identity,
-            "service-key",
-            &serde_json::json!({"service": MAIL, "version": v, "pub": text(entry, "pub")?}),
-            text(entry, "sig")?,
-        )?;
-        let sealed = unb64(text(entry, "sealed")?)?;
-        let private = crypto::open(
-            &key.private,
-            &sealed,
-            "pinal-za/v1 grant",
-            &format!("grant:{id}:{MAIL}:{v}"),
-        )?;
-        let private: Zeroizing<[u8; 32]> = Zeroizing::new(
-            private
-                .as_slice()
-                .try_into()
-                .map_err(|_| anyhow!(t!("zero-access-grant-malformed", field = "sealed")))?,
-        );
-        // The key published is the key granted: a server can't hand this
-        // device a key of its own making.
+        let published = text(entry, "pub")?;
+        let record = &entry["record"];
+        verify_record(&identity, record)?;
+        // The record is this key's: a server can't hand this device a key
+        // of its own making, nor one of another service or version.
         ensure!(
-            crypto::public_of(&private)? == public,
+            record["user"] == owner
+                && record["service"] == service
+                && record["version"] == v
+                && record["publicKey"] == published,
+            t!("zero-access-grant-key-mismatch")
+        );
+        let private = Zeroizing::new(key32(text(entry, "priv")?)?);
+        ensure!(
+            crypto::public_of(&private)? == key32(published)?,
             t!("zero-access-grant-key-mismatch")
         );
         ring.insert(v, private);
@@ -336,6 +330,7 @@ fn client(origin: &str) -> Result<reqwest::blocking::Client> {
 pub fn fetch(
     origin: &str,
     key: &SignInKey,
+    client_id: &str,
     token: &str,
     user_id: &str,
     pinned: Option<&[u8; 32]>,
@@ -353,10 +348,10 @@ pub fn fetch(
         match response.status().as_u16() {
             200 => {
                 let text = crate::sync::public_net::bounded_text(response, MOST_GRANT as u64)?;
-                let grant: Value = serde_json::from_str(&text)?;
-                return verify(&grant, key, user_id, pinned, chrono::Utc::now().timestamp());
+                let answer: Value = serde_json::from_str(&text)?;
+                return verify(&answer, key, client_id, user_id, pinned);
             }
-            404 if attempt < 2 => std::thread::sleep(Duration::from_millis(500)),
+            404 if attempt < 2 => crate::sys::thread::sleep(Duration::from_millis(500)),
             404 => return Ok(None),
             401 | 403 => {
                 return Err(anyhow::Error::new(
@@ -392,52 +387,76 @@ pub(crate) mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
-    /// A grant as Pinal Accounts makes it, for `key`, of `versions` (each a
-    /// fresh X25519 keypair), signed with `identity`.
-    pub(crate) fn make_grant(
-        key_public: &[u8; 32],
-        identity: &SigningKey,
-        versions: &[(u64, [u8; 32])],
-        mode: &str,
-    ) -> Value {
-        let id = grant_id(key_public);
-        let sign = |label: &str, body: &Value| {
-            let mut m = format!("pinal-za/v1 {label}\n").into_bytes();
-            m.extend(canonical(body).unwrap().into_bytes());
-            b64(&identity.sign(&m).to_bytes())
-        };
-        let mut keys = serde_json::Map::new();
-        for (v, private) in versions {
-            let public = b64(&crypto::public_of(private).unwrap());
-            let sealed = crypto::seal(
-                key_public,
-                private,
-                "pinal-za/v1 grant",
-                &format!("grant:{id}:mail:{v}"),
-            )
-            .unwrap();
-            let sig = sign(
-                "service-key",
-                &serde_json::json!({"service": "mail", "version": v, "pub": public}),
-            );
-            keys.insert(
-                v.to_string(),
-                serde_json::json!({"pub": public, "sealed": b64(&sealed), "sig": sig}),
-            );
-        }
-        let mut grant = serde_json::json!({
-            "v": 1, "id": id, "pub": b64(key_public), "userId": "user-1",
-            "identityKey": b64(identity.verifying_key().as_bytes()),
-            "created": 1_764_460_800, "expires": 1_764_461_400,
-            "services": {"mail": {"mode": mode, "version": versions.iter().map(|v| v.0).max().unwrap_or(1), "keys": keys}},
-        });
-        let sig = sign("grant", &grant);
-        grant["sig"] = Value::String(sig);
-        grant
+    const CLIENT: &str = "picacho";
+
+    fn signed(identity: &SigningKey, mut record: Value) -> Value {
+        let sig = identity.sign(canonical(&record).unwrap().as_bytes());
+        record["sig"] = b64(&sig.to_bytes()).into();
+        record
+    }
+
+    fn sealed(key: &SignInKey, grant: &Value) -> Value {
+        let payload = crypto::seal(
+            &key.public,
+            grant.to_string().as_bytes(),
+            "pinal-za/v1 grant",
+            &format!("grant:{CLIENT}"),
+        )
+        .unwrap();
+        serde_json::json!({"payload": b64(&payload), "clientId": CLIENT})
+    }
+
+    /// What Pinal Accounts' consent screen signs: `versions`, each an X25519
+    /// private key, of user-1's mail.
+    fn made(identity: &SigningKey, versions: &[(u64, [u8; 32])], mode: &str) -> Value {
+        let keys: Vec<Value> = versions
+            .iter()
+            .map(|(v, private)| {
+                let public = b64(&crypto::public_of(private).unwrap());
+                let record = signed(
+                    identity,
+                    serde_json::json!({"v": 1, "user": "user-1", "service": MAIL, "version": v,
+                        "publicKey": public, "created": "2026-11-30T00:00:00.000Z"}),
+                );
+                serde_json::json!({"version": v, "pub": public, "priv": b64(private), "record": record})
+            })
+            .collect();
+        serde_json::json!({
+            "v": 1, "user": "user-1", "identity": b64(identity.verifying_key().as_bytes()),
+            "client": CLIENT, "issued": "2026-11-30T00:00:00.000Z", "device": "d",
+            "services": {"mail": {"mode": mode, "version": versions.iter().map(|v| v.0).max(),
+                "rotating": false, "keys": keys}},
+        })
     }
 
     fn identity() -> SigningKey {
         SigningKey::from_bytes(&[3u8; 32])
+    }
+
+    /// `tests/fixtures/za-js-vectors.json` is made by Pinal's own za.js
+    /// (Pinal-Zero-Access, `test/make-vectors.js`), not by this code.
+    #[test]
+    fn opens_what_za_js_seals() {
+        let v: Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/za-js-vectors.json"))
+                .unwrap();
+        let private = Zeroizing::new(key32(text(&v["device"], "priv").unwrap()).unwrap());
+        let key = SignInKey {
+            public: crypto::public_of(&private).unwrap(),
+            private,
+        };
+        assert_eq!(key.zk_pub(), text(&v["device"], "pub").unwrap());
+        let answer = |name: &str| serde_json::json!({ "payload": v[name] });
+        let open = |service: &str, name: &str, client: &str| {
+            verify_for(service, &answer(name), &key, client, "user-1", None)
+        };
+        let g = open("photos", "grant", "test-client").unwrap().unwrap();
+        assert_eq!(g.version, 2);
+        assert!(g.ring.private(2).is_ok());
+        // Mail wasn't granted there: not zero-access, not an error.
+        assert!(open(MAIL, "grant", "test-client").unwrap().is_none());
+        assert!(open("photos", "grant", "other-client").is_err());
+        assert!(open("photos", "forged_grant", "test-client").is_err());
     }
 
     #[test]
@@ -445,64 +464,71 @@ pub(crate) mod tests {
         let key = SignInKey::new();
         let (k1, _) = crypto::keypair();
         let (k2, _) = crypto::keypair();
-        let grant = make_grant(&key.public, &identity(), &[(1, *k1), (2, *k2)], "open");
-        let now = 1_764_460_900;
-        let g = verify(&grant, &key, "user-1", None, now).unwrap().unwrap();
+        let grant = signed(
+            &identity(),
+            made(&identity(), &[(1, *k1), (2, *k2)], "open"),
+        );
+        let answer = sealed(&key, &grant);
+        let g = verify(&answer, &key, CLIENT, "user-1", None)
+            .unwrap()
+            .unwrap();
         assert_eq!(g.mode, Mode::Open);
         assert_eq!(g.version, 2);
         assert_eq!(g.ring.versions().collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(g.ring.private(1).unwrap(), &*k1);
         assert_eq!(g.identity, *identity().verifying_key().as_bytes());
         // Pinned: the same identity passes, another doesn't.
-        assert!(verify(&grant, &key, "user-1", Some(&g.identity), now).is_ok());
-        assert!(verify(&grant, &key, "user-1", Some(&[9u8; 32]), now).is_err());
-        // For another account, another sign-in, or expired: refused.
-        assert!(verify(&grant, &key, "user-2", None, now).is_err());
-        assert!(verify(&grant, &SignInKey::new(), "user-1", None, now).is_err());
-        assert!(verify(&grant, &key, "user-1", None, now + 3 * 86_400).is_err());
+        assert!(verify(&answer, &key, CLIENT, "user-1", Some(&g.identity)).is_ok());
+        assert!(verify(&answer, &key, CLIENT, "user-1", Some(&[9u8; 32])).is_err());
+        // For another account or another sign-in: refused.
+        assert!(verify(&answer, &key, CLIENT, "user-2", None).is_err());
+        assert!(verify(&answer, &SignInKey::new(), CLIENT, "user-1", None).is_err());
     }
 
     #[test]
     fn tampering_is_found() {
         let key = SignInKey::new();
         let (k1, _) = crypto::keypair();
-        let now = 1_764_460_900;
-        let grant = make_grant(&key.public, &identity(), &[(1, *k1)], "private");
+        let refused = |grant: &Value| verify(&sealed(&key, grant), &key, CLIENT, "", None).is_err();
+        let body = made(&identity(), &[(1, *k1)], "private");
+        let grant = signed(&identity(), body.clone());
+        assert!(!refused(&grant));
         // The mode changed after signing.
         let mut changed = grant.clone();
         changed["services"]["mail"]["mode"] = "open".into();
-        assert!(verify(&changed, &key, "", None, now).is_err());
-        // A key of the server's own making, re-signed by another identity.
-        let (evil, _) = crypto::keypair();
-        let forged = make_grant(
-            &key.public,
-            &SigningKey::from_bytes(&[4u8; 32]),
-            &[(1, *evil)],
-            "private",
-        );
+        assert!(refused(&changed));
+        assert!(refused(&body), "unsigned");
+        // A key of the server's own making, signed by another identity.
+        let other = SigningKey::from_bytes(&[4u8; 32]);
+        let (evil, evil_pub) = crypto::keypair();
+        let forged = signed(&other, made(&other, &[(1, *evil)], "private"));
+        let pinned = identity();
         assert!(
             verify(
-                &forged,
+                &sealed(&key, &forged),
                 &key,
+                CLIENT,
                 "",
-                Some(identity().verifying_key().as_bytes()),
-                now
+                Some(pinned.verifying_key().as_bytes())
             )
             .is_err()
         );
-        // A published key that isn't the sealed one's public half.
-        let mut swapped = grant.clone();
-        let (_, other_pub) = crypto::keypair();
-        swapped["services"]["mail"]["keys"]["1"]["pub"] = b64(&other_pub).into();
-        assert!(verify(&swapped, &key, "", None, now).is_err());
+        // Signed as a whole, but holding a key its record isn't for, or
+        // whose private half is another's.
+        for (field, value) in [("pub", b64(&evil_pub)), ("priv", b64(&*evil))] {
+            let mut swapped = body.clone();
+            swapped["services"]["mail"]["keys"][0][field] = value.into();
+            assert!(refused(&signed(&identity(), swapped)), "{field}");
+        }
         // No mail in it: nothing to use, and not an error.
-        let mut none = serde_json::json!({
-            "v": 1, "id": key.grant_id(), "pub": key.zk_pub(), "userId": "user-1",
-            "identityKey": b64(identity().verifying_key().as_bytes()), "created": 1, "services": {}});
-        let mut m = b"pinal-za/v1 grant\n".to_vec();
-        m.extend(canonical(&none).unwrap().into_bytes());
-        none["sig"] = b64(&identity().sign(&m).to_bytes()).into();
-        assert!(verify(&none, &key, "user-1", None, now).unwrap().is_none());
+        let mut none = body;
+        none["services"] = serde_json::json!({});
+        let none = sealed(&key, &signed(&identity(), none));
+        assert!(
+            verify(&none, &key, CLIENT, "user-1", None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

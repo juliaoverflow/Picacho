@@ -92,6 +92,7 @@ pub mod app_config;
 /// Feedback reports (ARF, RFC 5965): spam, fraud and authentication
 /// failure reports from mailbox providers' feedback loops.
 pub(crate) mod arf;
+#[cfg_attr(target_family = "wasm", path = "../web/stubs/auth.rs")]
 pub mod auth;
 pub(crate) mod avatars;
 
@@ -113,6 +114,7 @@ pub(crate) fn shared_runtime() -> Option<&'static tokio::runtime::Runtime> {
         })
         .as_ref()
 }
+#[cfg_attr(target_family = "wasm", path = "../web/stubs/bimi.rs")]
 pub(crate) mod bimi;
 pub(crate) mod booking;
 pub mod caldav;
@@ -140,6 +142,7 @@ pub(crate) mod domain_audit;
 pub(crate) mod dsn;
 pub(crate) mod ews;
 pub(crate) mod feed;
+#[cfg_attr(target_family = "wasm", path = "../web/stubs/fido.rs")]
 pub(crate) mod fido;
 /// Security keys' hmac-secret, for unlocking the app lock and the database.
 pub(crate) mod fido_secret;
@@ -180,7 +183,9 @@ mod pop;
 pub(crate) mod precis;
 /// Problem details for HTTP APIs (RFC 9457): how servers explain refusals.
 pub(crate) mod problem;
+#[cfg_attr(target_family = "wasm", path = "../web/stubs/proton.rs")]
 pub(crate) mod proton;
+#[cfg_attr(target_family = "wasm", path = "../web/stubs/proton_push.rs")]
 pub(crate) mod proton_push;
 /// The proxy connections go through (Settings → Network).
 pub mod proxy;

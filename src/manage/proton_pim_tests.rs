@@ -191,7 +191,7 @@ impl PimStore for FakeDrive {
 /// A backend with a Proton account's calendars as its first source, its
 /// Proton Drive in memory.
 fn setup() -> Result<(Backend, Arc<FakeDrive>, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-proton-pim-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-proton-pim-{}", uuid::Uuid::new_v4()));
     let store =
         Store::open_with_keys(&path, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
@@ -328,7 +328,7 @@ fn proton_tasks_live_in_proton_drive_once_turned_on() -> Result<()> {
     );
     assert!(b.add_task("Anything", 0).is_err());
     assert_eq!(drive.files_in(&first).len(), 2);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -337,7 +337,7 @@ fn proton_tasks_live_in_proton_drive_once_turned_on() -> Result<()> {
 /// source keeps events as before.
 #[test]
 fn tuta_tasks_live_in_tuta_drive_once_turned_on() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("picacho-tuta-pim-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-tuta-pim-{}", uuid::Uuid::new_v4()));
     let store =
         Store::open_with_keys(&path, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
     let b = Backend::new(Arc::new(store));
@@ -379,7 +379,7 @@ fn tuta_tasks_live_in_tuta_drive_once_turned_on() -> Result<()> {
     b.set_drive_tasks("", false)?;
     assert!(b.task_lists().is_empty() && b.calendar_tasks().is_empty());
     assert_eq!(drive.files_in(&first).len(), 1, "Drive keeps them");
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -468,7 +468,7 @@ fn proton_notes_live_in_proton_drive_once_turned_on() -> Result<()> {
     b.set_account_notes("", false)?;
     assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
     assert_eq!(drive.files_in(&folder).len(), 2);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -575,7 +575,7 @@ fn apps_on_this_device_read_and_write_proton_tasks_over_caldav() -> Result<()> {
             .iter()
             .all(|(_, n)| *n != item_name("jtx-1"))
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -630,7 +630,7 @@ fn real_dav_clients_sync_with_it() -> Result<()> {
     );
     assert!(b.contacts().iter().any(|c| c.name == "Vera Dirsyncer"));
     drop(server);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -696,6 +696,6 @@ fn a_notebook_is_copied_or_moved_to_another_account() -> Result<()> {
         .unwrap();
     assert!(b.move_collection(&archive_id, &book.id, false).is_err());
     assert!(b.move_collection(&archive_id, &archive_id, false).is_err());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }

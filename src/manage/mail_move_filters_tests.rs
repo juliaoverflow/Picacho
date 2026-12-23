@@ -201,7 +201,7 @@ fn gmail_filters_become_inbox_rules() -> Result<()> {
     let (gmail_server, _gmail) = serve_gmail(gmail);
     let (graph_server, graph) = serve_graph(GraphFake::new());
 
-    let path = std::env::temp_dir().join(format!("picacho-move-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-move-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "fixture-password".into(),
@@ -276,7 +276,7 @@ fn gmail_filters_become_inbox_rules() -> Result<()> {
         Ok(())
     })();
     drop(b);
-    let _ = std::fs::remove_dir_all(&path);
+    let _ = crate::sys::fs::remove_dir_all(&path);
     result
 }
 
@@ -284,7 +284,7 @@ fn gmail_filters_become_inbox_rules() -> Result<()> {
 /// rather than finish without them.
 #[test]
 fn filters_are_asked_only_where_both_keep_them() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("picacho-move-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-move-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&path)?));
     let mut from = Account::new(Provider::Imap);
     from.email = "old@example.com".into();
@@ -296,6 +296,6 @@ fn filters_are_asked_only_where_both_keep_them() -> Result<()> {
     let refused = b.start_mail_move(&from, &to, folders, false, true);
     assert!(refused.is_err());
     drop(b);
-    let _ = std::fs::remove_dir_all(&path);
+    let _ = crate::sys::fs::remove_dir_all(&path);
     Ok(())
 }

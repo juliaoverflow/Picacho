@@ -23,7 +23,6 @@ zero-access-grant-for-another-sign-in = Pinal Accounts прислал выдач
 
 zero-access-grant-for-another-account = Pinal Accounts прислал выдачу ключей для другой учётной записи.
 
-zero-access-grant-expired = Срок действия выдачи ключей Pinal Accounts истёк. Войдите снова.
 
 zero-access-identity-key-changed = Ключ идентичности вашей учётной записи Pinal не тот, который известен этому устройству, поэтому её ключи не приняты. Если вы сбросили ключи своей учётной записи в Pinal Accounts, удалите эту учётную запись из Picacho и добавьте её снова.
 
@@ -90,6 +89,8 @@ zero-access-app-passwords-need-open-mode = Pinal Mail не принял паро
 zero-access-not-an-app-password = Это не пароль приложения Pinal. Создайте его на вкладке «Конфиденциальность» в Pinal: он выглядит как abcd2345-efgh6789-…
 
 zero-access-title = Почта с нулевым доступом
+zero-access-off = Хранение с нулевым доступом выключено
+zero-access-off-about = Включите его для Pinal Mail в своей учётной записи Pinal, затем войдите здесь снова.
 
 zero-access-mode-private = Закрытый режим: серверы Pinal не могут читать вашу почту, календари или контакты; только приложения самого Pinal с вашими ключами могут.
 

@@ -18,7 +18,7 @@ pub(super) struct Outgoing {
     placement: Placement,
     pub(super) delivering: bool,
     /// Sent, and held by Proton until then: Undo takes it back from Proton.
-    pub(super) held_until: Option<std::time::Instant>,
+    pub(super) held_until: Option<web_time::Instant>,
 }
 
 /// Floating composer sizes.
@@ -1153,7 +1153,7 @@ impl MailApp {
             return;
         }
         self.draft_synced
-            .insert(a.id.clone(), std::time::Instant::now());
+            .insert(a.id.clone(), web_time::Instant::now());
         let id = a.id.clone();
         self.task(
             cx,
@@ -1784,7 +1784,7 @@ impl MailApp {
                 };
                 this.outbox_listed(&drafts, cx);
                 let now = chrono::Utc::now().timestamp();
-                let moment = std::time::Instant::now();
+                let moment = web_time::Instant::now();
                 // Retry times of drafts no longer scheduled (sent, deleted,
                 // unscheduled) aren't kept.
                 this.scheduled_retry
@@ -1856,7 +1856,7 @@ impl MailApp {
                             None => Duration::from_secs(5 * 60),
                         };
                         this.scheduled_retry
-                            .insert(id, std::time::Instant::now() + wait);
+                            .insert(id, web_time::Instant::now() + wait);
                         this.load_outbox(cx);
                     }
                     Err(e) if outbox.is_some() => this.outbox_failed(id, format!("{e:#}"), cx),
@@ -2001,7 +2001,7 @@ impl MailApp {
         };
         let wait = Duration::from_secs(u64::from(seconds));
         out.delivering = false;
-        out.held_until = Some(std::time::Instant::now() + wait);
+        out.held_until = Some(web_time::Instant::now() + wait);
         let timer = cx.background_executor().timer(wait);
         cx.spawn(async move |this, cx| {
             timer.await;

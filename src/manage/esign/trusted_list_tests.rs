@@ -2,7 +2,7 @@ use super::*;
 use crate::manage::smime::testing::{Kind, Party};
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
+    crate::sys::fs::read(format!(
         "{}/tests/fixtures/esign/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
@@ -621,12 +621,12 @@ fn the_notice_known_follows_from_the_one_before() {
             .to_vec(),
         ),
     };
-    let bytes = std::fs::read(folder.join("lotl.xml")).unwrap();
+    let bytes = crate::sys::fs::read(folder.join("lotl.xml")).unwrap();
     let mut asked = 0;
     let (_, next) = open_lotl(&bytes, &before, &mut |url, open| {
         asked += 1;
         let name = url.rsplit('/').next().unwrap();
-        open(&std::fs::read(folder.join("pivots").join(name)).unwrap())
+        open(&crate::sys::fs::read(folder.join("pivots").join(name)).unwrap())
     })
     .unwrap();
     assert_eq!(asked, 5);
@@ -642,15 +642,18 @@ fn the_notice_known_follows_from_the_one_before() {
 #[ignore = "needs the EU's trusted lists downloaded (PICACHO_EU_LISTS)"]
 fn the_eus_own_lists_are_read() {
     let folder = std::path::PathBuf::from(std::env::var("PICACHO_EU_LISTS").unwrap());
-    let bytes = std::fs::read(folder.join("lotl.xml")).unwrap();
+    let bytes = crate::sys::fs::read(folder.join("lotl.xml")).unwrap();
     let (lotl, _) = open_lotl(&bytes, &Journal::known(), &mut no_pivots).unwrap();
     let mut failed = Vec::new();
-    for file in std::fs::read_dir(folder.join("lists")).unwrap().flatten() {
+    for file in crate::sys::fs::read_dir(folder.join("lists"))
+        .unwrap()
+        .flatten()
+    {
         let path = file.path();
         let code = path.file_stem().unwrap().to_str().unwrap().to_owned();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let (_, signers) = lotl.country(&code).unwrap();
-        match List::open(&std::fs::read(&path).unwrap(), &signers) {
+        match List::open(&crate::sys::fs::read(&path).unwrap(), &signers) {
             Ok(list) => {
                 let of = |kind: &str| list.services.iter().filter(|s| s.kind == kind).count();
                 eprintln!(

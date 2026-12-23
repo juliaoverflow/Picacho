@@ -6,7 +6,7 @@ use crate::manage::summarize::{Service, cache, digest};
 use std::path::PathBuf;
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-intelligence-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-intelligence-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -233,7 +233,7 @@ fn a_kept_summary_is_given_never_written() {
         failure(summary_get(&store, &gate, &ask("t2"))),
         Failure::Scope
     );
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn zero_access_mail_has_no_summary_for_programs() {
     let s = summary(&store, "p1");
     assert_eq!(s.status, SummaryStatus::KeptInMemory);
     assert!(s.text.is_none());
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn action_items_are_read_from_the_conversation_as_the_store_has_it() {
         failure(action_items_extract(&store, &gate, &items_of("nothing"))),
         Failure::NoSuchMessage
     );
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }
 
 /// A digest of `scope` for `day`, its lines leading to `lines`' messages
@@ -503,7 +503,7 @@ fn digests_kept_are_given_within_the_gate() {
             "{day}"
         );
     }
-    std::fs::remove_dir_all(dir).ok();
+    crate::sys::fs::remove_dir_all(dir).ok();
 }
 
 /// A day alone is kept at midnight UTC: its date is UTC's, whatever this

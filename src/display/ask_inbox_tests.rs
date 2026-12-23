@@ -12,7 +12,7 @@ use std::prelude::v1::test;
 fn model_server(content: &'static str) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -112,7 +112,7 @@ fn a_question_is_answered_and_its_source_opens(cx: &mut TestAppContext) {
         if view.read_with(cx, |this, _| this.ask_inbox.running.is_none()) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        crate::sys::thread::sleep(Duration::from_millis(25));
         cx.run_until_parked();
     }
     view.read_with(cx, |this, _| {

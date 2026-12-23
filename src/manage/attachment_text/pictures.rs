@@ -649,7 +649,7 @@ mod tests {
             pdf.extend_from_slice(&bomb);
             pdf.extend_from_slice(b"\nendstream\nendobj\n");
         }
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let mut left = 64u64 << 20;
         let mut decoded = 0;
         pdf_pictures(&pdf, 4, &mut left, |_| {

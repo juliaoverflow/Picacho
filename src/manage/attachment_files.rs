@@ -212,7 +212,7 @@ pub fn protect(dir: &Path) {
     if dir.as_os_str().is_empty() {
         return;
     }
-    let resolved = std::fs::canonicalize(dir).ok();
+    let resolved = crate::sys::fs::canonicalize(dir).ok();
     let Ok(mut protected) = PROTECTED.lock() else {
         return;
     };
@@ -279,7 +279,7 @@ impl Rules {
             }
         };
         add(dir.to_owned());
-        if let Ok(resolved) = std::fs::canonicalize(dir) {
+        if let Ok(resolved) = crate::sys::fs::canonicalize(dir) {
             add(resolved);
         }
         self
@@ -299,7 +299,7 @@ impl Rules {
             }
         };
         add(dir.to_owned());
-        if let Ok(resolved) = std::fs::canonicalize(dir) {
+        if let Ok(resolved) = crate::sys::fs::canonicalize(dir) {
             add(resolved);
         }
         self
@@ -320,7 +320,7 @@ impl Rules {
     pub fn allowable_folder(&self, dir: &Path) -> Result<PathBuf, Refused> {
         plain(dir)?;
         let refused = |reason| Refused::new(reason, dir);
-        let resolved = std::fs::canonicalize(dir)
+        let resolved = crate::sys::fs::canonicalize(dir)
             .ok()
             .filter(|d| d.is_dir())
             .ok_or_else(|| refused(Reason::NotAFolder))?;
@@ -386,14 +386,15 @@ impl Rules {
     pub fn attachable(&self, path: &Path) -> Result<Attachable, Refused> {
         plain(path)?;
         let refused = |reason| Refused::new(reason, path);
-        let meta = std::fs::symlink_metadata(path).map_err(|_| refused(Reason::NotAFile))?;
+        let meta = crate::sys::fs::symlink_metadata(path).map_err(|_| refused(Reason::NotAFile))?;
         if meta.file_type().is_symlink() {
             return Err(refused(Reason::Symlink));
         }
-        let resolved = std::fs::canonicalize(path).map_err(|_| refused(Reason::NotAFile))?;
+        let resolved = crate::sys::fs::canonicalize(path).map_err(|_| refused(Reason::NotAFile))?;
         self.within(path, &resolved)?;
         // Read again where it is: what was looked at may have changed.
-        let meta = std::fs::symlink_metadata(&resolved).map_err(|_| refused(Reason::NotAFile))?;
+        let meta =
+            crate::sys::fs::symlink_metadata(&resolved).map_err(|_| refused(Reason::NotAFile))?;
         if !meta.file_type().is_file() {
             return Err(refused(Reason::NotAFile));
         }
@@ -423,10 +424,11 @@ impl Rules {
     ) -> Result<Destination, Refused> {
         plain(out)?;
         let refused = |reason| Refused::new(reason, out);
-        let (folder, name) = match std::fs::symlink_metadata(out) {
+        let (folder, name) = match crate::sys::fs::symlink_metadata(out) {
             Ok(meta) if meta.file_type().is_symlink() => return Err(refused(Reason::Symlink)),
             Ok(meta) if meta.is_dir() => {
-                let folder = std::fs::canonicalize(out).map_err(|_| refused(Reason::NotAFolder))?;
+                let folder =
+                    crate::sys::fs::canonicalize(out).map_err(|_| refused(Reason::NotAFolder))?;
                 (folder, saved_name(suggested))
             }
             Ok(meta) if !meta.is_file() => return Err(refused(Reason::NotAFile)),
@@ -435,7 +437,7 @@ impl Rules {
                 let (Some(parent), Some(name)) = (out.parent(), out.file_name()) else {
                     return Err(refused(Reason::NotPlain));
                 };
-                let folder = std::fs::canonicalize(parent)
+                let folder = crate::sys::fs::canonicalize(parent)
                     .ok()
                     .filter(|f| f.is_dir())
                     .ok_or_else(|| refused(Reason::NotAFolder))?;
@@ -448,7 +450,7 @@ impl Rules {
         }
         let path = folder.join(&name);
         self.within(out, &path)?;
-        let replaces = match std::fs::symlink_metadata(&path) {
+        let replaces = match crate::sys::fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_symlink() => return Err(refused(Reason::Symlink)),
             Ok(meta) if !meta.is_file() => return Err(refused(Reason::NotAFile)),
             Ok(_) if !overwrite => return Err(refused(Reason::Exists)),
@@ -583,7 +585,10 @@ fn system(path: &Path) -> bool {
 fn apps_data(path: &Path, home: &Path) -> bool {
     // Compared as named and as `canonicalize` gives them (verbatim on
     // Windows, `/private` on macOS for some).
-    let homes = [Some(home.to_owned()), std::fs::canonicalize(home).ok()];
+    let homes = [
+        Some(home.to_owned()),
+        crate::sys::fs::canonicalize(home).ok(),
+    ];
     homes.iter().flatten().any(|home| {
         let Ok(rest) = path.strip_prefix(home) else {
             return false;
@@ -608,11 +613,11 @@ fn apps_data(path: &Path, home: &Path) -> bool {
 pub fn request_path(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     match (absolute.parent(), absolute.file_name()) {
-        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+        (Some(parent), Some(name)) => crate::sys::fs::canonicalize(parent)
             .map(|p| p.join(name))
             .unwrap_or(absolute),
         // Ending in `..`, or the root: a folder, resolved whole.
-        _ => std::fs::canonicalize(&absolute).unwrap_or(absolute),
+        _ => crate::sys::fs::canonicalize(&absolute).unwrap_or(absolute),
     }
 }
 
@@ -680,13 +685,13 @@ pub fn write(to: &Destination, bytes: &[u8]) -> std::io::Result<Written> {
 /// Marks the file written (`file`, now at `path`) as from the internet:
 /// through the open file on macOS, so nothing put at its name meanwhile
 /// is marked instead; by its path elsewhere (`opened::mark_from_internet`).
-fn mark_from_internet(file: &std::fs::File, path: &Path) {
+fn mark_from_internet(file: &crate::sys::fs::File, path: &Path) {
     #[cfg(target_os = "macos")]
     {
         use std::os::fd::AsRawFd as _;
         let _ = path;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         // Flags (downloaded, not yet approved), time, the app that wrote it.
         let value = format!("0081;{now:08x};Picacho;");
@@ -712,7 +717,7 @@ fn mark_from_internet(file: &std::fs::File, path: &Path) {
 
 /// How many names (hard links) the file `meta` describes has, where the
 /// system says without opening it.
-fn links(meta: &std::fs::Metadata) -> Option<u64> {
+fn links(meta: &crate::sys::fs::Metadata) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
@@ -726,7 +731,7 @@ fn links(meta: &std::fs::Metadata) -> Option<u64> {
 }
 
 /// How many names (hard links) the open `file` has.
-fn file_links(file: &std::fs::File) -> Option<u64> {
+fn file_links(file: &crate::sys::fs::File) -> Option<u64> {
     #[cfg(unix)]
     {
         file.metadata().ok().as_ref().and_then(links)
@@ -758,7 +763,10 @@ impl Rules {
     /// link, a regular file of at most `MAX_ATTACH_FILE` bytes with no
     /// other hard links. What changed since it was checked is refused
     /// (`Reason::Changed`).
-    pub fn open_attachable(&self, path: &Path) -> Result<(std::fs::File, Attachable), Refused> {
+    pub fn open_attachable(
+        &self,
+        path: &Path,
+    ) -> Result<(crate::sys::fs::File, Attachable), Refused> {
         let found = self.attachable(path)?;
         let refused = |reason| Refused::new(reason, path);
         let (Some(parent), Some(name)) = (found.path.parent(), found.path.file_name()) else {
@@ -802,8 +810,8 @@ impl Rules {
     target_os = "freebsd"
 ))]
 mod at {
+    use crate::sys::fs::File;
     use std::ffi::{CString, OsStr};
-    use std::fs::File;
     use std::io;
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::os::unix::ffi::OsStrExt as _;
@@ -945,8 +953,8 @@ mod at {
     target_os = "freebsd"
 )))]
 mod at {
+    use crate::sys::fs::File;
     use std::ffi::OsStr;
-    use std::fs::File;
     use std::io;
     use std::path::{Path, PathBuf};
 
@@ -993,7 +1001,7 @@ mod at {
                     }
                     continue;
                 }
-                let folder = std::fs::OpenOptions::new()
+                let folder = crate::sys::fs::OpenOptions::new()
                     .access_mode(FILE_READ_ATTRIBUTES)
                     .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
                     .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -1014,7 +1022,7 @@ mod at {
 
         #[cfg(not(windows))]
         pub fn open(path: &Path) -> io::Result<Self> {
-            let meta = std::fs::symlink_metadata(path)?;
+            let meta = crate::sys::fs::symlink_metadata(path)?;
             if !meta.is_dir() || meta.file_type().is_symlink() {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             }
@@ -1023,9 +1031,9 @@ mod at {
             })
         }
 
-        fn options() -> std::fs::OpenOptions {
+        fn options() -> crate::sys::fs::OpenOptions {
             #[allow(unused_mut)]
-            let mut options = std::fs::OpenOptions::new();
+            let mut options = crate::sys::fs::OpenOptions::new();
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt as _;
@@ -1059,15 +1067,15 @@ mod at {
         }
 
         pub fn is_regular(&self, file: &OsStr) -> io::Result<bool> {
-            Ok(std::fs::symlink_metadata(self.at(file)?)?.is_file())
+            Ok(crate::sys::fs::symlink_metadata(self.at(file)?)?.is_file())
         }
 
         pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            std::fs::rename(self.at(from)?, self.at(to)?)
+            crate::sys::fs::rename(self.at(from)?, self.at(to)?)
         }
 
         pub fn remove(&self, file: &OsStr) -> io::Result<()> {
-            std::fs::remove_file(self.at(file)?)
+            crate::sys::fs::remove_file(self.at(file)?)
         }
     }
 }

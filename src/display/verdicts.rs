@@ -246,13 +246,13 @@ impl RowPass<'_> {
 /// several threads: matching text is what costs.
 pub(super) fn map_rows<T: Sync, R: Send>(rows: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     const PART: usize = 4096;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let threads = crate::sys::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     if threads < 2 || rows.len() < 2 * PART {
         return rows.iter().map(&f).collect();
     }
     let size = rows.len().div_ceil(threads).max(PART);
     let f = &f;
-    std::thread::scope(|scope| {
+    crate::sys::thread::scope(|scope| {
         let parts: Vec<_> = rows
             .chunks(size)
             .map(|part| scope.spawn(move || part.iter().map(f).collect::<Vec<R>>()))

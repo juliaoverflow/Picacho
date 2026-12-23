@@ -6,7 +6,7 @@ use crate::manage::workspaces::{self, Workspace, Workspaces};
 use std::path::PathBuf;
 
 fn temp_store() -> (Store, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-listings-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-listings-{}", uuid::Uuid::new_v4()));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     (
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap()),
@@ -148,7 +148,7 @@ fn status_says_how_picacho_is_and_counts_only_where_allowed() {
     assert_eq!(report.accounts, None);
     assert_eq!(report.answered_by, Answerer::Background);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn accounts_are_those_programs_see_a_page_at_a_time() {
         Err(Reply::failed(Failure::Scope, "read_metadata"))
     );
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn folders_leave_out_those_kept_from_programs() {
         Err(Reply::failed(Failure::NoSuchAccount, "home"))
     );
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn workspaces_name_only_accounts_programs_see() {
     assert_eq!((rest.len(), has_more), (1, false));
     assert_eq!(rest[0].name, "Everything");
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 /// A host answering only what needs the store.
@@ -513,5 +513,5 @@ fn listings_are_answered_through_the_socket_and_logged() {
     let folders_entry = log.iter().find(|e| e.command == "folders").unwrap();
     assert_eq!(folders_entry.account, "nobody");
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }

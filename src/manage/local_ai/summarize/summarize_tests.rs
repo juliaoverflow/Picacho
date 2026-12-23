@@ -132,7 +132,7 @@ fn write_model(path: &Path, architecture: &str) {
     ];
     let metadata: Vec<(&str, &Value)> = metadata.iter().map(|(k, v)| (*k, v)).collect();
     let tensors: Vec<(&str, &QTensor)> = tensors.iter().map(|(k, v)| (k.as_str(), v)).collect();
-    let mut file = std::fs::File::create(path).unwrap();
+    let mut file = crate::sys::fs::File::create(path).unwrap();
     gguf_file::write(&mut file, &metadata, &tensors).unwrap();
 }
 
@@ -140,13 +140,13 @@ struct Dir(PathBuf);
 
 impl Drop for Dir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
 fn dir() -> Dir {
-    let p = std::env::temp_dir().join(format!("picacho-qwen3-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&p).unwrap();
+    let p = crate::sys::temp_dir().join(format!("picacho-qwen3-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&p).unwrap();
     Dir(p)
 }
 
@@ -357,7 +357,7 @@ fn only_a_qwen3_loads() {
     let path = dir.0.join("llama.gguf");
     write_model(&path, "llama");
     assert!(Runner::load(&path).is_err());
-    std::fs::write(&path, b"GGUF\x03\0\0\0").unwrap();
+    crate::sys::fs::write(&path, b"GGUF\x03\0\0\0").unwrap();
     assert!(Runner::load(&path).is_err());
     assert!(Runner::load(&dir.0.join("missing.gguf")).is_err());
 }
@@ -552,10 +552,10 @@ fn qwen3_model_memory() {
     static DONE: AtomicBool = AtomicBool::new(false);
     // Counts allocations; never reached.
     limit_process_memory(usize::MAX / 4);
-    let watcher = std::thread::spawn(|| {
+    let watcher = crate::sys::thread::spawn(|| {
         while !DONE.load(Ordering::Relaxed) {
             PEAK.fetch_max(live(), Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(2));
+            crate::sys::thread::sleep(Duration::from_millis(2));
         }
     });
     let mb = |n: isize| n / (1 << 20);

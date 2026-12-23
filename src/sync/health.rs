@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 use super::trust::{CertInfo, Upgrade};
 
@@ -976,7 +976,7 @@ mod tests {
         let acceptor = native_tls::TlsAcceptor::new(identity).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             let mut tls = acceptor.accept(socket).unwrap();
             use std::io::Read as _;

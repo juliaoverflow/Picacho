@@ -7,7 +7,8 @@
 use super::{Endpoint, Patience, Session, open};
 use anyhow::{Result, bail, ensure};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The relay's port for ODMR (RFC 2645 §3).
 pub(crate) const PORT: u16 = 366;

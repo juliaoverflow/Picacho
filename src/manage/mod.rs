@@ -205,6 +205,7 @@ pub mod shares;
 /// Contacts found in senders' signatures: a suggestion to add them, or
 /// to update their card, in the reader's contact panel.
 pub mod signature_contact;
+#[cfg_attr(target_family = "wasm", path = "../web/stubs/smime.rs")]
 pub mod smime;
 /// Notification sounds: the default one, accounts' own, and playing them.
 pub mod sounds;

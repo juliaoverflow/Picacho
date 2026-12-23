@@ -555,7 +555,7 @@ impl<S: Read + Write> Socket<S> {
 
     /// Fills `buf`, waiting through read timeouts until `until`. Unlike
     /// `read_exact`, a timeout part way loses nothing already read.
-    fn fill(&mut self, buf: &mut [u8], until: std::time::Instant) -> Result<()> {
+    fn fill(&mut self, buf: &mut [u8], until: web_time::Instant) -> Result<()> {
         let mut at = 0;
         while at < buf.len() {
             match self.stream.read(&mut buf[at..]) {
@@ -566,7 +566,7 @@ impl<S: Read + Write> Socket<S> {
                     if matches!(
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) && std::time::Instant::now() < until => {}
+                    ) && web_time::Instant::now() < until => {}
                 Err(e) => return Err(e.into()),
             }
         }
@@ -584,9 +584,9 @@ impl<S: Read + Write> Socket<S> {
         // Empty fragments that never end would keep this here for ever.
         let most_frames = (self.most / BYTES_PER_FRAME).max(MIN_FRAMES);
         let mut frames = 0u64;
-        let mut until: Option<std::time::Instant> = None;
+        let mut until: Option<web_time::Instant> = None;
         loop {
-            if frames >= most_frames || until.is_some_and(|t| std::time::Instant::now() >= t) {
+            if frames >= most_frames || until.is_some_and(|t| web_time::Instant::now() >= t) {
                 bail!(t!("sync-websocket-the-jmap-server-sent-an-invalid"));
             }
             frames += 1;
@@ -612,7 +612,7 @@ impl<S: Read + Write> Socket<S> {
                 },
             }
             let deadline =
-                *until.get_or_insert_with(|| std::time::Instant::now() + MAX_MESSAGE_TIME);
+                *until.get_or_insert_with(|| web_time::Instant::now() + MAX_MESSAGE_TIME);
             self.fill(&mut head[1..], deadline)?;
             let fin = head[0] & 0x80 != 0;
             let opcode = head[0] & 0x0f;
@@ -813,7 +813,7 @@ mod tests {
     fn a_frame_stalled_past_its_time_is_refused() {
         let mut socket = stalling(&[b"", &[1, 2]]);
         let mut buf = [0u8; 2];
-        let gone = std::time::Instant::now() - Duration::from_secs(1);
+        let gone = web_time::Instant::now() - Duration::from_secs(1);
         let e = socket.fill(&mut buf, gone).unwrap_err();
         assert_eq!(
             e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
@@ -827,7 +827,7 @@ mod tests {
     fn handshake_checks_the_servers_answer() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             let mut r = BufReader::new(socket);
             let mut key = String::new();

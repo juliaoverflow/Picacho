@@ -155,14 +155,14 @@ mod tests {
 
     #[test]
     fn signing_certificate_attributes_name_the_signers_certificate() {
-        let pem = std::fs::read(format!(
+        let pem = crate::sys::fs::read(format!(
             "{}/tests/fixtures/smime/ana.pem",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap();
         let ana = openssl::x509::X509::from_pem(&pem).unwrap();
         let bo = openssl::x509::X509::from_pem(
-            &std::fs::read(format!(
+            &crate::sys::fs::read(format!(
                 "{}/tests/fixtures/smime/bo.pem",
                 env!("CARGO_MANIFEST_DIR")
             ))

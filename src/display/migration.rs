@@ -164,7 +164,7 @@ pub(super) struct MigrationUi {
     applied: BTreeMap<Group, i64>,
     maildir: MaildirStatus,
     /// When the window last shared settings and kept Maildir storage.
-    upkept: Option<std::time::Instant>,
+    upkept: Option<web_time::Instant>,
 }
 
 impl MigrationUi {
@@ -1366,7 +1366,7 @@ impl MailApp {
         if self.migration.upkept.is_some_and(|at| at.elapsed() < every) {
             return;
         }
-        self.migration.upkept = Some(std::time::Instant::now());
+        self.migration.upkept = Some(web_time::Instant::now());
         let stop = self.migration.cancel.clone();
         // What the page shows is counted only while it's open, or sources
         // are moving.

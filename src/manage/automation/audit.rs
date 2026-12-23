@@ -311,7 +311,7 @@ pub fn record_pending(dir: &Path, entry: AuditEntry) -> std::io::Result<()> {
     };
     let mut line = serde_json::to_vec(&entry)?;
     line.push(b'\n');
-    let mut opts = std::fs::OpenOptions::new();
+    let mut opts = crate::sys::fs::OpenOptions::new();
     opts.create(true).append(true);
     #[cfg(unix)]
     {
@@ -418,10 +418,10 @@ fn with_pending<T>(
     use std::io::{BufRead as _, Read as _, Seek as _};
     let path = dir.join(PENDING_FILE);
     // Usually there's nothing noted: a look at the folder, nothing more.
-    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+    if !crate::sys::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0) {
         return take(Vec::new());
     }
-    let mut opts = std::fs::OpenOptions::new();
+    let mut opts = crate::sys::fs::OpenOptions::new();
     opts.read(true).write(true);
     no_follow(&mut opts);
     let Ok(mut file) = opts.open(&path) else {
@@ -455,7 +455,7 @@ fn with_pending<T>(
 
 /// Opens what `opts` open never through a link put in the file's place,
 /// where the system says so.
-fn no_follow(opts: &mut std::fs::OpenOptions) {
+fn no_follow(opts: &mut crate::sys::fs::OpenOptions) {
     #[cfg(any(
         target_os = "linux",
         target_os = "freebsd",

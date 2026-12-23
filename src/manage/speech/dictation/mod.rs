@@ -82,7 +82,7 @@ const WAY_KEPT: Duration = Duration::from_secs(30);
 /// How dictation is offered here, if it is; asked of the system at most
 /// every `WAY_KEPT`.
 pub fn way() -> Option<Way> {
-    use std::time::Instant;
+    use web_time::Instant;
     static KNOWN: Mutex<Option<(Option<Way>, Instant)>> = Mutex::new(None);
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((way, at)) = *known

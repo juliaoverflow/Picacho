@@ -140,7 +140,7 @@ pub fn start(id: u64, language: &str) -> anyhow::Result<()> {
     let (started, answer) = mpsc::channel::<Result<(), &'static str>>();
     let (stopper, asked_to_stop) = mpsc::channel::<()>();
     *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, stopper));
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("dictation".into())
         .spawn(move || {
             let _apartment = Apartment::new();

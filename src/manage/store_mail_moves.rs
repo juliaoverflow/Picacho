@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn moves_and_their_keys_are_kept_and_forgotten_together() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("pinal-moves-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("pinal-moves-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&path)?;
         store.save_mail_move("a", "{\"x\":1}")?;
         store.save_mail_move("a", "{\"x\":2}")?;
@@ -165,7 +165,7 @@ mod tests {
         assert!(store.mail_moves()?.is_empty());
         assert!(store.mail_move_keys("b", None)?.is_empty());
         drop(store);
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::sys::fs::remove_dir_all(&path);
         Ok(())
     }
 }

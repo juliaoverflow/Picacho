@@ -837,7 +837,8 @@ mod tests {
     use super::*;
 
     fn backend() -> (Backend, Account, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("picacho-follow-up-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-follow-up-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(crate::manage::store::Store::open(&dir).unwrap());
         let mut a = Account::new(Provider::Imap);
         a.id = "acct".into();
@@ -950,7 +951,7 @@ mod tests {
         let sent = b.store.message("s")?.unwrap();
         assert!(b.wait_for_reply(&a, &sent, now + 86400).is_err());
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -975,7 +976,7 @@ mod tests {
         assert!(b.follow_ups(&a.id).is_empty());
         assert!(b.store.preference("follow_ups:acct").is_none());
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1009,7 +1010,7 @@ mod tests {
         // Not shared: an account without a server to share it with.
         assert!(!b.sync_follow_ups(&a, true)?);
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1036,7 +1037,7 @@ mod tests {
         b.store.save_messages(&[reply])?;
         assert_eq!(b.check_follow_ups(&a, true)?.replied.len(), 1);
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1059,7 +1060,7 @@ mod tests {
         assert_eq!(b.check_follow_ups_online(&a, true)?.due.len(), 1);
         drop(held);
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1106,7 +1107,7 @@ mod tests {
         )?;
         assert!(b.has_picacho_folder(&a.id));
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1131,7 +1132,7 @@ mod tests {
         b.check_follow_ups(&a, true)?;
         assert_eq!(b.follow_ups(&a.id)[0].message_id, "<sent@me>");
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 

@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
+use web_time::{Instant, SystemTime};
 
 /// Settings: kept in the settings folder, and kept through Start Over.
 pub(crate) const SETTINGS: &[&str] = &[
@@ -234,13 +235,15 @@ impl SettingsFile {
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    crate::sys::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 /// The file's values, and when it was changed; empty when there is no
 /// file, `None` when it can't be read.
 fn read(path: &Path) -> Option<(BTreeMap<String, String>, Option<SystemTime>)> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match crate::sys::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Default::default()),
         Err(_) => return None,
@@ -290,15 +293,15 @@ fn write(path: &Path, values: &BTreeMap<String, String>) -> Result<()> {
     let mut text = serde_json::to_string_pretty(&object)?;
     text.push('\n');
     let dir = path.parent().context("a settings file has a folder")?;
-    std::fs::create_dir_all(dir)?;
+    crate::sys::fs::create_dir_all(dir)?;
     let partial = dir.join(format!(
         ".{}.partial",
         path.file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("settings")
     ));
-    std::fs::write(&partial, text)
-        .and_then(|()| std::fs::rename(&partial, path))
+    crate::sys::fs::write(&partial, text)
+        .and_then(|()| crate::sys::fs::rename(&partial, path))
         .with_context(|| format!("couldn't write {}", path.display()))?;
     Ok(())
 }
@@ -308,7 +311,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("picacho-settings-{}", uuid::Uuid::new_v4()))
+        crate::sys::temp_dir().join(format!("picacho-settings-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
@@ -331,9 +334,9 @@ mod tests {
             assert_eq!(read.get("k").map(String::as_str), Some(value), "{value}");
         }
         file.set("width", "260").unwrap();
-        let text = std::fs::read_to_string(file.path()).unwrap();
+        let text = crate::sys::fs::read_to_string(file.path()).unwrap();
         assert!(text.contains("\"width\": 260"), "{text}");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -342,16 +345,16 @@ mod tests {
         let file = SettingsFile::open(dir.join(STATE_FILE));
         file.set("sidebar", "expanded").unwrap();
         let before = file.revision();
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(file.path(), "{ \"sidebar\": \"collapsed\" }").unwrap();
+        crate::sys::thread::sleep(Duration::from_millis(20));
+        crate::sys::fs::write(file.path(), "{ \"sidebar\": \"collapsed\" }").unwrap();
         file.inner.lock().unwrap().checked = Instant::now() - RECHECK;
         assert_eq!(file.get("sidebar").as_deref(), Some("collapsed"));
         assert!(file.revision() > before);
         // A file that can't be read leaves the values.
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(file.path(), "{ oops").unwrap();
+        crate::sys::thread::sleep(Duration::from_millis(20));
+        crate::sys::fs::write(file.path(), "{ oops").unwrap();
         file.inner.lock().unwrap().checked = Instant::now() - RECHECK;
         assert_eq!(file.get("sidebar").as_deref(), Some("collapsed"));
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

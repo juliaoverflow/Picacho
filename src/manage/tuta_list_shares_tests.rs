@@ -22,7 +22,7 @@ fn tuta_contacts(b: &Backend) -> Account {
 #[test]
 fn lists_are_shared_not_contacts() {
     use crate::sync::dav::Access;
-    let p = std::env::temp_dir().join(format!("picacho-tuta-lists-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-lists-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&p).unwrap()));
     tuta_contacts(&b);
     assert!(b.shares_address_books());
@@ -42,7 +42,7 @@ fn lists_are_shared_not_contacts() {
         "Tuta shares contact lists, not your contacts. Share a contact list instead."
     );
     assert_eq!(Backend::tuta_list_of("tuta-list:grp1").unwrap(), "grp1");
-    let _ = std::fs::remove_dir_all(&p);
+    let _ = crate::sys::fs::remove_dir_all(&p);
 }
 
 /// Invitations are kept as Settings lists them, without their keys, and
@@ -50,7 +50,7 @@ fn lists_are_shared_not_contacts() {
 #[test]
 fn list_invitations_are_kept_for_settings() {
     use crate::sync::dav::Access;
-    let p = std::env::temp_dir().join(format!("picacho-tuta-list-inv-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-list-inv-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&p).unwrap()));
     tuta_contacts(&b);
     assert!(b.tuta_list_invitations().is_empty());
@@ -66,5 +66,5 @@ fn list_invitations_are_kept_for_settings() {
     assert_eq!(b.tuta_list_invitations(), kept);
     assert!(b.answer_tuta_list_invitation("not an id", true).is_err());
     assert_eq!(b.tuta_list_invitations(), kept, "nothing answered");
-    let _ = std::fs::remove_dir_all(&p);
+    let _ = crate::sys::fs::remove_dir_all(&p);
 }

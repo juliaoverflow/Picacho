@@ -181,7 +181,7 @@ impl Session {
         ))
         .explained()?;
         let on = outbound::visible(KtMode::Enforced, settings.kt());
-        *self.kt_known.lock().unwrap() = Some((std::time::Instant::now(), on));
+        *self.kt_known.lock().unwrap() = Some((web_time::Instant::now(), on));
         Ok(on)
     }
     /// The log's client where checks run for this account (`kt_on`).
@@ -214,7 +214,7 @@ impl Session {
     pub fn set_kt(&self, on: bool) -> Result<()> {
         use protected_email_bridge::manage::mail_settings::{MailSettingChange, change};
         block_on(change(&self.ctx.client, &MailSettingChange::Kt(on))).explained()?;
-        *self.kt_known.lock().unwrap() = Some((std::time::Instant::now(), on));
+        *self.kt_known.lock().unwrap() = Some((web_time::Instant::now(), on));
         Ok(())
     }
     /// The recipients (of `recipients`, not the account's own addresses)

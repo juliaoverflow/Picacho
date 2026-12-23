@@ -11,7 +11,7 @@
 //! (`Client::send`), and the token forgotten.
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
+use web_time::Instant;
 
 /// The most locks held at once: an editor holds one; past this, the oldest
 /// is let go of here (the server's timeout ends it there).

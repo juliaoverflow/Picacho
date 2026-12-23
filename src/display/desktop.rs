@@ -15,7 +15,7 @@ pub const APP_ID: &str = "tech.pinal.picacho";
 /// ships its own.
 pub fn register() {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    std::thread::spawn(|| {
+    crate::sys::thread::spawn(|| {
         let _ = install();
     });
 }
@@ -44,7 +44,7 @@ fn install() -> std::io::Result<()> {
     let runner = format!("krunner/dbusplugins/{APP_ID}.desktop");
     if system.iter().any(|dir| dir.join(&runner).is_file()) {
         // A package's: the copy here would answer twice.
-        let _ = std::fs::remove_file(data.join(&runner));
+        let _ = crate::sys::fs::remove_file(data.join(&runner));
     } else {
         let _ = write_if_changed(
             &data.join(&runner),
@@ -100,17 +100,17 @@ const GENERATED: &str = "X-Picacho-Generated";
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn remove_own_entry(path: &std::path::Path) {
     // Ours are a few KiB; anything larger isn't one.
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
+    let Ok(meta) = crate::sys::fs::symlink_metadata(path) else {
         return;
     };
     if !meta.is_file() || meta.len() > 64 * 1024 {
         return;
     }
     let marker = format!("{GENERATED}=true");
-    let ours = std::fs::read_to_string(path)
+    let ours = crate::sys::fs::read_to_string(path)
         .is_ok_and(|text| text.lines().any(|line| line.trim() == marker));
     if ours {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::sys::fs::remove_file(path);
     }
 }
 
@@ -253,9 +253,9 @@ fn install_plasmoids(data: &std::path::Path, system: &[std::path::PathBuf]) -> s
 /// `remove_dir_all` doesn't follow links out of it.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn remove_own_copy(folder: &std::path::Path, marker: &str) {
-    let is_folder = std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir());
+    let is_folder = crate::sys::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir());
     if is_folder && folder.join(marker).is_file() {
-        let _ = std::fs::remove_dir_all(folder);
+        let _ = crate::sys::fs::remove_dir_all(folder);
     }
 }
 
@@ -266,7 +266,7 @@ fn remove_own_copy(folder: &std::path::Path, marker: &str) {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn system_data_dirs(data: &std::path::Path, value: Option<&str>) -> Vec<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
-    let own = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_owned());
+    let own = crate::sys::fs::canonicalize(data).unwrap_or_else(|_| data.to_owned());
     value
         .filter(|dirs| !dirs.is_empty())
         .unwrap_or("/usr/local/share:/usr/share")
@@ -275,7 +275,7 @@ fn system_data_dirs(data: &std::path::Path, value: Option<&str>) -> Vec<std::pat
         // Relative entries are to be ignored (XDG Base Directory spec).
         .filter(|dir| dir.is_absolute())
         .filter(|dir| {
-            let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            let dir = crate::sys::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
             dir != own
         })
         .map(PathBuf::from)
@@ -361,16 +361,16 @@ fn plasmoid_words(id: &str) -> Option<fn() -> (&'static str, &'static str)> {
 /// not reload on every start.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(super) fn write_if_changed(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    if std::fs::read(path).is_ok_and(|old| old == bytes) {
+    if crate::sys::fs::read(path).is_ok_and(|old| old == bytes) {
         return Ok(());
     }
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::sys::fs::create_dir_all(dir)?;
     }
     // Write beside it and rename, so a launcher never reads half a file.
     let partial = path.with_extension("partial");
-    std::fs::write(&partial, bytes)?;
-    std::fs::rename(&partial, path)
+    crate::sys::fs::write(&partial, bytes)?;
+    crate::sys::fs::rename(&partial, path)
 }
 
 /// Quotes a path for a desktop entry's Exec key.
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn every_plasmoid_file_is_installed() {
         fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
+            for entry in crate::sys::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     walk(&path, root, out);
@@ -459,50 +459,50 @@ mod tests {
 
     #[test]
     fn a_packaged_plasmoid_replaces_the_copy_picacho_installed() {
-        let scratch = std::env::temp_dir().join(format!(
+        let scratch = crate::sys::temp_dir().join(format!(
             "picacho-plasmoids-{}-{:?}",
             std::process::id(),
-            std::thread::current().id()
+            crate::sys::thread::current().id()
         ));
-        let _ = std::fs::remove_dir_all(&scratch);
+        let _ = crate::sys::fs::remove_dir_all(&scratch);
         let (data, system) = (scratch.join("data"), scratch.join("system"));
         super::install_plasmoids(&data, std::slice::from_ref(&system)).unwrap();
         let unread = data.join("plasma/plasmoids/tech.pinal.picacho.unread");
         assert!(unread.join("contents/ui/main.qml").is_file());
         // A package installs the Unread widget: Picacho's copy goes.
         let packaged = system.join("plasma/plasmoids/tech.pinal.picacho.unread");
-        std::fs::create_dir_all(&packaged).unwrap();
-        std::fs::write(packaged.join("metadata.json"), b"{}").unwrap();
+        crate::sys::fs::create_dir_all(&packaged).unwrap();
+        crate::sys::fs::write(packaged.join("metadata.json"), b"{}").unwrap();
         super::install_plasmoids(&data, std::slice::from_ref(&system)).unwrap();
         assert!(!unread.exists());
         assert!(
             data.join("plasma/plasmoids/tech.pinal.picacho.inbox/metadata.json")
                 .is_file()
         );
-        let _ = std::fs::remove_dir_all(&scratch);
+        let _ = crate::sys::fs::remove_dir_all(&scratch);
     }
 
     #[test]
     fn only_entries_picacho_wrote_are_removed() {
-        let scratch = std::env::temp_dir().join(format!(
+        let scratch = crate::sys::temp_dir().join(format!(
             "picacho-entries-{}-{:?}",
             std::process::id(),
-            std::thread::current().id()
+            crate::sys::thread::current().id()
         ));
-        std::fs::create_dir_all(&scratch).unwrap();
+        crate::sys::fs::create_dir_all(&scratch).unwrap();
         let ours = scratch.join("ours.desktop");
         let edited = scratch.join("edited.desktop");
-        std::fs::write(
+        crate::sys::fs::write(
             &ours,
             "[Desktop Entry]\nName=Picacho\nX-Picacho-Generated=true\n",
         )
         .unwrap();
-        std::fs::write(&edited, "[Desktop Entry]\nName=My Picacho\n").unwrap();
+        crate::sys::fs::write(&edited, "[Desktop Entry]\nName=My Picacho\n").unwrap();
         super::remove_own_entry(&ours);
         super::remove_own_entry(&edited);
         assert!(!ours.exists());
         assert!(edited.exists());
-        let _ = std::fs::remove_dir_all(&scratch);
+        let _ = crate::sys::fs::remove_dir_all(&scratch);
     }
 
     #[test]

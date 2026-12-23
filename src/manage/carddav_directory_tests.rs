@@ -6,7 +6,7 @@ use crate::sync::carddav::{self, Card};
 use crate::sync::dav;
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-carddav-dir-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-carddav-dir-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -89,6 +89,6 @@ fn a_carddav_directory_is_searched_asked_as_you_type_and_kept_read_only() -> Res
     assert!(b.directory_suggestions("an", |_| true)?.is_empty());
     assert_eq!(handle.join().unwrap().len(), 12);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

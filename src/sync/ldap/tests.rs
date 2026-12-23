@@ -274,12 +274,12 @@ pub(crate) mod fake {
         });
         let kept = seen.clone();
         let shared = state.clone();
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
                 let state = shared.clone();
                 let seen = kept.clone();
-                std::thread::spawn(move || {
+                crate::sys::thread::spawn(move || {
                     let _ = serve(stream, &state, &seen);
                 });
             }
@@ -1320,11 +1320,11 @@ fn connecting_signs_in_finds_the_base_and_refuses_bad_passwords() {
     assert_eq!(dir.offline, DEFAULT_OFFLINE);
     // The fixture's thread notes the unbind after `connect` has returned:
     // waited for (under load it came after the check).
-    let waiting = std::time::Instant::now();
+    let waiting = web_time::Instant::now();
     while f.seen.lock().unwrap().unbinds == 0
         && waiting.elapsed() < std::time::Duration::from_secs(5)
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::sys::thread::sleep(std::time::Duration::from_millis(5));
     }
     {
         let seen = f.seen.lock().unwrap();
@@ -1492,7 +1492,7 @@ fn searching_matches_each_word_and_escapes_what_was_typed() {
 fn a_server_that_hangs_up_says_why() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
         let _ = Message::read(&mut s);
         let mut op = Vec::new();
@@ -1519,7 +1519,7 @@ fn a_server_paging_forever_is_stopped() {
     let port = listener.local_addr().unwrap().port();
     let pages = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = pages.clone();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
         while let Ok(m) = Message::read(&mut s) {
             if m.op != SEARCH_REQUEST {
@@ -1651,7 +1651,7 @@ fn kerberos_signs_in_to_a_directory_bound_to_its_tls_channel() -> Result<()> {
     let (cert, acceptor) = crate::manage::backend::protocol_tests_tls()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || -> Result<bool> {
+    let server = crate::sys::thread::spawn(move || -> Result<bool> {
         let (socket, _) = listener.accept()?;
         let mut tls = acceptor.accept(socket)?;
         let mut kerberos = Acceptor::new()?;
@@ -1774,7 +1774,7 @@ fn a_client_certificate_signs_in_with_sasl_external() -> Result<()> {
     let port = listener.local_addr()?.port();
     // Each connection's answer to the bind: success, authMethodNotSupported,
     // invalidCredentials.
-    let server = std::thread::spawn(move || -> Result<Vec<String>> {
+    let server = crate::sys::thread::spawn(move || -> Result<Vec<String>> {
         let mut presented = Vec::new();
         for code in [0, 7, 49] {
             let (socket, _) = listener.accept()?;

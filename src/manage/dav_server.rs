@@ -593,7 +593,7 @@ impl Backend {
         let port = self.dav_settings().port;
         ensure!(port >= 1024, t!("manage-dav-server-off"));
         let dir = crate::manage::paths::cache_dir_for(&self.store.path).join("apple-profiles");
-        std::fs::create_dir_all(&dir)?;
+        crate::sys::fs::create_dir_all(&dir)?;
         crate::manage::attachment_files::protect(&dir);
         let user: String = app
             .user
@@ -601,7 +601,7 @@ impl Backend {
             .filter(char::is_ascii_alphanumeric)
             .collect();
         let path = dir.join(format!("Picacho {user}.mobileconfig"));
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = crate::sys::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -615,7 +615,7 @@ impl Backend {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn forget_apple_profiles(&self) {
         let dir = crate::manage::paths::cache_dir_for(&self.store.path).join("apple-profiles");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
     /// Whether the database's key is kept only on security keys
     /// (`vault_keys`): then neither this server nor the phone's own apps
@@ -2673,7 +2673,7 @@ pub fn start(backend: Arc<Backend>) {
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(move || {
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name("dav-server-watch".into())
             .spawn(move || watch(backend));
         if let Err(e) = started {

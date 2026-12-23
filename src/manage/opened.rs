@@ -37,7 +37,7 @@ fn digest(bytes: &[u8]) -> String {
 
 /// A file being written, hashed (SHA-256) as it is.
 struct Hashing<'f> {
-    file: std::io::BufWriter<&'f mut std::fs::File>,
+    file: std::io::BufWriter<&'f mut crate::sys::fs::File>,
     hasher: sha2::Sha256,
 }
 impl std::io::Write for Hashing<'_> {
@@ -90,15 +90,15 @@ impl Backend {
             .iter()
             .find(|x| x.part == part)
             .map(|x| x.size as u64);
-        if let Ok(meta) = std::fs::metadata(&path)
+        if let Ok(meta) = crate::sys::fs::metadata(&path)
             && meta.is_file()
             && expected.is_none_or(|size| size == 0 || size == meta.len())
         {
             // Opened again: kept another 30 days from now.
-            let _ = std::fs::File::options()
+            let _ = crate::sys::fs::File::options()
                 .append(true)
                 .open(&path)
-                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                .and_then(|f| f.set_modified(web_time::SystemTime::now()));
             // A copy made before copies were marked is marked now.
             mark_from_internet(&path);
             return Ok(path);
@@ -107,7 +107,7 @@ impl Backend {
         // Written whole, then named, so a half-written copy is never opened.
         let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
         self.attachment_to(a, m, part, &partial)?;
-        std::fs::rename(&partial, &path)?;
+        crate::sys::fs::rename(&partial, &path)?;
         mark_from_internet(&path);
         Ok(path)
     }
@@ -128,8 +128,8 @@ impl Backend {
         self.copy_folder(m, &dir)?;
         let path = dir.join(safe_file_name(name));
         let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
-        std::fs::write(&partial, content)?;
-        std::fs::rename(&partial, &path)?;
+        crate::sys::fs::write(&partial, content)?;
+        crate::sys::fs::rename(&partial, &path)?;
         mark_from_internet(&path);
         Ok(path)
     }
@@ -148,7 +148,7 @@ impl Backend {
                 .flatten()
                 .is_some_and(|raw| crate::manage::crypto::is_encrypted(&raw));
         if sealed {
-            let _ = std::fs::write(dir.join(SEALED_MARK), b"");
+            let _ = crate::sys::fs::write(dir.join(SEALED_MARK), b"");
         }
         Ok(())
     }
@@ -173,7 +173,7 @@ impl Backend {
         part: usize,
         to: &ChosenFile,
     ) -> Result<Written> {
-        let mut contents = |file: &mut std::fs::File| self.attachment_into(a, m, part, file);
+        let mut contents = |file: &mut crate::sys::fs::File| self.attachment_into(a, m, part, file);
         saving::save_as(to, &mut contents)
     }
 
@@ -186,7 +186,7 @@ impl Backend {
         a: &Account,
         m: &Mail,
         part: usize,
-        file: &mut std::fs::File,
+        file: &mut crate::sys::fs::File,
     ) -> Result<Written> {
         use std::io::Write as _;
         let mut out = Hashing {
@@ -293,13 +293,13 @@ impl Backend {
     /// what was saved.
     fn saved_attachment(&self, id: &str, part: usize) -> Option<PathBuf> {
         let saved = self.saved_attachments().remove(&key(id, part))?;
-        let meta = std::fs::metadata(&saved.path).ok()?;
+        let meta = crate::sys::fs::metadata(&saved.path).ok()?;
         if !meta.is_file() || meta.len() != saved.size {
             return None;
         }
         // Hashed as it's read, not read whole first (it may be large).
         let mut hasher = sha2::Sha256::new();
-        let mut file = std::fs::File::open(&saved.path).ok()?;
+        let mut file = crate::sys::fs::File::open(&saved.path).ok()?;
         let mut buffer = vec![0u8; 256 * 1024];
         loop {
             use std::io::Read as _;
@@ -325,7 +325,7 @@ impl Backend {
                 let dir = self
                     .opened_attachments()
                     .join(&digest(key(&m.id, a.part).as_bytes())[..24]);
-                let _ = std::fs::remove_dir_all(dir);
+                let _ = crate::sys::fs::remove_dir_all(dir);
             }
         }
     }
@@ -334,13 +334,13 @@ impl Backend {
     /// when opened): once the database is encrypted, decrypted copies of
     /// attachments outside it would still lie readable on disk.
     pub fn forget_opened_attachments(&self) {
-        let _ = std::fs::remove_dir_all(self.opened_attachments());
+        let _ = crate::sys::fs::remove_dir_all(self.opened_attachments());
     }
 
     /// Removes copies of opened attachments nobody opened for 30 days (of
     /// encrypted mail, for a day).
     pub(super) fn tidy_opened_attachments(&self) {
-        let Ok(dirs) = std::fs::read_dir(self.opened_attachments()) else {
+        let Ok(dirs) = crate::sys::fs::read_dir(self.opened_attachments()) else {
             return;
         };
         for dir in dirs.flatten() {
@@ -354,13 +354,13 @@ impl Backend {
                 file.file_name() != Some(std::ffi::OsStr::new(SEALED_MARK))
             });
             // Only the mark left: the folder goes too.
-            if std::fs::read_dir(&path)
+            if crate::sys::fs::read_dir(&path)
                 .is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == SEALED_MARK)))
             {
-                let _ = std::fs::remove_file(path.join(SEALED_MARK));
+                let _ = crate::sys::fs::remove_file(path.join(SEALED_MARK));
             }
             // Empty now: gone too.
-            let _ = std::fs::remove_dir(&path);
+            let _ = crate::sys::fs::remove_dir(&path);
         }
     }
 }
@@ -421,7 +421,7 @@ pub fn mark_from_internet(path: &Path) {
     {
         let mut stream = path.as_os_str().to_owned();
         stream.push(":Zone.Identifier");
-        let _ = std::fs::write(PathBuf::from(stream), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        let _ = crate::sys::fs::write(PathBuf::from(stream), "[ZoneTransfer]\r\nZoneId=3\r\n");
     }
     #[cfg(target_os = "macos")]
     {
@@ -439,8 +439,8 @@ pub fn mark_from_internet(path: &Path) {
         let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
             return;
         };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         // Flags (downloaded, not yet approved), time, the app that wrote it.
         let value = format!("0081;{now:08x};Picacho;");
@@ -561,13 +561,13 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new()
+        crate::sys::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)
     }
     #[cfg(not(unix))]
-    std::fs::create_dir_all(dir)
+    crate::sys::fs::create_dir_all(dir)
 }
 
 #[cfg(test)]
@@ -632,7 +632,7 @@ mod tests {
     /// itself under its own name, opened, saved, forwarded and detached.
     #[test]
     fn mac_files_open_save_and_forward_as_what_they_hold() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-mac-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-mac-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
         let a = Account::new(Provider::Pop3);
         let raw = [
@@ -649,19 +649,19 @@ mod tests {
         assert_eq!(names, ["h\u{e9}llo.txt", "notes.csv"]);
         let hello = &m.attachments()[0];
         let opened = b.attachment_file(&a, &m, hello.part, &hello.name)?;
-        let bytes = std::fs::read(&opened)?;
+        let bytes = crate::sys::fs::read(&opened)?;
         assert!(bytes.starts_with(b"Hello from a Mac.\r"));
         assert_eq!(bytes.len(), hello.size);
         assert_eq!(b.attachment(&a, &m, hello.part)?, bytes);
         let saved = path.join("saved");
         b.attachment_to(&a, &m, hello.part, &saved)?;
-        assert_eq!(std::fs::read(&saved)?, bytes);
+        assert_eq!(crate::sys::fs::read(&saved)?, bytes);
 
         let forwarded = b.forward_files(&a, &m, "draft")?;
         let names: Vec<_> = forwarded.iter().filter_map(|p| p.file_name()).collect();
         assert_eq!(names, ["h\u{e9}llo.txt", "notes.csv"]);
-        assert_eq!(std::fs::read(&forwarded[0])?, bytes);
-        assert_eq!(std::fs::read(&forwarded[1])?, b"a,b");
+        assert_eq!(crate::sys::fs::read(&forwarded[0])?, bytes);
+        assert_eq!(crate::sys::fs::read(&forwarded[1])?, b"a,b");
 
         // Listed before Picacho read them: read again, not saved wrong.
         let mut old = m.clone();
@@ -672,13 +672,13 @@ mod tests {
         let ready = b.attachments_ready(&a, &old)?;
         assert_eq!(ready.attachments()[0].name, "h\u{e9}llo.txt");
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
     #[test]
     fn attachments_open_from_their_saved_file_or_one_copy() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-opened-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-opened-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
         let a = Account::new(Provider::Pop3);
         let raw = b"From: a@example.org\r\nSubject: File\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n--b\r\nContent-Type: text/plain; name=notes.txt\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nThe notes\r\n--b--\r\n";
@@ -691,13 +691,13 @@ mod tests {
         let first = b.attachment_file(&a, &m, part, "notes.txt")?;
         assert!(first.starts_with(b.opened_attachments()));
         assert_eq!(first.file_name().unwrap(), "notes.txt");
-        let bytes = std::fs::read(&first)?;
+        let bytes = crate::sys::fs::read(&first)?;
         assert_eq!(bytes, b"The notes");
         // Opened again: the same file, not written again.
-        std::fs::write(&first, b"The notes")?;
-        let when = std::fs::metadata(&first)?.len();
+        crate::sys::fs::write(&first, b"The notes")?;
+        let when = crate::sys::fs::metadata(&first)?.len();
         assert_eq!(b.attachment_file(&a, &m, part, "notes.txt")?, first);
-        assert_eq!(std::fs::metadata(&first)?.len(), when);
+        assert_eq!(crate::sys::fs::metadata(&first)?.len(), when);
 
         // Saved: opens from there, until the file there changes.
         let saved = path.join("Saved notes.txt");
@@ -706,13 +706,13 @@ mod tests {
             (written.size, written.sha256.as_str()),
             (9, digest(b"The notes").as_str())
         );
-        assert_eq!(std::fs::read(&saved)?, bytes);
+        assert_eq!(crate::sys::fs::read(&saved)?, bytes);
         b.note_saved_attachment(&m, part, &saved, &written);
         assert_eq!(b.attachment_file(&a, &m, part, "notes.txt")?, saved);
-        std::fs::write(&saved, b"Changed")?;
+        crate::sys::fs::write(&saved, b"Changed")?;
         assert_eq!(b.attachment_file(&a, &m, part, "notes.txt")?, first);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn packed_files_are_attachments() -> Result<()> {
         use crate::sync::mime::tnef::tests::{Tnef, carrying};
-        let path = std::env::temp_dir().join(format!("picacho-packed-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-packed-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
         let a = Account::new(Provider::Pop3);
         b.store.save_account(&a)?;
@@ -749,11 +749,11 @@ mod tests {
         assert_eq!(b.store.message(&id)?.unwrap().attachments().len(), 2);
 
         let opened = b.attachment_file(&a, &m, files[0].part, "notes.txt")?;
-        assert_eq!(std::fs::read(&opened)?, b"The aardvark notes");
+        assert_eq!(crate::sys::fs::read(&opened)?, b"The aardvark notes");
         assert_eq!(b.attachment(&a, &m, files[1].part)?, b"More notes");
         let saved = path.join("saved.txt");
         b.attachment_to(&a, &m, files[1].part, &saved)?;
-        assert_eq!(std::fs::read(&saved)?, b"More notes");
+        assert_eq!(crate::sys::fs::read(&saved)?, b"More notes");
         let part = crate::manage::attachment_files::saved_part(
             &raw,
             files[0].part,
@@ -768,7 +768,7 @@ mod tests {
         ] {
             let read: Vec<_> = forwarded
                 .iter()
-                .map(|f| std::fs::read(f).unwrap())
+                .map(|f| crate::sys::fs::read(f).unwrap())
                 .collect();
             assert_eq!(read, [b"The aardvark notes".to_vec(), b"More notes".into()]);
         }
@@ -781,11 +781,11 @@ mod tests {
         );
         // One detached: its file holds it, and the message no longer does.
         let folder = path.join("detached");
-        std::fs::create_dir_all(&folder)?;
+        crate::sys::fs::create_dir_all(&folder)?;
         let to = detach::DetachTo::Folder(folder.clone());
         let done = b.detach_attachments(&a, &m, &files[..1], &to)?;
         assert_eq!(done.names, ["notes.txt"]);
-        assert_eq!(std::fs::read(&done.saved[0])?, b"The aardvark notes");
+        assert_eq!(crate::sys::fs::read(&done.saved[0])?, b"The aardvark notes");
         let left = b.read(&a, &m)?;
         assert_eq!(left.attachments().len(), 1);
         let part = left.attachments()[0].part;
@@ -794,7 +794,7 @@ mod tests {
         b.delete_attachments(&a, &left, &[])?;
         assert!(b.read(&a, &left)?.attachments().is_empty());
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -802,7 +802,7 @@ mod tests {
     /// uuencoded file too; mail from others has its files taken out.
     #[test]
     fn a_draft_keeps_the_uuencode_typed_in_it() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-typed-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-typed-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
         let a = Account::new(Provider::Pop3);
         let raw = b"To: bo@example.org\r\nContent-Type: text/plain\r\n\r\nTry:\r\n\r\nbegin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
@@ -813,7 +813,7 @@ mod tests {
         assert!(!other.body.contains("#0V%T"));
         assert_eq!(other.attachments.len(), 1);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 }

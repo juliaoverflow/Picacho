@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 fn backend() -> (Arc<Backend>, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-summary-ahead-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-summary-ahead-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&p).unwrap());
     (Arc::new(Backend::new(store)), p)
 }
@@ -144,7 +144,7 @@ fn nothing_is_noted_while_summaries_or_arrivals_are_off() {
     set_enabled(&b.store, false).unwrap();
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn arrivals_are_noted_by_thread_newest_first() {
         "named by its first message"
     );
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn a_thread_with_a_new_message_waits_as_it_is_now() {
     b.store.unqueue_summary(&before.key, before.noted).unwrap();
     assert_eq!(queued(&b.store).len(), 1);
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_pass_writes_the_newest_threads_up_to_its_limit() {
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].ids, [listed[0].id.clone()]);
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -320,7 +320,7 @@ fn a_conversation_is_summarized_as_a_thread() {
     assert_eq!(asked[0].2, format!("{expected:?}"));
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -362,7 +362,7 @@ fn short_gone_and_spam_threads_are_settled_without_the_model() {
     b.store.remove_account(&a.id).unwrap();
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn mail_without_its_text_is_tried_again_then_left_to_the_reader() {
     drain(&b, limit, &AtomicBool::new(false), stand_in(&mut asked));
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn a_pass_cut_short_leaves_the_thread_waiting() {
     assert_eq!((worked.written, worked.settled), (0, 1));
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn encrypted_mailboxes_are_summarized_in_memory_only() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].1, "kept in memory");
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -517,7 +517,7 @@ fn work_waits_for_a_ready_service_and_forgets_when_off() {
     work(&b, Limit::BRIEF, &AtomicBool::new(false));
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn turning_summaries_off_forgets_what_waits() {
     summaries::turn_off(&b.store).unwrap();
     assert!(queued(&b.store).is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -556,5 +556,5 @@ fn one_check_notes_its_newest_threads_only() {
     assert_eq!(waiting.len(), NOTED);
     assert_eq!(waiting[0].ids, [listed[39].id.clone()]);
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }

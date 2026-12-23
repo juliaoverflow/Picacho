@@ -24,8 +24,8 @@ fn error_of(words: &[&str]) -> UsageError {
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("picacho-cli-{name}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-cli-{name}-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -369,24 +369,24 @@ fn input_files_are_bounded_and_must_be_json() {
     let dir = temp_dir("input");
     let file = dir.join("request.json");
     let source = Source::File(file.clone());
-    std::fs::write(&file, b"\xEF\xBB\xBF{\"query\": \"invoice\"}").unwrap();
+    crate::sys::fs::write(&file, b"\xEF\xBB\xBF{\"query\": \"invoice\"}").unwrap();
     assert_eq!(
         read_input(&source, true, "search").unwrap(),
         serde_json::json!({"query": "invoice"})
     );
-    std::fs::write(&file, b"{\"query\": ").unwrap();
+    crate::sys::fs::write(&file, b"{\"query\": ").unwrap();
     let problem = read_input(&source, false, "search").unwrap_err();
     assert_eq!(
         (problem.code.as_str(), problem.status),
         ("invalid_input", USAGE)
     );
     let deep = format!("{}{}", "[".repeat(1000), "]".repeat(1000));
-    std::fs::write(&file, deep).unwrap();
+    crate::sys::fs::write(&file, deep).unwrap();
     assert_eq!(
         read_input(&source, false, "search").unwrap_err().status,
         USAGE
     );
-    std::fs::write(&file, vec![b' '; MAX_INPUT + 1]).unwrap();
+    crate::sys::fs::write(&file, vec![b' '; MAX_INPUT + 1]).unwrap();
     let problem = read_input(&source, false, "search").unwrap_err();
     assert_eq!(
         (problem.code.as_str(), problem.status),
@@ -399,8 +399,8 @@ fn input_files_are_bounded_and_must_be_json() {
     );
     // Whole: read, laid under what's typed, files found from here.
     let attachment = dir.join("notes.txt");
-    std::fs::write(&attachment, "notes").unwrap();
-    std::fs::write(
+    crate::sys::fs::write(&attachment, "notes").unwrap();
+    crate::sys::fs::write(
         &file,
         serde_json::json!({
             "to": ["ana@example.com"],
@@ -427,7 +427,7 @@ fn input_files_are_bounded_and_must_be_json() {
     };
     assert_eq!((c.subject.as_str(), c.body.as_str()), ("Notes", "Hello"));
     assert_eq!(c.attachments, [attachment]);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -889,7 +889,7 @@ fn attachment_commands_are_read_and_printed() {
     ));
     // Where to save, made absolute from where it was typed.
     let dir = temp_dir("attachment");
-    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    crate::sys::fs::create_dir_all(dir.join("sub")).unwrap();
     let prepared = complete(
         Request::AttachmentSave(automation::AttachmentSaveRequest {
             id: "m1".into(),
@@ -904,8 +904,11 @@ fn attachment_commands_are_read_and_printed() {
     let Request::AttachmentSave(save) = prepared else {
         panic!("attachment save");
     };
-    assert_eq!(save.out, std::fs::canonicalize(&dir).unwrap().join("a.pdf"));
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        save.out,
+        crate::sys::fs::canonicalize(&dir).unwrap().join("a.pdf")
+    );
+    let _ = crate::sys::fs::remove_dir_all(&dir);
     // A line each in plain text, a table in Markdown: the sender's name
     // can't add a field or a cell.
     let reply = attachments_reply();
@@ -1010,10 +1013,10 @@ fn capabilities_print_in_every_format() {
     let dir = temp_dir("capabilities");
     assert!(running_instance(&dir, HELLO_WAIT).is_none());
     assert!(
-        std::fs::read_dir(&dir).unwrap().next().is_none(),
+        crate::sys::fs::read_dir(&dir).unwrap().next().is_none(),
         "nothing made"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1489,7 +1492,7 @@ fn reading_commands_are_typed_as_two_words() {
     // From --input-json, the id typed laid over it.
     let dir = temp_dir("read-input");
     let file = dir.join("read.json");
-    std::fs::write(&file, r#"{"id": "m9", "body_format": "markdown"}"#).unwrap();
+    crate::sys::fs::write(&file, r#"{"id": "m9", "body_format": "markdown"}"#).unwrap();
     let at = format!("@{}", file.display());
     let run = run_of(&["thread", "get", "--input-json", &at]);
     let asked = prepare(&run).unwrap();
@@ -1506,10 +1509,10 @@ fn reading_commands_are_typed_as_two_words() {
         panic!("thread get");
     };
     assert_eq!(r.id, "m2");
-    std::fs::write(&file, r#"{"body_format": "markdown"}"#).unwrap();
+    crate::sys::fs::write(&file, r#"{"body_format": "markdown"}"#).unwrap();
     let run = run_of(&["message", "get", "--input-json", &at]);
     assert_eq!(prepare(&run).unwrap_err().code, "no_id");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
     // A message that isn't there, or is kept from programs.
     let problem = Problem::failure(Failure::NoSuchMessage, "m9");
     assert_eq!(
@@ -2002,17 +2005,17 @@ fn capabilities_wait_no_longer_than_asked() {
     use std::sync::Arc;
     let id = uuid::Uuid::new_v4().simple().to_string();
     // Short: a Unix socket's path holds at most 104 bytes on macOS.
-    let dir = std::env::temp_dir().join(format!("picacho-hello-{}", &id[..12]));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-hello-{}", &id[..12]));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let listener = instance::claim_resident(&dir).expect("a fresh folder is claimed");
     let socket = listener.serve(
         || true,
         Some(Arc::new(|_, _| {
-            std::thread::sleep(Duration::from_secs(3));
+            crate::sys::thread::sleep(Duration::from_secs(3));
             Reply::Hello(automation::Hello::here())
         })),
     );
-    let start = std::time::Instant::now();
+    let start = web_time::Instant::now();
     let found = running_instance(&dir, Duration::from_millis(300)).expect("one runs");
     assert!(
         start.elapsed() < Duration::from_secs(2),
@@ -2023,7 +2026,7 @@ fn capabilities_wait_no_longer_than_asked() {
     assert!(!found.negotiated);
     assert_eq!(found.missing.len(), automation::CAPABILITIES.len());
     instance::release(&socket);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]

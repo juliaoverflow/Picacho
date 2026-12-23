@@ -64,9 +64,9 @@ fn detect(appimage: Option<&OsStr>, appdir: Option<&OsStr>, exe: &Path) -> Optio
     {
         return None;
     }
-    let canonical = |p: &Path| std::fs::canonicalize(p).ok();
+    let canonical = |p: &Path| crate::sys::fs::canonicalize(p).ok();
     let (dir, exe) = (canonical(&dir)?, canonical(exe)?);
-    if !exe.starts_with(&dir) || !std::fs::metadata(&file).ok()?.is_file() {
+    if !exe.starts_with(&dir) || !crate::sys::fs::metadata(&file).ok()?.is_file() {
         return None;
     }
     Some(AppImage { file, dir })
@@ -147,20 +147,20 @@ mod tests {
     struct Scratch(PathBuf);
     impl Drop for Scratch {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
 
     fn scratch(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::sys::temp_dir().join(format!(
             "picacho-appimage-{name}-{}-{:?}",
             std::process::id(),
-            std::thread::current().id()
+            crate::sys::thread::current().id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("mount/usr/bin")).unwrap();
-        std::fs::write(dir.join("mount/usr/bin/picacho"), b"").unwrap();
-        std::fs::write(dir.join("Picacho.AppImage"), b"").unwrap();
+        let _ = crate::sys::fs::remove_dir_all(&dir);
+        crate::sys::fs::create_dir_all(dir.join("mount/usr/bin")).unwrap();
+        crate::sys::fs::write(dir.join("mount/usr/bin/picacho"), b"").unwrap();
+        crate::sys::fs::write(dir.join("Picacho.AppImage"), b"").unwrap();
         Scratch(dir)
     }
 
@@ -172,7 +172,7 @@ mod tests {
         let exe = dir.join("usr/bin/picacho");
         let found = detect(Some(file.as_os_str()), Some(dir.as_os_str()), &exe).unwrap();
         assert_eq!(found.file, file);
-        assert_eq!(found.dir, std::fs::canonicalize(&dir).unwrap());
+        assert_eq!(found.dir, crate::sys::fs::canonicalize(&dir).unwrap());
     }
 
     #[test]
@@ -182,7 +182,7 @@ mod tests {
         let dir = s.0.join("mount");
         // Picacho installed elsewhere, started by a program an AppImage ran.
         let elsewhere = s.0.join("picacho");
-        std::fs::write(&elsewhere, b"").unwrap();
+        crate::sys::fs::write(&elsewhere, b"").unwrap();
         assert_eq!(
             detect(Some(file.as_os_str()), Some(dir.as_os_str()), &elsewhere),
             None
@@ -214,7 +214,7 @@ mod tests {
     fn a_file_name_with_a_line_break_is_refused() {
         let s = scratch("newline");
         let file = s.0.join("Pi\ncacho.AppImage");
-        std::fs::write(&file, b"").unwrap();
+        crate::sys::fs::write(&file, b"").unwrap();
         let dir = s.0.join("mount");
         let exe = dir.join("usr/bin/picacho");
         assert_eq!(
@@ -229,8 +229,8 @@ mod tests {
         let dir = s.0.join("mount");
         let cache = s.0.join("cache");
         assert!(webview_environment(&dir, Some(&cache)).is_empty());
-        std::fs::create_dir_all(dir.join("usr/lib/gio/modules")).unwrap();
-        std::fs::create_dir_all(dir.join("usr/lib/gstreamer-1.0")).unwrap();
+        crate::sys::fs::create_dir_all(dir.join("usr/lib/gio/modules")).unwrap();
+        crate::sys::fs::create_dir_all(dir.join("usr/lib/gstreamer-1.0")).unwrap();
         let vars = webview_environment(&dir, Some(&cache));
         let keys: Vec<&str> = vars.iter().map(|(key, _)| *key).collect();
         assert_eq!(

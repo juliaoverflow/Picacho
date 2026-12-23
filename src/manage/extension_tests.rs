@@ -141,7 +141,7 @@ fn capable_server_extensions_are_used() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut compressed = 0;
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -244,7 +244,7 @@ fn capable_server_extensions_are_used() -> Result<()> {
     assert_eq!(compressed, logins);
     assert_eq!(seen.iter().filter(|c| c.starts_with("ID ")).count(), logins);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -257,7 +257,7 @@ fn moves_and_deletion_expunge_only_the_named_mail() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         for uidplus in [true, false] {
             let Some(mut p) = Peer::accept(&listener, &acceptor) else {
@@ -336,7 +336,7 @@ fn moves_and_deletion_expunge_only_the_named_mail() -> Result<()> {
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -351,7 +351,7 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
         let (cert, acceptor) = tls_fixture()?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let mut stores = Vec::new();
             while let Some(mut p) = Peer::accept(&listener, &acceptor) {
                 while let Some((tag, command, _)) = p.command() {
@@ -468,7 +468,7 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
             );
         }
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -492,7 +492,7 @@ fn drafts_sync_with_the_drafts_folder() -> Result<()> {
     let searches = header_search.clone();
     // Another app saves a draft just as Picacho uploads its first.
     let racer = "From: QA <qa@example.com>\r\nSubject: Saved elsewhere at once\r\n\r\nHi\r\n";
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut next = 2;
         let mut raced = false;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -606,7 +606,7 @@ fn drafts_sync_with_the_drafts_folder() -> Result<()> {
     let phone = local.iter().find(|d| d.subject == "From my phone").unwrap();
     assert_eq!(phone.to, "bo@example.com");
     assert!(phone.body.contains("Written elsewhere."));
-    assert_eq!(std::fs::read(&phone.attachments[0])?, b"hello");
+    assert_eq!(crate::sys::fs::read(&phone.attachments[0])?, b"hello");
     let uploaded = |drafts: &FixtureFolder| {
         drafts
             .lock()
@@ -724,7 +724,7 @@ fn drafts_sync_with_the_drafts_folder() -> Result<()> {
     b.disconnect(&a.id);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -741,7 +741,7 @@ fn smtp_exchange(
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut commands = Vec::new();
         let mut message = Vec::new();
         let Ok((socket, _)) = listener.accept() else {
@@ -807,7 +807,7 @@ fn smtp_exchange(
         ..draft
     };
     let attachment = path.join("dot.png");
-    std::fs::write(&attachment, b"\x89PNG")?;
+    crate::sys::fs::write(&attachment, b"\x89PNG")?;
     let draft = Draft {
         attachments: vec![attachment],
         ..draft
@@ -815,7 +815,7 @@ fn smtp_exchange(
     let result = b.send_noting(&account, &draft);
     let (commands, message) = server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok((result, commands, message))
 }
 
@@ -901,7 +901,7 @@ fn idle_reports_new_mail() -> Result<()> {
     // How many IDLEs the server has had, for the test to check.
     let idles = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = idles.clone();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let Some(mut p) = Peer::accept(&listener, &acceptor) else {
             return seen;
@@ -916,7 +916,7 @@ fn idle_reports_new_mail() -> Result<()> {
             } else if upper == "IDLE" {
                 p.send("+ idling\r\n");
                 let n = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                std::thread::sleep(Duration::from_millis(200));
+                crate::sys::thread::sleep(Duration::from_millis(200));
                 if n == 1 {
                     // A keepalive in this server's words: no new mail.
                     p.send("* OK Still connected\r\n");
@@ -954,7 +954,7 @@ fn idle_reports_new_mail() -> Result<()> {
         "the keepalive wasn't reported as new mail"
     );
     assert_eq!(b.watching(), [a.id.clone()]);
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     b.stop_watching(&a.id);
     let seen = server.join().unwrap();
     assert!(
@@ -968,7 +968,7 @@ fn idle_reports_new_mail() -> Result<()> {
         "the first IDLE ended to report: {seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1016,7 +1016,7 @@ fn scripted_smtp_with<T>(
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let pipelining = ehlo.contains("PIPELINING");
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = SmtpSeen {
             commands: Vec::new(),
             message: Vec::new(),
@@ -1142,7 +1142,7 @@ fn scripted_smtp_with<T>(
     let result = send(&b, &account, &draft);
     let seen = server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok((result, seen))
 }
 
@@ -1226,7 +1226,7 @@ fn sent_copies_that_failed_are_saved_later_once() -> Result<()> {
         b"Message-ID: <first@example.com>\r\nSubject: Already here\r\n\r\nHi\r\n".to_vec(),
     )]));
     let folder = sent.clone();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut appends = 0;
         let mut connections = 0;
         while connections < 2 {
@@ -1306,7 +1306,7 @@ fn sent_copies_that_failed_are_saved_later_once() -> Result<()> {
     b.disconnect(&a.id);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1422,7 +1422,7 @@ fn sending_addresses_are_saved_and_removed() -> Result<()> {
     }
     assert!(b.remove_identity(&a.id, "desk")?.identities.is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1449,7 +1449,7 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let Some(mut p) = Peer::accept(&listener, &acceptor) else {
             return seen;
@@ -1611,7 +1611,7 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
     );
     assert!(!seen.iter().any(|c| c.starts_with("ENABLE")), "{seen:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1636,7 +1636,7 @@ fn uidonly_fixture(expect_uidonly: bool) -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut uidonly = false;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -1721,7 +1721,7 @@ fn uidonly_fixture(expect_uidonly: bool) -> Result<()> {
     assert_eq!(uidonly, expect_uidonly, "{seen:?}");
     assert!(seen.iter().any(|c| c == "UID EXPUNGE 7"), "{seen:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1849,7 +1849,7 @@ fn newer_extensions_save_round_trips() -> Result<()> {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let drafts: FixtureFolder = Arc::default();
     let (log, folder) = (seen.clone(), drafts.clone());
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut next = 10;
         let mut sent_made = false;
         let mut imported = 0;
@@ -1965,8 +1965,8 @@ fn newer_extensions_save_round_trips() -> Result<()> {
         assert!(String::from_utf8_lossy(&drafts[0].1).contains("Second"));
     }
     // Import: three messages, one APPEND, listed at once.
-    let dir = std::env::temp_dir().join(format!("picacho-import-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = crate::sys::temp_dir().join(format!("picacho-import-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir)?;
     let mbox = dir.join("mail.mbox");
     // Marks from the file (Status, X-Status) go with each; without a
     // Date, the `From ` line's time is the message's date.
@@ -1980,7 +1980,7 @@ fn newer_extensions_save_round_trips() -> Result<()> {
             "From qa@example.com Sat Nov 21 10:00:00 2026\nFrom: Ana <ana@example.com>\nSubject: Note {n}\nMessage-ID: <n{n}@example.com>\n{status}\nBody {n}\n\n"
         )
     };
-    std::fs::write(&mbox, format!("{}{}{}", one(1), one(2), one(3)))?;
+    crate::sys::fs::write(&mbox, format!("{}{}{}", one(1), one(2), one(3)))?;
     let moved = b.import_messages(
         &a,
         &Mailbox::Remote("Work".into()),
@@ -2033,8 +2033,8 @@ fn newer_extensions_save_round_trips() -> Result<()> {
         "SASL-IR: {seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -2095,7 +2095,7 @@ fn rev2_multisearch_within_and_fuzzy() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -2165,7 +2165,7 @@ fn rev2_multisearch_within_and_fuzzy() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2179,7 +2179,7 @@ fn extension_replies_with_literals_are_read() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         for readable in [true, false] {
             let Some(mut p) = Peer::accept(&listener, &acceptor) else {
@@ -2236,7 +2236,7 @@ fn extension_replies_with_literals_are_read() -> Result<()> {
     );
     assert_eq!(seen.iter().filter(|c| *c == "NAMESPACE").count(), 2);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2248,7 +2248,7 @@ fn eight_bit_search_text_goes_as_a_synchronizing_literal() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut searches = Vec::new();
         let Some(mut p) = Peer::accept(&listener, &acceptor) else {
             return searches;
@@ -2289,7 +2289,7 @@ fn eight_bit_search_text_goes_as_a_synchronizing_literal() -> Result<()> {
         )]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2301,7 +2301,7 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         // A refused change drops its connection: each of the four signs in.
         for _ in 0..4 {
@@ -2367,7 +2367,7 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2379,7 +2379,7 @@ fn mdn_sent_is_kept_locally_where_the_server_cannot() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut stores = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -2435,7 +2435,7 @@ fn mdn_sent_is_kept_locally_where_the_server_cannot() -> Result<()> {
     let stores = server.join().unwrap();
     assert!(stores.is_empty(), "{stores:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2446,7 +2446,7 @@ fn pin_server(
     listener: TcpListener,
     acceptor: native_tls::TlsAcceptor,
     keywords: bool,
-) -> std::thread::JoinHandle<Vec<String>> {
+) -> crate::sys::thread::JoinHandle<Vec<String>> {
     pin_server_with(listener, acceptor, keywords, "")
 }
 /// `pin_server`, with `elsewhere` (UIDs, space-separated) pinned on the
@@ -2456,8 +2456,8 @@ fn pin_server_with(
     acceptor: native_tls::TlsAcceptor,
     keywords: bool,
     elsewhere: &'static str,
-) -> std::thread::JoinHandle<Vec<String>> {
-    std::thread::spawn(move || {
+) -> crate::sys::thread::JoinHandle<Vec<String>> {
+    crate::sys::thread::spawn(move || {
         let mut stores = Vec::new();
         let mut pinned = false;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -2564,7 +2564,7 @@ fn pins_are_kept_as_an_imap_keyword() -> Result<()> {
     );
     assert!(crate::manage::pins::LocalPins::load(&b.store).is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2593,7 +2593,7 @@ fn pins_the_server_has_count_toward_the_limit() -> Result<()> {
     let stores = server.join().unwrap();
     assert_eq!(stores, ["UID STORE 7 +FLAGS.SILENT ($Pinned)"]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2620,7 +2620,7 @@ fn pins_are_kept_here_where_the_mailbox_cannot() -> Result<()> {
     let stores = server.join().unwrap();
     assert!(stores.is_empty(), "{stores:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2631,7 +2631,7 @@ fn imap4rev2_sign_in_sends_the_initial_response() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let Some(mut p) = Peer::accept(&listener, &acceptor) else {
             return seen;
@@ -2673,7 +2673,7 @@ fn imap4rev2_sign_in_sends_the_initial_response() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2685,7 +2685,7 @@ fn objectid_copies_download_once() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let body = "From: Ana <ana@example.com>\r\nSubject: Shared\r\nMessage-ID: <s@example.com>\r\n\r\nOne message, two mailboxes.\r\n";
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut fetches = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -2746,7 +2746,7 @@ fn objectid_copies_download_once() -> Result<()> {
     let fetches = server.join().unwrap();
     assert_eq!(fetches.len(), 1, "{fetches:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2758,7 +2758,7 @@ fn large_messages_list_attachments_by_their_decoded_size() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -2821,7 +2821,7 @@ fn large_messages_list_attachments_by_their_decoded_size() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2848,7 +2848,7 @@ fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let parts = [encoded.clone(), qp_source.clone()];
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut pieces = 0;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -2914,18 +2914,18 @@ fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
     let file = path.join("data.bin");
     let written = b.attachment_to(&a, &m, 2, &file)?;
     assert_eq!(written.size, data.len() as u64);
-    assert!(std::fs::read(&file)? == data, "base64 decoded whole");
+    assert!(crate::sys::fs::read(&file)? == data, "base64 decoded whole");
     let notes = path.join("notes.txt");
     b.attachment_to(&a, &m, 3, &notes)?;
     assert!(
-        std::fs::read(&notes)? == qp_plain,
+        crate::sys::fs::read(&notes)? == qp_plain,
         "quoted-printable decoded whole"
     );
     b.disconnect(&a.id);
     let pieces = server.join().unwrap();
     assert!(pieces >= 6, "fetched in pieces: {pieces}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2940,7 +2940,7 @@ fn mailbox_access_lists() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, literal)) = p.command() {
@@ -3098,7 +3098,7 @@ fn mailbox_access_lists() -> Result<()> {
     ]);
     assert_eq!(seen, wanted);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3112,7 +3112,7 @@ fn imap_acts_as_another_identity_and_writes_metadata_as_literals() -> Result<()>
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, literal)) = p.command() {
@@ -3164,7 +3164,7 @@ fn imap_acts_as_another_identity_and_writes_metadata_as_literals() -> Result<()>
         "SETMETADATA \"\" (/private/filters/descriptions/invoices )<caf\u{e9}>"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3176,7 +3176,7 @@ fn pop3_acts_as_another_identity() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         for sasl in [true, false] {
             let Ok((socket, _)) = listener.accept() else {
@@ -3235,7 +3235,7 @@ fn pop3_acts_as_another_identity() -> Result<()> {
     let seen = server.join().unwrap();
     assert_eq!(seen, ["desk\0qa@example.com\0fixture-password"]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3248,7 +3248,7 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, _)) = p.command() {
@@ -3346,7 +3346,7 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
         "{seen:#?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3362,7 +3362,7 @@ fn kept_searches_run_on_the_server_and_mailboxes_are_sorted_there() -> Result<()
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut connections = 0;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -3496,7 +3496,7 @@ fn kept_searches_run_on_the_server_and_mailboxes_are_sorted_there() -> Result<()
         ]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3510,7 +3510,7 @@ fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut connections = 0;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -3564,7 +3564,7 @@ fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
     // Without an open connection there's nothing to keep.
     assert!(!b.sign_in_again(&a, "new secret"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3582,7 +3582,7 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
     let gone = renamed.clone();
     // Two connections: the watch's, then the check's (which logs out last).
     let mut logouts = 0;
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut idles = 0;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -3611,7 +3611,7 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
                     p.send("+ idling\r\n");
                     idles += 1;
                     if idles == 1 {
-                        std::thread::sleep(Duration::from_millis(100));
+                        crate::sys::thread::sleep(Duration::from_millis(100));
                         // Elsewhere: Old deleted, Work renamed and back, and
                         // a LIST about the watched mailbox itself.
                         gone.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3667,7 +3667,7 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
         .expect("a check was asked for");
     assert_eq!(asked, Mailbox::Standard(Folder::Inbox));
     // One burst, one check.
-    std::thread::sleep(Duration::from_millis(300));
+    crate::sys::thread::sleep(Duration::from_millis(300));
     let more: Vec<Mailbox> = rx.try_iter().collect();
     assert!(more.is_empty(), "the burst asked for one check: {more:?}");
     // That check lists the folders again: Old is gone. (The fixture
@@ -3689,7 +3689,7 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
     );
     assert!(!notify[1].contains("MailboxName"), "{notify:?}");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3702,7 +3702,7 @@ fn utf8_messages_are_appended_as_utf8() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut appends = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, literals)) = command_with_literals(&mut p) {
@@ -3760,7 +3760,7 @@ fn utf8_messages_are_appended_as_utf8() -> Result<()> {
     assert_eq!(appends[1].1, [international.as_bytes().to_vec()]);
     assert!(!appends[2].0.contains("UTF8"), "{:?}", appends[2].0);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3793,7 +3793,7 @@ fn follow_ups_are_shared_and_replies_found_on_the_server() -> Result<()> {
         "gone": [{ "message_id": "<stopped@me>", "at": ms + 60_000 }],
     })
     .to_string();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut stored = Some(theirs);
         let mut searches = Vec::new();
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -3898,7 +3898,7 @@ fn follow_ups_are_shared_and_replies_found_on_the_server() -> Result<()> {
             && searches[0].contains("NOT HEADER Auto-Submitted auto")
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -3916,7 +3916,7 @@ fn follow_ups_are_shared_through_a_note_without_metadata() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut folder_made = false;
         // The Picacho folder's messages: (uid, source, deleted).
         let mut notes: Vec<(u32, Vec<u8>, bool)> = Vec::new();
@@ -4035,8 +4035,8 @@ fn follow_ups_are_shared_through_a_note_without_metadata() -> Result<()> {
     let left = server.join().unwrap();
     assert_eq!(left.len(), 1, "one note at a time");
     drop((b, b2));
-    std::fs::remove_dir_all(path)?;
-    std::fs::remove_dir_all(path2)?;
+    crate::sys::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path2)?;
     Ok(())
 }
 
@@ -4048,7 +4048,7 @@ fn message_notes_are_shared_through_a_note_without_annotate() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut folder_made = false;
         let mut notes: Vec<(u32, Vec<u8>, bool)> = Vec::new();
         let mut next = 1;
@@ -4189,8 +4189,8 @@ fn message_notes_are_shared_through_a_note_without_annotate() -> Result<()> {
     let left = server.join().unwrap();
     assert_eq!(left.len(), 1, "one note at a time");
     drop((b, b2));
-    std::fs::remove_dir_all(path)?;
-    std::fs::remove_dir_all(path2)?;
+    crate::sys::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path2)?;
     Ok(())
 }
 
@@ -4203,7 +4203,7 @@ fn a_note_written_offline_reaches_the_annotation_later() -> Result<()> {
     let closed = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut stored: Vec<(String, Vec<u8>)> = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, literal)) = p.command() {
@@ -4263,7 +4263,7 @@ fn a_note_written_offline_reaches_the_annotation_later() -> Result<()> {
     );
     assert_eq!(stored[0].1, b"one\r\ntwo");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -4281,7 +4281,7 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
     let older = format!(
         r#"[{{"message_id":"<old@x>","subject":"Old","sender":"Ana","until":{until},"folder":"Picacho/Snoozed"}}]"#
     );
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut values: Vec<(String, String)> =
             vec![("/private/vendor/tech.pinal.picacho/snoozed".into(), older)];
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -4378,7 +4378,7 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
     let gone = value("/snoozed-gone").expect("removals beside it");
     assert_eq!(gone[0]["message_id"], "<woken@x>");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -4395,7 +4395,7 @@ fn background_downloads_leave_attachments_until_opened() -> Result<()> {
     let with_pdf = "From: Ana <ana@example.com>\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n--b\r\nContent-Type: application/pdf; name=invoice.pdf\r\nContent-Disposition: attachment; filename=invoice.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b--\r\n";
     let plain = "From: Ana <ana@example.com>\r\nSubject: Lunch\r\n\r\nNoon?\r\n";
     let structure_7 = "(\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 5 1 NIL NIL NIL NIL)(\"application\" \"pdf\" (\"name\" \"invoice.pdf\") NIL NIL \"base64\" 14 NIL (\"attachment\" (\"filename\" \"invoice.pdf\")) NIL NIL) \"mixed\" (\"boundary\" \"b\") NIL NIL NIL";
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut logouts = 0;
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -4528,7 +4528,7 @@ fn background_downloads_leave_attachments_until_opened() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -4544,7 +4544,7 @@ fn imap_work_done_offline_waits_for_the_connection() -> Result<()> {
     let port = listener.local_addr()?.port();
     // Nothing listens here: the server can't be reached.
     let dead = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut created: Vec<String> = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -4671,7 +4671,7 @@ fn imap_work_done_offline_waits_for_the_connection() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -4699,7 +4699,7 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
     let port = listener.local_addr()?.port();
     let state = Arc::new(Mutex::new(Server::default()));
     let shared = state.clone();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut next = 1;
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
             let mut selected = String::new();
@@ -4819,7 +4819,7 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
     // Two computers, each with its own store (keys in memory: never this
     // computer's keychain) and its own id for the same account.
     let computer = || -> Result<(Backend, Account, std::path::PathBuf)> {
-        let path = std::env::temp_dir().join(format!("pinal-sync-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("pinal-sync-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Store::open_with_keys(
             &path,
             Arc::new(crate::manage::vault::MemoryKeys::default()),
@@ -4982,7 +4982,7 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
     b2.store.remove_preference("custom-theme")?;
     {
         // Changed here after joining: stamped later than the first's.
-        std::thread::sleep(Duration::from_millis(5));
+        crate::sys::thread::sleep(Duration::from_millis(5));
     }
     b2.sync_settings(true)?;
     b2.disconnect(&a2.id);
@@ -5023,7 +5023,7 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
     drop(listener_closer(port));
     server.join().unwrap();
     drop((b1, b2));
-    std::fs::remove_dir_all(path1)?;
-    std::fs::remove_dir_all(path2)?;
+    crate::sys::fs::remove_dir_all(path1)?;
+    crate::sys::fs::remove_dir_all(path2)?;
     Ok(())
 }

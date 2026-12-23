@@ -4,7 +4,7 @@ use super::*;
 use crate::manage::model::{Identity, Provider};
 
 fn backend() -> (Backend, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("picacho-headless-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-headless-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let store = Arc::new(Store::open_with_keys(&dir, keys).unwrap());
     (Backend::new(store), dir)
@@ -122,7 +122,7 @@ fn a_reply_answers_from_the_address_it_came_to_and_signs_as_set() {
         ("Hello", "cy@example.org")
     );
     assert!(d.identity.is_empty() && d.original.is_empty() && d.reply_id.is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -182,33 +182,36 @@ fn a_mailbox_kept_to_its_aliases_answers_as_one_to_the_contact_behind_its_revers
     assert!(!d.to.contains("reply.sl.example"), "{}", d.to);
     // Nothing quoted names the mailbox behind the alias.
     assert!(!d.body.contains("ana@work.example"), "{}", d.body);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn files_are_copied_among_the_drafts_own_and_sealed_while_the_database_is_encrypted() {
     let (b, dir) = backend();
-    let outside = std::env::temp_dir().join(format!("picacho-attach-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&outside).unwrap();
+    let outside = crate::sys::temp_dir().join(format!("picacho-attach-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&outside).unwrap();
     let report = outside.join("report.pdf");
-    std::fs::write(&report, b"%PDF report").unwrap();
-    std::fs::create_dir_all(outside.join("older")).unwrap();
+    crate::sys::fs::write(&report, b"%PDF report").unwrap();
+    crate::sys::fs::create_dir_all(outside.join("older")).unwrap();
     let older = outside.join("older/report.pdf");
-    std::fs::write(&older, b"%PDF older").unwrap();
+    crate::sys::fs::write(&older, b"%PDF older").unwrap();
     let kept = b
         .keep_draft_files("d1", &[report.clone(), report.clone(), older.clone()])
         .unwrap();
     assert_eq!(kept.len(), 2, "each file once");
     assert!(kept.iter().all(|k| k.starts_with(&b.store.path)));
     assert_ne!(kept[0], kept[1], "names kept distinct");
-    assert_eq!(std::fs::read(&kept[1]).unwrap(), b"%PDF older");
+    assert_eq!(crate::sys::fs::read(&kept[1]).unwrap(), b"%PDF older");
     // The copies outlast the file the program wrote.
-    std::fs::remove_file(&report).unwrap();
-    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"%PDF report");
+    crate::sys::fs::remove_file(&report).unwrap();
+    assert_eq!(crate::sys::fs::read(&kept[0]).unwrap(), b"%PDF report");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&kept[0]).unwrap().permissions().mode();
+        let mode = crate::sys::fs::metadata(&kept[0])
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
     // A file that's gone: nothing kept of the request.
@@ -218,17 +221,17 @@ fn files_are_copied_among_the_drafts_own_and_sealed_while_the_database_is_encryp
             .is_err()
     );
     assert!(
-        std::fs::read_dir(b.store.path.join("draft-files").join("d2"))
+        crate::sys::fs::read_dir(b.store.path.join("draft-files").join("d2"))
             .map(|e| e.count() == 0)
             .unwrap_or(true)
     );
     // Sealed while the database is encrypted, and read back whole.
-    std::fs::write(&report, b"secret").unwrap();
+    crate::sys::fs::write(&report, b"secret").unwrap();
     crate::manage::sealed_files::set_key(&b.store.path, Some(zeroize::Zeroizing::new([7u8; 32])));
     let sealed = b
         .keep_draft_files("d3", std::slice::from_ref(&report))
         .unwrap();
-    let on_disk = std::fs::read(&sealed[0]).unwrap();
+    let on_disk = crate::sys::fs::read(&sealed[0]).unwrap();
     assert!(!on_disk.windows(6).any(|w| w == b"secret"));
     assert_eq!(
         crate::manage::sealed_files::read(&sealed[0]).unwrap(),
@@ -239,8 +242,8 @@ fn files_are_copied_among_the_drafts_own_and_sealed_while_the_database_is_encryp
     // Only what programs may attach: nothing hidden, no links, nothing of
     // the store's own.
     let hidden = outside.join(".ssh");
-    std::fs::create_dir_all(&hidden).unwrap();
-    std::fs::write(hidden.join("id_ed25519"), b"key").unwrap();
+    crate::sys::fs::create_dir_all(&hidden).unwrap();
+    crate::sys::fs::write(hidden.join("id_ed25519"), b"key").unwrap();
     let error = b
         .keep_draft_files("d4", &[hidden.join("id_ed25519")])
         .unwrap_err();
@@ -258,14 +261,14 @@ fn files_are_copied_among_the_drafts_own_and_sealed_while_the_database_is_encryp
     }
     assert!(
         !b.store.path.join("draft-files").join("d4").exists() || {
-            std::fs::read_dir(b.store.path.join("draft-files").join("d4"))
+            crate::sys::fs::read_dir(b.store.path.join("draft-files").join("d4"))
                 .map(|e| e.count() == 0)
                 .unwrap_or(true)
         }
     );
     // A hidden folder the person lets programs use.
     let mut settings = crate::manage::automation::AutomationSettings::load(&b.store);
-    settings.set_allowed_folder(&std::fs::canonicalize(&hidden).unwrap(), true);
+    settings.set_allowed_folder(&crate::sys::fs::canonicalize(&hidden).unwrap(), true);
     settings.save(&b.store).unwrap();
     assert_eq!(
         b.keep_draft_files("d4", &[hidden.join("id_ed25519")])
@@ -276,6 +279,6 @@ fn files_are_copied_among_the_drafts_own_and_sealed_while_the_database_is_encryp
     // Unsaved drafts' copies are pruned whole.
     b.prune_draft_files("d1");
     assert!(!b.store.path.join("draft-files").join("d1").exists());
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&outside);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&outside);
 }

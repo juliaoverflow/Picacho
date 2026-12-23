@@ -205,7 +205,7 @@ mod tests {
     /// the subtree alone.
     #[test]
     fn rows_follow_their_folder_and_its_subfolders_only() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let s = Store::open(&p)?;
         s.update_local_index("/r/A", &[row("1")], &[])?;
         s.update_local_index("/r/A/B", &[row("2")], &[])?;
@@ -243,7 +243,7 @@ mod tests {
             0
         );
         drop(s);
-        let _ = std::fs::remove_dir_all(p);
+        let _ = crate::sys::fs::remove_dir_all(p);
         Ok(())
     }
 }

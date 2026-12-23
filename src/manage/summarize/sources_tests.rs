@@ -4,7 +4,8 @@ use crate::manage::store::Store;
 use std::sync::Arc;
 
 fn backend() -> (Backend, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-summary-sources-{}", uuid::Uuid::new_v4()));
+    let p =
+        crate::sys::temp_dir().join(format!("picacho-summary-sources-{}", uuid::Uuid::new_v4()));
     (Backend::new(Arc::new(Store::open(&p).unwrap())), p)
 }
 
@@ -69,7 +70,7 @@ fn encrypted_mail_is_kept_in_memory() {
     // Encrypted end to end, as an OpenPGP message shows before it's opened.
     assert!(keep_in_memory(&b, &mail("a", Some(ARMORED)), false));
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn ahead_of_time_nothing_is_decrypted_or_downloaded_unasked() {
     let asked = readable(&b, mail("c", Some(ARMORED)), Some(&a), Reading::Asked);
     assert!(has_text(&asked));
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -130,5 +131,5 @@ fn proton_tuta_and_encrypted_pinal_mailboxes_are_zero_access() {
     za.zero_access = Some(crate::manage::model::ZeroAccess::default());
     assert!(zero_access(&b, &za));
     drop(b);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }

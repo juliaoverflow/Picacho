@@ -30,7 +30,7 @@ impl MailApp {
         if generation != self.load_generation
             || self.selected.is_some()
             || self.subs_open
-            || std::time::Instant::now() > until
+            || web_time::Instant::now() > until
         {
             return;
         }
@@ -85,7 +85,7 @@ impl MailApp {
         self.thread_open = false;
         self.patch_open = false;
         self.open_anim += 1;
-        self.open_at = Some(std::time::Instant::now());
+        self.open_at = Some(web_time::Instant::now());
         self.reveal = None;
         self.anim += 1;
         self.read_generation += 1;

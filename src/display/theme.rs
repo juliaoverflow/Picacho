@@ -611,7 +611,7 @@ impl Default for Active {
     }
 }
 /// The interface's font when a theme doesn't give one.
-pub(super) const SYSTEM_FONT: &str = ".SystemUIFont";
+pub(super) const SYSTEM_FONT: &str = crate::display::UI_FONT;
 /// Families GPUI resolves itself rather than finding them installed.
 const GENERIC_FONTS: [&str; 2] = [SYSTEM_FONT, "monospace"];
 
@@ -779,7 +779,7 @@ impl Stored {
 
 /// What the themes folder held when last read: each file's name, time and
 /// size, to see when it changes.
-pub(super) type Stamp = Vec<(String, Option<std::time::SystemTime>, u64)>;
+pub(super) type Stamp = Vec<(String, Option<web_time::SystemTime>, u64)>;
 
 /// The themes folder's themes.
 #[derive(Clone, Debug, Default)]
@@ -803,7 +803,7 @@ impl Library {
             let Some(id) = name.strip_suffix(".json") else {
                 continue;
             };
-            match std::fs::read_to_string(dir.join(name))
+            match crate::sys::fs::read_to_string(dir.join(name))
                 .map_err(|e| e.to_string())
                 .and_then(|text| ThemeFile::parse(&text))
             {
@@ -856,7 +856,7 @@ impl Library {
 
 /// The `.json` files in `dir`, sorted by name.
 fn stamp(dir: &Path) -> Stamp {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut stamp: Stamp = entries
@@ -890,10 +890,10 @@ pub(super) fn save(dir: &Path, id: &str, file: &ThemeFile) -> std::io::Result<()
     if !valid_id(id) {
         return Err(std::io::Error::other(t!("theme-error-file-name")));
     }
-    std::fs::create_dir_all(dir)?;
+    crate::sys::fs::create_dir_all(dir)?;
     let partial = dir.join(format!(".{id}.json.partial"));
-    std::fs::write(&partial, file.to_json())?;
-    std::fs::rename(&partial, dir.join(format!("{id}.json")))
+    crate::sys::fs::write(&partial, file.to_json())?;
+    crate::sys::fs::rename(&partial, dir.join(format!("{id}.json")))
 }
 
 /// Deletes theme `id`'s file from `dir`.
@@ -901,7 +901,7 @@ pub(super) fn delete(dir: &Path, id: &str) -> std::io::Result<()> {
     if !valid_id(id) {
         return Err(std::io::Error::other(t!("theme-error-file-name")));
     }
-    std::fs::remove_file(dir.join(format!("{id}.json")))
+    crate::sys::fs::remove_file(dir.join(format!("{id}.json")))
 }
 
 /// The themes folder for the data directory `data`: in Picacho's settings
@@ -1109,12 +1109,12 @@ mod tests {
 
     #[test]
     fn the_library_reads_saves_and_names_files() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::sys::temp_dir().join(format!(
             "picacho-theme-library-{}-{:?}",
             std::process::id(),
-            std::thread::current().id()
+            crate::sys::thread::current().id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         // No folder yet: no themes, and nothing to complain about.
         let library = Library::load(&dir);
         assert!(library.themes.is_empty() && library.errors.is_empty());
@@ -1128,8 +1128,8 @@ mod tests {
         file.light.insert(Token::Accent, Hex(0x445566));
         save(&dir, "zinc", &file).unwrap();
         save(&dir, "aurora", &ThemeFile::default()).unwrap();
-        std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
-        std::fs::write(dir.join("notes.txt"), "not a theme").unwrap();
+        crate::sys::fs::write(dir.join("broken.json"), "{ not json").unwrap();
+        crate::sys::fs::write(dir.join("notes.txt"), "not a theme").unwrap();
         assert!(library.changed());
 
         let library = Library::load(&dir);
@@ -1150,7 +1150,7 @@ mod tests {
         // Nothing outside the folder can be named.
         assert!(save(&dir, "../escape", &file).is_err());
         assert!(delete(&dir, "../aurora").is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 
     #[test]

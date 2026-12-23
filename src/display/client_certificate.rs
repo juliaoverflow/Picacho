@@ -301,7 +301,7 @@ const MAX_CERTIFICATE_FILE: u64 = 1024 * 1024;
 /// Reads a chosen PKCS#12 file, refusing one too large to be one.
 pub(super) fn read_certificate_file(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
     use std::io::Read as _;
-    let file = std::fs::File::open(path)?;
+    let file = crate::sys::fs::File::open(path)?;
     let mut der = Vec::new();
     file.take(MAX_CERTIFICATE_FILE + 1).read_to_end(&mut der)?;
     anyhow::ensure!(

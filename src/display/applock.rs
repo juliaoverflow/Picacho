@@ -13,7 +13,7 @@
 use super::*;
 use crate::display::biometric::{self, Biometry, Failure};
 use crate::manage::applock::{self, Failures, LockSettings, PasscodeHash};
-use std::time::Instant;
+use web_time::Instant;
 
 /// Security keys: unlocking with one, and setting them up.
 #[path = "applock_keys.rs"]
@@ -1102,7 +1102,7 @@ impl MailApp {
         // database takes a while, and holds the cache meanwhile.
         let backend = self.backend.clone();
         let (tx, rx) = futures::channel::oneshot::channel();
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name(t!("applock-encrypt-database").into())
             .spawn(move || {
                 let result = backend.store.set_encrypted(on);

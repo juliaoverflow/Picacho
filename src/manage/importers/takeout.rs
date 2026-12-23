@@ -160,7 +160,7 @@ fn status_of(labels: &[String]) -> MboxStatus {
 /// Whether the mbox file at `path` is Gmail's: its first messages carry
 /// `X-Gmail-Labels`.
 pub(super) fn is_labeled_mbox(path: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(path) else {
+    let Ok(file) = crate::sys::fs::File::open(path) else {
         return false;
     };
     let mut start = Vec::new();
@@ -327,7 +327,7 @@ fn parts_of(path: &Path) -> Vec<PathBuf> {
     let Some(dir) = path.parent() else {
         return vec![path.to_owned()];
     };
-    let mut parts: Vec<PathBuf> = std::fs::read_dir(dir)
+    let mut parts: Vec<PathBuf> = crate::sys::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .flatten()
@@ -386,7 +386,7 @@ pub(super) fn scan_archive(path: &Path) -> Result<Option<FoundProfile>> {
 pub(super) fn scan_dir(dir: &Path) -> Result<Option<FoundProfile>> {
     const MAX_FILES: usize = 100_000;
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir) else {
             return;
         };
         let mut entries: Vec<_> = entries.flatten().collect();
@@ -434,7 +434,7 @@ pub(super) fn scan_dir(dir: &Path) -> Result<Option<FoundProfile>> {
             {
                 continue;
             }
-            let mut reader = std::io::BufReader::new(std::fs::File::open(&file)?);
+            let mut reader = std::io::BufReader::new(crate::sys::fs::File::open(&file)?);
             look_at(
                 &name,
                 size_of(&file),
@@ -451,7 +451,7 @@ pub(super) fn scan_dir(dir: &Path) -> Result<Option<FoundProfile>> {
 pub(super) fn scan_mbox(path: &Path) -> Result<FoundProfile> {
     guarded(|| {
         let mut found = Found::default();
-        let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+        let mut reader = std::io::BufReader::new(crate::sys::fs::File::open(path)?);
         look_at(
             &path.to_string_lossy(),
             size_of(path),
@@ -993,7 +993,7 @@ fn read_shared_once<R: Send>(
     };
     let mut too_large = 0;
     let mut read_error = None;
-    let results = std::thread::scope(|scope| {
+    let results = crate::sys::thread::scope(|scope| {
         let mut senders: Vec<Option<mpsc::Sender<std::sync::Arc<Shared<'_>>>>> = Vec::new();
         let mut handles = Vec::new();
         for i in 0..places.len() {
@@ -1143,8 +1143,8 @@ pub(super) mod tests {
 
     #[test]
     fn a_takeout_download_is_found_and_read() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-takeout-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-takeout-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let mbox = sample_mbox();
         let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Bo\r\nEMAIL:bo@example.org\r\nEND:VCARD\r\n";
         let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:ana\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20240101T100000Z\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -1278,8 +1278,8 @@ pub(super) mod tests {
         let from_tgz = scan_archive(&tgz)?.expect("a Takeout");
         assert_eq!(from_tgz.mailboxes.len(), 5);
         let unpacked = dir.join("unpacked/Takeout/Mail");
-        std::fs::create_dir_all(&unpacked)?;
-        std::fs::write(unpacked.join("All mail.mbox"), &mbox)?;
+        crate::sys::fs::create_dir_all(&unpacked)?;
+        crate::sys::fs::write(unpacked.join("All mail.mbox"), &mbox)?;
         let from_dir = scan_dir(&dir.join("unpacked"))?.expect("a Takeout");
         assert_eq!(from_dir.mailboxes.len(), 5);
         let alone = scan_mbox(&unpacked.join("All mail.mbox"))?;
@@ -1287,20 +1287,20 @@ pub(super) mod tests {
         assert!(is_labeled_mbox(&unpacked.join("All mail.mbox")));
         // Not a Takeout: nothing.
         let other = dir.join("other");
-        std::fs::create_dir_all(&other)?;
-        std::fs::write(other.join("x.txt"), "x")?;
+        crate::sys::fs::create_dir_all(&other)?;
+        crate::sys::fs::write(other.join("x.txt"), "x")?;
         assert!(scan_dir(&other)?.is_none());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
     #[test]
     fn the_shared_pass_stops_and_survives_a_failed_import() -> Result<()> {
         let dir =
-            std::env::temp_dir().join(format!("picacho-takeout-pass-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+            crate::sys::temp_dir().join(format!("picacho-takeout-pass-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let file = dir.join("all.mbox");
-        std::fs::write(&file, sample_mbox())?;
+        crate::sys::fs::write(&file, sample_mbox())?;
         let source = Packed::File(file);
         let places = vec![
             vec!["Inbox".to_owned()],
@@ -1327,7 +1327,7 @@ pub(super) mod tests {
             feed(&mut |_| Ok(())).is_ok()
         });
         assert!(pass.read_error.is_some());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -1336,10 +1336,10 @@ pub(super) mod tests {
     #[test]
     fn many_places_are_read_a_group_at_a_time() -> Result<()> {
         let dir =
-            std::env::temp_dir().join(format!("picacho-takeout-many-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+            crate::sys::temp_dir().join(format!("picacho-takeout-many-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let file = dir.join("all.mbox");
-        std::fs::write(&file, sample_mbox())?;
+        crate::sys::fs::write(&file, sample_mbox())?;
         let source = Packed::File(file);
         let mut places: Vec<Vec<String>> = (0..40).map(|i| vec![format!("None {i}")]).collect();
         places[37] = vec!["Work".to_owned(), "Clients".to_owned()];
@@ -1363,7 +1363,7 @@ pub(super) mod tests {
             assert_eq!(*r, Some((i, true, expected)), "{i}");
         }
         assert!(most.load(Ordering::SeqCst) <= PLACES_AT_ONCE);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

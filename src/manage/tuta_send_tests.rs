@@ -174,7 +174,7 @@ fn messages_held_for_an_undo_are_remembered_by_their_draft() {
 
 #[test]
 fn taking_back_needs_a_held_message() {
-    let path = std::env::temp_dir().join(format!("picacho-tuta-send-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-tuta-send-{}", uuid::Uuid::new_v4()));
     let keys = std::sync::Arc::new(crate::manage::vault::MemoryKeys::default());
     let backend = Backend::new(std::sync::Arc::new(
         Store::open_with_keys(&path, keys).expect("a store"),
@@ -191,5 +191,5 @@ fn taking_back_needs_a_held_message() {
     );
     assert!(backend.tuta_undo_send("held-elsewhere").is_err());
     forget_held("held-elsewhere");
-    let _ = std::fs::remove_dir_all(&path);
+    let _ = crate::sys::fs::remove_dir_all(&path);
 }

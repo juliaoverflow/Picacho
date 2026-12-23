@@ -25,11 +25,12 @@ use candle_core::quantized::gguf_file;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokenizers::Tokenizer;
 use tokenizers::models::unigram::Unigram;
 use tokenizers::normalizers::unicode::NFKC;
 use tokenizers::pre_tokenizers::metaspace::{Metaspace, PrependScheme};
+use web_time::Instant;
 
 /// How long the model stays loaded unused.
 const IDLE: Duration = Duration::from_secs(120);
@@ -264,7 +265,7 @@ pub fn embedder(store: &Store) -> Result<Arc<Embedder>> {
     // The file installed is the published one, checked when downloaded;
     // one of another size was changed since.
     ensure!(
-        std::fs::metadata(&path).is_ok_and(|m| m.len() == model.size),
+        crate::sys::fs::metadata(&path).is_ok_and(|m| m.len() == model.size),
         won_t_load()
     );
     let embedder = Arc::new(Embedder::load(&path).with_context(won_t_load)?);
@@ -283,11 +284,11 @@ fn watch() {
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("e5-idle".into())
         .spawn(|| {
             loop {
-                std::thread::sleep(IDLE_CHECK);
+                crate::sys::thread::sleep(IDLE_CHECK);
                 let mut loaded = lock(&LOADED);
                 let idle = match loaded.as_ref() {
                     None => true,

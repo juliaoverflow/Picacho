@@ -11,6 +11,8 @@
 //! (`proton_push_failures`) until the account registers, stops wanting
 //! pushes or is removed; `on_proton_push_change` hears when they change.
 use super::*;
+#[cfg(target_family = "wasm")]
+use crate::sync::proton::bridge as protected_email_bridge;
 use crate::sync::proton_push;
 use crate::sync::proton_push::Presentation;
 
@@ -98,7 +100,7 @@ impl Backend {
             return;
         }
         let backend = Arc::downgrade(self);
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("proton-push".into())
             .spawn(move || {
                 if let Some(backend) = backend.upgrade() {
@@ -125,7 +127,7 @@ impl Backend {
             return;
         }
         let backend = Arc::downgrade(self);
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("proton-push".into())
             .spawn(move || {
                 if let Some(backend) = backend.upgrade() {

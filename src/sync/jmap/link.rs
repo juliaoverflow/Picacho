@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long a read waits before queued messages are sent, while requests
 /// are in flight or were lately (`BUSY_FOR`), and otherwise.
@@ -91,7 +92,7 @@ impl Link {
             confused: AtomicBool::new(false),
         });
         let theirs = shared.clone();
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("jmap-websocket".into())
             .spawn(move || run(socket, queued, &theirs))?;
         Ok(Self { outbox, shared })

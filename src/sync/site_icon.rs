@@ -45,7 +45,7 @@ pub fn fetch(domain: &str, tls: native_tls::TlsConnector) -> Result<Option<image
     // Most sites have a touch icon where Apple looks for it: asked while
     // the home page is read, it often makes reading the page needless.
     let touch = home.join("/apple-touch-icon.png")?;
-    let (early, read) = std::thread::scope(|s| {
+    let (early, read) = crate::sys::thread::scope(|s| {
         let early = s.spawn(|| icon(&client, &touch));
         let read = page(&client, &home);
         (early.join().ok().and_then(Result::ok), read)

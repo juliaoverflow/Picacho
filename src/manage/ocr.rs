@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Preference: pictures and scanned PDFs are read ("true"; off otherwise).
 pub const PREFERENCE: &str = "attachment_ocr";
@@ -139,13 +140,13 @@ fn run(
     // (or writing) mustn't hold this one up. Killed, its pipes close and
     // both end.
     let writer = match (child.stdin.take(), input) {
-        (Some(mut stdin), Some(input)) => Some(std::thread::spawn(move || {
+        (Some(mut stdin), Some(input)) => Some(crate::sys::thread::spawn(move || {
             let _ = stdin.write_all(&input);
         })),
         _ => None,
     };
     let reader = child.stdout.take().map(|stdout| {
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let mut out = Vec::new();
             let _ = stdout.take(MAX_OUTPUT).read_to_end(&mut out);
             out
@@ -155,7 +156,9 @@ fn run(
     let ok = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if Instant::now() < deadline => {
+                crate::sys::thread::sleep(Duration::from_millis(20))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();

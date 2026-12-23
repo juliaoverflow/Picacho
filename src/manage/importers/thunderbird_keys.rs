@@ -41,11 +41,11 @@ pub(super) fn found(dir: &Path) -> Option<FoundKeys> {
 
 /// A keyring file's bytes, if it's one of a keyring's size.
 fn read_keyring(path: &Path) -> Option<Vec<u8>> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    let meta = crate::sys::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_KEYRING {
         return None;
     }
-    std::fs::read(path).ok()
+    crate::sys::fs::read(path).ok()
 }
 
 /// What was decided about each key (by fingerprint, uppercase hex).
@@ -88,14 +88,14 @@ fn decisions(dir: &Path) -> HashMap<String, Acceptance> {
 /// has none (its keys have passphrases of their own, or none).
 fn generated_passphrase(dir: &Path, password: &str) -> Result<Option<Zeroizing<String>>> {
     let file = dir.join("encrypted-openpgp-passphrase.txt");
-    let Ok(meta) = std::fs::symlink_metadata(&file) else {
+    let Ok(meta) = crate::sys::fs::symlink_metadata(&file) else {
         return Ok(None);
     };
     ensure!(
         meta.is_file() && meta.len() <= 64 * 1024,
         t!("manage-importers-thunderbird-keys-unreadable")
     );
-    let text = std::fs::read_to_string(&file)?;
+    let text = crate::sys::fs::read_to_string(&file)?;
     let opened = nss::decrypt(&dir.join("key4.db"), text.trim(), password)?;
     let passphrase = String::from_utf8(opened.to_vec())
         .map_err(|_| anyhow::anyhow!(t!("manage-importers-thunderbird-keys-unreadable")))?;

@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn keys_are_kept_by_name_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("picacho-seal-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-seal-{}", uuid::Uuid::new_v4()));
         let store =
             Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default()))
                 .unwrap();
@@ -517,7 +517,7 @@ mod tests {
         assert!(store.preference(KEY_NAME).is_none());
         assert!(Keys::from_text("v2;00").current.is_none());
         assert!(SealKey::from_text("0011:22").is_none());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -40,7 +40,7 @@ pub(super) enum Kind {
 /// be read).
 pub(super) fn kind_of(path: &Path) -> Option<Kind> {
     let mut start = [0u8; 512];
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = crate::sys::fs::File::open(path).ok()?;
     let mut read = 0;
     while read < start.len() {
         match file.read(&mut start[read..]) {
@@ -80,8 +80,8 @@ pub(super) fn normalized(name: &str) -> String {
 
 /// A ZIP archive opened for reading, refusing one listing more entries
 /// than `MAX_ENTRIES`.
-pub(super) fn open_zip(path: &Path) -> Result<zip::ZipArchive<BufReader<std::fs::File>>> {
-    let file = BufReader::new(std::fs::File::open(path)?);
+pub(super) fn open_zip(path: &Path) -> Result<zip::ZipArchive<BufReader<crate::sys::fs::File>>> {
+    let file = BufReader::new(crate::sys::fs::File::open(path)?);
     let archive = zip::ZipArchive::new(file).map_err(|e| {
         anyhow::anyhow!(t!(
             "manage-importers-archive-unreadable",
@@ -162,7 +162,7 @@ impl<R: Read> Read for Bounded<R> {
 /// (several gzip members one after the other, as some tools write, read
 /// as one), inflating to at most `MAX_GZ_RATIO` times its size.
 fn tar_archive(path: &Path, gz: bool) -> Result<tar::Archive<Box<dyn Read>>> {
-    let opened = std::fs::File::open(path)?;
+    let opened = crate::sys::fs::File::open(path)?;
     let size = opened.metadata().map_or(0, |m| m.len());
     let file = BufReader::new(opened);
     let reader: Box<dyn Read> = if gz {
@@ -198,7 +198,7 @@ impl Packed {
     ) -> Result<T> {
         match self {
             Self::File(file) => {
-                let mut f = BufReader::new(std::fs::File::open(file)?);
+                let mut f = BufReader::new(crate::sys::fs::File::open(file)?);
                 read(&mut f)
             }
             Self::Zip { file, entry } => {
@@ -264,7 +264,7 @@ const MAX_KEPT_ENTRY: usize = 16 * 1024 * 1024;
 const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// A tar archive (by its path, size and time) and an entry's name.
-type KeptKey = (PathBuf, u64, Option<std::time::SystemTime>, String);
+type KeptKey = (PathBuf, u64, Option<web_time::SystemTime>, String);
 
 /// Small entries of tar archives, as they were read while looked at: a tar
 /// (a Takeout's `.tgz`) can only be read from its start, so reading each
@@ -272,7 +272,7 @@ type KeptKey = (PathBuf, u64, Option<std::time::SystemTime>, String);
 /// time. Oldest first, with when they were last used.
 struct Kept {
     entries: std::collections::VecDeque<(KeptKey, Arc<Vec<u8>>)>,
-    used: Option<std::time::Instant>,
+    used: Option<web_time::Instant>,
 }
 static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept {
     entries: std::collections::VecDeque::new(),
@@ -293,7 +293,7 @@ pub(super) fn forget_kept(idle_only: bool) -> bool {
 }
 
 /// Whether something used now is idle (`KEPT_FOR` unused) at `used`.
-pub(super) fn idle(used: std::time::Instant) -> bool {
+pub(super) fn idle(used: web_time::Instant) -> bool {
     used.elapsed() >= KEPT_FOR
 }
 
@@ -301,7 +301,7 @@ fn kept_key(source: &Packed) -> Option<KeptKey> {
     let Packed::Tar { file, entry } = source else {
         return None;
     };
-    let meta = std::fs::metadata(file).ok()?;
+    let meta = crate::sys::fs::metadata(file).ok()?;
     Some((
         file.clone(),
         meta.len(),
@@ -323,7 +323,7 @@ pub(super) fn keep(source: &Packed, bytes: &[u8]) {
     // imports too, which the background check's upkeep doesn't reach).
     super::watch_kept();
     let mut guard = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    guard.used = Some(std::time::Instant::now());
+    guard.used = Some(web_time::Instant::now());
     let kept = &mut guard.entries;
     kept.retain(|(k, _)| *k != key);
     kept.push_back((key, Arc::new(bytes.to_vec())));
@@ -345,7 +345,7 @@ fn kept(source: &Packed) -> Option<Arc<Vec<u8>>> {
         .find(|(k, _)| *k == key)
         .map(|(_, b)| b.clone());
     if found.is_some() {
-        kept.used = Some(std::time::Instant::now());
+        kept.used = Some(web_time::Instant::now());
     }
     found
 }
@@ -490,7 +490,7 @@ pub(super) mod tests {
 
     /// A ZIP archive at `path` holding `files` (name, content), deflated.
     pub(crate) fn write_zip(path: &Path, files: &[(&str, &[u8])]) -> Result<()> {
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(path)?);
+        let mut zip = zip::ZipWriter::new(crate::sys::fs::File::create(path)?);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         for (name, content) in files {
@@ -504,7 +504,7 @@ pub(super) mod tests {
     /// A gzipped tar archive at `path` holding `files`.
     pub(crate) fn write_tgz(path: &Path, files: &[(&str, &[u8])]) -> Result<()> {
         let gz = flate2::write::GzEncoder::new(
-            std::fs::File::create(path)?,
+            crate::sys::fs::File::create(path)?,
             flate2::Compression::fast(),
         );
         let mut tar = tar::Builder::new(gz);
@@ -521,14 +521,14 @@ pub(super) mod tests {
 
     #[test]
     fn archives_are_read_in_place_and_bounded() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-packed-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-packed-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let zip = dir.join("a.zip");
         write_zip(&zip, &[("x/one.txt", b"one"), ("./two.txt", b"two two")])?;
         let tgz = dir.join("a.tgz");
         write_tgz(&tgz, &[("x/one.txt", b"one"), ("two.txt", b"two two")])?;
         let plain = dir.join("plain.txt");
-        std::fs::write(&plain, "plain")?;
+        crate::sys::fs::write(&plain, "plain")?;
         assert_eq!(kind_of(&zip), Some(Kind::Zip));
         assert_eq!(kind_of(&tgz), Some(Kind::TarGz));
         assert_eq!(kind_of(&plain), None);
@@ -557,7 +557,7 @@ pub(super) mod tests {
         assert_eq!(Packed::File(plain).read_all(10)?, b"plain");
         assert_eq!(normalized("./a\\b/c"), "a/b/c");
         assert_eq!(normalized("//x"), "x");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -578,8 +578,8 @@ pub(super) mod tests {
     /// archive changed since isn't.
     #[test]
     fn kept_entries_are_read_again_from_memory() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-kept-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-kept-{}", std::process::id()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let path = dir.join("t.tgz");
         write_tgz(&path, &[("a.ics", b"BEGIN:VEVENT")])?;
         let source = Packed::Tar {
@@ -592,7 +592,7 @@ pub(super) mod tests {
         // Written again (another size): read from the archive.
         write_tgz(&path, &[("a.ics", b"BEGIN:VEVENT BEGIN:VTODO")])?;
         assert_eq!(source.read_all(100)?, b"BEGIN:VEVENT BEGIN:VTODO");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

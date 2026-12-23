@@ -348,7 +348,7 @@ struct Claim {
 
 /// Whether the lock at `path` has gone quiet (or can't be read).
 fn quiet(path: &Path) -> bool {
-    std::fs::metadata(path)
+    crate::sys::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
@@ -368,7 +368,7 @@ impl Claim {
     fn take(dir: &Path) -> Option<Self> {
         let path = dir.join(LOCK);
         for _ in 0..2 {
-            match std::fs::OpenOptions::new()
+            match crate::sys::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
@@ -386,14 +386,14 @@ impl Claim {
                     // finding it quiet at once only one moves it, and one
                     // moved fresh (just made by the other) is put back.
                     let aside = dir.join(format!("{LOCK}.{}", uuid::Uuid::new_v4().simple()));
-                    if std::fs::rename(&path, &aside).is_err() {
+                    if crate::sys::fs::rename(&path, &aside).is_err() {
                         return None;
                     }
                     if !quiet(&aside) {
-                        let _ = std::fs::rename(&aside, &path);
+                        let _ = crate::sys::fs::rename(&aside, &path);
                         return None;
                     }
-                    let _ = std::fs::remove_file(&aside);
+                    let _ = crate::sys::fs::remove_file(&aside);
                 }
                 Err(_) => return None,
             }
@@ -405,17 +405,17 @@ impl Claim {
     fn hold(path: PathBuf) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (thread_stop, thread_path) = (stop.clone(), path.clone());
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-backup-heartbeat".into())
             .spawn(move || {
                 let step = std::time::Duration::from_millis(500);
                 let mut waited = std::time::Duration::ZERO;
                 while !thread_stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(step);
+                    crate::sys::thread::sleep(step);
                     waited += step;
                     if waited >= HEARTBEAT && !thread_stop.load(Ordering::Relaxed) {
                         waited = std::time::Duration::ZERO;
-                        let _ = std::fs::write(&thread_path, std::process::id().to_string());
+                        let _ = crate::sys::fs::write(&thread_path, std::process::id().to_string());
                     }
                 }
             });
@@ -426,7 +426,7 @@ impl Claim {
 impl Drop for Claim {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = std::fs::remove_file(&self.path);
+        let _ = crate::sys::fs::remove_file(&self.path);
     }
 }
 
@@ -471,7 +471,7 @@ pub fn start(
         *making = true;
         claim
     };
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("picacho-backup".into())
         .spawn(move || {
             let result = run(
@@ -554,7 +554,7 @@ impl Place<'_> {
     }
     fn list(&self) -> Result<Vec<String>> {
         match self {
-            Place::Dir(dir) => Ok(std::fs::read_dir(dir)?
+            Place::Dir(dir) => Ok(crate::sys::fs::read_dir(dir)?
                 .flatten()
                 .filter_map(|e| e.file_name().into_string().ok())
                 .collect()),
@@ -565,7 +565,7 @@ impl Place<'_> {
     }
     fn delete(&self, name: &str) -> Result<()> {
         match self {
-            Place::Dir(dir) => match std::fs::remove_file(dir.join(name)) {
+            Place::Dir(dir) => match crate::sys::fs::remove_file(dir.join(name)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
                 _ => Ok(()),
             },
@@ -655,7 +655,7 @@ fn make<'a>(
         }
         .filter(|d| d.is_absolute())
         .with_context(|| t!("manage-backup-schedule-choose-folder"))?;
-        std::fs::create_dir_all(&dir)
+        crate::sys::fs::create_dir_all(&dir)
             .with_context(|| t!("manage-backup-schedule-folder-unwritable"))?;
         remove_leftovers(&dir);
         write(&dir.join(&name))?;
@@ -673,9 +673,9 @@ fn make<'a>(
     crate::manage::paths::create_private(&staging)?;
     // Any backup left here by a process that quit before it was put where
     // it goes is gone: a new one is made.
-    if let Ok(entries) = std::fs::read_dir(&staging) {
+    if let Ok(entries) = crate::sys::fs::read_dir(&staging) {
         for e in entries.flatten() {
-            let _ = std::fs::remove_file(e.path());
+            let _ = crate::sys::fs::remove_file(e.path());
         }
     }
     let local = staging.join(&name);
@@ -708,7 +708,7 @@ fn make<'a>(
         place.prune(schedule.contents, schedule.keep);
         Ok(shown)
     })();
-    let _ = std::fs::remove_file(&local);
+    let _ = crate::sys::fs::remove_file(&local);
     done.map(|shown| (name, shown))
 }
 
@@ -732,14 +732,14 @@ fn document_place(_: &Schedule) -> Result<(Place<'static>, String)> {
 
 /// Removes backups' files left half-written in `dir`.
 fn remove_leftovers(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     for e in entries.flatten() {
         if e.file_name().to_str().is_some_and(is_leftover)
             && e.file_type().is_ok_and(|t| t.is_file())
         {
-            let _ = std::fs::remove_file(e.path());
+            let _ = crate::sys::fs::remove_file(e.path());
         }
     }
 }
@@ -809,20 +809,21 @@ mod tests {
     /// keeps only the newest.
     #[test]
     fn a_scheduled_backup_is_made_into_its_folder() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-schedule-{}", uuid::Uuid::new_v4()));
+        let path =
+            crate::sys::temp_dir().join(format!("picacho-schedule-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path.join("data"))?));
         b.store.set_preference("theme", "dark")?;
         let folder = path.join("backups");
-        std::fs::create_dir_all(&folder)?;
-        std::fs::write(
+        crate::sys::fs::create_dir_all(&folder)?;
+        crate::sys::fs::write(
             folder.join("Picacho Backup 2000-01-01 000000.picacho-backup"),
             "old",
         )?;
-        std::fs::write(
+        crate::sys::fs::write(
             folder.join("Picacho Backup 2000-01-01 000000.picacho-backup.1.partial"),
             "x",
         )?;
-        std::fs::write(folder.join("mine.txt"), "kept")?;
+        crate::sys::fs::write(folder.join("mine.txt"), "kept")?;
         let schedule = Schedule {
             frequency: Frequency::Daily,
             folder: folder.display().to_string(),
@@ -841,13 +842,13 @@ mod tests {
         let status = run(&b, &stop, || Ok(Some("correct horse".into())), no_cloud)?;
         assert!(status.error.is_empty());
         assert_eq!(status.last_ok, status.last_try);
-        let mut names: Vec<String> = std::fs::read_dir(&folder)?
+        let mut names: Vec<String> = crate::sys::fs::read_dir(&folder)?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
         assert_eq!(names, [status.last_name.clone(), "mine.txt".into()]);
-        let bytes = std::fs::read(folder.join(&status.last_name))?;
+        let bytes = crate::sys::fs::read(folder.join(&status.last_name))?;
         assert!(is_sealed(&bytes)?);
         let contents = read(&bytes, Some("correct horse"))?;
         assert_eq!(
@@ -863,7 +864,7 @@ mod tests {
                 .any(|k| k.starts_with("backup_schedule"))
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 
@@ -875,24 +876,28 @@ mod tests {
     /// made new, kept while held, and one gone quiet is taken over.
     #[test]
     fn one_backup_at_a_time() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let first = Claim::take(&dir).expect("free");
         assert!(Claim::take(&dir).is_none(), "held");
         drop(first);
         assert!(!dir.join(LOCK).exists());
         // Left by a process that quit long ago: taken over.
-        std::fs::write(dir.join(LOCK), "1")?;
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(QUIET as u64 + 60);
-        std::fs::File::options()
+        crate::sys::fs::write(dir.join(LOCK), "1")?;
+        let old = web_time::SystemTime::now() - std::time::Duration::from_secs(QUIET as u64 + 60);
+        crate::sys::fs::File::options()
             .write(true)
             .open(dir.join(LOCK))?
             .set_modified(old)?;
         let taken = Claim::take(&dir).expect("quiet lock taken over");
         assert!(Claim::take(&dir).is_none());
         drop(taken);
-        assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "nothing left aside");
-        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(
+            crate::sys::fs::read_dir(&dir)?.count(),
+            0,
+            "nothing left aside"
+        );
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
@@ -902,7 +907,7 @@ mod tests {
     #[test]
     fn a_scheduled_backup_goes_to_the_cloud() -> Result<()> {
         use crate::manage::composing::{ComposeOptions, PREFERENCE as COMPOSE};
-        let path = std::env::temp_dir().join(format!("picacho-cloud-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-cloud-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path.join("data"))?));
         // A bucket holding two older backups, someone's file, and what's
         // put in it.
@@ -994,9 +999,9 @@ mod tests {
         assert!(seen.iter().any(|r| r.starts_with("PUT ")), "{seen:?}");
         // The copy written here first is gone.
         let staging = b.store.path.join(STAGING);
-        assert_eq!(std::fs::read_dir(&staging)?.count(), 0);
+        assert_eq!(crate::sys::fs::read_dir(&staging)?.count(), 0);
         drop(b);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 }

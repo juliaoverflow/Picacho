@@ -53,7 +53,7 @@ type Seen = Arc<Mutex<Vec<(String, Vec<Vec<u8>>)>>>;
 fn server(
     capabilities: &'static str,
     appended: u32,
-) -> Result<(Vec<u8>, u16, Seen, std::thread::JoinHandle<()>)> {
+) -> Result<(Vec<u8>, u16, Seen, crate::sys::thread::JoinHandle<()>)> {
     server_that(capabilities, Appends::Says(appended))
 }
 
@@ -73,13 +73,13 @@ enum Appends {
 fn server_that(
     capabilities: &'static str,
     appends: Appends,
-) -> Result<(Vec<u8>, u16, Seen, std::thread::JoinHandle<()>)> {
+) -> Result<(Vec<u8>, u16, Seen, crate::sys::thread::JoinHandle<()>)> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         // One connection: after a failure it closes without LOGOUT.
         if let Some(mut p) = Peer::accept(&listener, &acceptor) {
             while let Some((tag, command, literals)) = command_with_literals(&mut p) {
@@ -205,7 +205,7 @@ fn imap_appends_the_copy_then_removes_the_original() -> Result<()> {
     assert_eq!(b.store.raw(&new)?.as_deref(), Some(&literal[..]));
     assert!(done.freed == 0 || (literal.len() as u64) < RAW.len() as u64);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -244,7 +244,7 @@ fn imap_replace_swaps_the_copy_in_one_step() -> Result<()> {
     assert_eq!(row.body.as_deref(), Some("The plan is attached."));
     assert!(b.store.message(&old)?.is_none());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -269,7 +269,7 @@ fn imap_original_kept_by_the_server_is_never_removed() -> Result<()> {
     assert_eq!(b.store.raw(&old)?.as_deref(), Some(RAW));
     assert_eq!(b.store.message(&old)?.unwrap().attachments().len(), 2);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -293,7 +293,7 @@ fn imap_copies_that_arent_found_keep_the_original() -> Result<()> {
         assert_eq!(erased, found);
         assert_eq!(b.store.raw(&old)?.is_none(), found);
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -319,7 +319,7 @@ fn gmail_imap_never_moves_the_original_it_keeps() -> Result<()> {
     );
     assert_eq!(b.store.raw(&old)?.as_deref(), Some(RAW));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -329,7 +329,7 @@ fn gmail_imap_never_moves_the_original_it_keeps() -> Result<()> {
 /// nothing and removes nothing.
 #[test]
 fn pop3_detach_saves_then_rewrites_here() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(crate::manage::store::Store::open(
         &dir.join("db"),
     )?));
@@ -353,7 +353,7 @@ fn pop3_detach_saves_then_rewrites_here() -> Result<()> {
     assert_eq!(b.store.raw(id)?.as_deref(), Some(RAW));
 
     let out = dir.join("out");
-    std::fs::create_dir_all(&out)?;
+    crate::sys::fs::create_dir_all(&out)?;
     let done = b.detach_attachments(
         &a,
         &m,
@@ -362,7 +362,7 @@ fn pop3_detach_saves_then_rewrites_here() -> Result<()> {
     )?;
     assert_eq!(done.id.as_deref(), Some(id));
     assert_eq!(done.saved, [out.join("photo.png")]);
-    let saved = std::fs::read(out.join("photo.png"))?;
+    let saved = crate::sys::fs::read(out.join("photo.png"))?;
     assert!(saved.starts_with(b"\x89PNG"));
     let raw = b.store.raw(id)?.expect("still here");
     let text = String::from_utf8(raw)?;
@@ -374,7 +374,7 @@ fn pop3_detach_saves_then_rewrites_here() -> Result<()> {
     assert_eq!(names, ["plan.pdf"]);
     assert!(row.starred && !row.unread);
     drop(b);
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -383,7 +383,7 @@ fn pop3_detach_saves_then_rewrites_here() -> Result<()> {
 /// there removes nothing, and the note names the place it answers.
 #[test]
 fn detach_publishes_before_removing() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(crate::manage::store::Store::open(
         &dir.join("db"),
     )?));
@@ -431,7 +431,7 @@ fn detach_publishes_before_removing() -> Result<()> {
     let text = String::from_utf8(b.store.raw(id)?.expect("still here"))?;
     assert!(text.contains("Downloads/photo (1).png"));
     drop(b);
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -439,7 +439,7 @@ fn detach_publishes_before_removing() -> Result<()> {
 /// attachments are inside the encryption. Drafts are refused too.
 #[test]
 fn encrypted_mail_and_drafts_are_refused() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(crate::manage::store::Store::open(
         &dir.join("db"),
     )?));
@@ -460,7 +460,7 @@ fn encrypted_mail_and_drafts_are_refused() -> Result<()> {
     assert!(b.attachments_removable(&a, &draft).is_some());
     assert!(b.delete_attachments(&a, &draft, &[]).is_err());
     drop(b);
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -468,7 +468,7 @@ fn encrypted_mail_and_drafts_are_refused() -> Result<()> {
 /// no session to ask, nothing is taken out here either.
 #[test]
 fn tuta_mail_is_rewritten_through_tuta() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(crate::manage::store::Store::open(
         &dir.join("db"),
     )?));
@@ -487,7 +487,7 @@ fn tuta_mail_is_rewritten_through_tuta() -> Result<()> {
     assert_eq!(b.store.raw(id)?.as_deref(), Some(RAW));
     assert!(b.store.message(id)?.is_some());
     drop(b);
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -536,9 +536,9 @@ pub(super) struct Pop {
 }
 impl Pop {
     pub(super) fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
         let store = crate::manage::store::Store::open(&dir.join("db")).unwrap();
-        std::fs::create_dir_all(dir.join("out")).unwrap();
+        crate::sys::fs::create_dir_all(dir.join("out")).unwrap();
         let mut a = Account::new(Provider::Pop3);
         a.id = "pop".into();
         Self {
@@ -580,7 +580,7 @@ impl Pop {
 }
 impl Drop for Pop {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 /// The attachments of `m` with these names: its first with each.
@@ -611,7 +611,7 @@ fn a_file_is_detached_from_the_message_as_it_is_now() -> Result<()> {
     let m = pop.put("pop:pop:1", &raw);
     pop.detach(&m, &["cat.txt"])?;
     let done = pop.detach(&m, &["x.pdf"])?;
-    assert_eq!(std::fs::read(&done.saved[0])?, b"%PDF-real");
+    assert_eq!(crate::sys::fs::read(&done.saved[0])?, b"%PDF-real");
     let left = pop.listed("pop:pop:1");
     assert!(left.attachments().is_empty());
     assert!(left.body.as_deref().unwrap().contains("Bye"));
@@ -671,7 +671,7 @@ fn a_saved_file_isnt_opened_for_another() -> Result<()> {
     for x in m.attachments() {
         let written = pop.b.attachment_to(&pop.a, &m, x.part, &saved)?;
         let own = pop.dir.join(format!("saved-{}", x.name));
-        std::fs::rename(&saved, &own)?;
+        crate::sys::fs::rename(&saved, &own)?;
         pop.b.note_saved_attachment(&m, x.part, &own, &written);
         pop.b.attachment_file(&pop.a, &m, x.part, &x.name)?;
     }
@@ -680,7 +680,7 @@ fn a_saved_file_isnt_opened_for_another() -> Result<()> {
     assert_eq!(left.attachments().len(), 3);
     for x in left.attachments() {
         let opened = pop.b.attachment_file(&pop.a, &left, x.part, &x.name)?;
-        assert_eq!(std::fs::read(opened)?, x.name.as_bytes());
+        assert_eq!(crate::sys::fs::read(opened)?, x.name.as_bytes());
     }
     Ok(())
 }
@@ -694,7 +694,7 @@ fn removals_of_one_message_wait_for_each_other() -> Result<()> {
     let parts: Vec<String> = (0..8).map(part).collect();
     let raw = mixed(&parts.iter().map(String::as_str).collect::<Vec<_>>());
     let m = pop.put("pop:pop:1", &raw);
-    let gone: Vec<usize> = std::thread::scope(|s| {
+    let gone: Vec<usize> = crate::sys::thread::scope(|s| {
         let pop = &pop;
         let m = &m;
         let run = |n: usize| s.spawn(move || pop.delete(m, &[&format!("f{n}.txt")]).map(|_| n));
@@ -769,7 +769,7 @@ fn a_detached_file_is_never_written_over() -> Result<()> {
     let to = DetachTo::File(ChosenFile::now(pop.dir.join("invoice.pdf")));
     pop.b.detach_attachments(&pop.a, &one, &[], &to)?;
     assert!(pop.b.detach_attachments(&pop.a, &two, &[], &to).is_err());
-    assert_eq!(std::fs::read(pop.dir.join("invoice.pdf"))?, b"first");
+    assert_eq!(crate::sys::fs::read(pop.dir.join("invoice.pdf"))?, b"first");
     assert_eq!(pop.raw("pop:pop:2"), mail("second"));
     Ok(())
 }
@@ -782,7 +782,7 @@ fn files_detached_together_each_get_a_name() -> Result<()> {
     let pop = Pop::new();
     for round in 0..12 {
         let out = pop.dir.join(format!("out{round}"));
-        std::fs::create_dir_all(&out)?;
+        crate::sys::fs::create_dir_all(&out)?;
         let mails: Vec<Mail> = (0..AT_ONCE)
             .map(|n| {
                 let file = format!(
@@ -793,7 +793,7 @@ fn files_detached_together_each_get_a_name() -> Result<()> {
             .collect();
         let to = DetachTo::Folder(out.clone());
         let start = std::sync::Barrier::new(AT_ONCE);
-        std::thread::scope(|s| {
+        crate::sys::thread::scope(|s| {
             for m in &mails {
                 s.spawn(|| {
                     start.wait();
@@ -801,8 +801,8 @@ fn files_detached_together_each_get_a_name() -> Result<()> {
                 });
             }
         });
-        let mut saved: Vec<String> = std::fs::read_dir(&out)?
-            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+        let mut saved: Vec<String> = crate::sys::fs::read_dir(&out)?
+            .map(|f| crate::sys::fs::read_to_string(f.unwrap().path()).unwrap())
             .collect();
         saved.sort();
         let wanted: Vec<String> = (0..AT_ONCE).map(|n| format!("file {round} {n}")).collect();
@@ -883,7 +883,7 @@ fn a_file_with_a_resource_fork_isnt_detached() -> Result<()> {
         assert_eq!(pop.detach(&m, &[name]).is_ok(), whole, "{part}");
         if !whole {
             assert_eq!(pop.raw("pop:pop:1"), raw);
-            assert_eq!(std::fs::read_dir(pop.dir.join("out"))?.count(), 0);
+            assert_eq!(crate::sys::fs::read_dir(pop.dir.join("out"))?.count(), 0);
             pop.delete(&m, &[name])?;
         }
     }

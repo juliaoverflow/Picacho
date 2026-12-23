@@ -35,12 +35,12 @@ impl MailApp {
     /// On a phone, where inactive means out of sight, the email's painted
     /// strips go too (painted again when it's back).
     pub(super) fn release_memory_inactive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
         self.html_view.update(cx, |view, _| view.drop_strips(w));
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
         let _ = (w, &cx);
         let store = self.backend.store.clone();
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-shrink".into())
             .spawn(move || {
                 store.shrink_memory();
@@ -51,7 +51,7 @@ impl MailApp {
     /// checks instead. The view is normally dropped with its window; should
     /// anything keep it, it must not check (and announce) alongside the
     /// monitor.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     pub(super) fn retire(&mut self) {
         self.retired = true;
         // The monitor writes summaries of arriving mail, and digests, from
@@ -66,7 +66,7 @@ impl MailApp {
     }
     /// Phones: quits once Trash and Spam are emptied where asked
     /// (`retention::empty_on_exit`, within its limit).
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
     pub(super) fn quit_after_emptying(&mut self, cx: &mut Context<Self>) {
         use crate::manage::backend::retention;
         if !retention::empties_on_exit(&self.backend.store, &self.accounts) {
@@ -95,9 +95,9 @@ impl MailApp {
             self.notice(t!("ui-wait-for-the-current-message-to"), true, cx);
         } else {
             self.persist_draft(cx);
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             self.begin_closing(Closing::Quit, None, cx);
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
             self.quit_after_emptying(cx);
         }
     }
@@ -105,7 +105,7 @@ impl MailApp {
     /// True to close it at once: other windows stay open (a message,
     /// Settings), so Picacho isn't closing. Otherwise the closing cover is
     /// shown and the window goes once it has been seen (`begin_closing`).
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     pub(super) fn ask_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.closing.is_some() {
             return false;
@@ -137,7 +137,7 @@ impl MailApp {
     /// used to happen after the window had gone, and finally removes
     /// `window` (the shell then quits, or hands over to the background
     /// process) or, without one, quits.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     pub(super) fn begin_closing(
         &mut self,
         kind: Closing,
@@ -155,7 +155,7 @@ impl MailApp {
         let backend = self.backend.clone();
         let accounts = self.accounts.clone();
         cx.spawn(async move |_, cx| {
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             // Drawn first: tidying holds the cache, which drawing may read.
             cx.background_executor()
                 .timer(CLOSING_FADE + Duration::from_millis(40))

@@ -211,12 +211,12 @@ fn a_connection_is_handed_over_blocking() {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (mut peer, _) = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sys::thread::sleep(Duration::from_millis(100));
         peer.write_all(b"ok").unwrap();
     });
-    let deadline = std::time::Instant::now() + LONG;
+    let deadline = web_time::Instant::now() + LONG;
     let mut stream = direct("localhost", port, deadline, LONG, false).unwrap();
     let mut said = String::new();
     stream.read_to_string(&mut said).unwrap();

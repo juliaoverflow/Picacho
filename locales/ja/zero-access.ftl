@@ -17,7 +17,6 @@ zero-access-grant-malformed = Pinal Accounts の鍵の付与が不正な形式�
 zero-access-grant-unsupported = Pinal Accounts から、このバージョンの Picacho では読み取れない鍵の付与が送信されました。Picacho をアップデートしてください。
 zero-access-grant-for-another-sign-in = Pinal Accounts から、別のサインイン用の鍵の付与が送信されました。
 zero-access-grant-for-another-account = Pinal Accounts から、別のアカウント用の鍵の付与が送信されました。
-zero-access-grant-expired = Pinal Accounts の鍵の付与の有効期限が切れています。もう一度サインインしてください。
 zero-access-identity-key-changed = Pinal アカウントの ID 鍵がこのデバイスの知っているものと異なるため、鍵を受け入れませんでした。Pinal Accounts でアカウントの鍵をリセットした場合は、このアカウントを Picacho から削除して、もう一度追加してください。
 zero-access-grant-unknown-mode = Pinal Accounts によると、Mail は Picacho の知らないモード（{ $mode }）になっています。Picacho をアップデートしてください。
 zero-access-grant-key-mismatch = Pinal Accounts の鍵の付与に含まれる鍵が、アカウントが公開している鍵と異なります。
@@ -66,6 +65,8 @@ zero-access-not-an-app-password = それは Pinal のアプリパスワードで
 ## 設定
 
 zero-access-title = ゼロアクセスメール
+zero-access-off = ゼロアクセス保存はオフです
+zero-access-off-about = Pinal アカウントで Pinal Mail 用にオンにしてから、ここでもう一度サインインしてください。
 zero-access-mode-private = プライベートモード: Pinal のサーバーはメール、カレンダー、連絡先を読めません。読めるのは、あなたの鍵を持つ Pinal 独自のアプリだけです。
 zero-access-mode-open = オープンモード: 標準のメールアプリもアプリパスワードでサインインでき、そのために Pinal のサーバーが鍵をメモリ内に保持します。
 zero-access-read-sealed = Picacho は封印されたまま読み込み、このデバイス上で開きます。検索もここで実行されます。

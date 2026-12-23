@@ -325,7 +325,7 @@ mod storage_tests;
 #[cfg(test)]
 #[path = "when_tests.rs"]
 mod when_tests;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 #[path = "widget_window.rs"]
 mod widget_window;
 use panes::{LIST_MIN, Pane, Resize};
@@ -474,7 +474,7 @@ mod settings_search;
 #[path = "settings_search_tests.rs"]
 mod settings_search_tests;
 /// The desktop app's life beyond its windows: background and tray.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 #[path = "shell.rs"]
 mod shell;
 #[path = "shortcuts.rs"]

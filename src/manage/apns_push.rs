@@ -165,7 +165,7 @@ impl Shared {
         if jobs.is_none() {
             let (send, receive) = mpsc::sync_channel::<Job>(QUEUE);
             let shared = self.clone();
-            let started = std::thread::Builder::new()
+            let started = crate::sys::thread::Builder::new()
                 .name("picacho-apns".into())
                 .spawn(move || {
                     while let Ok((instance, vapid, kind)) = receive.recv() {
@@ -309,11 +309,11 @@ pub fn install(backend: &Arc<Backend>, topic: &str) {
     }
     crate::manage::backend::jmap_push::set_distributor(Box::new(RelayDistributor(shared)));
     let weak = Arc::downgrade(backend);
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-push-register".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(AGAIN);
+                crate::sys::thread::sleep(AGAIN);
                 let Some(backend) = weak.upgrade() else { break };
                 reconcile(&backend);
             }
@@ -330,7 +330,7 @@ pub fn device_token(backend: &Arc<Backend>, token: &str, sandbox: bool) {
         return;
     }
     let backend = backend.clone();
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-push-token".into())
         .spawn(move || reconcile(&backend));
 }
@@ -361,7 +361,7 @@ pub fn set_enabled(backend: &Arc<Backend>, on: bool) {
         eprintln!("Picacho: instant notifications: {e:#}");
     }
     let backend = backend.clone();
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-push-setting".into())
         .spawn(move || reconcile(&backend));
 }
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn the_extension_has_every_host_function() {
         fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            for entry in crate::sys::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     sources(&path, out);
@@ -543,7 +543,7 @@ mod tests {
         sources(&root.join("src"), &mut files);
         let mut wanted = std::collections::BTreeSet::new();
         for file in files {
-            let text = std::fs::read_to_string(&file).unwrap();
+            let text = crate::sys::fs::read_to_string(&file).unwrap();
             let mut rest = text.as_str();
             while let Some(at) = rest.find("extern \"C\" {") {
                 let block = &rest[at..];
@@ -564,9 +564,10 @@ mod tests {
             }
         }
         assert!(wanted.contains("picacho_ios_notify"), "{wanted:?}");
-        let stubs =
-            std::fs::read_to_string(root.join("packaging/ios/NotificationService/HostStubs.c"))
-                .unwrap();
+        let stubs = crate::sys::fs::read_to_string(
+            root.join("packaging/ios/NotificationService/HostStubs.c"),
+        )
+        .unwrap();
         for name in &wanted {
             let defined = stubs
                 .lines()

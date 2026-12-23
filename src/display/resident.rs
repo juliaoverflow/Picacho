@@ -395,7 +395,7 @@ fn event_loop(
         );
     }
     let proxy = event_loop.create_proxy();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("picacho-requests".into())
         .spawn(move || {
             while let Some(command) = futures::executor::block_on(requests.next()) {
@@ -733,9 +733,9 @@ pub fn ensure_background(dir: &Path, wait: Duration) -> bool {
         eprintln!("Picacho: could not start in the background: {e}");
         return false;
     }
-    let start = std::time::Instant::now();
+    let start = web_time::Instant::now();
     while start.elapsed() < wait {
-        std::thread::sleep(ENSURE_EVERY);
+        crate::sys::thread::sleep(ENSURE_EVERY);
         if instance::running(dir) {
             return true;
         }

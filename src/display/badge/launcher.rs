@@ -12,7 +12,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 use zbus::zvariant::Value;
 
 const INTERFACE: &str = "com.canonical.Unity.LauncherEntry";
@@ -36,7 +37,7 @@ pub(super) fn show(count: usize) {
     let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
     if worker.is_none() {
         let (tx, rx) = mpsc::channel();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-badge".into())
             .spawn(move || run(rx));
         if spawned.is_err() {

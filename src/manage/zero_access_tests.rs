@@ -666,7 +666,7 @@ pub(super) fn serve(fake: Fake) -> (test_server::Server, Arc<M<Fake>>) {
 }
 
 pub(super) fn setup(base: &str, ring: &KeyRing) -> Result<(Backend, Account, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-za-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-za-{}", uuid::Uuid::new_v4()));
     // Keys in memory: what tests keep in the keychain (an app password's
     // hash) never reaches the person's.
     let store =
@@ -870,7 +870,7 @@ fn zero_access_mail_is_read_changed_and_sent_sealed() -> Result<()> {
     let found = b.search_server(&a, &Mailbox::Remote("Projects".into()), "budget", 10)?;
     assert_eq!(found.total, 1);
 
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -917,7 +917,7 @@ fn mail_sealed_to_a_key_not_granted_asks_to_sign_in_again_and_old_keys_are_resea
     let f = fake.lock().unwrap();
     let m = f.message(old).unwrap();
     assert!(crypto::open_message(&new_only, ACCOUNT, &m.blob, &Fake::stored(m)).is_ok());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1075,7 +1075,7 @@ fn zero_access_calendars_and_contacts_are_sealed_here() -> Result<()> {
             .len(),
         1
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1179,7 +1179,7 @@ fn apps_on_this_device_read_and_write_sealed_events_over_caldav() -> Result<()> 
             .len(),
         1
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1372,7 +1372,7 @@ fn zero_access_notes_are_kept_sealed_once_turned_on() -> Result<()> {
             .len(),
         2
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1400,7 +1400,7 @@ fn the_mode_and_a_newer_key_version_come_with_each_check() -> Result<()> {
         refused.downcast_ref::<AccessFailure>().is_some(),
         "{refused:#}"
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1453,7 +1453,7 @@ fn mail_with_attachments_reads_its_text_ahead_from_its_first_chunks() -> Result<
     assert!(!read.partial);
     assert!(b.store.has_raw(&row.id)?);
     assert_eq!(b.attachment(&a, &read, read.attachments()[0].part)?, pdf);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1582,7 +1582,7 @@ fn folder_keys_are_made_sealed_to_opened_and_followed() -> Result<()> {
             b2.read(&a2, &row)?.body.as_deref().map(str::trim),
             Some("Sealed to the inbox's key.")
         );
-        let _ = std::fs::remove_dir_all(path2);
+        let _ = crate::sys::fs::remove_dir_all(path2);
     }
 
     // Moved to Projects: the server asks for a reseal to Projects' key.
@@ -1679,7 +1679,7 @@ fn folder_keys_are_made_sealed_to_opened_and_followed() -> Result<()> {
             .iter()
             .any(|s| s.event.summary == "Keyed")
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1738,7 +1738,7 @@ fn a_rotation_reseals_what_folder_keys_made_under_the_old_key_hold() -> Result<(
     only2.insert_folder(folder.as_deref().unwrap(), fv, fk);
     assert!(crypto::open_message(&only2, ACCOUNT, &m.blob, &Fake::stored(m)).is_ok());
     drop(f);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1790,6 +1790,6 @@ fn keys_not_granted_ask_to_sign_in_again_for_folder_keys_and_calendars_too() -> 
         refused.downcast_ref::<AccessFailure>().is_some(),
         "{refused:#}"
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }

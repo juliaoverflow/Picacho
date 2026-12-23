@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn copying_is_kept_by_account_and_calendar() {
-    let p = std::env::temp_dir().join(format!("picacho-tuta-subs-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-subs-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&p).unwrap()));
     assert_eq!(b.tuta_copied("acct", "grp"), Copied::default());
     let copied = Copied {
@@ -31,7 +31,7 @@ fn copying_is_kept_by_account_and_calendar() {
             .is_some(),
         "another account's stay"
     );
-    let _ = std::fs::remove_file(p);
+    let _ = crate::sys::fs::remove_file(p);
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn new_events_start_with_their_calendars_reminders() {
 #[test]
 fn nothing_is_copied_before_its_turn() {
     use crate::sync::caldav::Server;
-    let p = std::env::temp_dir().join(format!("picacho-tuta-due-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-due-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&p).unwrap());
     let b = Backend::new(store.clone());
     assert_eq!(b.copy_due_tuta_subscriptions(), 0, "no source");
@@ -97,7 +97,7 @@ fn nothing_is_copied_before_its_turn() {
         )
         .unwrap();
     assert_eq!(b.copy_due_tuta_subscriptions(), 0, "copied lately");
-    let _ = std::fs::remove_file(p);
+    let _ = crate::sys::fs::remove_file(p);
 }
 
 fn tuta_source(store: &Store) -> Account {
@@ -154,7 +154,7 @@ fn invitations_are_kept_without_their_keys() {
 
 #[test]
 fn invitations_are_listed_as_last_read_and_go_with_the_source() {
-    let p = std::env::temp_dir().join(format!("picacho-tuta-inv-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-inv-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&p).unwrap());
     let b = Backend::new(store.clone());
     assert!(b.tuta_calendar_invitations().is_empty());
@@ -177,13 +177,13 @@ fn invitations_are_listed_as_last_read_and_go_with_the_source() {
         .unwrap();
     b.disconnect_calendar().unwrap();
     assert!(b.tuta_calendar_invitations().is_empty());
-    let _ = std::fs::remove_file(p);
+    let _ = crate::sys::fs::remove_file(p);
 }
 
 /// An id that isn't one of Tuta's is refused before Tuta is asked.
 #[test]
 fn answering_checks_the_invitation_id() {
-    let p = std::env::temp_dir().join(format!("picacho-tuta-answer-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-answer-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&p).unwrap());
     let b = Backend::new(store.clone());
     tuta_source(&store);
@@ -199,7 +199,7 @@ fn answering_checks_the_invitation_id() {
             "{bad:?}"
         );
     }
-    let _ = std::fs::remove_file(p);
+    let _ = crate::sys::fs::remove_file(p);
 }
 
 /// Tuta's calendars are shared to read, change, or also share them on;
@@ -208,7 +208,7 @@ fn answering_checks_the_invitation_id() {
 fn tuta_calendars_may_be_shared_on() {
     use crate::sync::dav::Access;
     use crate::sync::tuta::ShareCapability;
-    let p = std::env::temp_dir().join(format!("picacho-tuta-access-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-access-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&p).unwrap());
     let b = Backend::new(store.clone());
     tuta_source(&store);
@@ -224,5 +224,5 @@ fn tuta_calendars_may_be_shared_on() {
         assert_eq!(tuta_capability(tuta_access(c)).unwrap(), c);
     }
     assert!(tuta_capability(Access::FreeBusy).is_err());
-    let _ = std::fs::remove_file(p);
+    let _ = crate::sys::fs::remove_file(p);
 }

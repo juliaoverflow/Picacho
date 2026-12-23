@@ -6,7 +6,8 @@
 //! the server says which changed.
 use super::*;
 use crate::sync::transport::{Selected, refused, search_uids};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often a mailbox's older mail is compared.
 const EVERY: Duration = Duration::from_secs(10 * 60);

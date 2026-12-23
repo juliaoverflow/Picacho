@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::AtomicBool;
 
 fn store() -> (Store, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-summarize-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-summarize-{}", uuid::Uuid::new_v4()));
     (Store::open(&p).unwrap(), p)
 }
 
@@ -10,8 +10,8 @@ fn store() -> (Store, std::path::PathBuf) {
 /// (`plan` only looks for it).
 fn place_model(store: &Store) -> std::path::PathBuf {
     let path = local_ai::models_dir(store).join(local_ai::SUMMARIES.file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"GGUF").unwrap();
+    crate::sys::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::sys::fs::write(&path, b"GGUF").unwrap();
     path
 }
 
@@ -41,7 +41,7 @@ fn summaries_are_off_until_local_ai_and_summaries_are_on() {
         .unwrap();
     assert!(!enabled(&store) && !digest_enabled(&store));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn the_digest_cant_be_turned_on_without_summaries() {
         Some("false")
     );
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn the_digest_time_is_settings_or_seven() {
         NaiveTime::from_hms_opt(9, 5, 0).unwrap()
     );
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn summaries_are_in_the_readers_language() {
         .unwrap();
     assert_eq!(language(&store), "pt");
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn picachos_own_model_is_last_unless_settings_put_it_first() {
         .unwrap();
     assert_eq!(services(&store).first(), Some(&Service::Local));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn the_plan_downloads_the_model_then_uses_it() {
     assert_eq!(plan(&store, "pt_BR.UTF-8"), Plan::Ready(Service::Local));
     assert_eq!(plan(&store, "zh-Hant-TW"), Plan::Ready(Service::Local));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn languages_nothing_writes_are_unavailable() {
         assert_eq!(plan(&store, "xh"), Plan::Unavailable);
     }
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn turning_summaries_off_deletes_picachos_model() {
     // Already gone: nothing to do.
     turn_off(&store).unwrap();
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn nothing_is_summarized_while_summaries_are_off() {
     );
     assert!(error.is_err() && !stopped(&error.unwrap_err()));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn without_the_model_it_asks_for_the_download() {
     .to_string();
     assert_eq!(error, t!("manage-summarize-download-first"));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn a_kept_summary_is_shown_without_asking_the_model() {
     turn_off(&store).unwrap();
     assert_eq!(store.summaries_kept().unwrap(), 0);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn stopping_ends_a_summary() {
     assert!(stopped(&error));
     assert_eq!(error.to_string(), t!("manage-summarize-stopped"));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn the_model_version_names_qwens_file() {
     assert!(version.starts_with(local_ai::SUMMARIES.file));
     assert_eq!(version.len(), local_ai::SUMMARIES.file.len() + 17);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -452,7 +452,7 @@ fn a_thread_stopped_part_way_goes_on_from_the_next_chunk() {
         .unwrap();
         assert_eq!(asked, ["chunk 1", "chunk 2", "chunk 3", "combine"]);
         drop(store);
-        std::fs::remove_dir_all(p).unwrap();
+        crate::sys::fs::remove_dir_all(p).unwrap();
     }
     cache::forget_memory();
 }
@@ -488,5 +488,5 @@ fn a_failure_other_than_stopping_forgets_the_chunks() {
     });
     assert!(empty.is_err());
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }

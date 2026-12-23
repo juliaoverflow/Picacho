@@ -14,7 +14,8 @@ use super::sync::{
 };
 use super::*;
 use std::io::ErrorKind;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long the server may say nothing before it's asked whether it's
 /// there, and how long it may take to answer.

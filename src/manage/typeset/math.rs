@@ -13,7 +13,8 @@
 //! a large stack (mathra recurses, to a nesting it limits itself), whose
 //! panic leaves the equations as text rather than failing the send.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The longest equation drawn, in bytes of LaTeX.
 pub const MAX_TEX: usize = 4 * 1024;
@@ -64,7 +65,7 @@ pub fn draw_all(formulas: &[Formula]) -> Vec<Option<Drawn>> {
         return Vec::new();
     }
     let owned: Vec<Formula> = formulas.to_vec();
-    let worker = std::thread::Builder::new()
+    let worker = crate::sys::thread::Builder::new()
         .name("typeset-math".into())
         .stack_size(STACK)
         .spawn(move || {

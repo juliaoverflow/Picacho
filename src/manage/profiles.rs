@@ -243,7 +243,7 @@ impl Registry {
         if let Err(e) = self.save() {
             // Not listed after all: the empty folder goes too.
             self.profiles.retain(|p| p.id != profile.id);
-            let _ = std::fs::remove_dir(&profile.path);
+            let _ = crate::sys::fs::remove_dir(&profile.path);
             return Err(e);
         }
         Ok(profile)
@@ -271,7 +271,7 @@ impl Registry {
         let profile = Profile {
             id: new_id(&name),
             name,
-            path: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()),
+            path: crate::sys::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()),
             created: chrono::Utc::now().timestamp(),
             last_used: 0,
         };
@@ -393,13 +393,13 @@ impl Registry {
 
 /// Reads a registry file: `None` when there is none.
 fn read_file(file: &Path) -> Result<Option<Registry>> {
-    let meta = match std::fs::metadata(file) {
+    let meta = match crate::sys::fs::metadata(file) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     ensure!(meta.len() <= MAX_FILE, "{} is too large", file.display());
-    let text = std::fs::read_to_string(file)?;
+    let text = crate::sys::fs::read_to_string(file)?;
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -461,18 +461,18 @@ fn delete_profile_folder(path: &Path, default_path: &Path) -> Result<()> {
         !same_path(path, default_path),
         t!("manage-profiles-default-stays")
     );
-    let meta = std::fs::symlink_metadata(path)?;
+    let meta = crate::sys::fs::symlink_metadata(path)?;
     ensure!(
         meta.is_dir() && !meta.file_type().is_symlink(),
         t!("manage-profiles-not-a-folder", path = path.display())
     );
-    let empty = std::fs::read_dir(path)?.next().is_none();
+    let empty = crate::sys::fs::read_dir(path)?.next().is_none();
     let picacho = path.join(super::vault::DATABASE_FILE).is_file();
     ensure!(
         empty || picacho,
         t!("manage-profiles-not-picachos", path = path.display())
     );
-    std::fs::remove_dir_all(path)
+    crate::sys::fs::remove_dir_all(path)
         .with_context(|| t!("manage-profiles-couldnt-delete", path = path.display()))
 }
 
@@ -497,7 +497,7 @@ pub(crate) fn write_private_with(
         path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
         uuid::Uuid::new_v4().simple()
     ));
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -507,11 +507,11 @@ pub(crate) fn write_private_with(
         out.flush()?;
         let file = out.into_inner().map_err(|e| e.into_error())?;
         file.sync_all()?;
-        std::fs::rename(&partial, path)?;
+        crate::sys::fs::rename(&partial, path)?;
         Ok(())
     })();
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&partial);
+        let _ = crate::sys::fs::remove_file(&partial);
         return Err(e).with_context(|| format!("couldn't write {}", path.display()));
     }
     Ok(())
@@ -520,7 +520,7 @@ pub(crate) fn write_private_with(
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     a == b
         || matches!(
-            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (crate::sys::fs::canonicalize(a), crate::sys::fs::canonicalize(b)),
             (Ok(a), Ok(b)) if a == b
         )
 }
@@ -551,7 +551,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("picacho-profiles-{}", uuid::Uuid::new_v4()))
+        crate::sys::temp_dir().join(format!("picacho-profiles-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
@@ -559,7 +559,7 @@ mod tests {
         let dir = temp();
         let file = dir.join("config").join(REGISTRY_FILE);
         let default = dir.join("data");
-        std::fs::create_dir_all(&default)?;
+        crate::sys::fs::create_dir_all(&default)?;
         let mut reg = Registry::load_from(&file, default.clone(), Some(dir.join("profiles")));
         assert_eq!(reg.list().len(), 1);
         assert!(reg.list()[0].is_default());
@@ -593,33 +593,33 @@ mod tests {
         // Picacho's isn't deleted.
         assert!(reg.remove(DEFAULT_ID, true, |_| false).is_err());
         assert!(reg.remove(&work.id, true, |_| true).is_err());
-        std::fs::write(work.path.join("notes.txt"), "mine")?;
+        crate::sys::fs::write(work.path.join("notes.txt"), "mine")?;
         assert!(reg.remove(&work.id, true, |_| false).is_err());
         assert!(work.path.join("notes.txt").exists());
-        std::fs::write(work.path.join(crate::manage::vault::DATABASE_FILE), "")?;
+        crate::sys::fs::write(work.path.join(crate::manage::vault::DATABASE_FILE), "")?;
         reg.remove(&work.id, true, |_| false)?;
         assert!(!work.path.exists());
         assert_eq!(reg.start_profile().id, DEFAULT_ID);
 
         // An existing folder, kept where it is.
         let elsewhere = dir.join("elsewhere");
-        std::fs::create_dir_all(&elsewhere)?;
+        crate::sys::fs::create_dir_all(&elsewhere)?;
         let added = reg.add_existing("Old", &elsewhere)?;
         assert!(same_path(&added.path, &elsewhere));
         assert!(reg.add_existing("Again", &elsewhere).is_err());
         reg.remove(&added.id, false, |_| false)?;
         assert!(elsewhere.exists(), "only listed, so only unlisted");
 
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 
     #[test]
     fn a_hand_edited_file_is_tidied() {
         let dir = temp();
-        std::fs::create_dir_all(&dir).unwrap();
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(REGISTRY_FILE);
-        std::fs::write(
+        crate::sys::fs::write(
             &file,
             r#"{"profiles":[
                 {"id":"a-1","name":"A","path":"/tmp/a"},
@@ -635,14 +635,14 @@ mod tests {
         assert_eq!(ids, [DEFAULT_ID, "a-1"]);
         assert_eq!(reg.start_profile().id, DEFAULT_ID);
         // Unreadable: nothing, rather than a failure.
-        std::fs::write(&file, "{ not json").unwrap();
+        crate::sys::fs::write(&file, "{ not json").unwrap();
         assert_eq!(
             Registry::load_from(&file, dir.join("data"), None)
                 .list()
                 .len(),
             1
         );
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

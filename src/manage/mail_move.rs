@@ -204,14 +204,14 @@ fn stopped(error: &anyhow::Error) -> bool {
 
 /// Waits `pause`, or until `cancel`: false when cancelled.
 fn rest(cancel: &AtomicBool, pause: Duration) -> bool {
-    let until = std::time::Instant::now() + pause;
-    while std::time::Instant::now() < until {
+    let until = web_time::Instant::now() + pause;
+    while web_time::Instant::now() < until {
         if cancel.load(Ordering::Relaxed) {
             return false;
         }
-        std::thread::sleep(
+        crate::sys::thread::sleep(
             until
-                .saturating_duration_since(std::time::Instant::now())
+                .saturating_duration_since(web_time::Instant::now())
                 .min(Duration::from_millis(200)),
         );
     }

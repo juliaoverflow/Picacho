@@ -185,7 +185,7 @@ mod tests {
     use super::*;
 
     fn store() -> (Store, std::path::PathBuf) {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         (Store::open(&p).unwrap(), p)
     }
 
@@ -207,7 +207,7 @@ mod tests {
         assert!(s.claim_rule_effect("copy:a:1", 1_600 + KEEP_SECONDS + 1, None)?);
         assert_eq!(s.rule_effects_since("send:", 0)?, 0);
         drop(s);
-        let _ = std::fs::remove_dir_all(p);
+        let _ = crate::sys::fs::remove_dir_all(p);
         Ok(())
     }
 
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(kept.len() as i64, MAX_PENDING);
         assert!(kept.iter().all(|k| k.message_id != "<2@x>"), "oldest go");
         drop(s);
-        let _ = std::fs::remove_dir_all(p);
+        let _ = crate::sys::fs::remove_dir_all(p);
         Ok(())
     }
 }

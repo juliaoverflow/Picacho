@@ -20,7 +20,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The largest PAC file read: real ones are a few kilobytes.
 const MAX_SCRIPT: u64 = 1024 * 1024;
@@ -200,7 +201,7 @@ impl Pac {
             last_error: Mutex::new(None),
         });
         let worker = shared.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-pac".into())
             // Room for the engine's own recursion limit, where it runs here.
             .stack_size(8 * 1024 * 1024)
@@ -507,7 +508,7 @@ fn fetch(url: &str) -> Result<String, String> {
             let path = parsed
                 .to_file_path()
                 .map_err(|()| t!("sync-proxy-pac-bad-url").to_string())?;
-            let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+            let file = crate::sys::fs::File::open(&path).map_err(|e| e.to_string())?;
             let mut bytes = Vec::new();
             file.take(MAX_SCRIPT + 1)
                 .read_to_end(&mut bytes)
@@ -872,7 +873,7 @@ pub(crate) mod child {
         super::limit_memory(MEMORY_LIMIT);
         // Room for the engine's recursion limit (Windows' main thread has
         // 1 MB).
-        let serving = std::thread::Builder::new()
+        let serving = crate::sys::thread::Builder::new()
             .name("picacho-pac".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(|| serve(std::io::stdin().lock(), std::io::stdout().lock()));
@@ -977,7 +978,7 @@ pub(crate) mod child {
                 return Err(no_process(&"no pipes"));
             };
             let (tx, replies) = sync_channel(4);
-            let reading = std::thread::Builder::new()
+            let reading = crate::sys::thread::Builder::new()
                 .name("picacho-pac-read".into())
                 .spawn(move || {
                     let mut reader = BufReader::new(output);
@@ -1262,7 +1263,7 @@ fn lookup(host: &str) -> Vec<std::net::IpAddr> {
     let (tx, rx) = sync_channel(1);
     let name = host.clone();
     LOOKUPS_IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("picacho-pac-dns".into())
         .spawn(move || {
             use std::net::ToSocketAddrs as _;
@@ -1533,10 +1534,10 @@ mod tests {
     /// unreachable file means going direct.
     #[test]
     fn the_worker_answers_and_falls_back_to_direct() {
-        let dir = std::env::temp_dir().join(format!("picacho-pac-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-pac-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("proxy.pac");
-        std::fs::write(&path, "\u{feff}function FindProxyForURL(u, h) { return h === 'a.example' ? 'PROXY p.example:8080' : 'DIRECT'; }").unwrap();
+        crate::sys::fs::write(&path, "\u{feff}function FindProxyForURL(u, h) { return h === 'a.example' ? 'PROXY p.example:8080' : 'DIRECT'; }").unwrap();
         let url = url::Url::from_file_path(&path).unwrap().to_string();
         let pac = Pac::start(url);
         assert_eq!(pac.check(), Ok(()));
@@ -1546,7 +1547,7 @@ mod tests {
         );
         assert_eq!(pac.find("https", "b.example", 443), vec![PacHop::Direct]);
         // Cached: the file's removal doesn't change the answer.
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::sys::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             pac.find("https", "a.example", 443),
             vec![PacHop::Http("p.example".into(), 8080)]
@@ -1572,10 +1573,10 @@ mod tests {
 
     /// A PAC file written to a fresh folder, as a `file:` address.
     fn pac_file(script: &str) -> (std::path::PathBuf, String) {
-        let dir = std::env::temp_dir().join(format!("picacho-pac-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-pac-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("proxy.pac");
-        std::fs::write(&path, script).unwrap();
+        crate::sys::fs::write(&path, script).unwrap();
         let url = url::Url::from_file_path(&path).unwrap().to_string();
         (dir, url)
     }
@@ -1644,7 +1645,7 @@ mod tests {
             pac.find("https", "ok2", 443),
             vec![PacHop::Http("p".into(), 1)]
         );
-        std::fs::remove_dir_all(&busy_dir).unwrap();
+        crate::sys::fs::remove_dir_all(&busy_dir).unwrap();
     }
 
     /// An answer past its time is used at once while the file is asked
@@ -1663,7 +1664,7 @@ mod tests {
             *at = Instant::now() - ANSWER_TTL - Duration::from_secs(1);
         };
         // The file changes, and is fetched again with `check`.
-        std::fs::write(
+        crate::sys::fs::write(
             dir.join("proxy.pac"),
             "function FindProxyForURL(u, h) { return 'PROXY new:1'; }",
         )
@@ -1677,10 +1678,10 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         while pac.find("https", "a", 443) != vec![PacHop::Http("new".into(), 1)] {
             assert!(Instant::now() < deadline, "never refreshed");
-            std::thread::sleep(Duration::from_millis(50));
+            crate::sys::thread::sleep(Duration::from_millis(50));
         }
         // Now the file breaks: the answer in use stays.
-        std::fs::write(
+        crate::sys::fs::write(
             dir.join("proxy.pac"),
             "function FindProxyForURL(u, h) { throw 'no'; }",
         )
@@ -1691,11 +1692,11 @@ mod tests {
             pac.find("https", "a", 443),
             vec![PacHop::Http("new".into(), 1)]
         );
-        std::thread::sleep(Duration::from_millis(500));
+        crate::sys::thread::sleep(Duration::from_millis(500));
         assert_eq!(
             pac.find("https", "a", 443),
             vec![PacHop::Http("new".into(), 1)]
         );
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::sys::fs::remove_dir_all(&dir).unwrap();
     }
 }

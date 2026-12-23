@@ -1348,15 +1348,15 @@ fn the_summary_shows_trips_as_cards_and_adds_them_to_the_calendar(cx: &mut TestA
     assert!(cx.debug_bounds("summary-segment-code-0-0").is_some());
     // No calendar connected: Add to Calendar saves a calendar file.
     assert!(cx.debug_bounds("summary-trips-no-calendar").is_some());
-    let dir = std::env::temp_dir().join(format!("picacho-trip-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-trip-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("trip.ics");
     let add = cx.debug_bounds("summary-trip-calendar-0").unwrap().center();
     cx.simulate_click(add, Modifiers::none());
     let chosen = file.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
     cx.run_until_parked();
-    let ics = std::fs::read_to_string(&file).unwrap();
+    let ics = crate::sys::fs::read_to_string(&file).unwrap();
     assert_eq!(ics.matches("BEGIN:VEVENT").count(), 2, "{ics}");
     assert!(ics.contains("SUMMARY:Flight UA 1234: SFO → HNL"), "{ics}");
     assert!(ics.contains("TZID=America/Los_Angeles"), "{ics}");
@@ -1371,10 +1371,10 @@ fn the_summary_shows_trips_as_cards_and_adds_them_to_the_calendar(cx: &mut TestA
     let chosen = file.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
     cx.run_until_parked();
-    let ics = std::fs::read_to_string(&file).unwrap();
+    let ics = crate::sys::fs::read_to_string(&file).unwrap();
     assert_eq!(ics.matches("BEGIN:VEVENT").count(), 1);
     assert!(ics.contains("UA 1235"));
-    std::fs::remove_dir_all(&dir).ok();
+    crate::sys::fs::remove_dir_all(&dir).ok();
     // Back to the widgets.
     let back = cx.debug_bounds("summary-back").unwrap().center();
     cx.simulate_click(back, Modifiers::none());

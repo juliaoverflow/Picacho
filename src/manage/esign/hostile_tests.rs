@@ -68,9 +68,9 @@ fn one_case() {
     let (file, bytes) = make();
     let world = World::new(&[], &[]);
     // The most used until now is forgotten (proc_pid_clear_refs(5)).
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    crate::sys::fs::write("/proc/self/clear_refs", "5").unwrap();
     let before = status("VmRSS:");
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let report = world.look(file, &bytes, NOW);
     let took = started.elapsed();
     let used = status("VmHWM:").saturating_sub(before);
@@ -89,7 +89,7 @@ fn one_case() {
 
 /// A line of what Linux says of this process, in KB.
 fn status(name: &str) -> u64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let status = crate::sys::fs::read_to_string("/proc/self/status").unwrap();
     let line = status.lines().find(|l| l.starts_with(name)).unwrap();
     line.split_whitespace().nth(1).unwrap().parse().unwrap()
 }

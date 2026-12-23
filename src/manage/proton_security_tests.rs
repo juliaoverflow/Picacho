@@ -1,7 +1,7 @@
 use super::*;
 
 fn store() -> (Arc<Store>, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-kt-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-kt-{}", uuid::Uuid::new_v4()));
     (Arc::new(Store::open(&p).unwrap()), p)
 }
 
@@ -23,7 +23,7 @@ fn commitments_are_kept_by_user_and_group_and_removed() {
     // Too large: not kept.
     kept.save("u1", "big", Some(vec![0; MAX_BLOB + 1]));
     assert_eq!(kept.load("u1", "big"), None);
-    let _ = std::fs::remove_file(path);
+    let _ = crate::sys::fs::remove_file(path);
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn commitments_stay_bounded() {
     assert_eq!(groups.len(), MAX_GROUPS);
     assert!(groups.contains(&format!("g{:05}", MAX_GROUPS + 2)));
     assert!(!groups.contains(&"g00000".to_owned()), "the oldest went");
-    let _ = std::fs::remove_file(path);
+    let _ = crate::sys::fs::remove_file(path);
 }
 
 #[test]

@@ -48,7 +48,7 @@ impl MailApp {
             position,
             entries,
             key: self.menu_anim,
-            opened: std::time::Instant::now(),
+            opened: web_time::Instant::now(),
             window: None,
             owner: None,
         });

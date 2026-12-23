@@ -103,13 +103,13 @@ mod tests {
     struct Dir(std::path::PathBuf);
     impl Drop for Dir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
 
     /// A backend on a store of its own, with a POP3 account kept on it.
     fn backend() -> Result<(Backend, Account, Dir)> {
-        let dir = Dir(std::env::temp_dir().join(format!(
+        let dir = Dir(crate::sys::temp_dir().join(format!(
             "picacho-multilingual-{}",
             uuid::Uuid::new_v4().simple()
         )));

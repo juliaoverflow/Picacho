@@ -206,7 +206,7 @@ fn a_confirmed_report_goes_out_through_the_account() -> Result<()> {
     assert_eq!(read.domains, ["example.net"]);
     assert_eq!(read.original.from, "Bank <help@bank.example.com>");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -328,7 +328,7 @@ fn every_complaint_address_gets_its_report() -> Result<()> {
     );
     assert_eq!(part(1), ("text/rfc822-headers".to_owned(), ids.to_vec()));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -357,6 +357,6 @@ fn a_quoted_complaint_address_gets_its_report() -> Result<()> {
     let header = crate::manage::organize::header_in(&seen.transactions[0].message, "to");
     assert_eq!(header.as_deref(), Some(own));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

@@ -390,7 +390,7 @@ fn gregorian_scale_agrees_with_rfc_5545() {
 /// refused, and the longest taken ends at once.
 #[test]
 fn huge_intervals_cost_nothing() {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let huge = series("20130210", "RSCALE=HEBREW;FREQ=MONTHLY;INTERVAL=4294967295");
     assert!(rscale_starts(&huge, huge.start, huge.start + 400 * 86_400).is_none());
     let long = series("20130210", "RSCALE=HEBREW;FREQ=MONTHLY;INTERVAL=12000");
@@ -404,7 +404,7 @@ fn huge_intervals_cost_nothing() {
 /// BYMINUTE and BYSECOND: bounded in time and in what's returned.
 #[test]
 fn rapid_rules_are_bounded() {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let every = timed("19700101T000000", "RSCALE=GREGORIAN;FREQ=SECONDLY");
     let now = at("20261215");
     let starts = rscale_starts(&every, now, now + 366 * 86_400).unwrap();

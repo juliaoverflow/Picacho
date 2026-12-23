@@ -24,7 +24,7 @@ struct Pki {
 
 impl Drop for Pki {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -41,8 +41,8 @@ impl Pki {
             eprintln!("skipped: no Encrypted ClientHello in this OpenSSL");
             return None;
         }
-        let dir = std::env::temp_dir().join(format!("picacho-ech-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-ech-{:x}", rand::random::<u64>()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let root = make("Corp Root", &[], true, None, -1, 365);
         let pki = Self { dir, root };
         pki.leaf("public", PUBLIC);
@@ -50,7 +50,7 @@ impl Pki {
     }
     fn write(&self, file: &str, made: &Made) {
         let key = made.key.private_key_to_pem_pkcs8().unwrap();
-        std::fs::write(self.dir.join(file), [made.pem(), key].concat()).unwrap();
+        crate::sys::fs::write(self.dir.join(file), [made.pem(), key].concat()).unwrap();
     }
     fn leaf(&self, file: &str, name: &str) {
         self.write(file, &make(name, &[name], false, Some(&self.root), -1, 30));
@@ -64,7 +64,7 @@ impl Pki {
             .output()
             .unwrap();
         assert!(made.status.success());
-        let pem = std::fs::read_to_string(self.dir.join(file)).unwrap();
+        let pem = crate::sys::fs::read_to_string(self.dir.join(file)).unwrap();
         let config = pem.split("-----BEGIN ECHCONFIG-----").nth(1).unwrap();
         let text = config.split("-----END").next().unwrap().replace('\n', "");
         base64::engine::general_purpose::STANDARD
@@ -103,7 +103,7 @@ impl Pki {
             assert_eq!(out.read(&mut byte).unwrap(), 1, "s_server ended");
             seen.push(byte[0]);
         }
-        std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+        crate::sys::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
         Backend { child, port }
     }
 }
@@ -133,7 +133,7 @@ impl Front {
         let port = listener.local_addr().unwrap().port();
         let sent: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
         let kept = sent.clone();
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             for client in listener.incoming() {
                 let Ok(mut client) = client else { return };
                 let n = {
@@ -143,7 +143,7 @@ impl Front {
                 };
                 let to = to[n.min(to.len() - 1)];
                 let kept = kept.clone();
-                std::thread::spawn(move || {
+                crate::sys::thread::spawn(move || {
                     let mut buf = [0; 16 * 1024];
                     if to == 0 {
                         let n_read = client.read(&mut buf).unwrap_or(0);
@@ -153,7 +153,7 @@ impl Front {
                     let mut server = TcpStream::connect(("127.0.0.1", to)).unwrap();
                     let (mut back, mut answers) =
                         (client.try_clone().unwrap(), server.try_clone().unwrap());
-                    std::thread::spawn(move || {
+                    crate::sys::thread::spawn(move || {
                         let _ = std::io::copy(&mut answers, &mut back);
                         let _ = back.shutdown(Shutdown::Both);
                     });
@@ -479,7 +479,7 @@ fn a_refusing_server_never_gets_the_client_certificate() {
     let old = pki.ech_key("old");
     pki.ech_key("new");
     let log = |file: &str| {
-        std::fs::read_to_string(pki.dir.join(file))
+        crate::sys::fs::read_to_string(pki.dir.join(file))
             .unwrap_or_default()
             .lines()
             .filter(|l| l.starts_with("<<<") && l.ends_with("Certificate"))
@@ -546,7 +546,7 @@ fn a_proxys_connections_arent_planned() {
         ..proxy::Settings::default()
     };
     let to = server.port;
-    let asked = std::thread::spawn(move || {
+    let asked = crate::sys::thread::spawn(move || {
         let (mut client, _) = proxied.accept().unwrap();
         let (mut asked, mut byte) = (Vec::new(), [0]);
         while !asked.ends_with(b"\r\n\r\n") {
@@ -556,7 +556,7 @@ fn a_proxys_connections_arent_planned() {
         client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
         let mut server = TcpStream::connect(("127.0.0.1", to)).unwrap();
         let (mut back, mut answers) = (client.try_clone().unwrap(), server.try_clone().unwrap());
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let _ = std::io::copy(&mut answers, &mut back);
             let _ = back.shutdown(Shutdown::Both);
         });

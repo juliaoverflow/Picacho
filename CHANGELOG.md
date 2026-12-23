@@ -3196,6 +3196,10 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Signing in to zero-access Pinal Mail works.** Picacho refused the keys
+  Pinal Accounts gave it, and showed another confirmation code than Pinal's
+  page. An account without zero-access storage now says so in its settings,
+  with a link to turn it on.
 - **Every Ed25519 key from GnuPG can be imported.** About 1 in 256 secret
   keys exported without a password failed with "That secret key couldn't be
   read".

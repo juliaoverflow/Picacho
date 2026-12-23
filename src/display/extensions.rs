@@ -179,7 +179,7 @@ impl MailApp {
                     cx,
                     |b| {
                         let dir = extensions::dir_for(&b.store);
-                        if std::fs::symlink_metadata(&dir).is_err() {
+                        if crate::sys::fs::symlink_metadata(&dir).is_err() {
                             crate::manage::paths::create_private(&dir)?;
                         }
                         Ok(dir)

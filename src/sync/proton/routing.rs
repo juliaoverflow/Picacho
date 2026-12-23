@@ -27,7 +27,8 @@ use protected_email_bridge::{
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Proton's keys for `*.proton.me` (current, hot and cold backups), as
 /// Proton's SDK pins them (`muon`'s production environment; Proton Mail
@@ -215,7 +216,7 @@ pub(crate) fn on_pin_failure(route: proxy::Route, app_version: String) -> PinFai
             return;
         }
         let (route, failure, app_version) = (route.clone(), failure.clone(), app_version.clone());
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("proton-pin-report".into())
             .spawn(move || report(&route, &failure, &app_version));
     })

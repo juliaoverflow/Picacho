@@ -20,7 +20,7 @@ fn a_series_gets_its_next_members() -> Result<()> {
         ("201 Created", String::new())
     });
     let base = format!("http://127.0.0.1:{port}");
-    let path = std::env::temp_dir().join(format!("picacho-series-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-series-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -123,7 +123,7 @@ fn a_series_gets_its_next_members() -> Result<()> {
     );
     assert!(items.iter().any(|s| s.event.uid == first));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -136,7 +136,7 @@ fn a_member_made_twice_is_taken_out() -> Result<()> {
         ("204 No Content", String::new())
     });
     let base = format!("http://127.0.0.1:{port}");
-    let path = std::env::temp_dir().join(format!("picacho-twins-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-twins-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -167,6 +167,6 @@ fn a_member_made_twice_is_taken_out() -> Result<()> {
     assert_eq!(items.len(), 1);
     assert!(items[0].href.ends_with("/home/a.ics"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

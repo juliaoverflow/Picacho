@@ -835,13 +835,14 @@ impl MailApp {
                                     ring.list().into_iter().map(|k| k.fingerprint).collect();
                                 let mut added = 0;
                                 for path in &paths {
-                                    let text =
-                                        std::fs::read_to_string(path).with_context(|| {
+                                    let text = crate::sys::fs::read_to_string(path).with_context(
+                                        || {
                                             t!(
                                                 "encryption-isnt-an-armored-key-file",
                                                 path = path.display()
                                             )
-                                        })?;
+                                        },
+                                    )?;
                                     added += ring.import(&text, &passphrase)?;
                                 }
                                 let unsupported = ring
@@ -1057,7 +1058,7 @@ impl MailApp {
                                     text.push('\n');
                                 }
                             }
-                            std::fs::write(target.path(), text)?;
+                            crate::sys::fs::write(target.path(), text)?;
                             target.commit()
                         },
                         |this, result, cx| match result {
@@ -1087,7 +1088,7 @@ impl MailApp {
                                 crate::manage::openpgp::keys::RevocationReason::Unspecified,
                                 "",
                             )?;
-                            std::fs::write(target.path(), text)?;
+                            crate::sys::fs::write(target.path(), text)?;
                             target.commit()
                         },
                         |this, result, cx| match result {
@@ -1191,7 +1192,7 @@ impl MailApp {
                                     crate::manage::smime::Certificates::clone(&b.certificates());
                                 let mut added = 0;
                                 for path in &paths {
-                                    let data = std::fs::read(path)?;
+                                    let data = crate::sys::fs::read(path)?;
                                     let name = path.to_string_lossy().to_ascii_lowercase();
                                     if name.ends_with(".p12") || name.ends_with(".pfx") {
                                         certs.import_identity(&data, &password)?;
@@ -1279,7 +1280,7 @@ impl MailApp {
                             move |b| {
                                 let mut added = 0;
                                 for path in &paths {
-                                    let data = std::fs::read(path)?;
+                                    let data = crate::sys::fs::read(path)?;
                                     added += b.add_crl_file(&data).with_context(|| {
                                         t!("encryption-couldnt-be-added", path = path.display())
                                     })?;
@@ -1858,14 +1859,15 @@ mod tests {
         frame(cx);
         assert!(cx.debug_bounds(button).is_some(), "offered on your key");
 
-        let dir = std::env::temp_dir().join(format!("picacho-revocation-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir =
+            crate::sys::temp_dir().join(format!("picacho-revocation-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("revoke.asc");
         act(&view, Action::SaveRevocationCertificate(fp.clone()), cx);
         let chosen = file.clone();
         cx.simulate_new_path_selection(move |_| Some(chosen));
         cx.run_until_parked();
-        let saved = std::fs::read_to_string(&file).unwrap();
+        let saved = crate::sys::fs::read_to_string(&file).unwrap();
         assert!(saved.contains("BEGIN PGP PUBLIC KEY BLOCK"), "{saved}");
         // Saving it changes nothing yet.
         assert!(!view.read_with(cx, |this, _| this.backend.keyring().list()[0].revoked));
@@ -1881,13 +1883,13 @@ mod tests {
         assert!(key.secret && key.revoked, "{key:?}");
         frame(cx);
         assert!(cx.debug_bounds(button).is_none(), "nothing more to revoke");
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::sys::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An S/MIME fixture (tests/fixtures/smime/make.sh).
     fn smime_fixture(name: &str) -> Vec<u8> {
         let path = format!("{}/tests/fixtures/smime/{name}", env!("CARGO_MANIFEST_DIR"));
-        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+        crate::sys::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
     }
 
     /// Opens a demo message whose source is `raw`, and its details.

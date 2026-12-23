@@ -275,7 +275,7 @@ impl Store {
     /// without loading the sources themselves.
     pub fn database_bytes(&self) -> Result<DatabaseBytes> {
         let file = self.path.join(vault::DATABASE_FILE);
-        let size = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.len());
+        let size = |p: &std::path::Path| crate::sys::fs::metadata(p).map_or(0, |m| m.len());
         let side = |suffix: &str| {
             let mut name = file.as_os_str().to_owned();
             name.push(suffix);
@@ -341,7 +341,7 @@ mod tests {
     /// (`with_attachments`), not from sorting or reading every row.
     #[test]
     fn the_largest_are_found_by_their_indexes() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         let plan = |sql: &str| -> Result<String> {
             let db = store.read();
@@ -357,13 +357,13 @@ mod tests {
         let attachments = plan(LARGEST_ATTACHMENTS)?;
         assert!(attachments.contains("with_attachments"), "{attachments}");
         drop(store);
-        let _ = std::fs::remove_dir_all(p);
+        let _ = crate::sys::fs::remove_dir_all(p);
         Ok(())
     }
 
     #[test]
     fn senders_and_largest_mail_count_each_stored_message_once() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         let mut big = mail("a", "a:1", "Ana@Example.org", 9_000_000, 7);
         big.has_attachments = true;
@@ -420,7 +420,7 @@ mod tests {
         let db = store.database_bytes()?;
         assert!(db.file > 0);
         drop(store);
-        let _ = std::fs::remove_dir_all(p);
+        let _ = crate::sys::fs::remove_dir_all(p);
         Ok(())
     }
 }

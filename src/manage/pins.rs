@@ -300,7 +300,7 @@ mod tests {
     use crate::manage::model::Folder;
 
     fn backend() -> (Backend, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("picacho-pin-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-pin-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&path).unwrap();
         (Backend::new(std::sync::Arc::new(store)), path)
     }
@@ -401,6 +401,6 @@ mod tests {
         other.account = "q".into();
         assert!(b.set_pinned(&a, &[other], true, 5).is_err());
         drop(b);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
     }
 }

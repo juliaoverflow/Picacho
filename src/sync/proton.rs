@@ -583,7 +583,7 @@ fn verify_human(
     // Read as it is written: a webview that logs to standard output could
     // otherwise fill the pipe and stall the window until it was cancelled.
     let reading = child.stdout.take().map(|mut out| {
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             let mut output = Vec::new();
             let _ = out.by_ref().take(1024 * 1024).read_to_end(&mut output);
             // Past the limit, keep draining so the window never blocks.
@@ -600,7 +600,7 @@ fn verify_human(
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        crate::sys::thread::sleep(std::time::Duration::from_millis(100));
     };
     let output = reading.and_then(|r| r.join().ok()).unwrap_or_default();
     match (status.code(), verified(&output)) {
@@ -997,12 +997,12 @@ pub struct Session {
     /// Where each calendar's own change log was last read, by calendar
     /// (`calendar_changes`), and the calendars followed, as last listed.
     calendar_cursors: Mutex<std::collections::HashMap<String, String>>,
-    calendars_followed: Mutex<Option<(std::time::Instant, Vec<String>)>>,
+    calendars_followed: Mutex<Option<(web_time::Instant, Vec<String>)>>,
     /// When the calendars' logs were last read (`calendar_changes`).
-    calendar_logs_read: Mutex<Option<std::time::Instant>>,
+    calendar_logs_read: Mutex<Option<web_time::Instant>>,
     /// Whether Key Transparency checks run, and when that was asked
     /// (`kt::Session::kt_on`).
-    kt_known: Mutex<Option<(std::time::Instant, bool)>>,
+    kt_known: Mutex<Option<(web_time::Instant, bool)>>,
 }
 
 /// A folder or label of the account.

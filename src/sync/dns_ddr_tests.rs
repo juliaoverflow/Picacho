@@ -229,7 +229,7 @@ fn servers_that_dont_answer_are_not_waited_for_in_turn() {
     let mut offered: Vec<SVCB> = (1..=5)
         .map(|priority| svcb(priority, "silent.example.", at(silent)))
         .collect();
-    let begun = std::time::Instant::now();
+    let begun = web_time::Instant::now();
     assert_eq!(found(offered.clone()), Now::Unverified);
     offered.push(svcb(9, "good.example.", at(good.port)));
     assert_eq!(found(offered), encrypted(Over::Quic));
@@ -277,15 +277,15 @@ fn the_network_is_looked_into_before_anything_is_looked_up() {
     };
     let (chosen, _) = active(network_choice());
     get_ready(chosen.clone());
-    let waited = std::time::Instant::now();
+    let waited = web_time::Instant::now();
     while chosen.network.now().is_none() {
         assert!(waited.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(chosen.network.now(), Some(encrypted(Over::Quic)));
     let (off, asked) = active(Choice::default());
     get_ready(off.clone());
-    std::thread::sleep(Duration::from_millis(100));
+    crate::sys::thread::sleep(Duration::from_millis(100));
     assert!(asked.lock().unwrap().is_empty());
 }
 
@@ -547,10 +547,10 @@ fn whats_found_is_let_go_in_time() {
     // Expired: still used while it's renewed.
     keeper.expire();
     assert!(keeper.standing().encrypted());
-    let waited = std::time::Instant::now();
+    let waited = web_time::Instant::now();
     while times() < 5 {
         assert!(waited.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     }
 
     quic.stop();

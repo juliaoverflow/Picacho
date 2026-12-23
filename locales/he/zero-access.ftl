@@ -11,7 +11,6 @@ zero-access-grant-malformed = הענקת המפתחות של Pinal Accounts פג
 zero-access-grant-unsupported = Pinal Accounts שלח הענקת מפתחות שהגרסה הזו של Picacho אינה קוראת. עדכנו את Picacho.
 zero-access-grant-for-another-sign-in = Pinal Accounts שלח הענקת מפתחות שנוצרה עבור כניסה אחרת.
 zero-access-grant-for-another-account = Pinal Accounts שלח הענקת מפתחות עבור חשבון אחר.
-zero-access-grant-expired = תוקף הענקת המפתחות של Pinal Accounts פג. היכנסו שוב.
 zero-access-identity-key-changed = מפתח הזהות של חשבון Pinal שלכם אינו זה שהמכשיר הזה מכיר, ולכן המפתחות שלו לא התקבלו. אם איפסתם את מפתחות החשבון ב-Pinal Accounts, הסירו את החשבון הזה מ-Picacho והוסיפו אותו שוב.
 zero-access-grant-unknown-mode = Pinal Accounts אומר ש-Mail נמצא במצב ש-Picacho אינו מכיר ({ $mode }). עדכנו את Picacho.
 zero-access-grant-key-mismatch = מפתח בהענקת המפתחות של Pinal Accounts אינו המפתח שהחשבון שלכם מפרסם.
@@ -50,6 +49,8 @@ zero-access-app-passwords-need-open-mode = Pinal Mail לא קיבל את סיס�
 zero-access-not-an-app-password = זו אינה סיסמת אפליקציה של Pinal. צרו אחת בלשונית הפרטיות של Pinal: היא נראית כמו abcd2345-efgh6789-…
 
 zero-access-title = דואר Zero-access
+zero-access-off = אחסון Zero-access כבוי
+zero-access-off-about = הפעילו אותו עבור Pinal Mail בחשבון Pinal שלכם, ואז היכנסו כאן שוב.
 zero-access-mode-private = מצב פרטי: השרתים של Pinal אינם יכולים לקרוא את הדואר, היומנים ואנשי הקשר שלכם; רק האפליקציות של Pinal עצמה, עם המפתחות שלכם, יכולות.
 zero-access-mode-open = מצב פתוח: גם אפליקציות דואר רגילות יכולות להיכנס, עם סיסמאות אפליקציה, בעוד השרתים של Pinal שומרים את המפתחות שלכם בזיכרון עבורן.
 zero-access-read-sealed = Picacho קורא אותו אטום ופותח אותו במכשיר הזה; חיפושים רצים כאן.

@@ -11,8 +11,8 @@ use serde_json::json;
 #[cfg(unix)]
 fn test_dir(name: &str) -> PathBuf {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let dir = std::env::temp_dir().join(format!("picacho-{name}-{}", &id[..12]));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-{name}-{}", &id[..12]));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -197,7 +197,7 @@ fn requests_are_answered_with_their_progress() {
         Frame::Answer { answered, .. } if matches!(&answered.reply, Reply::Synced { accounts } if accounts.len() == 2)
     ));
     socket.stop();
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 fn parsed(words: &[&str]) -> Option<Result<Invocation, UsageError>> {
@@ -271,12 +271,12 @@ fn requests_can_be_cancelled_from_standard_input() {
     let handler: instance::Handler = Arc::new(|asked: Asked, watch| match asked.request {
         Asking::Lock {} => Reply::Locked { was_locked: true },
         Asking::Sync { .. } => {
-            let start = std::time::Instant::now();
+            let start = web_time::Instant::now();
             while start.elapsed() < Duration::from_secs(10) {
                 if watch.cancelled() {
                     return Reply::failed(Failure::Cancelled, "");
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                crate::sys::thread::sleep(Duration::from_millis(10));
             }
             Reply::Synced { accounts: vec![] }
         }
@@ -291,7 +291,7 @@ fn requests_can_be_cancelled_from_standard_input() {
     ]
     .join("\n");
     let written = Written::default();
-    let start = std::time::Instant::now();
+    let start = web_time::Instant::now();
     let status = serve(
         &dir,
         false,
@@ -318,5 +318,5 @@ fn requests_can_be_cancelled_from_standard_input() {
     ));
     assert_eq!(answers[&2], Reply::Locked { was_locked: true });
     socket.stop();
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }

@@ -53,7 +53,7 @@ struct Limits {
 pub(super) fn direct(
     host: &str,
     port: u16,
-    deadline: std::time::Instant,
+    deadline: web_time::Instant,
     each: Duration,
     public_only: bool,
 ) -> Result<TcpStream, Failure> {
@@ -75,7 +75,7 @@ pub(super) fn direct(
 /// `direct`, to the first of `addresses` that answers.
 pub(super) fn direct_to(
     addresses: Vec<SocketAddr>,
-    deadline: std::time::Instant,
+    deadline: web_time::Instant,
     each: Duration,
 ) -> Result<TcpStream, Failure> {
     let limits = Limits {

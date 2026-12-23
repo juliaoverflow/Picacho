@@ -29,6 +29,28 @@ static FONTS: LazyLock<Mutex<blitz_dom::FontContext>> = LazyLock::new(|| {
     fonts
         .collection
         .register_fonts(Blob::new(Arc::new(blitz_dom::BULLET_FONT) as _), None);
+    // A web page has no system fonts to offer: the ones Picacho brings
+    // stand in for every generic family (other scripts and emoji fall
+    // back to them too, as far as they reach).
+    #[cfg(target_family = "wasm")]
+    {
+        let mut families = Vec::new();
+        for font in crate::web::page::FONTS {
+            for (family, _) in fonts
+                .collection
+                .register_fonts(Blob::new(Arc::new(*font) as _), None)
+            {
+                if !families.contains(&family) {
+                    families.push(family);
+                }
+            }
+        }
+        for generic in GenericFamily::all() {
+            fonts
+                .collection
+                .set_generic_families(*generic, families.iter().copied());
+        }
+    }
     if cfg!(any(target_os = "linux", target_os = "freebsd")) {
         put_text_families_first(&mut fonts);
     }

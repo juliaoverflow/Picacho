@@ -4,7 +4,7 @@ use super::*;
 use std::prelude::v1::test;
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
+    crate::sys::fs::read(format!(
         "{}/tests/fixtures/esign/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
@@ -309,7 +309,7 @@ fn a_signed_file_can_be_opened_from_its_signature(cx: &mut TestAppContext) {
     let path = backend.signed_content(&account, &m, part).unwrap();
     assert_eq!(path.file_name().unwrap(), "Contract.txt");
     assert_eq!(
-        std::fs::read(path).unwrap(),
+        crate::sys::fs::read(path).unwrap(),
         fixture("later/Contract 1.txt")
     );
 }

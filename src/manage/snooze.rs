@@ -15,6 +15,8 @@
 //! move. One moved out of Snoozed by hand is simply forgotten.
 use super::shared::{GONE_FOR_MS, Gone, ListKind, Stampable, Stamped, now_ms};
 use super::*;
+#[cfg(target_family = "wasm")]
+use crate::sync::proton::bridge as protected_email_bridge;
 
 /// The folder snoozed mail waits in, inside `PARENT`.
 pub const FOLDER: &str = "Snoozed";
@@ -1352,7 +1354,7 @@ mod sharing_tests {
     /// remembered as gone, for other computers to follow.
     #[test]
     fn changes_here_are_dated_and_removals_remembered() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-snooze-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-snooze-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&dir)?));
         let now = chrono::Utc::now().timestamp();
         b.save_snoozed(
@@ -1363,7 +1365,7 @@ mod sharing_tests {
         let first = b.snoozed("acct");
         assert!(first.iter().all(|s| s.changed > 0));
         // Unchanged: its date stays; snoozed again until later: dated anew.
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::sys::thread::sleep(std::time::Duration::from_millis(5));
         let mut again = first.clone();
         again[1].until = now + 3600;
         b.save_snoozed(None, "acct", &again)?;
@@ -1393,7 +1395,7 @@ mod sharing_tests {
         )?;
         assert_eq!(b.snoozed("old")[0].changed, 0);
         drop(b);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
         Ok(())
     }
 }

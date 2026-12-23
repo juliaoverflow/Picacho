@@ -290,7 +290,7 @@ fn line_endings_and_limits() {
     assert_eq!(kind_of(&p, text, "The end"), Kind::Prose);
     // Deep quotes, in one pass.
     let deep = format!("{}@@ -1 +1 @@\n", ">".repeat(10_000));
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     assert!(parse(&deep).is_some());
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }
@@ -302,7 +302,7 @@ fn many_lines_are_read_in_one_pass() {
     for i in 0..100_000 {
         text.push_str(&format!(" line {i}\n"));
     }
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let p = parse(&text).unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(p.hunks.len(), 1);
@@ -401,7 +401,7 @@ fn long_lines_are_compared_within_the_budget() {
     let old: String = (0..2_000).map(|i| format!("w{i} ")).collect();
     let new = old.replace("w1000 ", "changed ");
     let mut budget = WORD_DIFF_BUDGET;
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let (a, b) = changed_words(&old, &new, &mut budget).unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
     // Alike ends are set aside first: only the middle is compared.

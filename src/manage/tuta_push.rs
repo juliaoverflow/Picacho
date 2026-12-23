@@ -179,7 +179,8 @@ mod tests {
     /// one forgotten, without anything left behind.
     #[test]
     fn tokens_name_tuta_accounts_and_go_with_them() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-tuta-push-{}", uuid::Uuid::new_v4()));
+        let path =
+            crate::sys::temp_dir().join(format!("picacho-tuta-push-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         let mut a = Account::new(Provider::Tuta);
         a.email = "someone@tuta.example".into();
@@ -231,7 +232,7 @@ mod tests {
         assert_eq!(b.store.preference(&preference_key(&a.id)), None);
         assert!(new_identifier().len() == 64 && new_identifier() != new_identifier());
         drop(b);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 }

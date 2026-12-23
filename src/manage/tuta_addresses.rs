@@ -21,7 +21,8 @@ use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::manage::DomainCheck;
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often the inbox's check reads the addresses again.
 const RECHECK: Duration = Duration::from_secs(15 * 60);

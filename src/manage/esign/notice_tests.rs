@@ -33,7 +33,7 @@ fn lotl(number: usize, about: &[&str], may: &[&Party], by: &Party, at: &str) -> 
 struct Folder(std::path::PathBuf);
 impl Folder {
     fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("picacho-notice-{}", uuid::Uuid::new_v4())))
+        Self(crate::sys::temp_dir().join(format!("picacho-notice-{}", uuid::Uuid::new_v4())))
     }
     fn lists(&self, first: &Party) -> Lists {
         Lists::with(
@@ -43,17 +43,17 @@ impl Folder {
     }
     /// Makes the kept LOTL old enough to be downloaded again.
     fn age(&self) {
-        let kept = std::fs::File::options()
+        let kept = crate::sys::fs::File::options()
             .append(true)
             .open(self.0.join("eu-lotl.xml"))
             .unwrap();
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+        let old = web_time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
         kept.set_modified(old).unwrap();
     }
 }
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -100,8 +100,8 @@ fn a_new_notice_is_followed_and_remembered() {
         &mallory,
         LOTL_URL,
     );
-    std::fs::create_dir_all(&new.0).unwrap();
-    std::fs::write(new.0.join("eu-notice-1.xml"), &theirs).unwrap();
+    crate::sys::fs::create_dir_all(&new.0).unwrap();
+    crate::sys::fs::write(new.0.join("eu-notice-1.xml"), &theirs).unwrap();
     let evil = lotl(
         901,
         &["https://evil.example/oj"],

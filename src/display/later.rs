@@ -192,7 +192,7 @@ impl MailApp {
         {
             return;
         }
-        self.snooze_shared = Some(std::time::Instant::now());
+        self.snooze_shared = Some(web_time::Instant::now());
         let accounts: Vec<Account> = self
             .accounts
             .iter()

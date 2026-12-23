@@ -16,8 +16,9 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 use zbus::{
     MatchRule,
     blocking::{Connection, MessageIterator},
@@ -226,7 +227,7 @@ impl Notifier {
             respond,
         });
         let n = notifier.clone();
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("notifications".into())
             .spawn(move || n.listen(messages))
             .map_err(|e| zbus::Error::InputOutput(Arc::new(e)))?;
@@ -582,7 +583,7 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(5);
         while !done() {
             assert!(Instant::now() < until, "timed out waiting for {what}");
-            std::thread::sleep(Duration::from_millis(20));
+            crate::sys::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -647,7 +648,7 @@ mod tests {
         emit(&server, "ActionInvoked", 2);
         emit(&server, "ActionInvoked", MANY);
         wait_until("both actions", &|| RESPONDED.lock().unwrap().len() >= 2);
-        std::thread::sleep(Duration::from_millis(200));
+        crate::sys::thread::sleep(Duration::from_millis(200));
         assert_eq!(
             *RESPONDED.lock().unwrap(),
             vec![

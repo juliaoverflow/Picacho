@@ -95,7 +95,7 @@ pub(super) fn plain_at(
     connection.port = socket.local_addr().unwrap().port();
     let asked = Asked::default();
     let heard = asked.clone();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok((n, from)) = socket.recv_from(&mut buf) {
             let query = Message::from_vec(&buf[..n]).unwrap();
@@ -227,10 +227,10 @@ impl Quic {
     }
     /// Waits until every connection is over.
     pub(super) fn wait_idle(&self) {
-        let waited = std::time::Instant::now();
+        let waited = web_time::Instant::now();
         while self.endpoint.open_connections() > 0 {
             assert!(waited.elapsed() < Duration::from_secs(20));
-            std::thread::sleep(Duration::from_millis(20));
+            crate::sys::thread::sleep(Duration::from_millis(20));
         }
     }
     /// What `resolved` answers, framed.

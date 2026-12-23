@@ -396,7 +396,7 @@ mod platform {
     pub fn authenticate(_kind: Biometry, reason: &str, _parent: Parent, mut asking: Asking) {
         let reason = reason.to_owned();
         // The Java side answers on its UI thread; this one waits for it.
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("biometrics".into())
             .spawn(move || {
                 let answer = crate::android::authenticate_biometrics(&reason);
@@ -447,7 +447,7 @@ mod platform {
         // never the password dialog in place of a fingerprint. polkit's
         // dialog says why itself (the action's message).
         let _ = reason;
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("biometrics".into())
             .spawn(move || {
                 let mut asking = asking;

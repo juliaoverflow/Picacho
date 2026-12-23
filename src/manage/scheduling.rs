@@ -1224,7 +1224,7 @@ mod tests {
     /// A backend whose calendar is a CalDAV server at `port`, its one
     /// calendar "Home" with "Standup" on `day` from 9:00 to 10:00 here.
     fn backend_with_standup(port: u16, day: NaiveDate) -> (Backend, String, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("picacho-blocks-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-blocks-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path).unwrap()));
         b.set_test_secret(Secret {
             password: "secret".into(),
@@ -1298,7 +1298,7 @@ mod tests {
         let (from, to) = (at_minutes(day, 0, here()), at_minutes(day, 24 * 60, here()));
         assert_eq!(b.busy_between(from, to), vec![(nine - 1800, nine + 3600)]);
         drop(b);
-        std::fs::remove_dir_all(path).unwrap();
+        crate::sys::fs::remove_dir_all(path).unwrap();
     }
 
     /// The Monday at least a week from now, here.
@@ -1356,7 +1356,7 @@ mod tests {
         );
         assert!(b.add_focus_block(&item, ten, ten).is_err());
         assert!(b.add_focus_block(&item, 0, 60).is_err());
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
     }
 
     #[test]
@@ -1380,12 +1380,12 @@ mod tests {
         assert_eq!(b.refresh_stale_calendars(STALE), 0);
         assert_eq!(server.join().unwrap().len(), 1);
         assert!(b.stored_event("standup").is_some());
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
     }
 
     #[test]
     fn flagged_and_unread_mail_is_offered_once_newest_first() {
-        let path = std::env::temp_dir().join(format!("picacho-plan-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-plan-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path).unwrap()));
         let mut a = Account::new(Provider::Imap);
         a.email = "ana@example.org".into();
@@ -1418,7 +1418,7 @@ mod tests {
             .collect();
         assert_eq!(ids, ["new-unread", "both", "old-flag"]);
         assert_eq!(b.schedulable_mail(1).unwrap().len(), 1);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
     }
 
     #[test]

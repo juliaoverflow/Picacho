@@ -20,7 +20,8 @@ use card_backend::{CardBackend, CardCaps, CardTransaction, PinType, SmartcardErr
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long a key is waited for.
 pub const WAIT: Duration = Duration::from_secs(45);
@@ -324,7 +325,7 @@ impl Drop for Tap {
         if s.taps == 0 && s.nfc_open && !s.reaper {
             s.reaper = true;
             let platform = self.platform;
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("picacho-key-grace".into())
                 .spawn(move || reap(platform))
                 .ok();
@@ -341,7 +342,7 @@ pub fn cancel() {
 /// `GRACE`.
 fn reap(platform: &'static dyn Platform) {
     loop {
-        std::thread::sleep(Duration::from_millis(500));
+        crate::sys::thread::sleep(Duration::from_millis(500));
         let mut s = state();
         if !s.nfc_open {
             s.reaper = false;
@@ -560,7 +561,7 @@ fn wait_for_key(p: &'static dyn Platform) -> Result<Cards, SmartcardError> {
                 .into(),
             ));
         }
-        std::thread::sleep(POLL);
+        crate::sys::thread::sleep(POLL);
     }
 }
 
@@ -695,7 +696,7 @@ mod tests {
         }
         // Within the grace, work after the tap still reaches it.
         assert_eq!(cards_on(phone).unwrap().len(), 1);
-        std::thread::sleep(GRACE + Duration::from_secs(1));
+        crate::sys::thread::sleep(GRACE + Duration::from_secs(1));
         assert_eq!(phone.ended.load(Ordering::SeqCst), 1);
         assert!(state().tag.is_none() && !state().nfc_open);
     }
@@ -713,8 +714,8 @@ mod tests {
         }
         let never = Phone::leak(usize::MAX, true, Nfc::Off);
         let _tap = Tap::on(never);
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(300));
+        crate::sys::thread::spawn(|| {
+            crate::sys::thread::sleep(Duration::from_millis(300));
             cancel();
         });
         let started = Instant::now();

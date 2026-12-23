@@ -6,7 +6,8 @@
 //! Extension, whose memory is a few megabytes).
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Raises its flag after its time unless dropped first.
 pub struct Deadline {
@@ -19,7 +20,7 @@ impl Deadline {
         let done = Arc::new((Mutex::new(false), Condvar::new()));
         let waiting = done.clone();
         // Without a thread to keep time, nothing is cut short.
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name(name.to_owned())
             .stack_size(64 * 1024)
             .spawn(move || {
@@ -58,14 +59,14 @@ mod tests {
     fn raises_its_flag_unless_dropped() {
         let flag = Arc::new(AtomicBool::new(false));
         let deadline = Deadline::start("test-deadline", Duration::from_millis(20), flag.clone());
-        std::thread::sleep(Duration::from_millis(200));
+        crate::sys::thread::sleep(Duration::from_millis(200));
         assert!(flag.load(Ordering::SeqCst));
         drop(deadline);
         let flag = Arc::new(AtomicBool::new(false));
         let deadline = Deadline::start("test-deadline", Duration::from_secs(60), flag.clone());
         let started = Instant::now();
         drop(deadline);
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sys::thread::sleep(Duration::from_millis(50));
         assert!(!flag.load(Ordering::SeqCst));
         assert!(started.elapsed() < Duration::from_secs(5));
     }

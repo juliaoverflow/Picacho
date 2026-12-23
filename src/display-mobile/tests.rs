@@ -2069,10 +2069,10 @@ fn email_controls_fit_beside_the_list_on_a_folding_phone(cx: &mut TestAppContext
 #[gpui::test]
 fn an_email_file_covers_a_phone_until_closed(cx: &mut TestAppContext) {
     let (view, cx) = phone(PHONE, cx);
-    let dir = std::env::temp_dir().join(format!("picacho-file-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-file-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let eml = dir.join("note.eml");
-    std::fs::write(
+    crate::sys::fs::write(
         &eml,
         "From: Ana <ana@example.com>\r\nTo: bo@example.com\r\nSubject: From a file\r\n\r\nHello from a file.\r\n",
     )
@@ -2126,7 +2126,7 @@ fn an_email_file_covers_a_phone_until_closed(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |this, _| this.mobile.mail_file.is_none()));
     assert!(!shown(cx, "mobile-file"));
     assert_eq!(screen(&view, cx), before);
-    std::fs::remove_dir_all(&dir).unwrap();
+    crate::sys::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The command palette has a button of its own on a touch screen, on the
@@ -2423,7 +2423,7 @@ fn the_read_aloud_player_sits_above_the_bar(cx: &mut TestAppContext) {
     let id = first_message(&view, cx);
     act(&view, Action::Select(id.clone()), cx);
     act(&view, Action::ReadAloud(ReadAloudAction::Message(id)), cx);
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     loop {
         cx.run_until_parked();
         let playing = view.update(cx, |this, cx| {
@@ -2434,7 +2434,7 @@ fn the_read_aloud_player_sits_above_the_bar(cx: &mut TestAppContext) {
             break;
         }
         assert!(started.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_millis(5));
+        crate::sys::thread::sleep(Duration::from_millis(5));
     }
     let player = bounds(cx, "read-aloud-bar");
     let bar = bounds(cx, "mobile-reader-toolbar");

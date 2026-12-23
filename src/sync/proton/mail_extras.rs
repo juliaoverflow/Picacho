@@ -1320,7 +1320,7 @@ fn eo_message(
     }
     if m.time > 0 {
         builder =
-            builder.date(std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.time as u64));
+            builder.date(web_time::UNIX_EPOCH + std::time::Duration::from_secs(m.time as u64));
     }
     let text = String::from_utf8_lossy(body).into_owned();
     let body = if m.mime_type.eq_ignore_ascii_case("text/plain") {

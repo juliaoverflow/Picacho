@@ -58,7 +58,8 @@ mod imp {
     use futures::future::{Either, select};
     use std::future::IntoFuture;
     use std::pin::pin;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
     use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
     use windows::Win32::Foundation::{E_ABORT, ERROR_CANCELLED, HWND};
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -104,7 +105,7 @@ mod imp {
                 let _ = op.Cancel();
                 return None;
             }
-            std::thread::sleep(nap);
+            crate::sys::thread::sleep(nap);
             nap = (nap * 2).min(Duration::from_millis(50));
         }
         let availability = op.GetResults().ok()?;
@@ -117,7 +118,7 @@ mod imp {
             .take(MAX_REASON)
             .collect();
         let hwnd = parent.hwnd;
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("windows-hello".into())
             .spawn(move || {
                 let _apartment = Apartment::new();

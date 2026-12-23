@@ -322,10 +322,10 @@ mod tests {
     /// Saves the form and waits for the directory's answer.
     fn save(view: &Entity<MailApp>, cx: &mut VisualTestContext) {
         act(view, Action::LdapPassword(LdapPasswordAction::Save), cx);
-        let waiting = std::time::Instant::now();
+        let waiting = web_time::Instant::now();
         while view.read_with(cx, |this, _| this.contacts_busy) {
             assert!(waiting.elapsed() < std::time::Duration::from_secs(20));
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::sys::thread::sleep(std::time::Duration::from_millis(5));
             cx.run_until_parked();
         }
     }

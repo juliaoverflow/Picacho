@@ -377,7 +377,7 @@ fn short_rsa_keys_in_the_chain_are_weak() {
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/smime/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    crate::sys::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 fn crl_der(name: &str) -> Vec<u8> {

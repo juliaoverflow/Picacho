@@ -1685,7 +1685,7 @@ mod tests {
         let people: Vec<String> = (0..20_000)
             .map(|i| format!("p{i}@x{i}.other.example"))
             .collect();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         assert!(m.resolve(&me(&none), &people).format.is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }

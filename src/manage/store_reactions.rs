@@ -72,7 +72,8 @@ mod tests {
 
     #[test]
     fn reactions_are_found_by_what_they_react_to() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-reactions-{}", uuid::Uuid::new_v4()));
+        let path =
+            crate::sys::temp_dir().join(format!("picacho-reactions-{}", uuid::Uuid::new_v4()));
         let s = Store::open(&path)?;
         let plain = Mail {
             id: "a:p".into(),
@@ -104,7 +105,7 @@ mod tests {
         };
         assert!(plan.contains("INDEX reactions"), "{plan}");
         drop(s);
-        let _ = std::fs::remove_dir_all(path);
+        let _ = crate::sys::fs::remove_dir_all(path);
         Ok(())
     }
 }

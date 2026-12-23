@@ -298,11 +298,11 @@ impl MailApp {
                     this.close(w, cx);
                     return;
                 }
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
                 if this.ask_to_close(w, cx) {
                     w.remove_window();
                 }
-                #[cfg(any(target_os = "android", target_os = "ios"))]
+                #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
                 if !this.sending {
                     this.persist_draft(cx);
                     w.remove_window();
@@ -580,9 +580,13 @@ impl MailApp {
                 this.handle(Action::Lock(applock::LockAction::LockNow), w, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowWidget, w, cx| {
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                #[cfg(not(any(
+                    target_os = "android",
+                    target_os = "ios",
+                    target_family = "wasm"
+                )))]
                 this.open_widget_window(w, cx);
-                #[cfg(any(target_os = "android", target_os = "ios"))]
+                #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
                 let _ = (this, w, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.step_text_zoom(1, cx)))

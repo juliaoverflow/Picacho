@@ -62,7 +62,7 @@ pub(super) struct Live {
     stop: Arc<AtomicBool>,
     /// The connection's socket, to end its IDLE at once.
     socket: Arc<Mutex<Option<Interrupter>>>,
-    thread: Option<std::thread::Thread>,
+    thread: Option<crate::sys::thread::Thread>,
 }
 
 impl Live {
@@ -117,7 +117,7 @@ impl Backend {
         let account = a.clone();
         let (thread_stop, thread_socket) = (stop.clone(), socket.clone());
         let (thread_mailbox, thread_query) = (mailbox.clone(), query.clone());
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name(format!("live-{}-{}", a.id, mailbox.key()))
             .spawn(move || {
                 let mut failures = 0;
@@ -371,12 +371,12 @@ fn refused(error: &anyhow::Error) -> bool {
 
 /// Waits `wait`, or less once `stop` is set (`Live::stop` wakes it).
 fn pause(stop: &AtomicBool, wait: Duration) {
-    let until = std::time::Instant::now() + wait;
+    let until = web_time::Instant::now() + wait;
     while !stop.load(Ordering::Acquire) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if now >= until {
             return;
         }
-        std::thread::park_timeout(until - now);
+        crate::sys::thread::park_timeout(until - now);
     }
 }

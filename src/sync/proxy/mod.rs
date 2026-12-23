@@ -63,7 +63,8 @@ use std::io;
 use std::marker::PhantomData;
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 use zeroize::Zeroizing;
 
 /// The preference the settings are saved under (JSON), in the database:

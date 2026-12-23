@@ -325,13 +325,13 @@ pub(super) fn check_text_apart(
     let part = kept.attachments()[0].part;
     assert_eq!(b.attachment(a, &kept, part)?, pdf(TEST_PDF));
     assert_eq!(counts(), (raws_ahead, 1));
-    let dir = std::env::temp_dir().join(format!("picacho-apart-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = crate::sys::temp_dir().join(format!("picacho-apart-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir)?;
     let file = dir.join("report.pdf");
     let written = b.attachment_to(a, &kept, part, &file)?;
     assert_eq!(written.size, TEST_PDF as u64);
-    assert_eq!(std::fs::read(&file)?, pdf(TEST_PDF));
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(crate::sys::fs::read(&file)?, pdf(TEST_PDF));
+    let _ = crate::sys::fs::remove_dir_all(&dir);
     assert_eq!(counts(), (raws_ahead, 2));
 
     // Opening it downloads it whole, its attachment from its source.

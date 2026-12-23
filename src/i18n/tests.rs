@@ -131,7 +131,7 @@ fn selects(language: &str) -> BTreeMap<String, Vec<Select>> {
 
 /// Every Rust file under `dir`.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    for entry in crate::sys::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         if path.is_dir() {
             sources(&path, out);
@@ -166,7 +166,7 @@ fn used() -> BTreeMap<String, PathBuf> {
     let mut used = BTreeMap::new();
     for file in files {
         // Comments (examples in documentation) aside.
-        let text: String = std::fs::read_to_string(&file)
+        let text: String = crate::sys::fs::read_to_string(&file)
             .unwrap()
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
@@ -184,7 +184,7 @@ fn used() -> BTreeMap<String, PathBuf> {
 fn every_file_in_locales_is_built_in() {
     for (code, files) in catalog::LANGUAGES {
         let mut listed: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
-        let mut on_disk: Vec<String> = std::fs::read_dir(root().join("locales").join(code))
+        let mut on_disk: Vec<String> = crate::sys::fs::read_dir(root().join("locales").join(code))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -227,7 +227,7 @@ fn calls() -> Vec<(String, BTreeSet<String>, String)> {
     sources(&root().join("src"), &mut files);
     let mut out = Vec::new();
     for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = crate::sys::fs::read_to_string(&file).unwrap();
         for (i, rest) in t_calls(&text) {
             let id = &rest[..rest.find('"').unwrap()];
             // The arguments after the id, split at the commas outside
@@ -680,7 +680,7 @@ fn the_platforms_list_the_languages_picacho_has() {
         .iter()
         .map(|(code, _)| (*code).to_owned())
         .collect();
-    let read = |path: &str| std::fs::read_to_string(root().join(path)).unwrap();
+    let read = |path: &str| crate::sys::fs::read_to_string(root().join(path)).unwrap();
     let between = |text: &str, start: &str, end: &str| -> String {
         let from = text.find(start).unwrap_or_else(|| panic!("no {start}")) + start.len();
         text[from..][..text[from..].find(end).unwrap()].to_owned()
@@ -756,7 +756,7 @@ fn android_and_windows_name_each_language_as_they_do() {
 #[test]
 fn every_locales_folder_is_a_language_picacho_has() {
     let ours: BTreeSet<String> = codes().into_iter().map(str::to_owned).collect();
-    let on_disk: BTreeSet<String> = std::fs::read_dir(root().join("locales"))
+    let on_disk: BTreeSet<String> = crate::sys::fs::read_dir(root().join("locales"))
         .unwrap()
         .flatten()
         .filter(|e| e.path().is_dir())
@@ -807,7 +807,7 @@ fn community_translations_say_how_much_is_done() {
 #[test]
 fn every_complete_language_has_the_platforms_own_words() {
     let read = |path: &str| {
-        std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+        crate::sys::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
     };
     let names = |text: &str, start: &str| -> BTreeSet<String> {
         text.split(start)

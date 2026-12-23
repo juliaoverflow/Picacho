@@ -1574,7 +1574,7 @@ pub(crate) mod tests {
               <table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
               <table:table-row><table:table-cell office:value-type="float" office:value="3.5"/></table:table-row>
             </table:table></office:spreadsheet></office:body></office:document-content>"#;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let sheets = ods(&zip_of(&[("content.xml", content)])).unwrap();
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         let t = &sheets[0].1;

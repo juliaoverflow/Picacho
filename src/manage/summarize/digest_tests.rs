@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 fn backend() -> (Arc<Backend>, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-digest-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-digest-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&p).unwrap());
     (Arc::new(Backend::new(store)), p)
 }
@@ -252,7 +252,7 @@ fn schedules_are_settings_or_the_digest_time() {
     store.set_preference(SCHEDULE_PREFERENCE, "{oops").unwrap();
     assert_eq!(schedules(store).len(), 1);
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn a_digest_is_due_only_on_its_days() {
         .unwrap();
     assert_eq!(schedules(store), vec![Schedule::at(7 * 60)]);
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -435,7 +435,7 @@ fn options_are_kept_by_inbox_and_shape_what_is_shown() {
     announce_with(store, &digest, &|_| said.set(said.get() + 1));
     assert_eq!(said.get(), 1);
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn a_digest_is_due_once_its_time_has_passed() {
     set_schedules(store, &[Schedule::at(minutes)]).unwrap();
     assert!(due(store, now).is_empty(), "Picacho wasn't running then");
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -610,7 +610,7 @@ fn the_digest_combines_kept_summaries_and_what_the_extractors_found() {
     );
     let _ = a;
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -677,7 +677,7 @@ fn without_a_model_or_time_the_digest_is_templates() {
     let digest = build_with(&b, &request(""), failing).unwrap();
     assert!(!digest.complete);
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -719,7 +719,7 @@ fn a_digest_of_encrypted_mail_stays_in_memory() {
     let found = kept(store);
     assert_eq!(found[0].digest, None);
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -744,7 +744,7 @@ fn a_digest_on_disk_is_read_back_as_display_text() {
     assert_eq!(back.overview, "Read this at now");
     assert!(!back.memory_only);
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -823,7 +823,7 @@ fn due_digests_are_built_claimed_and_announced_once() {
     forget(store).unwrap();
     assert!(kept(store).is_empty());
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -876,7 +876,7 @@ fn notifications_say_how_much_a_digest_of_encrypted_mail_holds() {
     assert_eq!(count, 5);
     assert_eq!(DigestId::from_action(&action), Some(digest.id()));
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -941,7 +941,7 @@ fn a_strangers_mail_cant_put_itself_under_needs_you() {
     // ...but never as the reader's to-do.
     assert!(digest.needs_you.iter().all(|i| i.link.id != phish.id));
     drop(b);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]

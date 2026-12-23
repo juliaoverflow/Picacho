@@ -183,7 +183,7 @@ const AVAILABILITY_KEPT: std::time::Duration = std::time::Duration::from_secs(10
 /// `AVAILABILITY_KEPT`, so drawing Settings stays cheap.
 pub fn availability() -> Availability {
     use std::sync::Mutex;
-    use std::time::Instant;
+    use web_time::Instant;
     static KNOWN: Mutex<Option<(Availability, Instant)>> = Mutex::new(None);
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((availability, at)) = known.as_ref()

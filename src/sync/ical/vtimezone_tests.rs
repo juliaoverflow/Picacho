@@ -67,7 +67,7 @@ fn counts_end_rules() {
     assert_eq!(utc_of(&z, "20210501T120000"), "20210501T010000");
     assert_eq!(utc_of(&z, "20220501T120000"), "20220501T020000");
     // A COUNT of billions is worked out only so far.
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let huge = zone(
         "BEGIN:DAYLIGHT\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:+1000\r\nTZOFFSETTO:+1100\r\nRRULE:FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=SU,MO,TU,WE,TH,FR,SA;COUNT=4000000000\r\nEND:DAYLIGHT\r\n",
     );

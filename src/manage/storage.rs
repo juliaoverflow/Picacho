@@ -67,7 +67,7 @@ pub fn usage(path: &Path, limit: usize, stop: &dyn Fn() -> bool) -> Usage {
         complete: true,
         ..Usage::default()
     };
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
+    let Ok(meta) = crate::sys::fs::symlink_metadata(path) else {
         return out;
     };
     if meta.is_file() {
@@ -81,7 +81,7 @@ pub fn usage(path: &Path, limit: usize, stop: &dyn Fn() -> bool) -> Usage {
     let mut seen = 0usize;
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -510,14 +510,15 @@ mod tests {
 
     #[test]
     fn folders_are_measured_without_following_links_and_within_bounds() {
-        let dir = std::env::temp_dir().join(format!("picacho-usage-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join("a/b")).unwrap();
-        std::fs::write(dir.join("one"), [0u8; 100]).unwrap();
-        std::fs::write(dir.join("a/two"), [0u8; 50]).unwrap();
-        std::fs::write(dir.join("a/b/three"), [0u8; 7]).unwrap();
-        let outside = std::env::temp_dir().join(format!("picacho-usage-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("big"), vec![0u8; 10_000]).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-usage-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(dir.join("a/b")).unwrap();
+        crate::sys::fs::write(dir.join("one"), [0u8; 100]).unwrap();
+        crate::sys::fs::write(dir.join("a/two"), [0u8; 50]).unwrap();
+        crate::sys::fs::write(dir.join("a/b/three"), [0u8; 7]).unwrap();
+        let outside =
+            crate::sys::temp_dir().join(format!("picacho-usage-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&outside).unwrap();
+        crate::sys::fs::write(outside.join("big"), vec![0u8; 10_000]).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
         let all = usage(&dir, MAX_ENTRIES, &|| false);
@@ -539,8 +540,8 @@ mod tests {
                 ..Usage::default()
             }
         );
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&outside).unwrap();
+        crate::sys::fs::remove_dir_all(&dir).unwrap();
+        crate::sys::fs::remove_dir_all(&outside).unwrap();
     }
 
     fn large(id: &str, account: &str, size: u64) -> LargeMessage {

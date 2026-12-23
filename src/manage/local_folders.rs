@@ -336,7 +336,7 @@ fn dir_key(dir: &Path) -> String {
 
 /// Whether `path` is a directory itself, not a link to one.
 fn real_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+    crate::sys::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
 /// Whether `folder` is a directory under `root` with no link on the way:
@@ -362,7 +362,7 @@ fn files(dir: &Path) -> Vec<Found> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (sub, in_new) in [("cur", false), ("new", true)] {
-        let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir.join(sub)) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -389,7 +389,7 @@ fn files(dir: &Path) -> Vec<Found> {
             let mtime = meta
                 .modified()
                 .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs() as i64);
             out.push(Found {
                 unique,
@@ -417,7 +417,7 @@ fn locate(dir: &Path, uniques: &[String]) -> HashMap<String, Found> {
 /// Reads at most `limit` bytes of the file at `path`; `whole` refuses a
 /// longer one rather than cutting it.
 fn read_file(path: &Path, limit: u64, whole: bool) -> Result<Vec<u8>> {
-    let file = std::fs::File::open(path)?;
+    let file = crate::sys::fs::File::open(path)?;
     let size = file.metadata()?.len();
     ensure!(
         !whole || size <= limit,
@@ -497,7 +497,7 @@ fn flags_of(name: &str) -> &str {
 /// (best effort: some file systems can't).
 fn sync_dir(dir: &Path) {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(dir) {
+    if let Ok(d) = crate::sys::fs::File::open(dir) {
         let _ = d.sync_all();
     }
     #[cfg(not(unix))]
@@ -550,11 +550,11 @@ pub fn sync_tool_tree(root: &Path) -> bool {
     let has_state = |dir: &Path| {
         SYNC_TOOL_FILES
             .iter()
-            .any(|f| std::fs::symlink_metadata(dir.join(f)).is_ok_and(|m| m.is_file()))
+            .any(|f| crate::sys::fs::symlink_metadata(dir.join(f)).is_ok_and(|m| m.is_file()))
     };
     let named_with_uid = |dir: &Path| {
         ["cur", "new"].iter().any(|sub| {
-            std::fs::read_dir(dir.join(sub)).is_ok_and(|entries| {
+            crate::sys::fs::read_dir(dir.join(sub)).is_ok_and(|entries| {
                 entries.flatten().take(SYNC_TOOL_LOOK).any(|e| {
                     let name = e.file_name().to_string_lossy().into_owned();
                     let unique = maildir::unique_part(&name);
@@ -567,7 +567,7 @@ pub fn sync_tool_tree(root: &Path) -> bool {
         return true;
     }
     // Maildir++'s folders are hidden directories beside the inbox's own.
-    let hidden_folders = std::fs::read_dir(root)
+    let hidden_folders = crate::sys::fs::read_dir(root)
         .map(|entries| {
             entries
                 .flatten()
@@ -621,16 +621,16 @@ pub fn tree_stamp(root: &Path) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let time = |path: &Path| {
-        std::fs::symlink_metadata(path)
+        crate::sys::fs::symlink_metadata(path)
             .ok()
             .filter(|m| m.is_dir())
             .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
             .map(|d| d.as_nanos())
     };
     // A folder's directories as any layout has them, by name.
     let inside = |dir: &Path| -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(dir) else {
             return Vec::new();
         };
         let mut out: Vec<PathBuf> = entries
@@ -691,7 +691,7 @@ fn deliver(dir: &Path, raw: &[u8], flags: &str, sync_cur: bool) -> Result<(Strin
     let cur = dir
         .join("cur")
         .join(format!("{unique}{}{flags}", maildir::INFO));
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -699,10 +699,10 @@ fn deliver(dir: &Path, raw: &[u8], flags: &str, sync_cur: bool) -> Result<(Strin
         let mut file = options.open(&tmp)?;
         file.write_all(raw)?;
         file.sync_all()?;
-        std::fs::rename(&tmp, &cur)
+        crate::sys::fs::rename(&tmp, &cur)
     })();
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::sys::fs::remove_file(&tmp);
         return Err(e).with_context(|| t!("local-folders-couldnt-write", path = dir.display()));
     }
     if sync_cur {
@@ -722,7 +722,7 @@ type Publish<'a> = &'a mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FileStamp {
     size: u64,
-    modified: Option<std::time::SystemTime>,
+    modified: Option<web_time::SystemTime>,
     #[cfg(unix)]
     inode: (u64, u64),
 }
@@ -730,7 +730,7 @@ pub(super) struct FileStamp {
 impl FileStamp {
     /// The file at `path` itself, never a link's target.
     pub(super) fn of(path: &Path) -> std::io::Result<Self> {
-        let meta = std::fs::symlink_metadata(path)?;
+        let meta = crate::sys::fs::symlink_metadata(path)?;
         Ok(Self {
             size: meta.len(),
             modified: meta.modified().ok(),
@@ -752,7 +752,7 @@ fn replace_file(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = dir
         .join("tmp")
         .join(format!(".strip-{}", uuid::Uuid::new_v4().simple()));
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -760,10 +760,10 @@ fn replace_file(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
         let mut file = options.open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::rename(&tmp, path)
+        crate::sys::fs::rename(&tmp, path)
     })();
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::sys::fs::remove_file(&tmp);
         return Err(e).with_context(|| t!("local-folders-couldnt-write", path = path.display()));
     }
     if let Some(parent) = path.parent() {
@@ -829,11 +829,11 @@ pub struct FeedImport {
 
 /// The index row for a file just written, with its row's `data`.
 fn row_for(unique: &str, path: &Path, date: i64, data: &str) -> Option<LocalIndexRow> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = crate::sys::fs::metadata(path).ok()?;
     let mtime = meta
         .modified()
         .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .ok()?
         .as_secs() as i64;
     Some(LocalIndexRow {
@@ -1024,9 +1024,10 @@ impl Backend {
                 .any(|c| matches!(c, std::path::Component::ParentDir)),
             t!("local-folders-location-not-absolute")
         );
-        let data = std::fs::canonicalize(&self.store.path).unwrap_or(self.store.path.clone());
+        let data =
+            crate::sys::fs::canonicalize(&self.store.path).unwrap_or(self.store.path.clone());
         let maildir = self.store.maildir_root();
-        let maildir = std::fs::canonicalize(maildir).unwrap_or(maildir.to_path_buf());
+        let maildir = crate::sys::fs::canonicalize(maildir).unwrap_or(maildir.to_path_buf());
         // Checked as typed before anything is made, and again once resolved.
         let overlaps = |p: &Path| {
             p.parent().is_none()
@@ -1040,7 +1041,7 @@ impl Backend {
                 .with_context(|| t!("local-folders-couldnt-write", path = path.display()))?;
         }
         ensure!(real_dir(path), t!("local-folders-location-not-a-folder"));
-        let chosen = std::fs::canonicalize(path)?;
+        let chosen = crate::sys::fs::canonicalize(path)?;
         ensure!(!overlaps(&chosen), t!("local-folders-location-overlaps"));
         // Its folders are offered for deleting: only a folder meant for
         // mail may be the tree (never a home folder's Documents).
@@ -1050,7 +1051,7 @@ impl Backend {
         );
         let marker = chosen.join(MARKER);
         if !marker.exists() {
-            std::fs::write(&marker, MARKER_TEXT)
+            crate::sys::fs::write(&marker, MARKER_TEXT)
                 .with_context(|| t!("local-folders-couldnt-write", path = chosen.display()))?;
         }
         self.store
@@ -1179,7 +1180,7 @@ impl Backend {
         let _held = self::tree();
         if tree.layout().is_flat() {
             let dir = tree.dir(&path);
-            match std::fs::symlink_metadata(&dir) {
+            match crate::sys::fs::symlink_metadata(&dir) {
                 Ok(m) if m.is_dir() => {}
                 Ok(_) => bail!(t!("local-folders-folder-exists", name = path.name())),
                 Err(_) => crate::manage::paths::create_private(&dir)
@@ -1190,7 +1191,7 @@ impl Backend {
         let mut dir = tree.root().to_path_buf();
         for part in path.parts() {
             dir.push(part);
-            match std::fs::symlink_metadata(&dir) {
+            match crate::sys::fs::symlink_metadata(&dir) {
                 Ok(m) if m.is_dir() => {}
                 Ok(_) => bail!(t!("local-folders-folder-exists", name = part.clone())),
                 Err(_) => {
@@ -1290,12 +1291,12 @@ impl Backend {
             ensure!(
                 moves
                     .iter()
-                    .all(|(_, new)| std::fs::symlink_metadata(new).is_err()),
+                    .all(|(_, new)| crate::sys::fs::symlink_metadata(new).is_err()),
                 t!("local-folders-folder-exists", name = to.name())
             );
         }
         for (old, new) in &moves {
-            std::fs::rename(old, new)
+            crate::sys::fs::rename(old, new)
                 .with_context(|| t!("local-folders-couldnt-write", path = old.display()))?;
             self.store
                 .move_local_index(&dir_key(old), &dir_key(new), std::path::MAIN_SEPARATOR)?;
@@ -1364,7 +1365,7 @@ impl Backend {
             ensure!(dir != tree.root(), t!("local-folders-trash-stays"));
             // `remove_dir_all` removes links themselves, never what they
             // point to.
-            std::fs::remove_dir_all(&dir)
+            crate::sys::fs::remove_dir_all(&dir)
                 .with_context(|| t!("local-folders-couldnt-delete", path = dir.display()))?;
             self.store
                 .forget_local_index(&dir_key(&dir), std::path::MAIN_SEPARATOR)?;
@@ -1769,7 +1770,7 @@ impl Backend {
             if to == f.path {
                 continue;
             }
-            std::fs::rename(&f.path, &to)
+            crate::sys::fs::rename(&f.path, &to)
                 .with_context(|| t!("local-folders-couldnt-write", path = f.path.display()))?;
             changed += 1;
         }
@@ -1785,7 +1786,7 @@ impl Backend {
         let _tree = tree();
         let mut gone = Vec::new();
         for (unique, f) in locate(&dir, uniques) {
-            match std::fs::remove_file(&f.path) {
+            match crate::sys::fs::remove_file(&f.path) {
                 Ok(()) => gone.push(unique),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => gone.push(unique),
                 Err(e) => {
@@ -1838,7 +1839,7 @@ impl Backend {
                         .join(format!("{moved}{}{flags}", maildir::INFO));
                     // Not the same name in the folder: the file itself moves.
                     let taken = !locate(&target, std::slice::from_ref(&moved)).is_empty();
-                    if !taken && std::fs::rename(&f.path, &dest).is_ok() {
+                    if !taken && crate::sys::fs::rename(&f.path, &dest).is_ok() {
                         sync_dir(&target.join("cur"));
                         carried.extend(
                             rows.remove(&unique)
@@ -1852,7 +1853,7 @@ impl Backend {
                 let (raw, zero) = self.local_read(&f.path, crate::manage::store::MAX_SOURCE)?;
                 self.local_deliver(&target, &raw, &flags, zero)?;
                 if !keep {
-                    std::fs::remove_file(&f.path)?;
+                    crate::sys::fs::remove_file(&f.path)?;
                 }
                 Ok(())
             })();
@@ -2201,7 +2202,7 @@ impl Backend {
                         }
                     } else if remove {
                         let _tree = tree();
-                        match std::fs::remove_file(&f.path) {
+                        match crate::sys::fs::remove_file(&f.path) {
                             Ok(()) => {
                                 outcome.removed.push(f.unique.clone());
                                 gone.push(f.unique);
@@ -2404,7 +2405,7 @@ impl Backend {
         cancel: &AtomicBool,
     ) -> Result<LocalOutcome> {
         let partial = path.with_extension(format!("{}.partial", uuid::Uuid::new_v4().simple()));
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = crate::sys::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -2413,7 +2414,7 @@ impl Backend {
         impl Drop for Partial<'_> {
             fn drop(&mut self) {
                 if !self.1 {
-                    let _ = std::fs::remove_file(self.0);
+                    let _ = crate::sys::fs::remove_file(self.0);
                 }
             }
         }
@@ -2421,7 +2422,7 @@ impl Backend {
         let mut out = std::io::BufWriter::new(file);
         let outcome = self.write_local_mbox(folder, &mut out, cancel)?;
         out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(&partial, path)?;
+        crate::sys::fs::rename(&partial, path)?;
         cleanup.1 = true;
         Ok(outcome)
     }
@@ -2466,7 +2467,7 @@ impl Backend {
 /// aside). Maildir's own directories, hidden ones, links and names that
 /// couldn't be made here are passed over.
 fn children(dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out: Vec<(String, PathBuf)> = entries
@@ -2494,7 +2495,7 @@ fn holds_only_mail(dir: &Path) -> bool {
     if dir.join(MARKER).is_file() {
         return true;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return false;
     };
     // A Maildir++ tree's root is its inbox: its own `cur`, `new` and `tmp`.
@@ -2517,7 +2518,7 @@ fn maildir_like(dir: &Path, depth: usize) -> bool {
     if depth == 0 {
         return false;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return false;
     };
     let mut any = false;

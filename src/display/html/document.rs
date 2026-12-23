@@ -17,7 +17,7 @@ use std::sync::{
 /// as so much mail has (its fallback font took some 70 ms to find).
 #[cfg_attr(test, allow(dead_code))]
 pub fn warm_up() {
-    let _ = std::thread::Builder::new()
+    let _ = crate::sys::thread::Builder::new()
         .name("picacho-fonts".into())
         .spawn(|| {
             let mut doc = EmailDocument::with_parts(
@@ -1055,15 +1055,15 @@ impl EmailDocument {
     /// Waits for inline or remote resources to finish loading, re-laying out
     /// as they arrive, up to `max_wait`.
     pub(super) fn wait_settled(&mut self, width: u32, max_wait: std::time::Duration) {
-        let deadline = std::time::Instant::now() + max_wait;
+        let deadline = web_time::Instant::now() + max_wait;
         loop {
             if self.changed.swap(false, Ordering::AcqRel) {
                 self.layout(width);
             }
-            if self.settled() || std::time::Instant::now() >= deadline {
+            if self.settled() || web_time::Instant::now() >= deadline {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::sys::thread::sleep(std::time::Duration::from_millis(20));
         }
         if self.changed.swap(false, Ordering::AcqRel) {
             self.layout(width);

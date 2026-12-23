@@ -191,7 +191,7 @@ struct Source {
 /// The sources in a settings folder's `sources/`.
 fn sources(config: &Path) -> HashMap<String, KeyFile> {
     let mut out = HashMap::new();
-    let Ok(entries) = std::fs::read_dir(config.join("sources")) else {
+    let Ok(entries) = crate::sys::fs::read_dir(config.join("sources")) else {
         return out;
     };
     for entry in entries.flatten().take(MAX_SOURCES) {
@@ -450,10 +450,10 @@ fn signature_of(
         return String::new();
     };
     let file = data.join("signatures").join(&uid);
-    std::fs::metadata(&file)
+    crate::sys::fs::metadata(&file)
         .ok()
         .filter(|m| m.is_file() && m.len() <= MAX_SIGNATURE)
-        .and_then(|_| std::fs::read(&file).ok())
+        .and_then(|_| crate::sys::fs::read(&file).ok())
         .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
         .unwrap_or_default()
 }
@@ -498,7 +498,7 @@ fn local_maildir(root: &Path, label: &str, out: &mut Vec<FoundMailbox>) {
             bytes: 0,
         });
     }
-    let Ok(entries) = std::fs::read_dir(root) else {
+    let Ok(entries) = crate::sys::fs::read_dir(root) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -549,7 +549,7 @@ fn walk_cache(
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -597,10 +597,10 @@ fn cache_files(dir: &Path) -> Vec<(String, PathBuf)> {
     const MAX_FILES: usize = 1_000_000;
     let mut files = Vec::new();
     let cur = dir.join("cur");
-    let Ok(entries) = std::fs::read_dir(&cur) else {
+    let Ok(entries) = crate::sys::fs::read_dir(&cur) else {
         return files;
     };
-    let push = |entry: std::fs::DirEntry, files: &mut Vec<(String, PathBuf)>| {
+    let push = |entry: crate::sys::fs::DirEntry, files: &mut Vec<(String, PathBuf)>| {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') || name.ends_with('~') || name.ends_with(".tmp") {
             return;
@@ -617,7 +617,7 @@ fn cache_files(dir: &Path) -> Vec<(String, PathBuf)> {
             continue;
         };
         if kind.is_dir() {
-            if let Ok(inner) = std::fs::read_dir(entry.path()) {
+            if let Ok(inner) = crate::sys::fs::read_dir(entry.path()) {
                 for e in inner.flatten() {
                     if files.len() >= MAX_FILES {
                         break;
@@ -697,13 +697,15 @@ pub(crate) fn read_cache_folder(
     let flags = db.map(|db| cache_flags(db, folder)).unwrap_or_default();
     let mut too_large = 0;
     for (name, path) in files {
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = crate::sys::fs::metadata(&path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         if size > limit as u64 {
             too_large += 1;
             add(None)?;
             continue;
         }
-        let Ok(raw) = std::fs::read(&path) else {
+        let Ok(raw) = crate::sys::fs::read(&path) else {
             add(None)?;
             continue;
         };
@@ -731,7 +733,7 @@ fn address_books(
 ) -> (Vec<FoundBook>, bool) {
     let mut books = Vec::new();
     let mut old = false;
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return (books, old);
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -813,7 +815,7 @@ fn calendars(
     display: &dyn Fn(&str) -> String,
     personal: &str,
 ) -> Vec<FoundCalendar> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -836,11 +838,11 @@ fn calendars(
 /// An iCalendar file as a calendar (or task list) named `name`, its items
 /// counted as it's read through; `None` where it has none.
 pub(super) fn calendar_file(path: &Path, name: &str, events: bool) -> Option<FoundCalendar> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = crate::sys::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 {
         return None;
     }
-    let mut file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut file = std::io::BufReader::new(crate::sys::fs::File::open(path).ok()?);
     let needle: &[u8] = if events {
         b"BEGIN:VEVENT"
     } else {
@@ -860,14 +862,14 @@ mod tests {
     use super::*;
 
     fn write(path: &Path, text: &str) -> Result<()> {
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(path, text)?;
+        crate::sys::fs::create_dir_all(path.parent().unwrap())?;
+        crate::sys::fs::write(path, text)?;
         Ok(())
     }
 
     #[test]
     fn an_evolution_setup_is_read() -> Result<()> {
-        let home = std::env::temp_dir().join(format!("picacho-evo-{}", uuid::Uuid::new_v4()));
+        let home = crate::sys::temp_dir().join(format!("picacho-evo-{}", uuid::Uuid::new_v4()));
         let config = home.join(".config/evolution");
         let data = home.join(".local/share/evolution");
         let cache = home.join(".cache/evolution");
@@ -909,11 +911,11 @@ mod tests {
             ".Receipts.2024_2E1/new",
             ".Receipts.2024_2E1/tmp",
         ] {
-            std::fs::create_dir_all(local.join(sub))?;
+            crate::sys::fs::create_dir_all(local.join(sub))?;
         }
-        std::fs::write(local.join("cur/1.a:2,S"), "Subject: in\n\nx\n")?;
-        std::fs::write(local.join(".Receipts/cur/2.b:2,"), "Subject: r\n\nx\n")?;
-        std::fs::write(
+        crate::sys::fs::write(local.join("cur/1.a:2,S"), "Subject: in\n\nx\n")?;
+        crate::sys::fs::write(local.join(".Receipts/cur/2.b:2,"), "Subject: r\n\nx\n")?;
+        crate::sys::fs::write(
             local.join(".Receipts.2024_2E1/new/3.c"),
             "Subject: r2\n\nx\n",
         )?;
@@ -936,7 +938,7 @@ mod tests {
         drop(db);
         // An address book and a calendar.
         let book = data.join("addressbook/book1/contacts.db");
-        std::fs::create_dir_all(book.parent().unwrap())?;
+        crate::sys::fs::create_dir_all(book.parent().unwrap())?;
         let db = rusqlite::Connection::open(&book)?;
         db.execute_batch(
             "CREATE TABLE folder_id (uid TEXT, vcard TEXT);
@@ -1026,7 +1028,7 @@ mod tests {
         // The settings folder chosen finds the same.
         let again = scan_dir(&config).expect("Evolution");
         assert_eq!(again.mailboxes.len(), found.mailboxes.len());
-        let _ = std::fs::remove_dir_all(home);
+        let _ = crate::sys::fs::remove_dir_all(home);
         Ok(())
     }
 

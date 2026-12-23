@@ -8,13 +8,28 @@
 #[global_allocator]
 static ALLOCATOR: sync::proxy::LimitedAllocator = sync::proxy::LimitedAllocator;
 
+// In the browser, reqwest's blocking client is synchronous XHRs and TLS is
+// the browser's (web/crates).
+#[cfg(target_family = "wasm")]
+extern crate picacho_web_http as reqwest;
+#[cfg(target_family = "wasm")]
+extern crate picacho_web_proxy as hyper_util;
+#[cfg(target_family = "wasm")]
+extern crate picacho_web_tls as native_tls;
+#[cfg(target_family = "wasm")]
+extern crate picacho_web_tracking_numbers as tracking_numbers;
+
 // First: `t!` (the interface's text) is for every module after it.
 #[macro_use]
 mod i18n;
 mod display;
 mod manage;
 mod sync;
+mod sys;
+#[cfg(target_family = "wasm")]
+mod web;
 
+#[cfg(not(target_family = "wasm"))]
 fn main() -> anyhow::Result<()> {
     // Started by the console shim (`picacho-cli`, `bin\picacho.exe`),
     // which waits for Picacho in a console or with pipes: joins its console
@@ -233,4 +248,11 @@ fn open(release: &mut dyn FnMut()) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// In a web page: GPUI's web platform, the page's own origin and storage
+/// (see `web`).
+#[cfg(target_family = "wasm")]
+fn main() {
+    web::page::start();
 }

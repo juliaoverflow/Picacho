@@ -17,7 +17,8 @@ use super::*;
 use crate::sync::mime::{MAX_LEAVES, inside, is_nested, mac, outer_part, tnef};
 use std::io::Write as _;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The section of files in the message's text. No service names a part so.
 const TEXT: &str = ":text";

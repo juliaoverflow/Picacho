@@ -3,7 +3,7 @@ use crate::manage::store::Store;
 use std::sync::Arc;
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-delegation-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-delegation-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(crate::manage::model::Secret {
         password: "secret".into(),
@@ -82,7 +82,7 @@ fn delegated_calendars_stay_their_owners() -> Result<()> {
     assert!(b.calendar_delegates().is_err());
     assert!(b.set_calendar_delegate("", Some(true)).is_err());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -155,6 +155,6 @@ fn delegates_organize_for_the_owner() -> Result<()> {
     };
     assert_eq!(sent_by(&odd), None);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

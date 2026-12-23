@@ -613,7 +613,7 @@ pub(super) struct PopupMenu {
     pub(super) key: u64,
     /// When the menu opened. A trackpad's two-finger click also sends small
     /// scroll events; those must not close the menu it just opened.
-    pub(super) opened: std::time::Instant,
+    pub(super) opened: web_time::Instant,
     /// The window it opened in, when not the main window (popped-out
     /// Settings draws its own menus).
     pub(super) window: Option<WindowId>,

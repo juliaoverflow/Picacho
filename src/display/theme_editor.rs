@@ -312,7 +312,7 @@ impl MailApp {
             }
             ThemeAction::OpenFolder => {
                 let dir = self.themes_dir();
-                let opened = std::fs::create_dir_all(&dir)
+                let opened = crate::sys::fs::create_dir_all(&dir)
                     .map_err(anyhow::Error::from)
                     .and_then(|()| open::that_detached(&dir).map_err(anyhow::Error::from));
                 if let Err(e) = opened {

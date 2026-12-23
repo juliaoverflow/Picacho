@@ -94,7 +94,7 @@ pub struct MailApp {
     pub(super) sidebar_anim: u64,
     /// The sidebar's width when its current animation started.
     pub(super) sidebar_from: f32,
-    pub(super) sidebar_since: Option<std::time::Instant>,
+    pub(super) sidebar_since: Option<web_time::Instant>,
     /// The width the sidebar was last laid out at.
     pub(super) sidebar_shown: Cell<f32>,
     /// The expanded sidebar's width, which the person can drag.
@@ -111,7 +111,7 @@ pub struct MailApp {
     pub(super) reader_collapsed: bool,
     pub(super) reader_anim: u64,
     pub(super) reader_from: f32,
-    pub(super) reader_since: Option<std::time::Instant>,
+    pub(super) reader_since: Option<web_time::Instant>,
     pub(super) reader_shown: Cell<f32>,
     /// Where the collapsed reader's preview was last laid out.
     pub(super) preview_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -167,7 +167,7 @@ pub struct MailApp {
     /// `open:<id>`, a message a `mid:` link named.
     pub(super) pending_link: Option<String>,
     /// The compact Desktop Widget window, when open (desktop only).
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     pub(super) widget_window: Option<AnyWindowHandle>,
     pub(super) modal: Option<Modal>,
     pub(super) dark: bool,
@@ -182,7 +182,7 @@ pub struct MailApp {
     pub(super) page: Page,
     /// Whether the window is frontmost; new mail is announced only when not.
     pub(super) active: bool,
-    pub(super) last_check: HashMap<String, std::time::Instant>,
+    pub(super) last_check: HashMap<String, web_time::Instant>,
     pub(super) account_issues: HashMap<String, HashMap<IssueSource, AccountIssue>>,
     /// Warnings dismissed in Settings, by account and source, with what
     /// they said: the same failure again stays hidden until that check
@@ -437,8 +437,8 @@ pub struct MailApp {
     /// When the open message and its details appeared. Their entrance
     /// animations run only just after, never again when the reader is
     /// rebuilt (as at the end of a pane animation).
-    pub(super) open_at: Option<std::time::Instant>,
-    pub(super) details_at: Option<std::time::Instant>,
+    pub(super) open_at: Option<web_time::Instant>,
+    pub(super) details_at: Option<web_time::Instant>,
     /// A place in the message to show once the reader opens, as a fraction
     /// of its height (from the collapsed reader's preview).
     pub(super) reveal: Option<f32>,
@@ -448,7 +448,7 @@ pub struct MailApp {
     /// when: that switch's knob slides (`switch_track`).
     pub(super) switch_id: Option<SharedString>,
     pub(super) switch_anim: u64,
-    pub(super) switch_at: Option<std::time::Instant>,
+    pub(super) switch_at: Option<web_time::Instant>,
     /// Whether the open message's details are expanded, and what was read
     /// from its original source.
     pub(super) details_open: bool,
@@ -482,7 +482,7 @@ pub struct MailApp {
     pub(super) scheduled_sending: HashSet<String>,
     /// Scheduled drafts that couldn't reach their server, and when to try
     /// them again.
-    pub(super) scheduled_retry: HashMap<String, std::time::Instant>,
+    pub(super) scheduled_retry: HashMap<String, web_time::Instant>,
     /// A mail merge being sent (kept in the database too), and the
     /// composer it came from while that's open.
     pub(super) merge_queue: Option<crate::manage::authoring::merge::Queue>,
@@ -507,7 +507,7 @@ pub struct MailApp {
     pub(super) follow_ups: HashMap<String, Vec<crate::manage::backend::FollowUp>>,
     /// Each account's mail as last looked through for those replies
     /// (`Backend::list_revision`), and when.
-    pub(super) follow_up_replies: HashMap<String, ((u64, u64), std::time::Instant)>,
+    pub(super) follow_up_replies: HashMap<String, ((u64, u64), web_time::Instant)>,
     /// Replies and reminders are being looked at now.
     pub(super) follow_ups_checking: bool,
     /// The list shows Waiting For: the open Sent's mail waited on.
@@ -515,7 +515,7 @@ pub struct MailApp {
     /// Accounts whose snoozed messages are being brought back now.
     pub(super) waking: HashSet<String>,
     /// When snoozed messages were last shared with other computers.
-    pub(super) snooze_shared: Option<std::time::Instant>,
+    pub(super) snooze_shared: Option<web_time::Instant>,
     /// A search of the whole mailbox on the server.
     pub(super) server_search: Option<later::ServerSearch>,
     /// The server's order for the open list, sorted by sender or
@@ -690,7 +690,7 @@ pub struct MailApp {
     /// Told when a directory's people changed (`watch_directories`).
     pub(super) directories_changed: futures::channel::mpsc::UnboundedSender<()>,
     /// When each account's drafts were last synced.
-    pub(super) draft_synced: HashMap<String, std::time::Instant>,
+    pub(super) draft_synced: HashMap<String, web_time::Instant>,
     /// The name in the new label dialog.
     pub(super) label_input: Entity<InputState>,
     /// The Redirect dialog, and redirects waiting out their Undo delay.
@@ -1050,7 +1050,7 @@ pub struct MailApp {
     pub(super) dav_calendars: dav_calendars::DavCalendarsUi,
     /// When invitations on CalDAV and CardDAV servers were last looked
     /// for (`dav_invitations_tick`).
-    pub(super) dav_invitations_asked: Option<std::time::Instant>,
+    pub(super) dav_invitations_asked: Option<web_time::Instant>,
     pub(super) tuta_ui: tuta_settings::TutaSettingsUi,
     pub(super) tuta_security: tuta_security::TutaSecurityUi,
     pub(super) tuta_templates: tuta_templates::TutaTemplatesUi,
@@ -1270,7 +1270,7 @@ pub struct MailApp {
     /// model to download).
     pub(super) pending_assist_settings: bool,
     /// When each service's aliases were last fetched.
-    pub(super) fwd_refreshed: HashMap<String, std::time::Instant>,
+    pub(super) fwd_refreshed: HashMap<String, web_time::Instant>,
     /// The alias ("service:alias") whose reverse aliases are shown, and
     /// each alias's as last fetched (or why they could not be), ready to
     /// list. The panel's search and new-contact fields.
@@ -1292,7 +1292,7 @@ pub struct MailApp {
     /// A tapped notification's message, opened once the mailbox listing
     /// with this `load_generation` has it (see `open_notified`): it may
     /// only just have arrived, not yet synced. Until the `Instant`.
-    pub(super) open_listed: Option<(u64, String, std::time::Instant)>,
+    pub(super) open_listed: Option<(u64, String, web_time::Instant)>,
     /// The window's tabs: mailboxes and searches kept open (`tabs.rs`).
     pub(super) tabs: tabs::Tabs,
 }

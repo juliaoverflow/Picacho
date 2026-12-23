@@ -17,7 +17,8 @@ use safe_email_bridge::mail::rules::InboxRule;
 use safe_email_bridge::mail::settings::{OutOfOffice, StoredInboxRule};
 use safe_email_bridge::mail::spam::model::SpamModel;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Training records read per class (spam, not spam).
 const TRAINING_PER_CLASS: usize = 1000;

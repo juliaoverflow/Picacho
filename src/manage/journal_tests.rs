@@ -6,7 +6,7 @@ use super::*;
 use std::sync::Mutex as M;
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-journal-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-journal-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -332,7 +332,7 @@ fn notebooks_on_this_computer_are_shared_between_computers() -> Result<()> {
     assert_eq!(titles(&a, Some(DEFAULT_LOCAL)), ["Ideas", "Shopping"]);
 
     // Changed on one, deleted and renamed on the other.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::sys::thread::sleep(std::time::Duration::from_millis(1100));
     b.edit_user_note(
         &diary.id,
         monday.uid(),
@@ -542,7 +542,7 @@ fn a_repeating_notes_entries_are_written_one_at_a_time() -> Result<()> {
         .is_err()
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -581,6 +581,6 @@ fn a_series_of_entries_gets_its_next_members() -> Result<()> {
     b.extend_journal_series(&nb)?;
     assert_eq!(b.user_notes(Some(DEFAULT_LOCAL)).len(), notes.len());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

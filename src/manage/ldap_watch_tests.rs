@@ -26,7 +26,7 @@ struct Setup {
 
 impl Setup {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("picacho-ldapw-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-ldapw-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path).unwrap()));
         b.set_test_secret(Secret {
             password: "secret".into(),
@@ -63,7 +63,7 @@ impl Setup {
 impl Drop for Setup {
     fn drop(&mut self) {
         self.b.stop_all_watching();
-        let _ = std::fs::remove_dir_all(&self.path);
+        let _ = crate::sys::fs::remove_dir_all(&self.path);
     }
 }
 
@@ -71,7 +71,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
     let waited = Instant::now();
     while !done() {
         assert!(waited.elapsed() < Duration::from_secs(30), "{what}");
-        std::thread::sleep(Duration::from_millis(5));
+        crate::sys::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -122,7 +122,7 @@ fn a_change_in_the_directory_reaches_the_address_book() {
         f.seen().unbinds > unbinds || f.seen().abandons > 0
     });
     f.edit(|people| people.clear());
-    std::thread::sleep(Duration::from_millis(100));
+    crate::sys::thread::sleep(Duration::from_millis(100));
     assert_eq!(s.names(), ["Bo Ek", "Local"]);
 }
 
@@ -138,7 +138,7 @@ fn a_disconnected_directory_leaves_no_one_behind() {
     until("goodbye", || f.seen().abandons == 1);
     s.watch();
     assert!(s.b.directory_watches().is_empty());
-    std::thread::sleep(Duration::from_millis(50));
+    crate::sys::thread::sleep(Duration::from_millis(50));
     assert!(s.b.contacts().is_empty());
     assert!(s.b.contacts_server().is_none());
 }
@@ -218,7 +218,7 @@ fn a_refused_sign_in_isnt_tried_again_until_it_works() {
     until("given up", || s.ended() == Some(Ended::Refused));
     let binds = f.seen().binds.len();
     s.watch();
-    std::thread::sleep(Duration::from_millis(300));
+    crate::sys::thread::sleep(Duration::from_millis(300));
     assert_eq!(f.seen().binds.len(), binds);
     // Read again: worth listening to again.
     let reader = ldap::Login {

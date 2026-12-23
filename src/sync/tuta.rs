@@ -504,14 +504,14 @@ impl Login {
     /// can't reach included. Declined there, the sign-in ends.
     pub fn wait_for_approval(&mut self, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
         use std::sync::atomic::Ordering;
-        let deadline = std::time::Instant::now() + APPROVAL_WAIT;
+        let deadline = web_time::Instant::now() + APPROVAL_WAIT;
         let mut failures = 0;
         loop {
             ensure!(
                 !cancel.load(Ordering::Relaxed),
                 t!("sync-fido-sign-in-cancelled")
             );
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = deadline.saturating_duration_since(web_time::Instant::now());
             ensure!(!left.is_zero(), t!("sync-tuta-not-approved-in-time"));
             let pending = self
                 .pending
@@ -540,7 +540,7 @@ impl Login {
                 }
                 Some(Ok(Ok(true))) => {
                     // Answered at once: not more than once a second.
-                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    crate::sys::thread::sleep(std::time::Duration::from_secs(1));
                 }
                 Some(Ok(Err(e))) if matches!(e.status(), Some(401 | 403 | 404 | 410)) => {
                     // Declined on the other device, or the session ended:
@@ -553,7 +553,7 @@ impl Login {
                     if failures > 10 {
                         return Err(explain(e));
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    crate::sys::thread::sleep(std::time::Duration::from_secs(2));
                 }
             }
         }

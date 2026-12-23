@@ -482,7 +482,7 @@ fn on_thread<T: Send + 'static>(
     let own = session.clone();
     let tx = Arc::new(Mutex::new(Some(tx)));
     let sender = tx.clone();
-    let started = std::thread::Builder::new()
+    let started = crate::sys::thread::Builder::new()
         .name("security-key".into())
         .spawn(move || {
             let result = work(own);
@@ -676,7 +676,7 @@ mod tests {
     fn work_on_its_own_thread_answers_and_can_be_stopped() {
         let (session, answer) = on_thread(|s| {
             while !s.cancel.load(Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                crate::sys::thread::sleep(std::time::Duration::from_millis(5));
             }
             Ok(7)
         });

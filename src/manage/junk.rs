@@ -697,11 +697,11 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             drop(self.1.take());
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = crate::sys::fs::remove_dir_all(&self.0);
         }
     }
     fn backend() -> Temp {
-        let dir = std::env::temp_dir().join(format!("picacho-junk-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-junk-{}", uuid::Uuid::new_v4()));
         let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Store::open_with_keys(&dir, keys).unwrap();
         Temp(dir, Some(Backend::new(std::sync::Arc::new(store))))

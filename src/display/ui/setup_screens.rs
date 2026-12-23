@@ -330,7 +330,11 @@ impl MailApp {
                     matches!(
                         self.provider,
                         Provider::Imap | Provider::Pop3 | Provider::Ews
-                    ) && !cfg!(any(target_os = "android", target_os = "ios")),
+                    ) && !cfg!(any(
+                        target_os = "android",
+                        target_os = "ios",
+                        target_family = "wasm"
+                    )),
                     |d| {
                         d.child(self.switch_setting(
                             t!("ui-sign-in-with-kerberos"),
@@ -380,7 +384,11 @@ impl MailApp {
                         )
                         .child(self.signing_key_row(false, cx))
                 });
-            if !cfg!(any(target_os = "android", target_os = "ios")) {
+            if !cfg!(any(
+                target_os = "android",
+                target_os = "ios",
+                target_family = "wasm"
+            )) {
                 content = content.child(self.switch_setting(
                     t!("ui-sign-in-with-kerberos"),
                     t!("ui-for-organizations-whose-mail-servers-use"),

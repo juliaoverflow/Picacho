@@ -182,7 +182,7 @@ fn found_mail_imports_into_local_folders(cx: &mut TestAppContext) {
     use crate::manage::backend::local_folders::FolderPath;
     let (view, cx, store) = two_accounts(cx);
     let mbox = store.path.join("Archive.mbox");
-    std::fs::write(
+    crate::sys::fs::write(
         &mbox,
         "From a@x Mon Jan  1 00:00:00 2024\nFrom: a@x\nSubject: Old\nMessage-ID: <old@x>\n\nkept\n",
     )
@@ -251,7 +251,7 @@ fn found_mail_imports_into_local_folders(cx: &mut TestAppContext) {
 #[gpui::test]
 fn profiles_are_made_and_removed_from_settings(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
-    let dir = std::env::temp_dir().join(format!("picacho-ui-profiles-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-ui-profiles-{}", uuid::Uuid::new_v4()));
     let registry = Registry::load_from(
         &dir.join("profiles.json"),
         store.path.clone(),
@@ -289,7 +289,7 @@ fn profiles_are_made_and_removed_from_settings(cx: &mut TestAppContext) {
         assert_eq!(this.migration_profiles_for_test().len(), 1)
     });
     assert!(!work.path.exists());
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 /// Sync Settings Through is a dropdown of the accounts: a long address is

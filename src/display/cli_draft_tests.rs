@@ -159,12 +159,12 @@ fn drafts_texts_are_asked_for_where_theyre_printed() {
 
 #[test]
 fn a_drafts_text_and_files_are_read_here() {
-    let dir = std::env::temp_dir().join(format!("picacho-cli-draft-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-cli-draft-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let text = dir.join("reply.txt");
-    std::fs::write(&text, "Line one\nLine two").unwrap();
+    crate::sys::fs::write(&text, "Line one\nLine two").unwrap();
     let file = dir.join("notes.pdf");
-    std::fs::write(&file, b"%PDF").unwrap();
+    crate::sys::fs::write(&file, b"%PDF").unwrap();
     let source = Source::File(text.clone());
     let update = complete(
         Request::DraftUpdate(DraftUpdate {
@@ -191,7 +191,7 @@ fn a_drafts_text_and_files_are_read_here() {
     );
     assert_eq!(created.unwrap_err().code, "not_a_file");
     // A draft's text may hold its quote: longer than a new message's.
-    std::fs::write(&text, "x".repeat(automation::MAX_BODY + 1)).unwrap();
+    crate::sys::fs::write(&text, "x".repeat(automation::MAX_BODY + 1)).unwrap();
     let long = complete(
         Request::DraftUpdate(DraftUpdate {
             id: "d1".into(),
@@ -207,7 +207,7 @@ fn a_drafts_text_and_files_are_read_here() {
         true,
     );
     assert_eq!(too_long.unwrap_err().code, "body_too_long");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]

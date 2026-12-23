@@ -66,7 +66,7 @@ pub struct Gguf {
 impl Gguf {
     /// The GGUF file at `path`, and its header.
     pub fn open(path: &Path) -> Result<(Gguf, gguf_file::Content)> {
-        let file = std::fs::File::open(path)?;
+        let file = crate::sys::fs::File::open(path)?;
         let len = usize::try_from(file.metadata()?.len())
             .map_err(|_| candle_core::Error::Msg("the model is too large".into()))?;
         Self::open_part(&file, 0, len)
@@ -75,7 +75,7 @@ impl Gguf {
     /// The `len` bytes of `file` from `start`, a GGUF file of their own
     /// (its offsets and alignment count from their start), and its header.
     pub fn open_part(
-        file: &std::fs::File,
+        file: &crate::sys::fs::File,
         start: usize,
         len: usize,
     ) -> Result<(Gguf, gguf_file::Content)> {
@@ -442,10 +442,10 @@ mod tests {
         let q8 = QTensor::quantize(&matrix, GgmlDType::Q8_0)?;
         let q4k = QTensor::quantize(&matrix, GgmlDType::Q4K)?;
         let bias = QTensor::quantize(&Tensor::arange(0f32, 64., &device)?, GgmlDType::F32)?;
-        let dir = std::env::temp_dir().join(format!("picacho-mapped-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-mapped-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let path = dir.join("model.gguf");
-        let mut file = std::fs::File::create(&path)?;
+        let mut file = crate::sys::fs::File::create(&path)?;
         gguf_file::write(
             &mut file,
             &[],
@@ -454,7 +454,7 @@ mod tests {
         drop(file);
 
         let (mut gguf, content) = Gguf::open(&path)?;
-        let mut read = std::io::BufReader::new(std::fs::File::open(&path)?);
+        let mut read = std::io::BufReader::new(crate::sys::fs::File::open(&path)?);
         let x = Tensor::from_vec(
             (0..3 * 256)
                 .map(|i| (i % 7) as f32 - 3.)
@@ -494,7 +494,7 @@ mod tests {
         let all = gguf.all(&content, &device)?;
         drop(gguf);
         assert_eq!(all.len(), 3);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         assert_eq!(all["q8"].dequantize(&device)?.dims(), [64, 256]);
         Ok(())
     }
@@ -509,15 +509,15 @@ mod tests {
         let mut gguf_bytes = std::io::Cursor::new(Vec::new());
         gguf_file::write(&mut gguf_bytes, &[], &[("t", &q)])?;
         let gguf_bytes = gguf_bytes.into_inner();
-        let dir = std::env::temp_dir().join(format!("picacho-mapped-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-mapped-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let path = dir.join("package");
         // Three bytes before it: its f32s are off their alignment.
         let mut package = b"abc".to_vec();
         package.extend_from_slice(&gguf_bytes);
         package.extend_from_slice(b"after");
-        std::fs::write(&path, &package)?;
-        let file = std::fs::File::open(&path)?;
+        crate::sys::fs::write(&path, &package)?;
+        let file = crate::sys::fs::File::open(&path)?;
         let (mut gguf, content) = Gguf::open_part(&file, 3, gguf_bytes.len())?;
         let read = gguf.tensor(&content, "t", &device)?;
         assert_eq!(
@@ -528,7 +528,7 @@ mod tests {
             Gguf::open_part(&file, 3, package.len()).is_err(),
             "past the end"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

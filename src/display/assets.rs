@@ -359,14 +359,22 @@ impl AssetSource for Assets {
         if let Some(svg) = BundleIcons.load(path)? {
             return Ok(Some(svg));
         }
-        gpui_component_assets::Assets.load(path)
+        #[cfg(not(target_family = "wasm"))]
+        return gpui_component_assets::Assets.load(path);
+        #[cfg(target_family = "wasm")]
+        return Ok(web_icon(path).map(Cow::Borrowed));
     }
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        let mut paths = BundleIcons.list(path)?;
-        paths.extend(ExtraIcons.list(path)?);
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
+        #[cfg(target_family = "wasm")]
+        return Ok(Vec::new());
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let mut paths = BundleIcons.list(path)?;
+            paths.extend(ExtraIcons.list(path)?);
+            paths.sort();
+            paths.dedup();
+            Ok(paths)
+        }
     }
 }
 
@@ -598,6 +606,10 @@ gpui_component_assets::icon_assets!(
     ]
 );
 
+// The icons, built in for the browser (see build.rs).
+#[cfg(target_family = "wasm")]
+include!(concat!(env!("OUT_DIR"), "/web_icons.rs"));
+
 /// Full-color marks drawn with `img`: the Picacho and Pinal logos and tiles for
 /// each mail service in the provider list.
 fn brand(name: &str) -> Option<&'static [u8]> {
@@ -753,7 +765,7 @@ mod tests {
     ];
 
     fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        for entry in crate::sys::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 sources(&path, out);
@@ -805,11 +817,11 @@ mod tests {
         let texts = files
             .into_iter()
             .map(|f| {
-                let text = std::fs::read_to_string(&f).unwrap();
+                let text = crate::sys::fs::read_to_string(&f).unwrap();
                 (f, text)
             })
             .chain(manage.into_iter().flat_map(|f| {
-                let text = std::fs::read_to_string(&f).unwrap();
+                let text = crate::sys::fs::read_to_string(&f).unwrap();
                 text.split("fn icon(")
                     .skip(1)
                     .map(|body| body.split("\n    }\n").next().unwrap_or(body).to_owned())

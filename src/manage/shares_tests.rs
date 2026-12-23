@@ -10,15 +10,15 @@ struct Dirs {
 
 impl Drop for Dirs {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = crate::sys::fs::remove_dir_all(&self.root);
     }
 }
 
 fn dirs() -> Dirs {
-    let root = std::env::temp_dir().join(format!("picacho-shares-{}", uuid::Uuid::new_v4()));
+    let root = crate::sys::temp_dir().join(format!("picacho-shares-{}", uuid::Uuid::new_v4()));
     let inbox = root.join("group").join(INBOX);
     let dest = root.join("cache").join(SHARED_DIR);
-    std::fs::create_dir_all(&inbox).unwrap();
+    crate::sys::fs::create_dir_all(&inbox).unwrap();
     Dirs { root, inbox, dest }
 }
 
@@ -26,12 +26,12 @@ fn dirs() -> Dirs {
 /// then the manifest (`None`: not written yet).
 fn share(inbox: &Path, files: &[(&str, &[u8])], manifest: Option<serde_json::Value>) -> PathBuf {
     let folder = inbox.join(uuid::Uuid::new_v4().to_string().to_uppercase());
-    std::fs::create_dir_all(&folder).unwrap();
+    crate::sys::fs::create_dir_all(&folder).unwrap();
     for (name, bytes) in files {
-        std::fs::write(folder.join(name), bytes).unwrap();
+        crate::sys::fs::write(folder.join(name), bytes).unwrap();
     }
     if let Some(manifest) = manifest {
-        std::fs::write(folder.join(MANIFEST), manifest.to_string()).unwrap();
+        crate::sys::fs::write(folder.join(MANIFEST), manifest.to_string()).unwrap();
     }
     folder
 }
@@ -86,7 +86,7 @@ fn a_finished_share_becomes_a_message_with_its_files() {
         .zip([("photo.jpg", &b"jpeg"[..]), ("notes.txt", &b"hello"[..])])
     {
         assert_eq!(file.file_name().unwrap(), name);
-        assert_eq!(std::fs::read(file).unwrap(), bytes);
+        assert_eq!(crate::sys::fs::read(file).unwrap(), bytes);
         // Each in a folder of its own, under the destination: what a draft
         // adopts.
         assert_eq!(file.parent().unwrap().parent().unwrap(), d.dest);
@@ -114,7 +114,7 @@ fn a_share_being_written_waits_and_an_abandoned_one_goes() {
 fn names_are_names_never_paths_links_or_other_files() {
     let d = dirs();
     let secret = d.root.join("secret.txt");
-    std::fs::write(&secret, b"private").unwrap();
+    crate::sys::fs::write(&secret, b"private").unwrap();
     let folder = share(
         &d.inbox,
         &[("ok.txt", b"ok")],
@@ -137,12 +137,12 @@ fn names_are_names_never_paths_links_or_other_files() {
             ],
         })),
     );
-    std::fs::write(folder.join(".hidden"), b"h").unwrap();
-    std::fs::create_dir(folder.join("folder")).unwrap();
+    crate::sys::fs::write(folder.join(".hidden"), b"h").unwrap();
+    crate::sys::fs::create_dir(folder.join("folder")).unwrap();
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&secret, folder.join("link.txt")).unwrap();
-        std::fs::hard_link(&secret, folder.join("hard.txt")).unwrap();
+        crate::sys::fs::hard_link(&secret, folder.join("hard.txt")).unwrap();
     }
     let shares = collect_from(&d.inbox, &d.dest, SystemTime::now());
     assert_eq!(shares.len(), 1);
@@ -153,7 +153,7 @@ fn names_are_names_never_paths_links_or_other_files() {
         .collect();
     assert_eq!(names, ["ok.txt"]);
     // What lay outside the share is untouched.
-    assert_eq!(std::fs::read(&secret).unwrap(), b"private");
+    assert_eq!(crate::sys::fs::read(&secret).unwrap(), b"private");
     assert!(!folder.exists());
 }
 
@@ -163,9 +163,9 @@ fn a_linked_share_folder_or_manifest_is_not_followed() {
     let d = dirs();
     // A share folder that is a link to somewhere else.
     let elsewhere = d.root.join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    std::fs::write(elsewhere.join("a.txt"), b"a").unwrap();
-    std::fs::write(
+    crate::sys::fs::create_dir_all(&elsewhere).unwrap();
+    crate::sys::fs::write(elsewhere.join("a.txt"), b"a").unwrap();
+    crate::sys::fs::write(
         elsewhere.join(MANIFEST),
         serde_json::json!({"files": ["a.txt"]}).to_string(),
     )
@@ -203,7 +203,7 @@ fn sizes_and_counts_are_bounded() {
         &[("small.txt", b"s")],
         Some(serde_json::json!({"files": ["big.bin", "small.txt"]})),
     );
-    std::fs::File::create(folder.join("big.bin"))
+    crate::sys::fs::File::create(folder.join("big.bin"))
         .unwrap()
         .set_len(MAX_FILE + 1)
         .unwrap();
@@ -217,7 +217,7 @@ fn sizes_and_counts_are_bounded() {
 
     // A manifest over its limit isn't read; the share goes.
     let folder = share(&d.inbox, &[], None);
-    std::fs::File::create(folder.join(MANIFEST))
+    crate::sys::fs::File::create(folder.join(MANIFEST))
         .unwrap()
         .set_len(MAX_MANIFEST + 1)
         .unwrap();
@@ -235,7 +235,7 @@ fn shares_come_oldest_first_a_few_at_a_time() {
             Some(serde_json::json!({"subject": format!("share {n:02}")})),
         );
         // Creation times apart, on file systems that keep them coarsely.
-        std::thread::sleep(Duration::from_millis(15));
+        crate::sys::thread::sleep(Duration::from_millis(15));
     }
     let first = collect_from(&d.inbox, &d.dest, SystemTime::now());
     assert_eq!(first.len(), MAX_SHARES);
@@ -257,12 +257,12 @@ fn bad_and_empty_shares_go_without_a_message() {
     let d = dirs();
     let empty = share(&d.inbox, &[], Some(serde_json::json!({})));
     let garbage = share(&d.inbox, &[], None);
-    std::fs::write(garbage.join(MANIFEST), b"{not json").unwrap();
+    crate::sys::fs::write(garbage.join(MANIFEST), b"{not json").unwrap();
     let wrong = share(&d.inbox, &[], Some(serde_json::json!({"files": "a.txt"})));
     // Not a share's folder (not named by a UUID): left alone.
     let other = d.inbox.join("not-a-share");
-    std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(other.join(MANIFEST), b"{}").unwrap();
+    crate::sys::fs::create_dir_all(&other).unwrap();
+    crate::sys::fs::write(other.join(MANIFEST), b"{}").unwrap();
     assert!(collect_from(&d.inbox, &d.dest, SystemTime::now()).is_empty());
     assert!(!empty.exists() && !garbage.exists() && !wrong.exists());
     assert!(other.exists());
@@ -295,8 +295,8 @@ fn taken_files_no_draft_adopted_go_after_a_week() {
     assert!(file.is_file());
     // An adopted file's folder is left empty, and goes at once.
     let adopted = d.dest.join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&adopted).unwrap();
-    std::fs::write(d.dest.join("stray"), b"x").unwrap();
+    crate::sys::fs::create_dir_all(&adopted).unwrap();
+    crate::sys::fs::write(d.dest.join("stray"), b"x").unwrap();
     collect_from(&d.inbox, &d.dest, SystemTime::now());
     assert!(!adopted.exists());
     assert!(!d.dest.join("stray").exists());
@@ -309,7 +309,7 @@ fn taken_files_no_draft_adopted_go_after_a_week() {
 fn the_cache_holds_shared_files_and_nothing_else() {
     let d = dirs();
     let data = d.root.join("data");
-    std::fs::create_dir_all(dest_for(&data)).unwrap();
+    crate::sys::fs::create_dir_all(dest_for(&data)).unwrap();
     assert!(holds(&data, &dest_for(&data)));
     assert!(!holds(&data, &data));
     assert!(!holds(&data, &d.root.join("picked")));

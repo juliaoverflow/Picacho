@@ -337,7 +337,7 @@ struct ChannelReader {
 impl ChannelReader {
     fn start(mut upload: crate::manage::cloud::Upload) -> Self {
         let (tx, rx) = tokio::sync::mpsc::channel(PIECES_AHEAD);
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("proton-drive-read".into())
             .spawn(move || {
                 loop {

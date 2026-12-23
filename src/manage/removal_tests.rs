@@ -252,10 +252,10 @@ fn a_listing_by_parts_is_found_by_names_of_one() -> Result<()> {
 fn a_saved_copy_is_checked() -> Result<()> {
     let pop = Pop::new();
     let path = pop.dir.join("saved");
-    std::fs::write(&path, b"first")?;
+    crate::sys::fs::write(&path, b"first")?;
     let holds = crate::sync::mime::removal::hash(b"first");
     on_disk(&path, &holds)?;
-    std::fs::write(&path, b"firs")?;
+    crate::sys::fs::write(&path, b"firs")?;
     assert!(on_disk(&path, &holds).is_err());
     Ok(())
 }
@@ -366,8 +366,8 @@ fn whatever_isnt_chosen_is_kept() -> Result<()> {
                     assert_eq!(whole(&next.1), left, "{}", said(&what));
                     if detach {
                         for (path, &i) in result.saved.iter().zip(&chosen) {
-                            let bytes = std::fs::read(path)?;
-                            std::fs::remove_file(path)?;
+                            let bytes = crate::sys::fs::read(path)?;
+                            crate::sys::fs::remove_file(path)?;
                             assert!(
                                 bytes == files[i].1 || files[i].0.name == "winmail.dat",
                                 "{}",
@@ -398,8 +398,8 @@ fn whatever_isnt_chosen_is_kept() -> Result<()> {
                                     && count(files) == count(&now.1))
                     };
                     assert!(!chosen.iter().all(clear), "{e}: {}", said(&what));
-                    for file in std::fs::read_dir(&out)? {
-                        std::fs::remove_file(file?.path())?;
+                    for file in crate::sys::fs::read_dir(&out)? {
+                        crate::sys::fs::remove_file(file?.path())?;
                     }
                 }
             }

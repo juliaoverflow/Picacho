@@ -52,13 +52,13 @@ fn listed(name: &str, mime: &str, size: usize, part: usize) -> Attachment {
 /// encrypted end to end. The store, its folder and a folder to save in.
 fn mail_store() -> (Store, PathBuf, PathBuf) {
     let id = uuid::Uuid::new_v4();
-    let dir = std::env::temp_dir().join(format!("picacho-attachments-{id}"));
+    let dir = crate::sys::temp_dir().join(format!("picacho-attachments-{id}"));
     let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let store =
         crate::manage::automation::letting_programs(Store::open_with_keys(&dir, keys).unwrap());
-    let out = std::env::temp_dir().join(format!("picacho-saved-{id}"));
-    std::fs::create_dir_all(&out).unwrap();
-    let out = std::fs::canonicalize(&out).unwrap();
+    let out = crate::sys::temp_dir().join(format!("picacho-saved-{id}"));
+    crate::sys::fs::create_dir_all(&out).unwrap();
+    let out = crate::sys::fs::canonicalize(&out).unwrap();
     let mut work = Account::new(Provider::Imap);
     work.email = "ana@work.example".into();
     store.save_account(&work).unwrap();
@@ -143,8 +143,8 @@ fn attachments_are_listed_with_whether_they_can_be_saved() {
     assert_eq!(status("pgp"), AttachmentStatus::KeptInMemory);
     assert_eq!(failed(list("nothing")).0, Failure::NoSuchMessage);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&out);
 }
 
 #[test]
@@ -157,7 +157,10 @@ fn attachments_are_saved_from_the_source_where_allowed() {
         panic!("saved");
     };
     assert_eq!(first.path, out.join("invoice.pdf").display().to_string());
-    assert_eq!(std::fs::read(out.join("invoice.pdf")).unwrap(), b"%PDF-1.4");
+    assert_eq!(
+        crate::sys::fs::read(out.join("invoice.pdf")).unwrap(),
+        b"%PDF-1.4"
+    );
     assert_eq!((first.size, first.replaced), (8, false));
     assert_eq!(first.sha256.len(), 64);
     assert_eq!(
@@ -178,7 +181,10 @@ fn attachments_are_saved_from_the_source_where_allowed() {
     assert!(out.join("bashrc").is_file());
     // As a file named.
     saved(&save("m1", 1, &out.join("copy.pdf"))).unwrap();
-    assert_eq!(std::fs::read(out.join("copy.pdf")).unwrap(), b"%PDF-1.4");
+    assert_eq!(
+        crate::sys::fs::read(out.join("copy.pdf")).unwrap(),
+        b"%PDF-1.4"
+    );
     // Within the size asked.
     let (error, _) = failed(saved(&AttachmentSaveRequest {
         max_bytes: Some(4),
@@ -205,7 +211,7 @@ fn attachments_are_saved_from_the_source_where_allowed() {
     );
     // Paths programs may not use.
     let hidden = out.join(".config/autostart");
-    std::fs::create_dir_all(&hidden).unwrap();
+    crate::sys::fs::create_dir_all(&hidden).unwrap();
     let (error, detail) = failed(saved(&save("m1", 1, &hidden.join("x.desktop"))));
     assert_eq!(error, Failure::PathRefused);
     assert!(detail.starts_with("hidden: "), "{detail}");
@@ -215,7 +221,7 @@ fn attachments_are_saved_from_the_source_where_allowed() {
     #[cfg(unix)]
     {
         let target = out.join("target.txt");
-        std::fs::write(&target, b"keep").unwrap();
+        crate::sys::fs::write(&target, b"keep").unwrap();
         let link = out.join("link.pdf");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let (error, detail) = failed(saved(&AttachmentSaveRequest {
@@ -224,11 +230,11 @@ fn attachments_are_saved_from_the_source_where_allowed() {
         }));
         assert_eq!(error, Failure::PathRefused);
         assert!(detail.starts_with("symlink: "), "{detail}");
-        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert_eq!(crate::sys::fs::read(&target).unwrap(), b"keep");
     }
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&out);
 }
 
 #[test]
@@ -245,10 +251,10 @@ fn a_source_that_changed_since_it_was_listed_saves_nothing() {
     let gate = Gate::load(&store, Client::Cli);
     let reply = attachment_save(&store, &gate, &save("m1", 1, &out));
     assert_eq!(failed(reply).0, Failure::NoSuchAttachment);
-    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    assert_eq!(crate::sys::fs::read_dir(&out).unwrap().count(), 0);
     drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&out);
 }
 
 #[test]
@@ -282,7 +288,11 @@ fn programs_ask_within_their_tier_and_dry_runs_save_nothing() {
         )
     };
     assert!(matches!(dry(save("m1", 1, &out)), Reply::DryRun { .. }));
-    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing saved");
+    assert_eq!(
+        crate::sys::fs::read_dir(&out).unwrap().count(),
+        0,
+        "nothing saved"
+    );
     assert!(matches!(
         dry(save("m1", 1, &out.join(".hidden.pdf"))),
         Reply::Failed {
@@ -310,8 +320,8 @@ fn programs_ask_within_their_tier_and_dry_runs_save_nothing() {
     assert_eq!(log[0].status, "ok");
     assert!(log[0].account.is_empty());
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&out);
 }
 
 #[test]
@@ -376,7 +386,7 @@ fn saving_requests_keep_to_their_limits() {
 fn new_messages_from_programs_attach_only_what_the_rules_allow() {
     let (store, dir, out) = mail_store();
     let file = out.join("report.pdf");
-    std::fs::write(&file, b"%PDF-1.4").unwrap();
+    crate::sys::fs::write(&file, b"%PDF-1.4").unwrap();
     let compose = |paths: Vec<PathBuf>| Compose {
         to: vec!["ana@example.com".into()],
         attachments: paths,
@@ -393,16 +403,16 @@ fn new_messages_from_programs_attach_only_what_the_rules_allow() {
     // Hidden files and folders (keys, tokens, settings) are left to where
     // the store's settings are known: refused there (below).
     let ssh = out.join(".ssh");
-    std::fs::create_dir_all(&ssh).unwrap();
-    std::fs::write(ssh.join("id_ed25519"), b"key").unwrap();
+    crate::sys::fs::create_dir_all(&ssh).unwrap();
+    crate::sys::fs::write(ssh.join("id_ed25519"), b"key").unwrap();
     assert!(compose(vec![ssh.join("id_ed25519")]).checked().is_ok());
     // Nor a file with another hard link, which could be anywhere.
     let twin = out.join("twin.pdf");
-    std::fs::hard_link(&file, &twin).unwrap();
+    crate::sys::fs::hard_link(&file, &twin).unwrap();
     let (error, detail) = refused(compose(vec![twin.clone()]));
     assert_eq!(error, Failure::PathRefused);
     assert!(detail.starts_with("hard_linked: "), "{detail}");
-    std::fs::remove_file(&twin).unwrap();
+    crate::sys::fs::remove_file(&twin).unwrap();
     // `..`, relative paths.
     let (error, detail) = refused(compose(vec![out.join("x/../report.pdf")]));
     assert_eq!(error, Failure::PathRefused);
@@ -423,12 +433,12 @@ fn new_messages_from_programs_attach_only_what_the_rules_allow() {
     }
     // Too large, alone or together: sparse files, nothing written.
     let large = out.join("large.bin");
-    std::fs::File::create(&large)
+    crate::sys::fs::File::create(&large)
         .unwrap()
         .set_len(MAX_ATTACH_TOTAL / 2 + 1)
         .unwrap();
     let larger = out.join("larger.bin");
-    std::fs::File::create(&larger)
+    crate::sys::fs::File::create(&larger)
         .unwrap()
         .set_len(MAX_ATTACH_TOTAL / 2 + 1)
         .unwrap();
@@ -442,7 +452,7 @@ fn new_messages_from_programs_attach_only_what_the_rules_allow() {
     );
     // The store's own files, refused where the store is: through `answer`.
     let host = Here(store);
-    let database = std::fs::read_dir(&dir)
+    let database = crate::sys::fs::read_dir(&dir)
         .unwrap()
         .flatten()
         .map(|e| e.path())
@@ -483,7 +493,7 @@ fn new_messages_from_programs_attach_only_what_the_rules_allow() {
         ),
         Reply::AttachmentSaved { .. }
     ));
-    std::fs::create_dir_all(ssh.join(".private")).unwrap();
+    crate::sys::fs::create_dir_all(ssh.join(".private")).unwrap();
     assert!(matches!(
         answer(
             &host,
@@ -499,6 +509,6 @@ fn new_messages_from_programs_attach_only_what_the_rules_allow() {
         }
     ));
     drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&out);
 }

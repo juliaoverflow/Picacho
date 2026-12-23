@@ -513,27 +513,27 @@ pub fn from_git(repository: &Path, range: &str) -> Result<String> {
     let stdout = child.stdout.take().context("no output")?;
     let stderr = child.stderr.take().context("no output")?;
     // Read on threads of their own: Git blocks on a full pipe.
-    let out = std::thread::spawn(move || {
+    let out = crate::sys::thread::spawn(move || {
         let mut buf = Vec::new();
         let read = stdout.take(MAX_BYTES as u64 + 1).read_to_end(&mut buf);
         read.map(|_| buf)
     });
-    let err = std::thread::spawn(move || {
+    let err = crate::sys::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stderr.take(GIT_ERROR_BYTES as u64).read_to_end(&mut buf);
         buf
     });
-    let deadline = std::time::Instant::now() + GIT_TIMEOUT;
+    let deadline = web_time::Instant::now() + GIT_TIMEOUT;
     let stop = |child: &mut std::process::Child| {
         let _ = child.kill();
         let _ = child.wait();
     };
     while !out.is_finished() {
-        if std::time::Instant::now() >= deadline {
+        if web_time::Instant::now() >= deadline {
             stop(&mut child);
             bail!(t!("patch-series-git-too-long"));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     }
     let out = out.join().map_err(|_| anyhow::anyhow!("git's output"))??;
     if out.len() > MAX_BYTES {
@@ -545,11 +545,11 @@ pub fn from_git(repository: &Path, range: &str) -> Result<String> {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if std::time::Instant::now() >= deadline {
+        if web_time::Instant::now() >= deadline {
             stop(&mut child);
             bail!(t!("patch-series-git-too-long"));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     };
     let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
     if !status.success() {
@@ -574,12 +574,12 @@ pub fn from_files(paths: &[std::path::PathBuf]) -> Result<Parsed> {
     let mut all = Parsed::default();
     let mut total = 0usize;
     for path in &paths {
-        let size = std::fs::metadata(path)
+        let size = crate::sys::fs::metadata(path)
             .with_context(|| t!("patch-series-cant-read", name = file_name(path)))?
             .len() as usize;
         total = total.saturating_add(size);
         ensure!(total <= MAX_BYTES, t!("patch-series-too-large"));
-        let bytes = std::fs::read(path)
+        let bytes = crate::sys::fs::read(path)
             .with_context(|| t!("patch-series-cant-read", name = file_name(path)))?;
         let text = String::from_utf8(bytes).map_err(|_| {
             anyhow::anyhow!(t!("patch-series-file-not-utf8", name = file_name(path)))

@@ -75,7 +75,7 @@ fn math_search_is_bounded() {
     let many = "$1 ".repeat(MAX_DOLLARS + 1);
     assert!(find_math(&many, &[]).is_empty());
     let long = format!("${}", "a".repeat(200_000));
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     assert!(find_math(&long, &[]).is_empty());
     let unclosed = "$a ".repeat(2000);
     assert!(find_math(&unclosed, &[]).is_empty());

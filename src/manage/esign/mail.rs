@@ -56,8 +56,8 @@ fn look(m: &Mail, source: &[u8]) -> Vec<usize> {
 /// Runs `work`, which reads what a stranger sent, on a thread of its own
 /// with a stack of a known size, whatever the one that asks has.
 fn apart<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
+    crate::sys::thread::scope(|scope| {
+        crate::sys::thread::Builder::new()
             .name("signed document".into())
             .stack_size(STACK)
             .spawn_scoped(scope, work)?

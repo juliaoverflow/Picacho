@@ -15,8 +15,9 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 use webauthn_authenticator_rs::{
     error::WebauthnCError,
     transport::{Token, iso7816::ISO7816ResponseAPDU},
@@ -105,7 +106,7 @@ impl NfcSearch {
                 1 => return Ok(NfcToken { cancel }),
                 2 => bail!(t!("ios-keys-using-the-security-key-was-cancelled")),
                 3 => bail!(t!("ios-keys-no-security-key-was-found-hold")),
-                _ => std::thread::sleep(Duration::from_millis(100)),
+                _ => crate::sys::thread::sleep(Duration::from_millis(100)),
             }
         }
     }

@@ -153,7 +153,7 @@ pub(super) struct World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
+        let _ = crate::sys::fs::remove_dir_all(&self.folder);
     }
 }
 
@@ -227,7 +227,7 @@ impl World {
         let mut all = answers.to_vec();
         all.extend([(LOTL_URL, lotl), (LIST, list)]);
         Self {
-            folder: std::env::temp_dir().join(format!("picacho-world-{}", uuid::Uuid::new_v4())),
+            folder: crate::sys::temp_dir().join(format!("picacho-world-{}", uuid::Uuid::new_v4())),
             operator,
             answers: FakeFetcher::with(&all),
         }
@@ -236,7 +236,7 @@ impl World {
     /// The EU's list kept here now names `other` for Estonia's.
     pub fn renames(&self, other: &Party) {
         let kept = self.folder.join("lists").join("eu-lotl.xml");
-        std::fs::write(kept, lotl(&self.operator, other)).unwrap();
+        crate::sys::fs::write(kept, lotl(&self.operator, other)).unwrap();
     }
 
     pub fn lists(&self) -> Lists {

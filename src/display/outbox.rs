@@ -130,7 +130,7 @@ impl MailApp {
             (c.draft.id.clone(), c.draft.account.clone())
         });
         self.scheduled_retry
-            .insert(draft_id, std::time::Instant::now() + outbox::retry_after(1));
+            .insert(draft_id, web_time::Instant::now() + outbox::retry_after(1));
         self.notice(t!("outbox-saved-offline"), false, cx);
         announce::announce(cx, t!("outbox-saved-offline"), announce::Politeness::Polite);
         self.refresh_drafts(cx);

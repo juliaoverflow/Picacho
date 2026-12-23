@@ -20,17 +20,18 @@ printf '{"log":"Filed as #42","actions":[{"type":"mark_read"},{"type":"note","te
 
 fn install(data: &std::path::Path) {
     let dir = extensions::dir_in(data).join("tracker");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
+    crate::sys::fs::create_dir_all(&dir).unwrap();
+    crate::sys::fs::write(
         dir.join(extensions::MANIFEST),
         r#"{"protocol":1,"name":"Tracker","description":"Files mail as issues.",
             "command":["./run.sh"],"read":["text"],"write":["mark","note"]}"#,
     )
     .unwrap();
     let script = dir.join("run.sh");
-    std::fs::write(&script, SCRIPT).unwrap();
+    crate::sys::fs::write(&script, SCRIPT).unwrap();
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::sys::fs::set_permissions(&script, crate::sys::fs::Permissions::from_mode(0o755))
+        .unwrap();
 }
 
 #[gpui::test]

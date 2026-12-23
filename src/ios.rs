@@ -487,7 +487,7 @@ pub fn verify(url: &str, cancel: &AtomicBool) -> anyhow::Result<Option<(String, 
         picacho_ios_verify_start(id, url.as_ptr(), url.len(), title.as_ptr(), title.len())
     };
     anyhow::ensure!(shown, t!("ios-proton-wants-to-check-that-its"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(30 * 60);
+    let deadline = web_time::Instant::now() + Duration::from_secs(30 * 60);
     let outcome = loop {
         match request.next(cancel, deadline) {
             Waited::Answer(Some(message)) => {
@@ -641,7 +641,7 @@ pub unsafe extern "C" fn picacho_ios_notification_action(
                 display::notify::quick(&json, &action);
                 return done.finish(true);
             }
-            let _ = std::thread::Builder::new()
+            let _ = crate::sys::thread::Builder::new()
                 .name("picacho-reminder".into())
                 .spawn(move || {
                     let acted = backend().and_then(|b| {
@@ -674,15 +674,15 @@ pub unsafe extern "C" fn picacho_ios_notification_action(
             display::notify::quick(&json, &action);
             // Not started: `done` went with the closure, and was called
             // (unsuccessful) as it was dropped.
-            let _ = std::thread::Builder::new()
+            let _ = crate::sys::thread::Builder::new()
                 .name("picacho-grace".into())
                 .spawn(move || {
-                    std::thread::sleep(GRACE);
+                    crate::sys::thread::sleep(GRACE);
                     done.finish(true);
                 });
             return;
         }
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-quick".into())
             .spawn(move || {
                 // With the app lock on, the button opens Picacho, which acts once
@@ -742,7 +742,7 @@ pub extern "C" fn picacho_ios_background_refresh(
             }
             *refreshing = Some(cancel.clone());
         }
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-refresh".into())
             .spawn(move || {
                 let ok = match backend() {

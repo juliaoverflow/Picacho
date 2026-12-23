@@ -50,7 +50,7 @@ fn cards_go_by_name_then_address() {
 
 #[test]
 fn found_cards_leave_their_photo_and_source_out() {
-    let dir = std::env::temp_dir().join(format!("picacho-find-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-find-{}", uuid::Uuid::new_v4()));
     let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
     let b = Backend::new(Arc::new(Store::open_with_keys(&dir, keys).unwrap()));
     let cards = vec![
@@ -73,5 +73,5 @@ fn found_cards_leave_their_photo_and_source_out() {
     assert_eq!(b.contact_in("b", |_| true).unwrap().1.photo, cards[0].photo);
     assert!(b.contact_in("", |_| true).is_none());
     drop(b);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }

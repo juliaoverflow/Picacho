@@ -29,7 +29,7 @@ impl MailApp {
     pub(super) fn flip_switch(&mut self, id: SharedString) {
         self.switch_id = Some(id);
         self.switch_anim += 1;
-        self.switch_at = Some(std::time::Instant::now());
+        self.switch_at = Some(web_time::Instant::now());
     }
     /// `action`, once a `Modal::Confirm` with `title`, `body` and a
     /// `label`led button is confirmed.
@@ -172,18 +172,19 @@ impl MailApp {
             .flex_shrink_0()
             // Room for the macOS window buttons; on Linux the window controls
             // are appended by `client_titlebar`.
-            .map(|bar| window::with_button_room(bar, 12., 12.))
+            // In a web page, room for the site's own controls (its account card).
+            .map(|bar| window::with_button_room(bar, 12., 12. + topbar_inset()))
             .border_b_1()
             .border_color(rgb(c.border))
             .gap_1()
             .on_click(window::on_titlebar_double_click)
-            .child(img("brand/picacho.svg").w(px(20.)).h(px(17.)))
+            .child(img(brand().0).w(px(20.)).h(px(17.)))
             .child(
                 div()
                     .ml_1()
                     .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Picacho"),
+                    .child(brand().1),
             )
             .child(self.tab_strip(cx))
             .child(small(self.button(
@@ -224,11 +225,11 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(|this, _: &ClickEvent, w, cx| {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             if this.ask_to_close(w, cx) {
                 w.remove_window();
             }
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
             if this.sending {
                 this.notice(t!("ui-wait-for-the-current-message-to"), true, cx);
             } else {

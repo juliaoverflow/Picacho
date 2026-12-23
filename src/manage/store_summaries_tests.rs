@@ -1,7 +1,7 @@
 use super::*;
 
 fn store() -> (Store, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-summary-queue-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-summary-queue-{}", uuid::Uuid::new_v4()));
     (Store::open(&p).unwrap(), p)
 }
 
@@ -24,7 +24,7 @@ fn the_queue_keeps_the_newest_threads() {
     store.forget_summaries(Some("acct")).unwrap();
     assert!(store.queued_summaries().unwrap().is_empty());
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn oversized_threads_never_wait() {
         .unwrap();
     assert_eq!(store.queued_summaries().unwrap()[0].ids.len(), QUEUED_IDS);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn damaged_rows_are_dropped_as_read() {
     assert_eq!(rows, 1);
     assert!(queued_row("k".into(), "a".into(), "[\"x\"]", -5, 1).is_some_and(|q| q.tries == 0));
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn settling_or_failing_an_old_note_leaves_a_newer_one() {
     assert!(!store.summary_failed("k", 2, 1).unwrap());
     assert!(store.queued_summaries().unwrap().is_empty());
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -126,5 +126,5 @@ fn a_chunks_summaries_are_forgotten_by_key() {
             .is_some()
     );
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }

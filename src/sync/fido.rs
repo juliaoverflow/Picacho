@@ -811,7 +811,7 @@ fn no_key_found() -> &'static str {
     #[cfg(target_os = "linux")]
     {
         let sandboxed = std::env::var_os("FLATPAK_ID").is_some();
-        let hidraw = std::fs::read_dir("/dev").is_ok_and(|entries| {
+        let hidraw = crate::sys::fs::read_dir("/dev").is_ok_and(|entries| {
             entries
                 .flatten()
                 .any(|e| e.file_name().to_string_lossy().starts_with("hidraw"))

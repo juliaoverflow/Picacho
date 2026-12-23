@@ -23,7 +23,6 @@ zero-access-grant-for-another-sign-in = Pinal Accounts hat eine Schlüsselfreiga
 
 zero-access-grant-for-another-account = Pinal Accounts hat eine Schlüsselfreigabe für ein anderes Konto gesendet.
 
-zero-access-grant-expired = Die Schlüsselfreigabe von Pinal Accounts ist abgelaufen. Melden Sie sich erneut an.
 
 zero-access-identity-key-changed = Der Identitätsschlüssel Ihres Pinal-Kontos ist nicht der, den dieses Gerät kennt, daher wurden seine Schlüssel nicht akzeptiert. Wenn Sie die Schlüssel Ihres Kontos bei Pinal Accounts zurückgesetzt haben, entfernen Sie dieses Konto aus Picacho und fügen Sie es erneut hinzu.
 
@@ -90,6 +89,8 @@ zero-access-app-passwords-need-open-mode = Pinal Mail hat das App-Passwort nicht
 zero-access-not-an-app-password = Das ist kein Pinal-App-Passwort. Erstellen Sie eines im Datenschutz-Tab von Pinal: Es sieht aus wie abcd2345-efgh6789-…
 
 zero-access-title = Zero-Access-E-Mail
+zero-access-off = Zero-Access-Speicherung ist aus
+zero-access-off-about = Schalten Sie sie in Ihrem Pinal-Konto für Pinal Mail ein und melden Sie sich dann hier erneut an.
 
 zero-access-mode-private = Privater Modus: Die Server von Pinal können Ihre E-Mails, Kalender und Kontakte nicht lesen; nur Pinals eigene Apps können das, mit Ihren Schlüsseln.
 

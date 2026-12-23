@@ -293,7 +293,7 @@ pub fn free_name(name: &str, dir: &Path, from: usize) -> PathBuf {
     };
     // Names compared without case: "Report.pdf" beside "report.pdf" would
     // be one file once copied to macOS's or Windows' disks.
-    let taken: HashSet<String> = std::fs::read_dir(dir)
+    let taken: HashSet<String> = crate::sys::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -537,7 +537,7 @@ impl Backend {
             let result = m.map_err(anyhow::Error::msg).and_then(|m| {
                 let part = same_part(&m, item.attachment())?;
                 let mut contents =
-                    |file: &mut std::fs::File| self.attachment_into(account, &m, part, file);
+                    |file: &mut crate::sys::fs::File| self.attachment_into(account, &m, part, file);
                 let (path, written) = saving::save_in(dir, &name, &mut contents)?;
                 crate::manage::backend::opened::mark_from_internet(&path);
                 if remember {
@@ -739,9 +739,9 @@ mod tests {
         sort(&mut all, Sort::Oldest);
         assert_eq!(names(&all), ["b.pdf", "c.pdf", "A.pdf"]);
 
-        let dir = std::env::temp_dir().join(format!("picacho-names-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("report.pdf"), b"there already").unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-names-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
+        crate::sys::fs::write(dir.join("report.pdf"), b"there already").unwrap();
         let paths = [
             "report.pdf",
             "Report.pdf",
@@ -751,7 +751,7 @@ mod tests {
         ]
         .map(|name| {
             let path = free_name(name, &dir, 1);
-            std::fs::write(&path, b"saved").unwrap();
+            crate::sys::fs::write(&path, b"saved").unwrap();
             path
         });
         let names: Vec<String> = paths
@@ -769,7 +769,7 @@ mod tests {
             ]
         );
         assert!(paths.iter().all(|p| p.parent() == Some(dir.as_path())));
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::sys::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -883,7 +883,8 @@ mod tests {
     /// the mail with a person, address by address.
     #[test]
     fn store_lists_attachments_and_mail_with_a_person() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("picacho-attachments-{}", uuid::Uuid::new_v4()));
+        let p =
+            crate::sys::temp_dir().join(format!("picacho-attachments-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         let pdf = || vec![attachment("plan.pdf", "application/pdf", 10, 1)];
         let mut archived = mail("a:2", "a", "ana@example.com", 20, pdf());
@@ -976,7 +977,7 @@ mod tests {
         );
         assert!(store.attachment_text_matches(&[], 10)?.is_empty());
         drop(store);
-        std::fs::remove_dir_all(p)?;
+        crate::sys::fs::remove_dir_all(p)?;
         Ok(())
     }
 }

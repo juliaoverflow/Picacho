@@ -1102,7 +1102,7 @@ pub fn reverse_aliases(
         }
         Api::Http(client) => client,
     };
-    let (contacts, activity) = std::thread::scope(|scope| {
+    let (contacts, activity) = crate::sys::thread::scope(|scope| {
         let activity = scope.spawn(|| client.activity(alias));
         let contacts = client.contacts(alias);
         let activity = activity.join().unwrap_or_else(|_| {
@@ -1114,8 +1114,8 @@ pub fn reverse_aliases(
     });
     let mut contacts = contacts?;
     if let Ok((activity, partial)) = activity {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         tally(&mut contacts, &activity, partial, now);
@@ -2015,7 +2015,7 @@ mod tests {
 
     #[test]
     fn reverse_aliases_show_as_their_contacts() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         remember_contacts(
             &store,
@@ -2043,13 +2043,13 @@ mod tests {
             unreverse("cy@example.com", &contacts),
             std::borrow::Cow::Borrowed(_)
         ));
-        let _ = std::fs::remove_dir_all(&p);
+        let _ = crate::sys::fs::remove_dir_all(&p);
         Ok(())
     }
 
     #[test]
     fn sent_mail_names_the_alias_it_went_out_as() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&p)?;
         let alias = |email: &str| Alias {
             id: email.into(),
@@ -2107,7 +2107,7 @@ mod tests {
 
     #[test]
     fn drafts_sent_as_an_alias_are_routed_and_others_unchanged() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = std::sync::Arc::new(Store::open(&p)?);
         let backend = Backend::new(store.clone());
         let alias = |email: &str, enabled| Alias {
@@ -2184,7 +2184,7 @@ mod tests {
             .collect();
         assert_eq!(offered, ["shop@me.anonaddy.com"]);
         drop(store);
-        std::fs::remove_dir_all(p)?;
+        crate::sys::fs::remove_dir_all(p)?;
         Ok(())
     }
 
@@ -2400,7 +2400,7 @@ mod tests {
 
     #[test]
     fn proton_addresses_send_as_themselves() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let p = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let store = std::sync::Arc::new(Store::open(&p)?);
         let backend = Backend::new(store.clone());
         save(

@@ -9,7 +9,8 @@ use super::*;
 use crate::manage::status::Throttled;
 use crate::sync::imap_session::{ImapError, ImapResult};
 use crate::sync::transport::{Extensions, ImapSession, Name, Selected};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// A connection unused this long is checked with NOOP before it is trusted,
 /// so a command that is never replayed (STORE, MOVE) is not sent on a
@@ -71,7 +72,7 @@ impl Drop for Connection {
     /// However a connection ends (an operation failing, a watch stopping),
     /// the server is told while it can be.
     fn drop(&mut self) {
-        if !std::thread::panicking() {
+        if !crate::sys::thread::panicking() {
             self.session.sign_off();
         }
     }

@@ -39,20 +39,20 @@ pub fn encrypted(dir: &Path) -> bool {
 /// lost then.
 fn move_dir(from: &Path, to: &Path) -> bool {
     if let Some(parent) = to.parent()
-        && let Err(e) = std::fs::create_dir_all(parent)
+        && let Err(e) = crate::sys::fs::create_dir_all(parent)
     {
         eprintln!("Picacho: couldn't make {}: {e}", parent.display());
         return false;
     }
     if to.exists() {
-        let empty = std::fs::read_dir(to).is_ok_and(|mut d| d.next().is_none());
+        let empty = crate::sys::fs::read_dir(to).is_ok_and(|mut d| d.next().is_none());
         let cleared = if empty {
-            std::fs::remove_dir(to).is_ok()
+            crate::sys::fs::remove_dir(to).is_ok()
         } else {
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
             let mut aside = to.as_os_str().to_owned();
             aside.push(format!(".before-move-{stamp}"));
-            std::fs::rename(to, PathBuf::from(aside)).is_ok()
+            crate::sys::fs::rename(to, PathBuf::from(aside)).is_ok()
         };
         if !cleared {
             eprintln!(
@@ -62,7 +62,7 @@ fn move_dir(from: &Path, to: &Path) -> bool {
             return false;
         }
     }
-    match std::fs::rename(from, to) {
+    match crate::sys::fs::rename(from, to) {
         Ok(()) => true,
         Err(e) => {
             eprintln!(
@@ -123,24 +123,24 @@ mod tests {
     }
     impl Drop for Dirs {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
+            let _ = crate::sys::fs::remove_dir_all(&self.root);
         }
     }
     fn dirs() -> (Dirs, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("picacho-group-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-group-{}", uuid::Uuid::new_v4()));
         let private = data_dir_in(&root.join("app"));
         let shared = data_dir_in(&root.join("group"));
         (Dirs { root }, private, shared)
     }
     fn store(dir: &Path, encrypted: bool) {
-        std::fs::create_dir_all(dir).unwrap();
+        crate::sys::fs::create_dir_all(dir).unwrap();
         let header: &[u8] = if encrypted {
             b"\x8f\x13random-bytes-here"
         } else {
             b"SQLite format 3\0rest"
         };
-        std::fs::write(dir.join(DATABASE_FILE), header).unwrap();
-        std::fs::write(dir.join("attachment"), b"kept").unwrap();
+        crate::sys::fs::write(dir.join(DATABASE_FILE), header).unwrap();
+        crate::sys::fs::write(dir.join("attachment"), b"kept").unwrap();
     }
 
     #[test]
@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(place(&private, Some(&shared)), private);
         assert!(!has_store(&shared));
         // Encrypted while in the group: moved back.
-        std::fs::remove_dir_all(&private).unwrap();
+        crate::sys::fs::remove_dir_all(&private).unwrap();
         store(&shared, true);
         assert_eq!(place(&private, Some(&shared)), private);
         assert!(has_store(&private) && !has_store(&shared));
@@ -176,12 +176,12 @@ mod tests {
         assert_eq!(place(&private, None), private);
         // Something already where the store moves to is put aside.
         store(&private, false);
-        std::fs::create_dir_all(&shared).unwrap();
-        std::fs::write(shared.join("stray"), b"x").unwrap();
+        crate::sys::fs::create_dir_all(&shared).unwrap();
+        crate::sys::fs::write(shared.join("stray"), b"x").unwrap();
         assert_eq!(place(&private, Some(&shared)), shared);
         assert!(has_store(&shared));
         let parent = shared.parent().unwrap();
-        assert!(std::fs::read_dir(parent).unwrap().any(|e| {
+        assert!(crate::sys::fs::read_dir(parent).unwrap().any(|e| {
             e.unwrap()
                 .file_name()
                 .to_string_lossy()

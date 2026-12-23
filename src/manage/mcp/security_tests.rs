@@ -486,7 +486,7 @@ fn the_app_lock_keeps_mail_from_agents() {
 /// Every file under `dir`, recursively.
 fn files(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    for entry in crate::sys::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         if path.is_dir() {
             found.extend(files(&path));
@@ -513,7 +513,7 @@ fn an_encrypted_database_gives_agents_nothing_until_a_tier_is_chosen() {
     assert!(store.encrypted());
     // Nothing on disk says what the mail does.
     for file in files(&dir) {
-        let bytes = std::fs::read(&file).unwrap();
+        let bytes = crate::sys::fs::read(&file).unwrap();
         for plain in [&b"Acme verification"[..], b"hunter2", b"ana@work.example"] {
             assert!(
                 !bytes.windows(plain.len()).any(|w| w == plain),

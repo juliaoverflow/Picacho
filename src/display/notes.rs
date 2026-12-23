@@ -24,7 +24,8 @@ use crate::manage::backend::journal::{self as model, LOCAL_SOURCE, NoteDraft, Us
 use crate::manage::everywhere;
 use crate::manage::note_links::{self as links, Linked};
 use crate::manage::richtext::{ListKind, html as rhtml};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often the window shares notes on messages and reads the notebooks
 /// on servers (each decides itself whether it's time).

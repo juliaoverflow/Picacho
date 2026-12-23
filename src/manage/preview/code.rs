@@ -924,7 +924,7 @@ mod tests {
         // Lines of nothing but `#`: each looked at once, not again for
         // every `#` before it.
         let lines = vec!["#".repeat(4_000); 2_000];
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let spans = highlight(Language::CLike, &lines);
         assert_eq!(spans.len(), 2_000);
         assert!(started.elapsed() < std::time::Duration::from_secs(10));

@@ -148,7 +148,8 @@ pub use triage::*;
 use super::backend::Backend;
 use super::store::Store;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The protocol's version: a request of another is refused (`Unsupported`),
 /// so a command line newer or older than the app says so rather than being

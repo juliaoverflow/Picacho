@@ -608,7 +608,7 @@ pub fn worker_main() {
     crate::sync::proxy::limit_process_memory(WORKER_MEMORY);
     set_limits(PROCESS_STREAM_LIMIT, PROCESS_IMAGE_PIXELS);
     restrict_process();
-    let serving = std::thread::Builder::new()
+    let serving = crate::sys::thread::Builder::new()
         .name("picacho-pdf".into())
         .stack_size(STACK)
         .spawn(|| {
@@ -956,7 +956,7 @@ impl Channel {
     /// ends when the channel does or the renderer's input closes.
     fn writing(input: impl Write + Send + 'static) -> std::io::Result<SyncSender<Outgoing>> {
         let (tx, rx) = sync_channel::<Outgoing>(1);
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("picacho-pdf-write".into())
             .spawn(move || {
                 let mut input = BufWriter::with_capacity(1 << 16, input);
@@ -991,7 +991,7 @@ impl Channel {
     /// Starts reading replies from `output` on a thread of their own.
     fn reading(output: impl Read + Send + 'static) -> std::io::Result<Receiver<Reply>> {
         let (tx, rx) = sync_channel(1);
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("picacho-pdf-read".into())
             .spawn(move || {
                 let mut output = BufReader::with_capacity(1 << 16, output);
@@ -1063,7 +1063,7 @@ impl Channel {
         let started = (|| {
             let (requests, input) = std::io::pipe()?;
             let (output, replies) = std::io::pipe()?;
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("picacho-pdf".into())
                 .stack_size(STACK)
                 .spawn(move || {
@@ -1261,7 +1261,7 @@ pub struct Service {
 impl Service {
     pub fn start(mut renderer: Renderer) -> std::io::Result<Self> {
         let (jobs, queue) = std::sync::mpsc::channel::<Job>();
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("picacho-pdf-pages".into())
             .spawn(move || {
                 while let Ok(first) = queue.recv() {
@@ -1750,7 +1750,7 @@ pub(crate) mod tests {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             process: None,
         };
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let big = Arc::new(vec![0u8; 8 << 20]);
         assert_eq!(
             channel
@@ -1790,14 +1790,14 @@ pub(crate) mod tests {
             assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0);
             restrict_process();
             assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0);
-            assert!(std::fs::File::open("/etc/hostname").is_err());
+            assert!(crate::sys::fs::File::open("/etc/hostname").is_err());
             assert!(std::net::TcpListener::bind("127.0.0.1:0").is_err());
             // Threads still start (the renderer runs on one).
-            assert!(std::thread::spawn(|| 1).join().is_ok());
+            assert!(crate::sys::thread::spawn(|| 1).join().is_ok());
             return;
         }
         // A file left open across exec, as a C library might.
-        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let file = crate::sys::fs::File::open(std::env::current_exe().unwrap()).unwrap();
         let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
         // Safety: clears close-on-exec on a descriptor this test owns.
         unsafe { libc::fcntl(fd, libc::F_SETFD, 0) };

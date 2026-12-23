@@ -81,7 +81,7 @@ pub(super) struct MeetingsUi {
     pub(super) services: Vec<BookingService>,
     loaded: bool,
     checking: bool,
-    checked: Option<std::time::Instant>,
+    checked: Option<web_time::Instant>,
     busy: bool,
     error: Option<String>,
     poll_form: bool,
@@ -226,7 +226,7 @@ impl MailApp {
 
     fn check_meeting_polls(&mut self, cx: &mut Context<Self>) {
         self.meetings.checking = true;
-        self.meetings.checked = Some(std::time::Instant::now());
+        self.meetings.checked = Some(web_time::Instant::now());
         self.task(
             cx,
             |b| Ok((b.check_meeting_polls()?, b.meeting_polls())),

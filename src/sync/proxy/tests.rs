@@ -19,7 +19,7 @@ fn socks5_proxy(connections: usize, auth: bool) -> (u16, mpsc::Receiver<Heard>) 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         for _ in 0..connections {
             let Ok((mut s, _)) = listener.accept() else {
                 return;
@@ -85,7 +85,7 @@ fn http_proxy(connections: usize) -> (u16, mpsc::Receiver<Heard>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         for _ in 0..connections {
             let Ok((s, _)) = listener.accept() else {
                 return;
@@ -553,10 +553,10 @@ fn a_pac_file_chooses_and_the_next_proxy_is_tried() {
         .local_addr()
         .unwrap()
         .port();
-    let dir = std::env::temp_dir().join(format!("picacho-proxy-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-proxy-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("proxy.pac");
-    std::fs::write(
+    crate::sys::fs::write(
         &path,
         format!(
             "function FindProxyForURL(url, host) {{
@@ -586,7 +586,7 @@ fn a_pac_file_chooses_and_the_next_proxy_is_tried() {
         active.ways("https", "web.pac.test", 443, false)[..],
         [Way::Direct]
     ));
-    std::fs::remove_dir_all(&dir).unwrap();
+    crate::sys::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -812,7 +812,7 @@ fn accounts_connect_their_own_way_side_by_side() {
     // A server this computer runs, for the account that goes straight.
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let server_port = server.local_addr().unwrap().port();
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         if let Ok((mut s, _)) = server.accept() {
             s.write_all(b"* OK direct\r\n").unwrap();
         }
@@ -939,7 +939,7 @@ fn scopes_set_the_threads_route_until_dropped() {
             let _inner = scope("inner");
             assert_eq!(Route::ambient(), Route::account("inner"));
             // Other threads keep their own.
-            std::thread::spawn(|| assert_eq!(Route::ambient(), Route::default()))
+            crate::sys::thread::spawn(|| assert_eq!(Route::ambient(), Route::default()))
                 .join()
                 .unwrap();
         }
@@ -1021,7 +1021,7 @@ fn webviews_follow_the_route_or_arent_shown() {
 
 #[test]
 fn accounts_settings_are_saved_and_forgotten_with_the_account() {
-    let dir = std::env::temp_dir().join(format!("proxy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("proxy-test-{}", uuid::Uuid::new_v4()));
     let store = crate::manage::store::Store::open(&dir).unwrap();
     // No password: nothing goes to the keychain in tests.
     save_account(&store, "work", Some(direct()), PasswordChange::Keep).unwrap();
@@ -1058,7 +1058,7 @@ fn accounts_settings_are_saved_and_forgotten_with_the_account() {
     assert!(saved_accounts(&store).is_empty());
     assert_eq!(store.preference(ACCOUNTS_PREFERENCE), None);
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -1129,7 +1129,7 @@ fn an_organizations_settings_default_or_replace_the_persons() {
 fn web_clients_name_picacho_and_its_version() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
         let mut reader = BufReader::new(socket);
         let mut agent = String::new();

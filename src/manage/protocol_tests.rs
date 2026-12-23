@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const MESSAGE:&[u8]=b"From: Sophie Chen <sophie@example.com>\r\nTo: qa@example.com\r\nSubject: A message over real TLS\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\nMessage-ID: <test@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello from the local IMAP fixture.\r\n";
 
 pub(super) fn tls_fixture() -> Result<(Vec<u8>, native_tls::TlsAcceptor)> {
-    let dir = std::env::temp_dir().join(format!("pinal-test-tls-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = crate::sys::temp_dir().join(format!("pinal-test-tls-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir)?;
     let run = |args: &[&str]| -> Result<()> {
         let output = std::process::Command::new("openssl")
             .args(args)
@@ -56,16 +56,16 @@ pub(super) fn tls_fixture() -> Result<(Vec<u8>, native_tls::TlsAcceptor)> {
         "-passout",
         "pass:fixture-only",
     ])?;
-    let cert = std::fs::read(dir.join("cert.pem"))?;
+    let cert = crate::sys::fs::read(dir.join("cert.pem"))?;
     let identity = native_tls::Identity::from_pkcs12(
-        &std::fs::read(dir.join("identity.p12"))?,
+        &crate::sys::fs::read(dir.join("identity.p12"))?,
         "fixture-only",
     )?;
-    std::fs::remove_dir_all(dir)?;
+    crate::sys::fs::remove_dir_all(dir)?;
     Ok((cert, native_tls::TlsAcceptor::new(identity)?))
 }
 pub(super) fn backend(cert: &[u8]) -> Result<(Backend, Account, PathBuf)> {
-    let path = std::env::temp_dir().join(format!("pinal-protocol-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("pinal-protocol-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&path)?);
     let mut backend = Backend::new(store);
     backend.test_certificate = Some(cert.to_vec());
@@ -110,7 +110,7 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
     let stopped = stop.clone();
     let moved = Arc::new(AtomicBool::new(false));
     let server_moved = moved.clone();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let acceptor = tls_acceptor;
         let mut read = false;
         let mut star = false;
@@ -118,7 +118,7 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
             let (socket, _) = match listener.accept() {
                 Ok(v) => v,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(10));
+                    crate::sys::thread::sleep(Duration::from_millis(10));
                     continue;
                 }
                 Err(e) => panic!("{e}"),
@@ -338,7 +338,7 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     result
 }
 
@@ -347,7 +347,7 @@ fn smtp_starttls_auth_delivery_and_attachment() -> Result<()> {
     let (cert, tls_acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -424,7 +424,7 @@ fn smtp_starttls_auth_delivery_and_attachment() -> Result<()> {
     a.provider = Provider::Pop3;
     a.smtp_port = port;
     let attachment = path.join("hello.txt");
-    std::fs::write(&attachment, b"test attachment bytes")?;
+    crate::sys::fs::write(&attachment, b"test attachment bytes")?;
     let d = Draft {
         id: "smtp-test".into(),
         account: a.id.clone(),
@@ -455,16 +455,16 @@ fn smtp_starttls_auth_delivery_and_attachment() -> Result<()> {
     assert!(b.store.drafts(&a.id)?.is_empty());
     assert_eq!(b.store.messages(&a.id, Folder::Sent, 300)?.len(), 1);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
 /// An SMTP server over TLS that takes one message and hands it back.
-fn smtp_sink() -> Result<(Vec<u8>, u16, std::thread::JoinHandle<Vec<u8>>)> {
+fn smtp_sink() -> Result<(Vec<u8>, u16, crate::sys::thread::JoinHandle<Vec<u8>>)> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -590,7 +590,7 @@ fn openpgp_mail_is_sent_encrypted_and_reads_back() -> Result<()> {
     assert_eq!(b.with_readable_previews(vec![kept])[0].subject, "Sealed");
     assert!(b.verdict(&sent[0].id).unwrap().decrypted);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -602,7 +602,7 @@ fn smtp_tls_from_the_start_on_any_port_and_relays_without_auth() -> Result<()> {
     let (cert, tls_acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -668,7 +668,7 @@ fn smtp_tls_from_the_start_on_any_port_and_relays_without_auth() -> Result<()> {
     );
     assert!(commands.iter().any(|c| c == "DATA"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -677,7 +677,7 @@ fn pop3_tls_download_is_deduplicated_and_local_moves_survive_sync() -> Result<()
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut downloads = 0;
         for _ in 0..2 {
             let (socket, _) = listener.accept().unwrap();
@@ -737,7 +737,7 @@ fn pop3_tls_download_is_deduplicated_and_local_moves_survive_sync() -> Result<()
         "UIDL must prevent repeated downloads"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -748,7 +748,7 @@ fn imap_starttls_and_sync_window() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || -> Vec<String> {
+    let server = crate::sys::thread::spawn(move || -> Vec<String> {
         let (mut socket, _) = listener.accept().unwrap();
         socket.write_all(b"* OK Bridge ready\r\n").unwrap();
         let mut plain = BufReader::new(socket.try_clone().unwrap());
@@ -809,7 +809,7 @@ fn imap_starttls_and_sync_window() -> Result<()> {
         search,
         &format!("UID SEARCH OR SINCE {since} KEYWORD $Pinned")
     );
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -827,7 +827,7 @@ fn encrypted_pinal_mail_is_decrypted_in_memory_only() -> Result<()> {
     let f: Fixture =
         serde_json::from_str(include_str!("../../tests/fixtures/pinal-encryption.json"))?;
     let stored = base64::engine::general_purpose::STANDARD.decode(&f.stored)?;
-    let path = std::env::temp_dir().join(format!("pinal-enc-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("pinal-enc-{}", uuid::Uuid::new_v4()));
     let mut backend = Backend::new(Arc::new(Store::open(&path)?));
     let account = crate::manage::model::Service::Pinal
         .account("jdoe@sonoran.exchange")
@@ -910,7 +910,7 @@ fn encrypted_pinal_mail_is_decrypted_in_memory_only() -> Result<()> {
     );
     assert!(backend.lock_mail(&account).is_err());
     assert!(backend.with_readable(vec![cached])[0].html.is_none());
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -926,12 +926,12 @@ fn catalog_lists_the_whole_mailbox_in_batches_without_refetching() -> Result<()>
     let server_requested = requested.clone();
     let searches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let server_searches = searches.clone();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         while !stopped.load(Ordering::Relaxed) {
             let (socket, _) = match listener.accept() {
                 Ok(v) => v,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(10));
+                    crate::sys::thread::sleep(Duration::from_millis(10));
                     continue;
                 }
                 Err(e) => panic!("{e}"),
@@ -1029,7 +1029,7 @@ fn catalog_lists_the_whole_mailbox_in_batches_without_refetching() -> Result<()>
     b.disconnect(&a.id);
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     result
 }
 
@@ -1045,12 +1045,12 @@ fn first_sync_of_a_large_mailbox_searches_its_newest_batch() -> Result<()> {
     let stopped = stop.clone();
     let heard = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let server_heard = heard.clone();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         while !stopped.load(Ordering::Relaxed) {
             let (socket, _) = match listener.accept() {
                 Ok(v) => v,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(10));
+                    crate::sys::thread::sleep(Duration::from_millis(10));
                     continue;
                 }
                 Err(e) => panic!("{e}"),
@@ -1139,7 +1139,7 @@ fn first_sync_of_a_large_mailbox_searches_its_newest_batch() -> Result<()> {
     b.disconnect(&a.id);
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     result
 }
 
@@ -1150,7 +1150,7 @@ fn imap_folder_delete_follows_the_servers_rights() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut deleted = Vec::new();
         // The first sign-in lacks the right; the refusal drops its connection.
         for allowed in [false, true] {
@@ -1233,7 +1233,7 @@ fn imap_folder_delete_follows_the_servers_rights() -> Result<()> {
     b.disconnect(&a.id);
     assert_eq!(server.join().unwrap(), ["DELETE \"Receipts\""]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1245,7 +1245,7 @@ fn imap_folder_create_and_rename() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut folders: Vec<String> = vec!["Projects".into(), "Projects/2024".into()];
         let mut commands = Vec::new();
         // A refusal drops its connection, so the client signs in again.
@@ -1384,7 +1384,7 @@ fn imap_folder_create_and_rename() -> Result<()> {
     );
     assert_eq!(folders, ["Work", "Work/2024", "Caf&AOk-", "Work/2025"]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1396,7 +1396,7 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut moves = Vec::new();
         // A refused move drops its connection; the next signs in again.
         loop {
@@ -1491,7 +1491,7 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
         ["UID MOVE 7 \"Receipts\"", "UID MOVE 8 \"Receipts\""]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1517,7 +1517,7 @@ fn listed_rename_fixture(refuse_mailboxid: bool) -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut commands = Vec::new();
         let (socket, _) = listener.accept().unwrap();
         socket
@@ -1711,7 +1711,7 @@ fn listed_rename_fixture(refuse_mailboxid: bool) -> Result<()> {
         );
     }
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1724,7 +1724,7 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut commands = Vec::new();
         let (socket, _) = listener.accept().unwrap();
         socket
@@ -1830,7 +1830,7 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
         "nothing downloaded again: {commands:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1841,8 +1841,8 @@ fn undo_server(
     listener: std::net::TcpListener,
     acceptor: native_tls::TlsAcceptor,
     gmail: bool,
-) -> std::thread::JoinHandle<Vec<String>> {
-    std::thread::spawn(move || {
+) -> crate::sys::thread::JoinHandle<Vec<String>> {
+    crate::sys::thread::spawn(move || {
         let mut heard = Vec::new();
         let (socket, _) = listener.accept().unwrap();
         socket
@@ -1950,7 +1950,7 @@ fn undoing_a_move_puts_mail_back_where_it_was() -> Result<()> {
             "gmail: {gmail}"
         );
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
     }
     Ok(())
 }
@@ -1960,7 +1960,7 @@ fn undoing_a_move_puts_mail_back_where_it_was() -> Result<()> {
 /// the cache.
 #[test]
 fn opening_a_message_keeps_its_labels() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&path)?));
     let mut a = Account::new(Provider::Gmail);
     a.email = "qa@example.com".into();
@@ -1978,7 +1978,7 @@ fn opening_a_message_keeps_its_labels() -> Result<()> {
     assert_eq!(cached.labels(), ["Receipts", "Work"]);
     assert_eq!(cached.gmail_id, 42);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1988,10 +1988,10 @@ fn opening_a_message_keeps_its_labels() -> Result<()> {
 fn slow_smtp(
     acceptor: native_tls::TlsAcceptor,
     pause: Duration,
-) -> Result<(u16, std::thread::JoinHandle<Option<Vec<u8>>>)> {
+) -> Result<(u16, crate::sys::thread::JoinHandle<Option<Vec<u8>>>)> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let (socket, _) = listener.accept().ok()?;
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -2033,7 +2033,7 @@ fn slow_smtp(
                     }
                     delivered.extend(data);
                 }
-                std::thread::sleep(pause);
+                crate::sys::thread::sleep(pause);
                 "250 Message queued\r\n"
             } else if line == "QUIT\r\n" {
                 let _ = r.get_mut().write_all(b"221 Bye\r\n");
@@ -2121,13 +2121,13 @@ fn the_background_monitor_sends_scheduled_mail_once() -> Result<()> {
         }),
     )?;
     // While the monitor sends it, the window can't send it too.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = web_time::Instant::now() + Duration::from_secs(10);
     while !b.sending_scheduled(&d.id) {
         assert!(
-            std::time::Instant::now() < deadline,
+            web_time::Instant::now() < deadline,
             "the monitor didn't send it"
         );
-        std::thread::sleep(Duration::from_millis(5));
+        crate::sys::thread::sleep(Duration::from_millis(5));
     }
     assert!(b.send_scheduled(&a, &d.id)?.is_none());
     let said = rx.recv_timeout(Duration::from_secs(10))?;
@@ -2139,16 +2139,16 @@ fn the_background_monitor_sends_scheduled_mail_once() -> Result<()> {
     // Sent and gone, it isn't sent again by anyone.
     assert!(b.send_scheduled(&a, &d.id)?.is_none());
     drop(monitor);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = web_time::Instant::now() + Duration::from_secs(5);
     while Arc::strong_count(&b) > 1 {
         assert!(
-            std::time::Instant::now() < deadline,
+            web_time::Instant::now() < deadline,
             "the monitor kept running"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        crate::sys::thread::sleep(Duration::from_millis(10));
     }
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2192,7 +2192,7 @@ fn the_background_monitor_waits_before_waking_snoozes_again() -> Result<()> {
     // Still snoozed, for the next try.
     assert_eq!(b.snoozed(&a.id).len(), 1);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2266,7 +2266,7 @@ fn smime_mail_is_sent_encrypted_and_reads_back() -> Result<()> {
         "kept out of the cache"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2294,7 +2294,7 @@ fn caldav_task_reminders_are_shown() -> Result<()> {
     assert_eq!(reminders[0].event.summary, "Taxes");
     // Once.
     assert!(b.due_reminders(now + 60).is_empty());
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2374,7 +2374,7 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     assert!(b.verdict("sealed").is_some_and(|v| v.decrypted));
     assert!(knows_cy(&b));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2386,8 +2386,8 @@ fn archive_server(
     listener: std::net::TcpListener,
     listed: Vec<(String, String)>,
     gmail: bool,
-) -> std::thread::JoinHandle<Vec<String>> {
-    std::thread::spawn(move || {
+) -> crate::sys::thread::JoinHandle<Vec<String>> {
+    crate::sys::thread::spawn(move || {
         let mut folders = listed;
         let mut created = Vec::new();
         loop {
@@ -2478,7 +2478,7 @@ fn imap_dated_archive_folders() -> Result<()> {
         ["Archives/2026", "Archives/2026/2026-11"]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -2504,6 +2504,6 @@ fn gmail_imap_dated_archive_labels() -> Result<()> {
     b.disconnect(&a.id);
     assert_eq!(server.join().unwrap(), ["Archives", "Archives/2026"]);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

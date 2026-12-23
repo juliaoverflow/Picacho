@@ -1319,8 +1319,8 @@ impl Backend {
             .collect();
         all.extend(cards);
         self.save_contacts(&all)?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         self.set_card_pref(SYNCED, &now.to_string())?;
         Ok(count)
@@ -1858,13 +1858,13 @@ impl Backend {
             // Address books are megabytes at most (photos included): a file
             // past this isn't one, and isn't read into memory whole.
             ensure!(
-                std::fs::metadata(path)?.len() <= 256 * 1024 * 1024,
+                crate::sys::fs::metadata(path)?.len() <= 256 * 1024 * 1024,
                 t!(
                     "manage-contacts-is-too-large-to-be-an",
                     path = path.display()
                 )
             );
-            let bytes = std::fs::read(path)?;
+            let bytes = crate::sys::fs::read(path)?;
             // vCard, CSV or LDIF, by the file's name or else what it holds.
             let format = carddav::files::format_of(path, &bytes);
             added.extend(carddav::files::parse_bytes(&bytes, format));
@@ -1942,7 +1942,7 @@ impl Backend {
         format: carddav::files::Format,
     ) -> Result<usize> {
         let cards = self.contacts();
-        std::fs::write(path, carddav::files::write(&cards, format))?;
+        crate::sys::fs::write(path, carddav::files::write(&cards, format))?;
         Ok(match format {
             carddav::files::Format::Csv => cards.iter().filter(|c| !c.group).count(),
             _ => cards.len(),
@@ -2320,10 +2320,11 @@ mod tests {
 
     #[test]
     fn imported_added_and_server_cards_are_kept_apart() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
+        let path =
+            crate::sys::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         let file = path.join("people.vcf");
-        std::fs::write(
+        crate::sys::fs::write(
             &file,
             "BEGIN:VCARD\nFN:Ana\nEMAIL:ana@example.org\nEMAIL:ANA@example.org\nUID:a\nEND:VCARD\n",
         )?;
@@ -2373,7 +2374,7 @@ mod tests {
         b.clear_imported_contacts()?;
         assert!(b.contacts().is_empty());
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -2381,14 +2382,15 @@ mod tests {
     /// 3.0; and every card written back out as 2.1.
     #[test]
     fn vcard21_files_are_imported_and_exported() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
+        let path =
+            crate::sys::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         // No `.vcf`: found by what it holds.
         let file = path.join("phone-backup");
         let mut bytes =
             b"BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=ISO-8859-1:Mu\xF1oz;Jos\xE9\r\n".to_vec();
         bytes.extend(b"TEL;CELL;PREF:+34 600\r\nEMAIL;INTERNET:jose@example.es\r\nEND:VCARD\r\n");
-        std::fs::write(&file, bytes)?;
+        crate::sys::fs::write(&file, bytes)?;
         assert_eq!(b.import_contacts(std::slice::from_ref(&file))?, 1);
         let card = b.contacts().remove(0);
         assert_eq!(card.name, "José Muñoz");
@@ -2402,7 +2404,7 @@ mod tests {
             b.export_contacts_as(&out, carddav::files::Format::VCard21)?,
             1
         );
-        let written = std::fs::read_to_string(&out)?;
+        let written = crate::sys::fs::read_to_string(&out)?;
         assert!(written.contains("VERSION:2.1\r\n"), "{written}");
         assert!(written.contains("TEL;CELL;PREF:+34 600\r\n"), "{written}");
         assert!(
@@ -2410,7 +2412,7 @@ mod tests {
             "{written}"
         );
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 }

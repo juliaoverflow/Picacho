@@ -12,7 +12,7 @@ const SIGNED: i64 = 1_622_548_800;
 const NOW: i64 = 1_780_315_200;
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
+    crate::sys::fs::read(format!(
         "{}/tests/fixtures/esign/later/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))

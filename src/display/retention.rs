@@ -23,7 +23,7 @@ pub(super) struct RetentionUi {
     /// Clean Up Now, while it runs.
     busy: bool,
     /// When the timer last looked.
-    ticked: Option<std::time::Instant>,
+    ticked: Option<web_time::Instant>,
 }
 
 impl RetentionUi {
@@ -194,7 +194,7 @@ impl MailApp {
         {
             return;
         }
-        self.retention.ticked = Some(std::time::Instant::now());
+        self.retention.ticked = Some(web_time::Instant::now());
         self.task(
             cx,
             |b| {

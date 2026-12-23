@@ -109,7 +109,7 @@ fn a_summary_is_bounded() {
     assert!(super::super::text::estimate_tokens(&text) <= SUMMARY_TOKENS);
     // Many brackets with no link don't take long.
     let brackets = "[".repeat(60_000);
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     display_text(&brackets);
     display_text(&"<think>".repeat(8_000));
     display_text(&"<a".repeat(30_000));

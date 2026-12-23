@@ -14,7 +14,7 @@ use super::*;
 fn mail_root() -> Option<PathBuf> {
     let home = directories::BaseDirs::new()?.home_dir().to_owned();
     let mail = home.join("Library/Mail");
-    let entries = std::fs::read_dir(&mail).ok()?;
+    let entries = crate::sys::fs::read_dir(&mail).ok()?;
     entries
         .flatten()
         .filter_map(|e| {
@@ -52,7 +52,7 @@ pub(super) fn scan() -> Vec<FoundProfile> {
 /// Apple Mail's folder `root` (a `V<n>`): its accounts' mailboxes.
 fn scan_root(root: &Path) -> FoundProfile {
     let mut profile = FoundProfile::new(App::AppleMail, "Apple Mail", root);
-    let Ok(entries) = std::fs::read_dir(root) else {
+    let Ok(entries) = crate::sys::fs::read_dir(root) else {
         profile.note = Some(t!("manage-importers-apple-full-disk-access").to_owned());
         return profile;
     };
@@ -89,7 +89,7 @@ fn mailboxes(dir: &Path, names: Vec<String>, depth: usize, out: &mut Vec<FoundMa
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -140,7 +140,7 @@ pub(super) fn scan_dir(dir: &Path) -> Option<FoundProfile> {
         return Some(scan_root(dir));
     }
     if name == "Mail"
-        && let Ok(entries) = std::fs::read_dir(dir)
+        && let Ok(entries) = crate::sys::fs::read_dir(dir)
         && let Some(root) = entries
             .flatten()
             .filter(|e| e.path().join("MailData").is_dir())
@@ -176,7 +176,7 @@ fn contacts(dir: &Path) -> Vec<FoundBook> {
     if own.is_file() {
         files.push(own);
     }
-    if let Ok(sources) = std::fs::read_dir(dir.join("Sources")) {
+    if let Ok(sources) = crate::sys::fs::read_dir(dir.join("Sources")) {
         for source in sources.flatten() {
             let file = source.path().join("AddressBook-v22.abcddb");
             if file.is_file() {
@@ -278,18 +278,18 @@ mod tests {
 
     #[test]
     fn apple_mail_folders_and_contacts_are_read() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("picacho-apple-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-apple-{}", uuid::Uuid::new_v4()));
         let v10 = root.join("V10");
-        std::fs::create_dir_all(v10.join("MailData"))?;
+        crate::sys::fs::create_dir_all(v10.join("MailData"))?;
         let message = b"Subject: hi\n\nhello\n";
         let mut emlx = format!("{}\n", message.len()).into_bytes();
         emlx.extend_from_slice(message);
         let inbox = v10.join("Mailboxes/Receipts.mbox/X/Data/Messages");
-        std::fs::create_dir_all(&inbox)?;
-        std::fs::write(inbox.join("1.emlx"), &emlx)?;
+        crate::sys::fs::create_dir_all(&inbox)?;
+        crate::sys::fs::write(inbox.join("1.emlx"), &emlx)?;
         let nested = v10.join("Mailboxes/Receipts.mbox/2024.mbox/Messages");
-        std::fs::create_dir_all(&nested)?;
-        std::fs::write(nested.join("2.emlx"), &emlx)?;
+        crate::sys::fs::create_dir_all(&nested)?;
+        crate::sys::fs::write(nested.join("2.emlx"), &emlx)?;
         let found = scan_dir(&v10).unwrap();
         let labels: Vec<String> = found.mailboxes.iter().map(FoundMailbox::label).collect();
         let mac = t!("manage-importers-on-my-mac");
@@ -304,8 +304,8 @@ mod tests {
 
         // An exported mailbox.
         let exported = root.join("Old.mbox");
-        std::fs::create_dir_all(&exported)?;
-        std::fs::write(
+        crate::sys::fs::create_dir_all(&exported)?;
+        crate::sys::fs::write(
             exported.join("mbox"),
             "From a@b Mon Jan  1 00:00:00 2024\n\nx\n",
         )?;
@@ -327,7 +327,7 @@ mod tests {
         let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Ana Lima", "Shop"]);
         assert_eq!(cards[0].phones, ["+1 555 0100"]);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 }

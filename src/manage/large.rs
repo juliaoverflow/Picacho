@@ -43,8 +43,8 @@ impl Backend {
     pub(super) fn remove_stale_partials(&self) {
         use std::sync::atomic::{AtomicU64, Ordering};
         static LAST: AtomicU64 = AtomicU64::new(0);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let last = LAST.load(Ordering::Relaxed);
         if now.saturating_sub(last) < 86_400
@@ -78,7 +78,7 @@ impl Backend {
                 // No key to seal with (never so while encrypted): nothing
                 // kept, not even what an earlier download left.
                 None => {
-                    let _ = std::fs::remove_file(&path);
+                    let _ = crate::sys::fs::remove_file(&path);
                     download_in_memory(c, m)
                 }
             };
@@ -86,21 +86,21 @@ impl Backend {
         // Sealed while the database was encrypted: not appended to in the
         // clear, and not resumed with the key gone.
         if crate::manage::sealed_files::is_sealed_partial(&path) {
-            let _ = std::fs::remove_file(&path);
+            let _ = crate::sys::fs::remove_file(&path);
         }
         let dir = path
             .parent()
             .with_context(|| t!("manage-large-invalid-download-folder"))?;
-        std::fs::create_dir_all(dir)?;
+        crate::sys::fs::create_dir_all(dir)?;
         self.remove_stale_partials();
         // What arrived before, by its length alone: the pieces stay in the
         // file, not held in memory as well, until the whole is read back.
-        let mut have = std::fs::metadata(&path).map_or(0, |meta| meta.len() as usize);
+        let mut have = crate::sys::fs::metadata(&path).map_or(0, |meta| meta.len() as usize);
         // A piece from another generation, or past the message, is no use.
         if have > m.size as usize && m.size > 0 {
             have = 0;
         }
-        let mut file = std::fs::OpenOptions::new()
+        let mut file = crate::sys::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(have == 0)
@@ -114,7 +114,7 @@ impl Backend {
                 // It will never finish: what was kept of it goes now, not
                 // after a week.
                 drop(file);
-                let _ = std::fs::remove_file(&path);
+                let _ = crate::sys::fs::remove_file(&path);
                 bail!(t!("manage-large-this-message-is-larger-than-picacho"));
             }
             file.write_all(&piece)?;
@@ -126,8 +126,8 @@ impl Backend {
         }
         ensure!(have > 0, t!("manage-large-message-no-longer-exists-on-the"));
         drop(file);
-        let whole = std::fs::read(&path)?;
-        let _ = std::fs::remove_file(&path);
+        let whole = crate::sys::fs::read(&path)?;
+        let _ = crate::sys::fs::remove_file(&path);
         Ok(whole)
     }
     /// `download_resumable` while the database is encrypted: each piece
@@ -144,13 +144,13 @@ impl Backend {
         let dir = path
             .parent()
             .with_context(|| t!("manage-large-invalid-download-folder"))?;
-        std::fs::create_dir_all(dir)?;
+        crate::sys::fs::create_dir_all(dir)?;
         self.remove_stale_partials();
         let mut partial = SealedPartial::open(path, key, &m.id, CHUNK)?;
         // A piece from another generation, or past the message, is no use.
         if partial.len() > u64::from(m.size) && m.size > 0 {
             drop(partial);
-            let _ = std::fs::remove_file(path);
+            let _ = crate::sys::fs::remove_file(path);
             partial = SealedPartial::open(path, key, &m.id, CHUNK)?;
         }
         loop {
@@ -158,7 +158,7 @@ impl Backend {
             let piece = fetch_range(&mut c.session, m.uid, have, CHUNK)?;
             if have + piece.len() > MAX_DOWNLOAD {
                 drop(partial);
-                let _ = std::fs::remove_file(path);
+                let _ = crate::sys::fs::remove_file(path);
                 bail!(t!("manage-large-this-message-is-larger-than-picacho"));
             }
             partial.append(&piece)?;
@@ -171,7 +171,7 @@ impl Backend {
             t!("manage-large-message-no-longer-exists-on-the")
         );
         let whole = partial.read_all(CHUNK);
-        let _ = std::fs::remove_file(path);
+        let _ = crate::sys::fs::remove_file(path);
         whole
     }
     /// A message too large to download whole, read from its parts: the
@@ -673,7 +673,7 @@ pub(super) fn remove_older_than(
     age: std::time::Duration,
     wanted: impl Fn(&std::path::Path) -> bool,
 ) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
@@ -685,7 +685,7 @@ pub(super) fn remove_older_than(
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|elapsed| elapsed > age);
         if old && wanted(&path) && path.is_file() {
-            let _ = std::fs::remove_file(path);
+            let _ = crate::sys::fs::remove_file(path);
         }
     }
 }

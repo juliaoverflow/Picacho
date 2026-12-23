@@ -4121,11 +4121,11 @@ mod scram_tests {
         mut server: ScramServer,
         sasl_ir: bool,
         ending: Ending,
-    ) -> (u16, Vec<u8>, std::thread::JoinHandle<Vec<String>>) {
+    ) -> (u16, Vec<u8>, crate::sys::thread::JoinHandle<Vec<String>>) {
         let (cert, acceptor) = crate::manage::backend::protocol_tests_tls().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle = std::thread::spawn(move || {
+        let handle = crate::sys::thread::spawn(move || {
             let mut seen = Vec::new();
             let (socket, _) = listener.accept().unwrap();
             socket
@@ -4292,14 +4292,14 @@ mod scram_tests {
         let port = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
         let (done, stop) = std::sync::mpsc::channel::<()>();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let mut given = Vec::new();
             loop {
                 let socket = match listener.accept() {
                     Ok((socket, _)) => socket,
                     Err(_) if stop.try_recv().is_ok() => return given,
                     Err(_) => {
-                        std::thread::sleep(Duration::from_millis(5));
+                        crate::sys::thread::sleep(Duration::from_millis(5));
                         continue;
                     }
                 };
@@ -4438,7 +4438,7 @@ mod preauth_tests {
     fn preauth_before_starttls_is_refused() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(10)))
@@ -4463,7 +4463,7 @@ mod preauth_tests {
         let (cert, acceptor) = crate::manage::backend::protocol_tests_tls().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(10)))

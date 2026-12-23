@@ -113,7 +113,7 @@ fn write_model(path: &Path, architecture: &str, pooling: u32) {
     ];
     let metadata: Vec<(&str, &Value)> = metadata.iter().map(|(k, v)| (*k, v)).collect();
     let tensors: Vec<(&str, &QTensor)> = tensors.iter().map(|(k, v)| (k.as_str(), v)).collect();
-    let mut file = std::fs::File::create(path).unwrap();
+    let mut file = crate::sys::fs::File::create(path).unwrap();
     gguf_file::write(&mut file, &metadata, &tensors).unwrap();
 }
 
@@ -121,15 +121,15 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new() -> Dir {
-        let dir = std::env::temp_dir().join(format!("picacho-e5-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-e5-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         Dir(dir)
     }
 }
 
 impl Drop for Dir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -207,7 +207,7 @@ fn only_a_bert_of_bounded_size_loads() {
     assert!(Embedder::load(&path).is_err());
     write_model(&path, "bert", 7);
     assert!(Embedder::load(&path).is_err());
-    std::fs::write(&path, b"<html>Not found</html>").unwrap();
+    crate::sys::fs::write(&path, b"<html>Not found</html>").unwrap();
     assert!(Embedder::load(&path).is_err());
     let config = net::Config {
         layers: 12,

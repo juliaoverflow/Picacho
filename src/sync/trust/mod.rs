@@ -1133,7 +1133,7 @@ fn connect_inner<S>(
 where
     S: Read + Write + std::fmt::Debug + 'static,
 {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let secured = handshake(active, tls, client, host, port, upgrade, stream, record);
     if record {
         let name = host.trim().trim_matches(['[', ']']);

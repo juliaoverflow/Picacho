@@ -46,8 +46,8 @@ fn mailbox() -> (Arc<Store>, Vec<Mail>) {
 /// A stand-in for the search model, where installing puts it.
 fn place_model(store: &Store) {
     let dir = local_ai::models_dir(store);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(local_ai::SEARCH.file), b"not the model").unwrap();
+    crate::sys::fs::create_dir_all(&dir).unwrap();
+    crate::sys::fs::write(dir.join(local_ai::SEARCH.file), b"not the model").unwrap();
 }
 
 #[gpui::test]

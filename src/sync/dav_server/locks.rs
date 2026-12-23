@@ -11,7 +11,7 @@
 //! on what changes must have its token submitted by the app holding it.
 use super::*;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Now, in milliseconds since the epoch: locks outlast the process.
 fn now_ms() -> u64 {

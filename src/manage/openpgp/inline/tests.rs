@@ -62,13 +62,13 @@ fn send(p: &People, d: Draft) -> anyhow::Result<Vec<u8>> {
 }
 
 fn files(files: &[(&str, &[u8])]) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    let dir = std::env::temp_dir().join(format!("picacho-inline-pgp-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-inline-pgp-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let paths = files
         .iter()
         .map(|(name, bytes)| {
             let path = dir.join(name);
-            std::fs::write(&path, bytes).unwrap();
+            crate::sys::fs::write(&path, bytes).unwrap();
             path
         })
         .collect();
@@ -201,7 +201,7 @@ fn inline_pgp_attachments_are_encrypted_each_and_opened_when_read() {
         ..Draft::default()
     };
     let sent = send(&p, d).unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     let raw = String::from_utf8_lossy(&sent);
     assert!(
         !raw.contains("old mill") && !raw.contains("the secret plan"),
@@ -319,8 +319,8 @@ fn encrypted_files_not_signed_by_the_signer_are_not_covered() {
         },
     )
     .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(evil_dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(evil_dir);
     let (name, bytes) = attached(&mallory_sent)
         .into_iter()
         .find(|(n, _)| n.ends_with(".pgp"))
@@ -369,7 +369,7 @@ fn signed_inline_pgp_attachments_carry_their_own_signatures() {
         ..Draft::default()
     };
     let sent = send(&p, d).unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     let files = attached(&sent);
     assert_eq!(files[0], ("notes.txt".to_owned(), b"the plan".to_vec()));
     assert_eq!(files[1].0, "notes.txt.sig");

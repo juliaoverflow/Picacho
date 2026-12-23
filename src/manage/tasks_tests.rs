@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::sync::Mutex as M;
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-tasks-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-tasks-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -276,7 +276,7 @@ fn google_tasks_are_a_source_of_tasks_alone() -> Result<()> {
     assert!(b.calendar_tasks().is_empty() && b.task_list_choices().is_empty());
     assert!(b.default_task_list().is_none(), "its list is gone");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -457,7 +457,7 @@ fn action_items_become_tasks_once() -> Result<()> {
     };
     assert_eq!(TaskDraft::from_action_item(&timed).due, sent + 3600);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -597,7 +597,7 @@ fn what_google_doesnt_keep_is_kept_here_and_moves_with_the_task() -> Result<()> 
     assert_eq!(done[0].event.summary, "Charts");
     assert_eq!(done[0].event.categories, ["work"], "with what's kept here");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -693,7 +693,7 @@ fn to_do(tasks: Arc<M<Vec<Value>>>) -> test_server::Server {
 /// time a task is due are kept here.
 #[test]
 fn to_do_steps_are_subtasks() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("picacho-todo-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-todo-{}", uuid::Uuid::new_v4()));
     let tasks = Arc::new(M::new(vec![json!({
         "id": "t1", "title": "Report", "status": "notStarted", "importance": "normal",
         "checklistItems": [{"id": "s1", "displayName": "Draft", "isChecked": false}, {"id": "s0", "displayName": "Outline", "isChecked": true}],
@@ -810,7 +810,7 @@ fn to_do_steps_are_subtasks() -> Result<()> {
     b.complete_task("t1", true)?;
     assert!(!b.calendar_tasks().iter().any(|t| t.event.parent == "t1"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -864,7 +864,7 @@ fn google_task_lists_are_made_renamed_and_deleted() -> Result<()> {
     assert!(tasks.lock().unwrap().is_empty());
     assert_eq!(b.default_task_list(), None);
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 
@@ -1035,7 +1035,7 @@ fn ordering_many_tasks_keeps_each_subtask_under_its_task() {
         ));
     }
     tasks.push(task("deep", 1, true, 0, "s0001"));
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let order = ordered(tasks);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
@@ -1133,7 +1133,7 @@ fn board_moves_change_a_tasks_status_and_priority() -> Result<()> {
             .is_err()
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1172,7 +1172,7 @@ fn the_editors_status_is_written_only_when_chosen() -> Result<()> {
     assert_eq!(TaskStatus::of(&edited.event), TaskStatus::Waiting);
     assert!(!edited.event.completed);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1259,7 +1259,7 @@ fn action_items_planned_once_against_open_and_done_tasks() -> Result<()> {
     assert!(e.task && e.uid.is_empty());
     assert_eq!(e.summary, "Book the room");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -1294,7 +1294,7 @@ fn icalendar_task_lists_take_a_repeat_rule() -> Result<()> {
             .is_err()
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 

@@ -68,7 +68,7 @@ fn default_pst_files() -> Vec<PathBuf> {
     }
     let mut files = Vec::new();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = crate::sys::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -805,12 +805,12 @@ mod tests {
 
     #[test]
     fn a_file_that_isnt_a_pst_is_refused() {
-        let dir = std::env::temp_dir().join(format!("picacho-pst-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-pst-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("fake.pst");
-        std::fs::write(&file, b"!BDN not really a store").unwrap();
+        crate::sys::fs::write(&file, b"!BDN not really a store").unwrap();
         assert!(scan_pst(&file).is_err());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// A MAPI message from a PST reads as mail: its sender, recipients,

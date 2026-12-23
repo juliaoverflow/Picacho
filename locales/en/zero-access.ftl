@@ -16,7 +16,6 @@ zero-access-grant-malformed = Pinal Accounts' key grant is malformed ({ $field }
 zero-access-grant-unsupported = Pinal Accounts sent a key grant this version of Picacho doesn't read. Update Picacho.
 zero-access-grant-for-another-sign-in = Pinal Accounts sent a key grant made for another sign-in.
 zero-access-grant-for-another-account = Pinal Accounts sent a key grant for another account.
-zero-access-grant-expired = Pinal Accounts' key grant has expired. Sign in again.
 zero-access-identity-key-changed = Your Pinal account's identity key isn't the one this device knows, so its keys weren't accepted. If you reset your account's keys at Pinal Accounts, remove this account from Picacho and add it again.
 zero-access-grant-unknown-mode = Pinal Accounts says Mail is in a mode Picacho doesn't know ({ $mode }). Update Picacho.
 zero-access-grant-key-mismatch = A key in Pinal Accounts' key grant isn't the key your account publishes.
@@ -67,6 +66,8 @@ zero-access-not-an-app-password = That isn't a Pinal app password. Make one in P
 ## Settings
 
 zero-access-title = Zero-access mail
+zero-access-off = Zero-access storage is off
+zero-access-off-about = Turn it on for Pinal Mail in your Pinal account, then sign in again here.
 zero-access-mode-private = Private mode: Pinal's servers can't read your mail, calendars or contacts; only Pinal's own apps, with your keys, can.
 zero-access-mode-open = Open mode: standard mail apps can also sign in, with app passwords, while Pinal's servers keep your keys in memory for them.
 zero-access-read-sealed = Picacho reads it sealed and opens it on this device; searches run here.

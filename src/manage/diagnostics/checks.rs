@@ -248,7 +248,7 @@ pub struct Checks {
 /// looked up under `selectors`. Blocks: many network round trips, several
 /// at once on threads of their own.
 pub fn run(a: &Account, endpoints: &[Endpoint], selectors: &[String]) -> Checks {
-    let (endpoints, domain) = std::thread::scope(|scope| {
+    let (endpoints, domain) = crate::sys::thread::scope(|scope| {
         let domain = scope.spawn(|| {
             let _route = crate::sync::proxy::scope(&a.id);
             email_domain(&a.email)
@@ -295,7 +295,7 @@ fn check_endpoints(route: Option<&str>, endpoints: &[Endpoint]) -> Vec<EndpointC
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found: Vec<std::sync::Mutex<Option<EndpointCheck>>> =
         unique.iter().map(|_| std::sync::Mutex::new(None)).collect();
-    std::thread::scope(|scope| {
+    crate::sys::thread::scope(|scope| {
         for _ in 0..AT_ONCE.min(unique.len()) {
             scope.spawn(|| {
                 // The account's network, on this thread too.
@@ -460,7 +460,7 @@ pub fn check_domain(
     outgoing: &[String],
 ) -> DomainCheck {
     let route = crate::sync::proxy::Route::ambient();
-    let (delivery, senders, extras, blocklists) = std::thread::scope(|scope| {
+    let (delivery, senders, extras, blocklists) = crate::sys::thread::scope(|scope| {
         let delivery = scope.spawn(|| {
             let _route = route.enter();
             check_delivery(domain)

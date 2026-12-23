@@ -15,7 +15,7 @@ fn threads_subscriptions_conversions_and_urls() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut subscribed: Vec<String> = vec!["Projects".into()];
         while let Some(mut p) = Peer::accept(&listener, &acceptor) {
@@ -167,7 +167,7 @@ fn threads_subscriptions_conversions_and_urls() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -260,7 +260,7 @@ fn servers_keep_orders_and_searches_current() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut seen = Vec::new();
         for script in [Script::Order, Script::Without, Script::Search] {
             let Some(mut p) = Peer::accept(&listener, &acceptor) else {
@@ -350,6 +350,6 @@ fn servers_keep_orders_and_searches_current() -> Result<()> {
         seen[2]
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

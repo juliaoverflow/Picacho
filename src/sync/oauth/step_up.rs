@@ -14,7 +14,8 @@ use crate::manage::model::{Account, Service};
 use crate::manage::status::AccessFailure;
 use reqwest::header::{HeaderMap, WWW_AUTHENTICATE};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// §3's error code.
 const ERROR: &str = "insufficient_user_authentication";

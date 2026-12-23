@@ -55,8 +55,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 /// The preference that keeps Picacho running in the background once its
 /// windows close (on Android: the mail service). On unless turned off.
@@ -352,7 +353,7 @@ impl Monitor {
         // thread its digests.
         let announce = Arc::new(Mutex::new(announce));
         let digests_announce = announce.clone();
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("picacho-summaries".into())
             .spawn(move || {
                 let announce: Announce = Box::new(move |a| {
@@ -360,7 +361,7 @@ impl Monitor {
                 });
                 summaries(&summaries_shared, summarizing, &announce)
             })?;
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("picacho-background".into())
             .spawn(move || {
                 let _finished = finished;
@@ -1591,7 +1592,7 @@ mod tests {
     /// or here where it doesn't; each account told as it is done too.
     #[test]
     fn checks_asked_for_say_what_came_of_each_account() {
-        let dir = std::env::temp_dir().join(format!("picacho-check-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-check-{}", uuid::Uuid::new_v4()));
         let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Arc::new(super::super::store::Store::open_with_keys(&dir, keys).unwrap());
         let mut backend = Backend::new(store);
@@ -1689,15 +1690,15 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Arc::strong_count(&backend) > 1 {
             assert!(Instant::now() < deadline, "the monitor kept running");
-            std::thread::sleep(Duration::from_millis(10));
+            crate::sys::thread::sleep(Duration::from_millis(10));
         }
         drop(backend);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn dropping_the_monitor_ends_its_thread_and_releases_the_backend() {
-        let dir = std::env::temp_dir().join(format!("picacho-monitor-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-monitor-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(super::super::store::Store::open(&dir).unwrap());
         let backend = Arc::new(Backend::new(store));
         for _ in 0..3 {
@@ -1712,12 +1713,12 @@ mod tests {
                     Instant::now() < deadline,
                     "the monitor's thread kept running"
                 );
-                std::thread::sleep(Duration::from_millis(10));
+                crate::sys::thread::sleep(Duration::from_millis(10));
             }
         }
         assert!(backend.watching().is_empty());
         drop(backend);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// A store with no accounts, the monitor's state over it, and what it
@@ -1728,7 +1729,7 @@ mod tests {
         Arc<Mutex<Vec<String>>>,
         std::path::PathBuf,
     ) {
-        let dir = std::env::temp_dir().join(format!("picacho-monitor-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-monitor-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(super::super::store::Store::open(&dir).unwrap());
         let shared = Shared {
             backend: Arc::new(Backend::new(store)),
@@ -1786,7 +1787,7 @@ mod tests {
         // Both still wait: one overdue, one not yet.
         assert_eq!(backend.follow_ups("acct").len(), 2);
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1803,7 +1804,7 @@ mod tests {
         assert!(kept.send_error.is_empty() && kept.send_at == Some(later_on));
         assert!(said.lock().unwrap().is_empty());
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1826,7 +1827,7 @@ mod tests {
         assert!(send_due(&shared, &[], &HashSet::new(), &mut later, &announce).is_ok());
         assert_eq!(*again.lock().unwrap(), 0);
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1853,7 +1854,7 @@ mod tests {
         );
         assert!(said.lock().unwrap().is_empty());
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// iOS's background refresh: a pass whose time is up sends nothing,
@@ -1883,7 +1884,7 @@ mod tests {
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with("ScheduledFailed"), "{said:?}");
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1941,7 +1942,7 @@ mod tests {
         );
         assert!(!ahead::waiting(store));
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// Scheduled delivery: mail arriving between deliveries isn't
@@ -2002,7 +2003,7 @@ mod tests {
                 .is_none()
         );
         drop(shared);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

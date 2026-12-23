@@ -387,7 +387,7 @@ mod tests {
         let pdf = crate::display::html::print::message_pdf(&m, "", "", false).unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
         if let Ok(out) = std::env::var("PICACHO_CALENDAR_PDF") {
-            std::fs::write(out, &pdf).unwrap();
+            crate::sys::fs::write(out, &pdf).unwrap();
         }
     }
 

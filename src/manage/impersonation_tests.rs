@@ -226,7 +226,7 @@ fn what_is_read_is_bounded() {
 /// the `mailbox` index, outside Spam and Trash.
 #[test]
 fn familiar_people_are_read_from_recent_mail() -> anyhow::Result<()> {
-    let dir = std::env::temp_dir().join(format!("picacho-familiar-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-familiar-{}", uuid::Uuid::new_v4()));
     let store = Store::open(&dir)?;
     let mail = |id: usize, folder: Folder, from: &str, to: &str| Mail {
         id: format!("m{id}"),
@@ -268,7 +268,7 @@ fn familiar_people_are_read_from_recent_mail() -> anyhow::Result<()> {
     assert!(!f.knows("spam@junk.example"));
     assert!(f.check("Ana Lima", "ana@evil.example").is_some());
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
     Ok(())
 }
 

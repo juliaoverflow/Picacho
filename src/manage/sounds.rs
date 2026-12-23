@@ -175,19 +175,19 @@ pub fn adopt(from: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
         EXTENSIONS.contains(&extension.as_str()),
         t!("sounds-unsupported-file")
     );
-    let size = std::fs::metadata(from)?.len();
+    let size = crate::sys::fs::metadata(from)?.len();
     // A notification's sound is a few seconds long; a song isn't one.
     anyhow::ensure!(size <= MOST_BYTES, t!("sounds-file-too-large"));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let file = std::fs::File::open(from)?;
+        let file = crate::sys::fs::File::open(from)?;
         rodio::Decoder::try_from(file)
             .map_err(|_| anyhow::anyhow!(t!("sounds-unreadable-file")))?;
     }
     if from.parent().is_some_and(|p| same_dir(p, dir)) {
         return Ok(from.to_owned());
     }
-    std::fs::create_dir_all(dir)?;
+    crate::sys::fs::create_dir_all(dir)?;
     let name = from
         .file_name()
         .ok_or_else(|| anyhow::anyhow!(t!("sounds-unsupported-file")))?;
@@ -199,13 +199,13 @@ pub fn adopt(from: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
         .unwrap_or_default();
     let mut n = 2;
     while to.exists() {
-        if std::fs::read(&to).ok() == std::fs::read(from).ok() {
+        if crate::sys::fs::read(&to).ok() == crate::sys::fs::read(from).ok() {
             return Ok(to);
         }
         to = dir.join(format!("{stem} {n}.{extension}"));
         n += 1;
     }
-    std::fs::copy(from, &to)?;
+    crate::sys::fs::copy(from, &to)?;
     Ok(to)
 }
 /// The largest sound file taken.
@@ -282,7 +282,7 @@ pub fn samples(sound: Builtin) -> Vec<f32> {
 /// When a sound last started, so mail announced for several accounts at
 /// once makes one sound rather than a jumble.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static LAST: Mutex<Option<web_time::Instant>> = Mutex::new(None);
 
 /// Plays `sound` if Picacho plays it (a built-in sound or a file), on a
 /// thread of its own; another sound started in the last moment keeps it
@@ -298,7 +298,7 @@ pub fn play(sound: &Sound, preview: bool) {
         }
         {
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-            let now = std::time::Instant::now();
+            let now = web_time::Instant::now();
             if !preview
                 && last.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(2))
             {
@@ -307,7 +307,7 @@ pub fn play(sound: &Sound, preview: bool) {
             *last = Some(now);
         }
         let sound = sound.clone();
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             if let Err(e) = play_now(&sound) {
                 eprintln!("Picacho: couldn't play the notification sound: {e:#}");
             }
@@ -329,7 +329,7 @@ fn play_now(sound: &Sound) -> anyhow::Result<()> {
             samples(*b),
         )),
         Sound::File(path) => {
-            let file = std::fs::File::open(path)?;
+            let file = crate::sys::fs::File::open(path)?;
             // At most a few seconds of it.
             sink.append(rodio::Decoder::try_from(file)?.take_duration(LONGEST));
         }
@@ -337,7 +337,7 @@ fn play_now(sound: &Sound) -> anyhow::Result<()> {
     }
     sink.sleep_until_end();
     // The device's buffer plays out before the stream closes.
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    crate::sys::thread::sleep(std::time::Duration::from_millis(150));
     Ok(())
 }
 /// The longest a sound file plays.
@@ -399,16 +399,16 @@ mod tests {
 
     #[test]
     fn chosen_files_are_copied_once() {
-        let from = std::env::temp_dir().join(format!("picacho-sound-{}", std::process::id()));
+        let from = crate::sys::temp_dir().join(format!("picacho-sound-{}", std::process::id()));
         let dir = from.join("sounds");
-        std::fs::create_dir_all(&from).unwrap();
+        crate::sys::fs::create_dir_all(&from).unwrap();
         // Not a sound.
         let text = from.join("notes.txt");
-        std::fs::write(&text, "hello").unwrap();
+        crate::sys::fs::write(&text, "hello").unwrap();
         assert!(adopt(&text, &dir).is_err());
         // A tiny WAV: 16-bit mono, a few samples.
         let wav = from.join("Ding.wav");
-        std::fs::write(&wav, tiny_wav()).unwrap();
+        crate::sys::fs::write(&wav, tiny_wav()).unwrap();
         let copy = adopt(&wav, &dir).unwrap();
         assert_eq!(copy, dir.join("Ding.wav"));
         // The same file again: the same copy; the copy itself: kept.
@@ -416,15 +416,15 @@ mod tests {
         assert_eq!(adopt(&copy, &dir).unwrap(), copy);
         // Another file of that name: numbered.
         let other = from.join("other");
-        std::fs::create_dir_all(&other).unwrap();
+        crate::sys::fs::create_dir_all(&other).unwrap();
         let mut bytes = tiny_wav();
         *bytes.last_mut().unwrap() = 7;
-        std::fs::write(other.join("Ding.wav"), bytes).unwrap();
+        crate::sys::fs::write(other.join("Ding.wav"), bytes).unwrap();
         assert_eq!(
             adopt(&other.join("Ding.wav"), &dir).unwrap(),
             dir.join("Ding 2.wav")
         );
-        let _ = std::fs::remove_dir_all(&from);
+        let _ = crate::sys::fs::remove_dir_all(&from);
     }
 
     fn tiny_wav() -> Vec<u8> {

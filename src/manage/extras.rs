@@ -345,7 +345,7 @@ impl Backend {
         let mut used = std::collections::HashSet::new();
         let mut out = Vec::new();
         let mut save = |name: &str, bytes: &[u8], i: usize| -> Result<()> {
-            std::fs::create_dir_all(&dir)?;
+            crate::sys::fs::create_dir_all(&dir)?;
             let name: String = std::path::Path::new(name)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -393,7 +393,7 @@ impl Backend {
             let Ok(bytes) = crate::sync::mime::part_bytes(&parsed, attachment.part) else {
                 continue;
             };
-            std::fs::create_dir_all(&dir)?;
+            crate::sys::fs::create_dir_all(&dir)?;
             let name: String = std::path::Path::new(&attachment.name)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -416,7 +416,7 @@ impl Backend {
     ) -> Result<std::path::PathBuf> {
         let plain = self.readable_source(a, m)?;
         let dir = self.draft_files(draft);
-        std::fs::create_dir_all(&dir)?;
+        crate::sys::fs::create_dir_all(&dir)?;
         let stem: String = m
             .subject
             .chars()
@@ -453,7 +453,7 @@ impl Backend {
         let made = self.made_as_new(a, m, id);
         if made.is_err() {
             // Files saved before it failed belong to no draft.
-            let _ = std::fs::remove_dir_all(self.draft_files(id));
+            let _ = crate::sys::fs::remove_dir_all(self.draft_files(id));
         }
         made
     }
@@ -546,7 +546,7 @@ impl Backend {
                     &format!("image-{}.{extension}", pictures.len() + 1),
                     &mut used,
                 );
-                std::fs::create_dir_all(&dir)?;
+                crate::sys::fs::create_dir_all(&dir)?;
                 let path = dir.join(&name);
                 // Sealed while the database is encrypted (`sealed_files`).
                 crate::manage::sealed_files::write(&path, &bytes)?;
@@ -1435,7 +1435,7 @@ impl Backend {
     }
     /// The relayed messages waiting in `queue`, oldest first.
     fn relayed_files(queue: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(queue)
+        let mut files: Vec<std::path::PathBuf> = crate::sys::fs::read_dir(queue)
             .map(|d| {
                 d.flatten()
                     .map(|e| e.path())
@@ -1462,9 +1462,9 @@ impl Backend {
                 crate::sync::transport::resolve_in(c.names(false)?, a.provider, Folder::Inbox)?;
             let wire = c.wire(&inbox);
             for path in &files {
-                let data = std::fs::read(path)?;
+                let data = crate::sys::fs::read(path)?;
                 c.append_heard(&wire, &data, &[])?;
-                let _ = std::fs::remove_file(path);
+                let _ = crate::sys::fs::remove_file(path);
                 filed += 1;
             }
             Ok(())
@@ -1582,7 +1582,7 @@ mod tests {
 
     #[test]
     fn sent_mail_is_tracked_by_message_id_and_envelope_id() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-mtrk-{}", uuid::Uuid::new_v4()));
+        let path = crate::sys::temp_dir().join(format!("picacho-mtrk-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         let mut a = Account::new(Provider::Imap);
         a.email = "ana@example.com".into();
@@ -1617,7 +1617,7 @@ mod tests {
         assert!(!b.trackable(&report, Some("d2@example.com")));
         assert!(b.track_delivery(&report, None).is_err());
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 

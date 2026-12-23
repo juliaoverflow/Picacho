@@ -174,7 +174,7 @@ fn write_nss(dir: &Path, password: &str, passphrase: &str, aes: bool) {
         der(0x04, &ct),
     ]);
     use base64::Engine as _;
-    std::fs::write(
+    crate::sys::fs::write(
         dir.join("encrypted-openpgp-passphrase.txt"),
         base64::engine::general_purpose::STANDARD.encode(blob),
     )
@@ -189,19 +189,19 @@ fn public_bytes(key: &pgp::composed::SignedSecretKey) -> Vec<u8> {
 /// made) and three other people's: one accepted, one rejected, one not
 /// decided about.
 fn profile(password: &str, aes: bool) -> (PathBuf, [String; 4]) {
-    let dir = std::env::temp_dir().join(format!("picacho-tb-keys-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-tb-keys-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let generated = "4f2b-generated-by-thunderbird";
     let ana = test_key("Ana <ana@example.org>", generated);
     let bo = test_key("Bo <bo@example.org>", "");
     let cy = test_key("Cy <cy@example.org>", "");
     let dee = test_key("Dee <dee@example.org>", "");
-    std::fs::write(dir.join("secring.gpg"), ana.to_bytes().unwrap()).unwrap();
+    crate::sys::fs::write(dir.join("secring.gpg"), ana.to_bytes().unwrap()).unwrap();
     let public: Vec<u8> = [&ana, &bo, &cy, &dee]
         .iter()
         .flat_map(|k| public_bytes(k))
         .collect();
-    std::fs::write(dir.join("pubring.gpg"), public).unwrap();
+    crate::sys::fs::write(dir.join("pubring.gpg"), public).unwrap();
     let fps = [&ana, &bo, &cy, &dee].map(|k| key_fingerprint(&public_bytes(k)).unwrap());
     let db = rusqlite::Connection::open(dir.join("openpgp.sqlite")).unwrap();
     db.execute_batch("CREATE TABLE acceptance_decision (fpr TEXT, decision TEXT);")
@@ -247,7 +247,7 @@ fn thunderbirds_keys_come_in_unlocked_and_as_accepted() {
     // Again: the same keys, nothing twice.
     import(&mut ring, &keys, "").unwrap();
     assert_eq!(ring.list().len(), 3);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -267,18 +267,18 @@ fn a_primary_password_is_asked_for() {
     let done = import(&mut ring, &keys, "primary").unwrap();
     assert_eq!((done.secret, done.locked), (1, 0));
     assert!(ring.own_key("ana@example.org").is_some());
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 /// Keys with a passphrase of their own (no generated one) open with the
 /// passphrase typed.
 #[test]
 fn a_keys_own_passphrase_opens_it() {
-    let dir = std::env::temp_dir().join(format!("picacho-tb-own-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-tb-own-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let ana = test_key("Ana <ana@example.org>", "mine");
-    std::fs::write(dir.join("secring.gpg"), ana.to_bytes().unwrap()).unwrap();
-    std::fs::write(dir.join("pubring.gpg"), public_bytes(&ana)).unwrap();
+    crate::sys::fs::write(dir.join("secring.gpg"), ana.to_bytes().unwrap()).unwrap();
+    crate::sys::fs::write(dir.join("pubring.gpg"), public_bytes(&ana)).unwrap();
     let keys = found(&dir).unwrap();
     assert!(!keys.protected);
     let mut ring = Keyring::default();
@@ -289,7 +289,7 @@ fn a_keys_own_passphrase_opens_it() {
     );
     let done = import(&mut ring, &keys, "mine").unwrap();
     assert_eq!(done.secret, 1);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn damaged_key_stores_are_refused() {
         ]),
         der(0x04, &[0; 16]),
     ]);
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     assert!(pbe_decrypt(&costly, b"salt", b"").is_err());
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
     let ok = pbes2(b"salt", "pw", b"hello");

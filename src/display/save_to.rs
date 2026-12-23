@@ -98,7 +98,7 @@ pub(super) fn relative_names(root: &Path, file: &Path) -> Option<Vec<String>> {
 pub(super) fn files_below(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
         anyhow::ensure!(depth <= MOST_DEPTH, t!("android-couldnt-save-the-file"));
-        let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+        let mut entries: Vec<_> = crate::sys::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let kind = entry.file_type()?;
@@ -120,7 +120,7 @@ pub(super) fn files_below(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
 /// changed): staging left by saves the app was closed during.
 #[cfg(any(target_os = "android", all(unix, test)))]
 pub(super) fn prune_staged(parent: &Path) {
-    let Ok(entries) = std::fs::read_dir(parent) else {
+    let Ok(entries) = crate::sys::fs::read_dir(parent) else {
         return;
     };
     for entry in entries.flatten() {
@@ -137,10 +137,10 @@ pub(super) fn prune_staged(parent: &Path) {
         // Not followed: a link is removed itself, never what it names.
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => {
-                let _ = std::fs::remove_dir_all(&path);
+                let _ = crate::sys::fs::remove_dir_all(&path);
             }
             _ => {
-                let _ = std::fs::remove_file(&path);
+                let _ = crate::sys::fs::remove_file(&path);
             }
         }
     }
@@ -151,7 +151,7 @@ pub(super) fn prune_staged(parent: &Path) {
 #[cfg(all(unix, any(target_os = "android", test)))]
 pub(super) fn new_staging(parent: &Path) -> anyhow::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt as _;
-    std::fs::DirBuilder::new()
+    crate::sys::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(parent)?;
@@ -159,7 +159,7 @@ pub(super) fn new_staging(parent: &Path) -> anyhow::Result<PathBuf> {
     loop {
         let dir = parent.join(uuid::Uuid::new_v4().simple().to_string());
         // Made here, never one already there.
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        match crate::sys::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
@@ -177,17 +177,17 @@ fn staging_parent() -> anyhow::Result<PathBuf> {
 /// window's).
 #[cfg(target_os = "android")]
 fn remove_staging(dir: PathBuf, then: impl FnOnce() + Send + 'static) {
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::sys::thread::Builder::new()
         .name("picacho-save-cleanup".into())
         .spawn({
             let dir = dir.clone();
             move || {
-                let _ = std::fs::remove_dir_all(&dir);
+                let _ = crate::sys::fs::remove_dir_all(&dir);
                 then();
             }
         });
     if spawned.is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 }
 
@@ -275,7 +275,7 @@ impl SaveTarget {
                 self.shown = name;
             }
             if let Some((dir, _)) = self.staged.take() {
-                let _ = std::fs::remove_dir_all(dir);
+                let _ = crate::sys::fs::remove_dir_all(dir);
             }
         }
         Ok(())
@@ -437,7 +437,7 @@ impl FolderTarget {
                 &made[parents]
             };
             let existing = replace.then(|| at.existing_file(leaf)).flatten();
-            let empty = std::fs::metadata(file)?.len() == 0;
+            let empty = crate::sys::fs::metadata(file)?.len() == 0;
             let name = match existing {
                 Some(_) if empty => leaf.clone(),
                 Some(document) => {
@@ -622,7 +622,7 @@ impl MailApp {
         then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         let (tx, rx) = futures::channel::oneshot::channel();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-save".into())
             .spawn(move || {
                 let _ = tx.send(pick());
@@ -695,13 +695,13 @@ mod tests {
     fn staging_is_private_listed_in_order_and_pruned() {
         use std::os::unix::fs::PermissionsExt as _;
         let parent =
-            std::env::temp_dir().join(format!("picacho-save-test-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-save-test-{}", uuid::Uuid::new_v4()));
         let dir = new_staging(&parent).unwrap();
-        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        let mode = crate::sys::fs::metadata(&dir).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-        std::fs::create_dir_all(dir.join("b/c")).unwrap();
-        std::fs::write(dir.join("b/c/two"), b"2").unwrap();
-        std::fs::write(dir.join("a"), b"1").unwrap();
+        crate::sys::fs::create_dir_all(dir.join("b/c")).unwrap();
+        crate::sys::fs::write(dir.join("b/c/two"), b"2").unwrap();
+        crate::sys::fs::write(dir.join("a"), b"1").unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.join("link")).unwrap();
         assert_eq!(
             files_below(&dir).unwrap(),
@@ -710,8 +710,8 @@ mod tests {
         // Recent staging stays; old staging goes.
         prune_staged(&parent);
         assert!(dir.exists());
-        let old = std::time::SystemTime::now() - STAGED_FOR - std::time::Duration::from_secs(60);
-        std::fs::File::open(&dir)
+        let old = web_time::SystemTime::now() - STAGED_FOR - std::time::Duration::from_secs(60);
+        crate::sys::fs::File::open(&dir)
             .unwrap()
             .set_modified(old)
             .unwrap();
@@ -719,6 +719,6 @@ mod tests {
         assert!(!dir.exists());
         // Never through a link: what it names is untouched.
         assert!(Path::new("/etc/passwd").exists());
-        let _ = std::fs::remove_dir_all(&parent);
+        let _ = crate::sys::fs::remove_dir_all(&parent);
     }
 }

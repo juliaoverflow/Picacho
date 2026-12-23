@@ -535,14 +535,14 @@ pub fn collect(
         }
     }
     if let Some(path) = &files.shortcuts
-        && let Ok(meta) = std::fs::metadata(path)
+        && let Ok(meta) = crate::sys::fs::metadata(path)
         && meta.is_file()
         && meta.len() <= MAX_SHORTCUTS
     {
-        contents.shortcuts = std::fs::read_to_string(path).ok();
+        contents.shortcuts = crate::sys::fs::read_to_string(path).ok();
     }
     if let Some(dir) = &files.themes
-        && let Ok(entries) = std::fs::read_dir(dir)
+        && let Ok(entries) = crate::sys::fs::read_dir(dir)
     {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -552,7 +552,7 @@ pub fn collect(
             if !theme_name_ok(&name) || !small || contents.themes.len() >= MAX_THEMES {
                 continue;
             }
-            if let Ok(text) = std::fs::read_to_string(entry.path()) {
+            if let Ok(text) = crate::sys::fs::read_to_string(entry.path()) {
                 contents.themes.insert(name, text);
             }
         }
@@ -962,13 +962,13 @@ impl Backend {
 }
 
 /// A backup file opened to be read, refusing one too large to be one.
-fn open_file(path: &Path) -> Result<std::fs::File> {
-    let meta = std::fs::metadata(path)?;
+fn open_file(path: &Path) -> Result<crate::sys::fs::File> {
+    let meta = crate::sys::fs::metadata(path)?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_FILE,
         t!("manage-backup-too-large")
     );
-    Ok(std::fs::File::open(path)?)
+    Ok(crate::sys::fs::File::open(path)?)
 }
 
 #[cfg(test)]
@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn a_backup_moves_settings_accounts_and_credentials() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
         let from = store(&root.join("from"));
         from.save_account(&account("a1", "ana@example.com"))?;
         from.save_account(&account("a2", "bo@example.com"))?;
@@ -1034,15 +1034,15 @@ mod tests {
         from.set_preference("folders:a1", "[\"INBOX\"]")?;
         from.set_preference("snoozed_synced:a1", "{}")?;
         let themes = root.join("themes");
-        std::fs::create_dir_all(&themes)?;
-        std::fs::write(themes.join("sunset.json"), "{}")?;
-        std::fs::write(themes.join("../escape.json"), "{}").ok();
-        std::fs::write(themes.join("notes.txt"), "no")?;
+        crate::sys::fs::create_dir_all(&themes)?;
+        crate::sys::fs::write(themes.join("sunset.json"), "{}")?;
+        crate::sys::fs::write(themes.join("../escape.json"), "{}").ok();
+        crate::sys::fs::write(themes.join("notes.txt"), "no")?;
         let files = ExtraFiles {
             shortcuts: Some(root.join("shortcuts.txt")),
             themes: Some(themes.clone()),
         };
-        std::fs::write(root.join("shortcuts.txt"), "compose = ctrl-n\n")?;
+        crate::sys::fs::write(root.join("shortcuts.txt"), "compose = ctrl-n\n")?;
 
         let secrets: std::collections::HashMap<&str, &str> =
             [("a1", "{\"password\":\"one\"}"), ("openpgp:keyring", "{}")].into();
@@ -1103,10 +1103,10 @@ mod tests {
         assert!(written.iter().any(|(n, _)| n == "openpgp:keyring"));
         assert!(root.join("to-config/themes/sunset.json").is_file());
         assert_eq!(
-            std::fs::read_to_string(root.join("to-config/shortcuts.txt"))?,
+            crate::sys::fs::read_to_string(root.join("to-config/shortcuts.txt"))?,
             "compose = ctrl-n\n"
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 
@@ -1114,7 +1114,7 @@ mod tests {
     /// the backup is written, and come back whole, sealed or not.
     #[test]
     fn lists_kept_as_rows_are_written_as_read() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
         let from = store(&root.join("from"));
         let cards = r#"[{"id":"c1","name":"Ana \"A\"","photo":"AAAA"},{"id":"c2","name":"Bo"}]"#;
         from.set_preference("contacts", cards)?;
@@ -1143,7 +1143,7 @@ mod tests {
         }
         // Without the store to read them from, it isn't written.
         assert!(write(&contents, None).is_err());
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 
@@ -1200,7 +1200,7 @@ mod tests {
     /// a backup never brings one.
     #[test]
     fn restored_smime_certificates_name_no_library() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
         let to = store(&root.join("to"));
         let certificates = crate::manage::smime::Certificates {
             others: vec!["-----BEGIN CERTIFICATE-----".into()],
@@ -1238,7 +1238,7 @@ mod tests {
         let back: crate::manage::smime::Certificates = serde_json::from_str(text)?;
         assert!(back.tokens.is_empty());
         assert_eq!(back.others, certificates.others);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 }

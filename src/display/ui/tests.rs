@@ -55,7 +55,7 @@ fn bench_window_thread(cx: &mut TestAppContext) {
         return;
     };
     let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let (view, cx) = open(store, cx);
     eprintln!("BENCH open+parked {:?}", t.elapsed());
     let time = |label: &str,
@@ -64,7 +64,7 @@ fn bench_window_thread(cx: &mut TestAppContext) {
                 f: &dyn Fn(&mut MailApp, &mut Context<MailApp>)| {
         let mut best = Duration::MAX;
         for _ in 0..3 {
-            let t = std::time::Instant::now();
+            let t = web_time::Instant::now();
             view.update(cx, |this, cx| f(this, cx));
             best = best.min(t.elapsed());
         }
@@ -78,7 +78,7 @@ fn bench_window_thread(cx: &mut TestAppContext) {
         )
     });
     eprintln!("BENCH listed {n:?}");
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     frame(cx);
     eprintln!("BENCH frame {:?}", t.elapsed());
     time("apply_filter", &view, cx, &|this, cx| this.apply_filter(cx));
@@ -140,13 +140,13 @@ fn bench_window_thread(cx: &mut TestAppContext) {
         drop(this.note_inbox(&a.id, &ms));
     });
     for _ in 0..3 {
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         frame(cx);
         eprintln!("BENCH frame {:?}", t.elapsed());
     }
     // Sort the inbox into categories, off and on again.
     for round in 0..2 {
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         view.update_in(cx, |this, w, cx| {
             this.handle(
                 Action::Categories(categories::CatAction::ToggleEnabled),
@@ -155,13 +155,13 @@ fn bench_window_thread(cx: &mut TestAppContext) {
             )
         });
         let toggled = t.elapsed();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         frame(cx);
         let drawn = t.elapsed();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         cx.run_until_parked();
         let parked = t.elapsed();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         frame(cx);
         eprintln!(
             "BENCH toggle {round}: handle {toggled:?}, frame {drawn:?}, parked {parked:?}, frame {:?}, on {}",
@@ -185,7 +185,7 @@ fn bench_window_thread(cx: &mut TestAppContext) {
     let looking = (0..2)
         .map(|_| {
             let (wanted, ai, stop) = (wanted.clone(), ai.clone(), stop.clone());
-            std::thread::spawn(move || {
+            crate::sys::thread::spawn(move || {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     for part in wanted.chunks(4000) {
                         drop(crate::manage::categories::look_closely(
@@ -200,7 +200,7 @@ fn bench_window_thread(cx: &mut TestAppContext) {
             })
         })
         .collect::<Vec<_>>();
-    std::thread::sleep(Duration::from_millis(500));
+    crate::sys::thread::sleep(Duration::from_millis(500));
     time("LOOKING apply_filter", &view, cx, &|this, cx| {
         this.apply_filter(cx)
     });
@@ -212,18 +212,18 @@ fn bench_window_thread(cx: &mut TestAppContext) {
         drop(this.messages.clone())
     });
     for _ in 0..3 {
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         frame(cx);
         eprintln!("BENCH LOOKING frame {:?}", t.elapsed());
     }
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     crate::manage::memory::release_unused();
     eprintln!("BENCH LOOKING malloc_trim {:?}", t.elapsed());
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     for t in looking {
         let _ = t.join();
     }
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     crate::manage::memory::release_unused();
     eprintln!("BENCH malloc_trim {:?}", t.elapsed());
 }
@@ -232,7 +232,7 @@ fn bench_window_thread(cx: &mut TestAppContext) {
 /// newsletters would be in other tabs. Categories' own tests
 /// (`categories_tests.rs`) turn them on.
 pub(super) fn store() -> Arc<Store> {
-    let dir = std::env::temp_dir().join(format!("mail-ui-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("mail-ui-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(Store::open(&dir).unwrap());
     let off = crate::manage::categories::Categorizing {
         enabled: false,
@@ -2018,7 +2018,7 @@ fn an_empty_all_mail_says_it_is_still_fetching(cx: &mut TestAppContext) {
         if idle {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        crate::sys::thread::sleep(std::time::Duration::from_millis(10));
     }
     let (ids, key) = view.read_with(cx, |this, _| {
         assert!(this.visible.is_empty());

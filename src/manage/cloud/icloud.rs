@@ -54,7 +54,7 @@ fn free_name(folder: &Path, name: &str) -> PathBuf {
 /// as `.nosync`, which iCloud leaves alone, then renamed, so iCloud only
 /// ever uploads the whole file. Returns where it is.
 pub(crate) fn place(folder: &Path, name: &str, mut upload: Upload) -> Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
+    crate::sys::fs::create_dir_all(folder)?;
     let target = free_name(folder, name);
     let partial = target.with_file_name(format!(
         "{}.{}.nosync",
@@ -65,7 +65,7 @@ pub(crate) fn place(folder: &Path, name: &str, mut upload: Upload) -> Result<Pat
         &uuid::Uuid::new_v4().simple().to_string()[..8]
     ));
     let written = (|| -> Result<()> {
-        let mut file = std::fs::File::create_new(&partial)?;
+        let mut file = crate::sys::fs::File::create_new(&partial)?;
         loop {
             let piece = upload.chunk(1024 * 1024)?;
             if piece.is_empty() {
@@ -74,11 +74,11 @@ pub(crate) fn place(folder: &Path, name: &str, mut upload: Upload) -> Result<Pat
             file.write_all(&piece)?;
         }
         file.sync_all()?;
-        std::fs::rename(&partial, &target)?;
+        crate::sys::fs::rename(&partial, &target)?;
         Ok(())
     })();
     if written.is_err() {
-        let _ = std::fs::remove_file(&partial);
+        let _ = crate::sys::fs::remove_file(&partial);
     }
     written.map(|()| target)
 }
@@ -108,7 +108,7 @@ impl ICloud {
         if root.file_name().is_some_and(|n| n == "Documents")
             && root.parent().is_some_and(Path::is_dir)
         {
-            let _ = std::fs::create_dir_all(&root);
+            let _ = crate::sys::fs::create_dir_all(&root);
         }
         ensure!(root.is_dir(), not_available());
         Ok(Self {
@@ -126,7 +126,7 @@ impl ICloud {
         for part in &parts[..parts.len() - 1] {
             folder.push(part);
         }
-        std::fs::create_dir_all(&folder).with_context(not_available)?;
+        crate::sys::fs::create_dir_all(&folder).with_context(not_available)?;
         Ok(())
     }
 
@@ -161,7 +161,7 @@ impl ICloud {
 
     /// The names of the files directly in `folder`.
     pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
-        let Ok(entries) = std::fs::read_dir(self.folder_at(folder)) else {
+        let Ok(entries) = crate::sys::fs::read_dir(self.folder_at(folder)) else {
             return Ok(Vec::new());
         };
         Ok(entries
@@ -173,7 +173,7 @@ impl ICloud {
 
     /// Deletes the file `name` in `folder` (one already gone is no error).
     pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
-        match std::fs::remove_file(self.folder_at(folder).join(name)) {
+        match crate::sys::fs::remove_file(self.folder_at(folder).join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
@@ -252,7 +252,7 @@ fn publish(path: &Path, wait: Duration) -> Result<String> {
         NSError, NSFileManager, NSNumber, NSString, NSURL, NSURLUbiquitousItemIsUploadedKey,
         NSURLUbiquitousItemUploadingErrorKey,
     };
-    use std::time::Instant;
+    use web_time::Instant;
     let described = |e: &NSError| e.localizedDescription().to_string();
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let manager = NSFileManager::defaultManager();
@@ -289,7 +289,7 @@ fn publish(path: &Path, wait: Duration) -> Result<String> {
             start.elapsed() < wait,
             t!("manage-cloud-icloud-upload-slow")
         );
-        std::thread::sleep(Duration::from_secs(1));
+        crate::sys::thread::sleep(Duration::from_secs(1));
     }
     let mut until = None;
     let link = manager
@@ -314,17 +314,17 @@ mod tests {
 
     #[test]
     fn files_are_placed_whole_under_free_names() {
-        let dir =
-            std::env::temp_dir().join(format!("picacho-icloud-{}", uuid::Uuid::new_v4().simple()));
+        let dir = crate::sys::temp_dir()
+            .join(format!("picacho-icloud-{}", uuid::Uuid::new_v4().simple()));
         let folder = dir.join("Picacho").join("x");
         let first = place(&folder, "a.pdf", Upload::from_bytes(vec![1u8; 3_000_000])).unwrap();
         assert_eq!(first, folder.join("a.pdf"));
-        assert_eq!(std::fs::read(&first).unwrap().len(), 3_000_000);
+        assert_eq!(crate::sys::fs::read(&first).unwrap().len(), 3_000_000);
         let second = place(&folder, "a.pdf", Upload::from_bytes(b"b".to_vec())).unwrap();
         assert_eq!(second, folder.join("a 2.pdf"));
         assert_eq!(free_name(&folder, "README"), folder.join("README"));
         // Nothing half-written is left.
-        let names: Vec<_> = std::fs::read_dir(&folder)
+        let names: Vec<_> = crate::sys::fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
@@ -341,7 +341,7 @@ mod tests {
         assert!(ICloud::at(dir.join("missing"), &storage).is_err());
         // A container's Documents is made where the container is.
         let documents = dir.join("container").join("Documents");
-        std::fs::create_dir_all(documents.parent().unwrap()).unwrap();
+        crate::sys::fs::create_dir_all(documents.parent().unwrap()).unwrap();
         assert!(ICloud::at(documents.clone(), &storage).is_ok());
         assert!(documents.is_dir());
         assert!(ICloud::at(dir.join("nowhere").join("Documents"), &storage).is_err());
@@ -352,6 +352,6 @@ mod tests {
         cloud.check().unwrap();
         assert!(dir.join("Picacho").is_dir());
         assert_eq!(cloud.folder(), cloud.folder(), "one folder a message");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
     }
 }

@@ -625,7 +625,7 @@ fn trips_in_a_real_cache() {
         .unwrap()
         .execute("DELETE FROM trip_scan", [])
         .ok();
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let scan = store.trips(&accounts).unwrap();
     let segments: usize = scan.trips.iter().map(|t| t.segments.len()).sum();
     println!(
@@ -642,7 +642,7 @@ mod store_tests {
 
     #[test]
     fn trips_in_the_cache_and_those_to_download() {
-        let dir = std::env::temp_dir().join(format!("trips-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("trips-test-{}", uuid::Uuid::new_v4()));
         let store = crate::manage::store::Store::open(&dir).unwrap();
         let now = chrono::Utc::now();
         let soon = (now + chrono::Duration::days(20))
@@ -702,6 +702,6 @@ mod store_tests {
             .unwrap();
         assert_eq!(rows, 0);
         drop(store);
-        std::fs::remove_dir_all(dir).ok();
+        crate::sys::fs::remove_dir_all(dir).ok();
     }
 }

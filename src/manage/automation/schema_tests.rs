@@ -1465,5 +1465,5 @@ fn schemas_agree_with_another_validator() {
     let checked = CHECKED.with(|checked| checked.borrow_mut().take()).unwrap();
     assert!(checked.len() > 50, "{}", checked.len());
     let samples = json!({"dialect": DIALECT, "document": document(), "checked": checked});
-    std::fs::write(path, serde_json::to_vec(&samples).unwrap()).unwrap();
+    crate::sys::fs::write(path, serde_json::to_vec(&samples).unwrap()).unwrap();
 }

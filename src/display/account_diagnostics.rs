@@ -277,7 +277,7 @@ impl MailApp {
         let (tx, rx) = futures::channel::oneshot::channel();
         let backend = self.backend.clone();
         let pim = id.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-diagnostics".into())
             .spawn(move || {
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -10,7 +10,7 @@ pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn store() -> (Store, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-summary-cache-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-summary-cache-{}", uuid::Uuid::new_v4()));
     (Store::open(&p).unwrap(), p)
 }
 
@@ -127,7 +127,7 @@ fn summaries_are_kept_on_disk_until_the_mail_changes() {
     assert_eq!(store.summaries_kept().unwrap(), 1);
     assert_eq!(get(&store, &key, &read, false), None);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn summaries_of_encrypted_mail_never_reach_the_disk() {
         Some(("- From disk.".into(), Service::Local))
     );
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn memory_is_bounded_least_recently_used_first() {
     forget_memory();
     assert_eq!(remembered(), 0);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn the_disk_is_bounded_and_forgets_by_account() {
     store.forget_summaries(None).unwrap();
     assert_eq!(store.summaries_kept().unwrap(), 0);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn removing_an_account_forgets_its_summaries() {
     store.forget_mail("other").unwrap();
     assert_eq!(store.summaries_kept().unwrap(), 0);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]
@@ -254,5 +254,5 @@ fn a_summary_of_unknown_service_isnt_shown() {
         .unwrap();
     assert_eq!(get(&store, &key, &read, false), None);
     drop(store);
-    std::fs::remove_dir_all(p).unwrap();
+    crate::sys::fs::remove_dir_all(p).unwrap();
 }

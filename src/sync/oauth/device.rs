@@ -122,7 +122,7 @@ fn wait(
                 !cancel.load(Ordering::Relaxed),
                 t!("sync-oauth-sign-in-cancelled")
             );
-            std::thread::sleep(Duration::from_millis(100));
+            crate::sys::thread::sleep(Duration::from_millis(100));
         }
         ensure!(
             Instant::now() < pending.deadline,

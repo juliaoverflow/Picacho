@@ -571,7 +571,7 @@ mod tests {
         // Long quoted mail ending in a line that isn't quoted: one pass,
         // not a pass over the rest for every line.
         let long = format!("Reply\n{}footer\n", "> quoted line\n".repeat(200_000));
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         assert_eq!(split_quoted(&long).1, None);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         let (_, quoted) = split_quoted("Hi\nFrom: Ana\nSent: Monday\nTo: Bo\n\nOld");

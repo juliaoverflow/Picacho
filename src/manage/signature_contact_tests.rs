@@ -219,7 +219,7 @@ fn hostile_input_stays_bounded() {
     assert_eq!(f.phones.len(), MAX_PHONES);
     // Huge input returns quickly (linear matching, bounded reading).
     let huge = "9 ".repeat(2_000_000);
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let _ = found(&huge);
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
@@ -308,7 +308,7 @@ fn applying_compares_again_with_the_card_as_it_is_now() {
 }
 
 fn backend() -> Backend {
-    let path = std::env::temp_dir().join(format!("picacho-signature-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-signature-{}", uuid::Uuid::new_v4()));
     let store = crate::manage::store::Store::open_with_keys(
         &path,
         std::sync::Arc::new(crate::manage::vault::MemoryKeys::default()),

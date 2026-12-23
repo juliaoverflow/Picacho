@@ -61,7 +61,7 @@ fn mail_is_in_its_folders_mailbox() {
 /// own, mailbox by mailbox.
 #[test]
 fn stars_are_tutas_once_handed_over() {
-    let path = std::env::temp_dir().join(format!("picacho-tuta-stars-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-tuta-stars-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&path).unwrap()));
     let mut a = Account::new(Provider::Tuta);
     a.id = format!("stars-{}", uuid::Uuid::new_v4());
@@ -85,5 +85,5 @@ fn stars_are_tutas_once_handed_over() {
     // Pins are Picacho's, shared through the account's Picacho folder.
     assert!(!crate::manage::pins::server_keeps(&a));
     assert!(Backend::shares_pins(&a));
-    let _ = std::fs::remove_dir_all(&path);
+    let _ = crate::sys::fs::remove_dir_all(&path);
 }

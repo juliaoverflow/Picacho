@@ -259,7 +259,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         let (counting, stopping) = (answered.clone(), stop.clone());
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopping.load(Ordering::SeqCst) {
                     return;
@@ -267,7 +267,7 @@ mod tests {
                 let Ok(stream) = stream else { continue };
                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                 let (acceptor, counting) = (acceptor.clone(), counting.clone());
-                std::thread::spawn(move || {
+                crate::sys::thread::spawn(move || {
                     let Ok(mut tls) = acceptor.accept(stream) else {
                         return;
                     };
@@ -296,7 +296,7 @@ mod tests {
 
     fn backend() -> Result<(Backend, std::path::PathBuf)> {
         let path =
-            std::env::temp_dir().join(format!("picacho-source-cert-{}", uuid::Uuid::new_v4()));
+            crate::sys::temp_dir().join(format!("picacho-source-cert-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
         b.test_secret = Some(Secret {
             password: "secret".into(),
@@ -397,7 +397,7 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         let _ = std::net::TcpStream::connect(("127.0.0.1", port));
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 
@@ -468,7 +468,7 @@ mod tests {
         assert!(!Account::new(Provider::Proton).takes_client_certificate());
         client_tls::forget(&a.id)?;
         drop(b);
-        std::fs::remove_dir_all(path)?;
+        crate::sys::fs::remove_dir_all(path)?;
         Ok(())
     }
 }

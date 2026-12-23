@@ -252,7 +252,7 @@ pub(super) fn connect(
             UNAVAILABLE,
         )
     };
-    let deadline = std::time::Instant::now() + within;
+    let deadline = web_time::Instant::now() + within;
     let mut ensured = !ensure_background;
     loop {
         match Session::open(dir, OPEN_WAIT) {
@@ -304,10 +304,10 @@ pub(super) fn connect(
             // Starting, quitting, or busy with other sessions.
             Err(Unopened::Unsupported | Unopened::NoAnswer | Unopened::Refused) => {}
         }
-        if std::time::Instant::now() >= deadline {
+        if web_time::Instant::now() >= deadline {
             return Err(unavailable());
         }
-        std::thread::sleep(RETRY_EVERY);
+        crate::sys::thread::sleep(RETRY_EVERY);
     }
 }
 
@@ -452,7 +452,7 @@ fn serve(
     });
     // Read ahead one line at most: requests wait for a slot meanwhile.
     let (lines, read) = std::sync::mpsc::sync_channel::<Input>(1);
-    let reader = std::thread::Builder::new()
+    let reader = crate::sys::thread::Builder::new()
         .name("picacho-session-stdin".into())
         .spawn(move || {
             let mut input = input;
@@ -570,7 +570,7 @@ fn serve(
         slots.take();
         let asker = open.asker.clone();
         let (told, slots_done, flying_done) = (out.clone(), slots.clone(), flying.clone());
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-session-ask".into())
             .spawn(move || {
                 let Pending { id, asked, wait } = request;
@@ -623,9 +623,9 @@ pub(super) fn ask(
     stopped: &dyn Fn() -> bool,
     keep_waiting: bool,
 ) -> Answered {
-    let deadline = std::time::Instant::now() + wait;
+    let deadline = web_time::Instant::now() + wait;
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let left = deadline.saturating_duration_since(web_time::Instant::now());
         let unavailable = |detail: &str| {
             answered_here(
                 Reply::failed(Failure::Unavailable, detail),
@@ -649,7 +649,7 @@ pub(super) fn ask(
                     }
                 );
                 if busy && left > BUSY_AGAIN * 2 && !stopped() {
-                    std::thread::sleep(BUSY_AGAIN);
+                    crate::sys::thread::sleep(BUSY_AGAIN);
                     continue;
                 }
                 let reply = negotiated(asked, answered.clone());

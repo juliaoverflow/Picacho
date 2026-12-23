@@ -888,7 +888,7 @@ pub fn watch(backend: Arc<Backend>) {
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(move || {
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("ios-bridge".into())
             .spawn(move || {
                 // Once at start (an update, a restore, a policy now
@@ -903,7 +903,7 @@ pub fn watch(backend: Arc<Backend>) {
                     crate::manage::store::journal_revision(),
                 );
                 loop {
-                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    crate::sys::thread::sleep(std::time::Duration::from_secs(20));
                     if !backend.ios_bridge().enabled {
                         continue;
                     }

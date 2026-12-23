@@ -3,7 +3,7 @@ use crate::manage::store::Store;
 use std::sync::Arc;
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-dav-push-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-dav-push-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(crate::manage::model::Secret {
         password: "secret".into(),
@@ -115,7 +115,7 @@ fn calendars_are_registered_and_pushes_have_them_read_again() -> Result<()> {
     assert!(!b.dav_push_known("t1"));
     server.join().unwrap();
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -146,7 +146,7 @@ fn a_failed_registration_takes_a_new_token() -> Result<()> {
     b.dav_push_disable_all();
     assert!(b.dav_push_tokens().is_empty());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -177,7 +177,7 @@ fn only_small_sources_are_read_in_the_extension() -> Result<()> {
         .collect();
     assert_eq!(b.kept_event_count(""), 0);
     b.note_dav_pushed(Pim::Calendar, "");
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     assert_eq!(b.read_small_pushed(&AtomicBool::new(false)), 0);
     assert!(started.elapsed() < EXTENSION_TIME);
     assert_eq!(
@@ -199,6 +199,6 @@ fn only_small_sources_are_read_in_the_extension() -> Result<()> {
         "no time left: left for the app"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }

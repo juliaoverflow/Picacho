@@ -14,7 +14,7 @@ struct Agent {
 
 impl Agent {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
         let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
         let store = Arc::new(crate::manage::automation::letting_programs(
             Store::open_with_keys(&dir, keys).unwrap(),
@@ -46,7 +46,7 @@ impl Agent {
 
 impl Drop for Agent {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 

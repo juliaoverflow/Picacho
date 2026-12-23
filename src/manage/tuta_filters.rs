@@ -646,7 +646,7 @@ impl Backend {
             return;
         };
         let route = a.id.clone();
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name(format!("tuta-spam-{}", a.id))
             .spawn(move || {
                 let _route = crate::sync::proxy::scope(&route);

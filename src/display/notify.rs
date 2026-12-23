@@ -338,7 +338,7 @@ fn in_background(target: Target, action: &str) {
         let backend = b.backend.clone();
         drop(background);
         let action = action.to_owned();
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             if let Err(e) = act_on_reminder(&backend, &target, &action) {
                 eprintln!("Picacho: a reminder's button couldn't act: {e:#}");
             }
@@ -365,7 +365,7 @@ fn in_background(target: Target, action: &str) {
     };
     let backend = b.backend.clone();
     drop(background);
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         if let Err(e) = act(&backend, &target, change) {
             eprintln!("Picacho: a notification's button couldn't act: {e:#}");
         }
@@ -1083,7 +1083,7 @@ fn show_with(
     #[cfg(target_os = "android")]
     {
         let _ = buttons;
-        std::thread::spawn(move || {
+        crate::sys::thread::spawn(move || {
             crate::android::notify(&key, &title, &body, &account, &target, &actions)
         });
     }
@@ -1098,8 +1098,14 @@ fn show_with(
         };
         crate::ios::notify(&key, &title, &account, &body, &target, category);
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    std::thread::spawn(move || {
+    // The browser's notifications, when the page was allowed to show them.
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (key, account, target, buttons);
+        crate::web::notify(&title, &body);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+    crate::sys::thread::spawn(move || {
         // Picacho's own sounds play as the notification shows, silently.
         crate::manage::sounds::play(&sound, false);
         let system_sound = sound == crate::manage::sounds::Sound::System;
@@ -1218,7 +1224,7 @@ pub fn withdraw_reminder(uid: &str) {
 /// Takes back the notification of key `key`, where it's still shown.
 fn withdraw(key: String) {
     #[cfg(target_os = "android")]
-    std::thread::spawn(move || crate::android::withdraw(&key));
+    crate::sys::thread::spawn(move || crate::android::withdraw(&key));
     #[cfg(target_os = "ios")]
     crate::ios::withdraw(&key);
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1231,15 +1237,15 @@ fn withdraw(key: String) {
                 .map(|(_, id)| id)
         };
         if let Some(id) = id {
-            std::thread::spawn(move || xdg::close(id));
+            crate::sys::thread::spawn(move || xdg::close(id));
         }
     }
     #[cfg(windows)]
-    std::thread::spawn(move || {
+    crate::sys::thread::spawn(move || {
         let _ = toast::withdraw(super::windows::APP_ID, &key);
     });
     #[cfg(target_os = "macos")]
-    std::thread::spawn(move || macos::withdraw(&key));
+    crate::sys::thread::spawn(move || macos::withdraw(&key));
 }
 
 /// A notification's click ("default") or button, with what it acts on

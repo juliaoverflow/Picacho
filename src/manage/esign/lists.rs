@@ -8,7 +8,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::SystemTime;
+use web_time::SystemTime;
 
 /// How old a kept list may be before it's downloaded again when asked for.
 const FRESH: std::time::Duration = std::time::Duration::from_secs(86_400);
@@ -75,7 +75,7 @@ impl Lists {
         let pivot = &mut |url: &str, open: &dyn Fn(&[u8]) -> Option<List>| {
             let path = self.folder.join(pivot_file(url)?);
             // Published once, and never changed.
-            if let Some(kept) = std::fs::read(&path).ok().and_then(|b| open(&b)) {
+            if let Some(kept) = crate::sys::fs::read(&path).ok().and_then(|b| open(&b)) {
                 return Some(kept);
             }
             let bytes = fetch?.list(url).ok()?;
@@ -126,7 +126,7 @@ impl Lists {
     fn notices(&self, pivot: &mut Pivots<'_>) -> Vec<Journal> {
         let mut out = vec![self.journal.clone()];
         while out.len() < MAX_NOTICES
-            && let Ok(bytes) = std::fs::read(self.notice(out.len()))
+            && let Ok(bytes) = crate::sys::fs::read(self.notice(out.len()))
             && let Some(last) = out.last()
             && let Ok((_, Some(next))) = open_lotl(&bytes, last, pivot)
         {
@@ -147,7 +147,7 @@ impl Lists {
         open: &mut dyn FnMut(&[u8]) -> Option<List>,
     ) -> Result<Arc<List>, Missing> {
         let path = self.folder.join(name);
-        let meta = std::fs::metadata(&path).ok();
+        let meta = crate::sys::fs::metadata(&path).ok();
         let stamp = meta
             .as_ref()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
@@ -159,7 +159,7 @@ impl Lists {
             .map(|(_, _, list)| list.clone());
         let kept = read.or_else(|| {
             let (at, len) = stamp.filter(|(_, len)| *len <= MAX_LIST)?;
-            let list = Arc::new(open(&std::fs::read(&path).ok()?)?);
+            let list = Arc::new(open(&crate::sys::fs::read(&path).ok()?)?);
             remember(&path, at, len, &list);
             Some(list)
         });
@@ -179,7 +179,7 @@ impl Lists {
         match new {
             Some((bytes, list)) => {
                 self.keep(&path, &bytes);
-                if let Ok(meta) = std::fs::metadata(&path)
+                if let Ok(meta) = crate::sys::fs::metadata(&path)
                     && let Ok(at) = meta.modified()
                 {
                     remember(&path, at, meta.len(), &list);
@@ -194,11 +194,11 @@ impl Lists {
     /// kept is downloaded again next time.
     fn keep(&self, path: &std::path::Path, bytes: &[u8]) {
         let partial = path.with_extension(format!("{}.partial", uuid::Uuid::new_v4().simple()));
-        let written = std::fs::create_dir_all(&self.folder)
-            .and_then(|()| std::fs::write(&partial, bytes))
-            .and_then(|()| std::fs::rename(&partial, path));
+        let written = crate::sys::fs::create_dir_all(&self.folder)
+            .and_then(|()| crate::sys::fs::write(&partial, bytes))
+            .and_then(|()| crate::sys::fs::rename(&partial, path));
         if written.is_err() {
-            let _ = std::fs::remove_file(&partial);
+            let _ = crate::sys::fs::remove_file(&partial);
         }
     }
 }

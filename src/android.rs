@@ -207,13 +207,13 @@ impl Process {
         // distributor, or without one, to Picacho's own FCM connection.
         crate::manage::backend::relay_push::start(&backend);
         let pushing = backend.clone();
-        let _ = std::thread::Builder::new()
+        let _ = crate::sys::thread::Builder::new()
             .name("picacho-push-register".into())
             .spawn(move || {
                 loop {
                     pushing.jmap_push_register();
                     pushing.dav_push_register();
-                    std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+                    crate::sys::thread::sleep(std::time::Duration::from_secs(6 * 3600));
                 }
             });
         // Notifications and widgets in the language Picacho shows.
@@ -1337,7 +1337,7 @@ impl SaveDocument {
     /// Copies the file at `source` into the document, replacing what it
     /// held, and checks all of it arrived. Blocks: off the UI thread.
     pub fn write_from(&self, source: &Path) -> anyhow::Result<()> {
-        let size = std::fs::metadata(source)?.len();
+        let size = crate::sys::fs::metadata(source)?.len();
         let source = source.to_string_lossy().into_owned();
         let copied = call_java("SaveFile.copy", |env, java| {
             let source = env.new_string(&source)?;
@@ -1366,7 +1366,7 @@ impl SaveDocument {
     pub fn holds(&self, source: &Path) -> anyhow::Result<()> {
         use sha2::Digest as _;
         let mut hasher = sha2::Sha256::new();
-        let mut file = std::fs::File::open(source)?;
+        let mut file = crate::sys::fs::File::open(source)?;
         let mut buffer = vec![0; 256 * 1024];
         loop {
             match std::io::Read::read(&mut file, &mut buffer)? {
@@ -1644,7 +1644,7 @@ pub fn print_pdf(
     });
     // `PrintFile` has opened it by now (or never will): its open descriptor
     // keeps the bytes for the dialog, and no copy of the message stays.
-    let _ = std::fs::remove_file(&path);
+    let _ = crate::sys::fs::remove_file(&path);
     match answer {
         Some(print_answer::SHOWN) => Ok(()),
         Some(print_answer::NO_ACTIVITY) => anyhow::bail!(t!("html-print-open-picacho-to-print")),
@@ -1661,11 +1661,11 @@ fn print_file(pdf: &[u8]) -> anyhow::Result<std::path::PathBuf> {
     use std::io::Write as _;
     use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
     let dir = cache_dir()?.join(PRINT_DIR);
-    std::fs::DirBuilder::new()
+    crate::sys::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    if let Ok(entries) = crate::sys::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let stale = entry
                 .metadata()
@@ -1674,12 +1674,12 @@ fn print_file(pdf: &[u8]) -> anyhow::Result<std::path::PathBuf> {
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|age| age > PRINT_LEFTOVERS);
             if stale {
-                let _ = std::fs::remove_file(entry.path());
+                let _ = crate::sys::fs::remove_file(entry.path());
             }
         }
     }
     let path = dir.join(format!("{}.pdf", uuid::Uuid::new_v4().simple()));
-    let written = std::fs::OpenOptions::new()
+    let written = crate::sys::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
@@ -1689,7 +1689,7 @@ fn print_file(pdf: &[u8]) -> anyhow::Result<std::path::PathBuf> {
             file.flush()
         });
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&path);
+        let _ = crate::sys::fs::remove_file(&path);
         return Err(anyhow::Error::new(e).context(t!("html-print-couldnt-show-the-print-dialog")));
     }
     Ok(path)
@@ -1759,14 +1759,14 @@ pub fn set_system_bars(rgb: u32, dark_icons: bool) {
 
 /// When `drawing` last told Java, in milliseconds since `DRAWING_EPOCH`.
 static DRAWING_TOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DRAWING_EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+static DRAWING_EPOCH: OnceLock<web_time::Instant> = OnceLock::new();
 
 /// Picacho is drawing a frame: while frames keep coming, the window
 /// prefers the display's fastest mode (`PicachoActivity.drawing`), and a
 /// second after the last one it stops. Called on every frame; Java is told
 /// at most every 250 ms, well inside that second.
 pub fn drawing() {
-    let epoch = *DRAWING_EPOCH.get_or_init(std::time::Instant::now);
+    let epoch = *DRAWING_EPOCH.get_or_init(web_time::Instant::now);
     // Starts at 1 so the first frame is told.
     let now = epoch.elapsed().as_millis() as u64 + 1;
     let told = DRAWING_TOLD.load(Ordering::Relaxed);
@@ -2326,7 +2326,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_beforeActivity<'caller>(
         // message once (`Backend::scheduled_sending`), so it needn't wait.
         // ndk-context isn't the monitor's (`prime_context_users`).
         if let Some(monitor) = monitor {
-            let stopped = std::thread::Builder::new()
+            let stopped = crate::sys::thread::Builder::new()
                 .name("picacho-monitor-stop".into())
                 .spawn(move || monitor.stop_and_wait(std::time::Duration::from_secs(1)));
             if let Err(e) = stopped {
@@ -2349,7 +2349,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_serviceStarted<'caller>(
     native(env, |_| {
         let path = std::path::PathBuf::from(data_dir.to_string());
         let run = SERVICE_RUNS.fetch_add(1, Ordering::SeqCst) + 1;
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name("picacho-service".into())
             .spawn(move || start_service_monitor(&path, run));
         if let Err(e) = spawned {
@@ -2504,7 +2504,7 @@ pub fn verify(url: &str, cancel: &AtomicBool) -> anyhow::Result<Option<(String, 
         started == Some(true),
         t!("android-proton-wants-to-check-that-its")
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
+    let deadline = web_time::Instant::now() + std::time::Duration::from_secs(30 * 60);
     let outcome = loop {
         match request.next(cancel, deadline) {
             Waited::Answer(Some(message)) => {
@@ -2574,7 +2574,7 @@ pub fn authenticate_biometrics(reason: &str) -> crate::display::biometric::Answe
         ));
     }
     let never = AtomicBool::new(false);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10 * 60);
+    let deadline = web_time::Instant::now() + std::time::Duration::from_secs(10 * 60);
     match request.next(&never, deadline) {
         Waited::Answer(Some(answer)) if answer == "ok" => Ok(()),
         Waited::Answer(Some(answer)) if answer == "unsupported" => Err(Failure::Failed(

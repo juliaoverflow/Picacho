@@ -2,7 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 fn store() -> (Store, std::path::PathBuf) {
-    let p = std::env::temp_dir().join(format!("picacho-translate-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-translate-{}", uuid::Uuid::new_v4()));
     (Store::open(&p).unwrap(), p)
 }
 
@@ -237,12 +237,15 @@ fn libretranslate_refusals_say_what_to_do() {
 
 /// Serves one request on this computer with `status` and `body`, handing
 /// back the request as received.
-fn serve_once(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+fn serve_once(
+    status: &str,
+    body: &'static str,
+) -> (String, crate::sys::thread::JoinHandle<String>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let status = status.to_owned();
-    let handle = std::thread::spawn(move || {
+    let handle = crate::sys::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(10)))
@@ -379,7 +382,7 @@ fn translation_is_off_until_turned_on() {
     set_listed(&store, READ_PREFERENCE, "de-AT", true).unwrap();
     assert!(!offered(&store, "de"));
     drop(store);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -403,7 +406,7 @@ fn services_elsewhere_need_consent_and_never_get_encrypted_mail() {
         }
     }
     drop(store);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 #[test]
@@ -593,7 +596,7 @@ fn own_models_translate_once_installed() {
     local_ai::remove_translation_models(&store).unwrap();
     assert!(!pair.model.is_installed(&store));
     drop(store);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }
 
 /// Installs Envoy Translate's German → English model from Hugging Face, as
@@ -617,5 +620,5 @@ fn installs_envoy_translate_from_hugging_face() {
     let out = translate_with(&store, Service::Envoy, "de", "en", &["Vielen Dank!".into()]).unwrap();
     assert!(out[0].to_lowercase().contains("thank"), "{out:?}");
     drop(store);
-    let _ = std::fs::remove_dir_all(p);
+    let _ = crate::sys::fs::remove_dir_all(p);
 }

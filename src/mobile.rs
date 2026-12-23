@@ -13,6 +13,7 @@ mod i18n;
 mod display;
 mod manage;
 mod sync;
+mod sys;
 
 #[cfg(target_os = "android")]
 mod android;

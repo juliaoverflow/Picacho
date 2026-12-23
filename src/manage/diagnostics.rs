@@ -504,7 +504,7 @@ pub fn record_pim(
 ) -> anyhow::Result<usize> {
     refresh(store);
     let started = chrono::Utc::now().timestamp();
-    let clock = std::time::Instant::now();
+    let clock = web_time::Instant::now();
     let result = work();
     record(
         store,
@@ -848,7 +848,7 @@ mod tests {
     }
 
     fn store() -> (Store, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("picacho-diag-{}", uuid::Uuid::new_v4()));
+        let dir = crate::sys::temp_dir().join(format!("picacho-diag-{}", uuid::Uuid::new_v4()));
         (Store::open(&dir).unwrap(), dir)
     }
 
@@ -895,7 +895,7 @@ mod tests {
         record(&store, "a1", a_run("inbox"), Ok(None));
         assert!(store.sync_runs("a1", 10).unwrap().is_empty());
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     /// Calendar and contacts sources: one using a mail account is that
@@ -968,7 +968,7 @@ mod tests {
         assert_eq!(report.runs.len(), 1);
         assert_eq!(report.endpoints.len(), 1);
         drop(store);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 
     #[test]

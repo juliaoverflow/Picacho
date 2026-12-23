@@ -22,7 +22,8 @@
 //! and the manifest bounded before it is parsed. Nothing is ever sent: a
 //! share only starts a message for the person to look at.
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+use web_time::SystemTime;
 
 /// The request the window takes shares for (`launch::request`).
 pub const LINK: &str = "picacho://share";
@@ -121,7 +122,10 @@ pub fn holds(data: &Path, holder: &Path) -> bool {
     if holder == dest {
         return true;
     }
-    match (std::fs::canonicalize(holder), std::fs::canonicalize(&dest)) {
+    match (
+        crate::sys::fs::canonicalize(holder),
+        crate::sys::fs::canonicalize(&dest),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
@@ -148,13 +152,13 @@ fn file_name(name: &str) -> bool {
 /// Whether `inbox` has a finished share waiting: a quick look, for when the
 /// window opens or comes forward.
 pub fn waiting_in(inbox: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(inbox) else {
+    let Ok(entries) = crate::sys::fs::read_dir(inbox) else {
         return false;
     };
     entries.flatten().take(MAX_SCANNED).any(|e| {
         share_folder(&e.file_name())
             && e.file_type().is_ok_and(|t| t.is_dir())
-            && std::fs::symlink_metadata(e.path().join(MANIFEST)).is_ok_and(|m| m.is_file())
+            && crate::sys::fs::symlink_metadata(e.path().join(MANIFEST)).is_ok_and(|m| m.is_file())
     })
 }
 
@@ -165,7 +169,7 @@ pub fn waiting_in(inbox: &Path) -> bool {
 /// the time to judge those by.
 pub fn collect_from(inbox: &Path, dest: &Path, now: SystemTime) -> Vec<Share> {
     prune(dest, now);
-    let Ok(entries) = std::fs::read_dir(inbox) else {
+    let Ok(entries) = crate::sys::fs::read_dir(inbox) else {
         return Vec::new();
     };
     let mut folders: Vec<(SystemTime, PathBuf)> = entries
@@ -175,7 +179,7 @@ pub fn collect_from(inbox: &Path, dest: &Path, now: SystemTime) -> Vec<Share> {
         .take(MAX_ENTRIES)
         .filter_map(|e| {
             // Not followed: a link is no share's folder.
-            let meta = std::fs::symlink_metadata(e.path()).ok()?;
+            let meta = crate::sys::fs::symlink_metadata(e.path()).ok()?;
             if !meta.is_dir() {
                 return None;
             }
@@ -190,17 +194,17 @@ pub fn collect_from(inbox: &Path, dest: &Path, now: SystemTime) -> Vec<Share> {
             break;
         }
         let manifest = folder.join(MANIFEST);
-        match std::fs::symlink_metadata(&manifest) {
+        match crate::sys::fs::symlink_metadata(&manifest) {
             Ok(meta) if meta.is_file() => {}
             Ok(_) => {
                 // Not a file the extension wrote.
-                let _ = std::fs::remove_dir_all(&folder);
+                let _ = crate::sys::fs::remove_dir_all(&folder);
                 continue;
             }
             Err(_) => {
                 // Still being written, or left by an extension that ended.
                 if now.duration_since(when).is_ok_and(|age| age > STALE) {
-                    let _ = std::fs::remove_dir_all(&folder);
+                    let _ = crate::sys::fs::remove_dir_all(&folder);
                 }
                 continue;
             }
@@ -208,7 +212,7 @@ pub fn collect_from(inbox: &Path, dest: &Path, now: SystemTime) -> Vec<Share> {
         let share = read_manifest(&manifest).map(|m| take(&folder, m, dest));
         // Taken, or not a share Picacho can read: gone either way, so it
         // never comes back.
-        let _ = std::fs::remove_dir_all(&folder);
+        let _ = crate::sys::fs::remove_dir_all(&folder);
         if let Some(share) = share.filter(|s| !s.is_empty()) {
             shares.push(share);
         }
@@ -234,8 +238,8 @@ fn read_manifest(path: &Path) -> Option<Manifest> {
 
 /// Opens `path` for reading if it is a regular file, never following a
 /// link (`O_NOFOLLOW`) and checking what was opened, not the name.
-fn open_regular(path: &Path) -> Option<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
+fn open_regular(path: &Path) -> Option<crate::sys::fs::File> {
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
@@ -272,7 +276,7 @@ fn take(folder: &Path, manifest: Manifest, dest: &Path) -> Share {
 /// `name`, if it is a regular file with no other names, of at most
 /// `MAX_FILE` and `room` bytes. Returns where it went and its size.
 fn take_file(from: &Path, name: &str, dest: &Path, room: u64) -> Option<(PathBuf, u64)> {
-    let meta = std::fs::symlink_metadata(from).ok()?;
+    let meta = crate::sys::fs::symlink_metadata(from).ok()?;
     let size = meta.len();
     if !meta.is_file() || size > MAX_FILE || size > room || !single_link(&meta) {
         return None;
@@ -283,15 +287,16 @@ fn take_file(from: &Path, name: &str, dest: &Path, room: u64) -> Option<(PathBuf
     // A rename (the container and the cache are on the same volume) moves
     // the name: should it have been swapped for a link since the look
     // above, the link is what arrives, which the check below turns away.
-    let moved = std::fs::rename(from, &to).is_ok() || copy_regular(from, &to, size).is_some();
+    let moved =
+        crate::sys::fs::rename(from, &to).is_ok() || copy_regular(from, &to, size).is_some();
     let arrived = moved
-        .then(|| std::fs::symlink_metadata(&to).ok())
+        .then(|| crate::sys::fs::symlink_metadata(&to).ok())
         .flatten()
         .filter(|m| m.is_file() && m.len() <= MAX_FILE && m.len() <= room && single_link(m));
     match arrived {
         Some(meta) => Some((to, meta.len())),
         None => {
-            let _ = std::fs::remove_dir_all(&folder);
+            let _ = crate::sys::fs::remove_dir_all(&folder);
             None
         }
     }
@@ -299,7 +304,7 @@ fn take_file(from: &Path, name: &str, dest: &Path, room: u64) -> Option<(PathBuf
 
 /// Whether the file has no other names: a share's files are the extension's
 /// copies, never another file's hard link.
-fn single_link(meta: &std::fs::Metadata) -> bool {
+fn single_link(meta: &crate::sys::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
@@ -318,7 +323,7 @@ fn single_link(meta: &std::fs::Metadata) -> bool {
 fn copy_regular(from: &Path, to: &Path, expected: u64) -> Option<()> {
     use std::io::{Read as _, Write as _};
     let source = open_regular(from)?;
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
@@ -328,20 +333,20 @@ fn copy_regular(from: &Path, to: &Path, expected: u64) -> Option<()> {
     let mut target = options.open(to).ok()?;
     let copied = std::io::copy(&mut source.take(expected + 1), &mut target).ok()?;
     if copied > expected || target.flush().is_err() {
-        let _ = std::fs::remove_file(to);
+        let _ = crate::sys::fs::remove_file(to);
         return None;
     }
-    let _ = std::fs::remove_file(from);
+    let _ = crate::sys::fs::remove_file(from);
     Some(())
 }
 
 /// Makes `dir` and its parents, the last readable by this user only.
 fn create_private(dir: &Path) -> std::io::Result<()> {
     if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::sys::fs::create_dir_all(parent)?;
     }
     #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut builder = std::fs::DirBuilder::new();
+    let mut builder = crate::sys::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
@@ -353,16 +358,16 @@ fn create_private(dir: &Path) -> std::io::Result<()> {
 /// Removes taken files no draft adopted for longer than `KEPT`, and
 /// anything in `dest` that isn't a folder (Picacho puts nothing else there).
 fn prune(dest: &Path, now: SystemTime) {
-    let Ok(entries) = std::fs::read_dir(dest) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dest) else {
         return;
     };
     for entry in entries.flatten().take(MAX_SCANNED) {
         let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        let Ok(meta) = crate::sys::fs::symlink_metadata(&path) else {
             continue;
         };
         if !meta.is_dir() {
-            let _ = std::fs::remove_file(&path);
+            let _ = crate::sys::fs::remove_file(&path);
             continue;
         }
         let old = meta
@@ -370,9 +375,9 @@ fn prune(dest: &Path, now: SystemTime) {
             .ok()
             .and_then(|m| now.duration_since(m).ok())
             .is_some_and(|age| age > KEPT);
-        let empty = std::fs::read_dir(&path).is_ok_and(|mut d| d.next().is_none());
+        let empty = crate::sys::fs::read_dir(&path).is_ok_and(|mut d| d.next().is_none());
         if old || empty {
-            let _ = std::fs::remove_dir_all(&path);
+            let _ = crate::sys::fs::remove_dir_all(&path);
         }
     }
 }

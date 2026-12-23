@@ -55,7 +55,7 @@ fn the_birthday_calendar_is_read_only_and_keeps_its_colour() {
 fn reading_the_contacts_makes_the_birthday_calendar_again() {
     use crate::manage::model::Provider;
     let path =
-        std::env::temp_dir().join(format!("picacho-tuta-birthdays-{}", uuid::Uuid::new_v4()));
+        crate::sys::temp_dir().join(format!("picacho-tuta-birthdays-{}", uuid::Uuid::new_v4()));
     let keys = std::sync::Arc::new(crate::manage::vault::MemoryKeys::default());
     let b = Backend::new(std::sync::Arc::new(
         crate::manage::store::Store::open_with_keys(&path, keys).expect("a store"),

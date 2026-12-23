@@ -81,11 +81,11 @@ pub(crate) fn assert_golden(dir: &str, name: &str, value: &Value) {
 pub(crate) fn assert_golden_text(dir: &str, name: &str, now: &str) {
     let path = golden_path(dir, name);
     if std::env::var_os(UPDATE).is_some_and(|v| !v.is_empty() && v != "0") {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, now).unwrap();
+        crate::sys::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        crate::sys::fs::write(&path, now).unwrap();
         return;
     }
-    let size = std::fs::metadata(&path)
+    let size = crate::sys::fs::metadata(&path)
         .unwrap_or_else(|e| {
             panic!(
                 "{}: {e}; write it with {UPDATE}=1 cargo test --locked conformance",
@@ -95,7 +95,7 @@ pub(crate) fn assert_golden_text(dir: &str, name: &str, now: &str) {
         .len();
     assert!(size <= MAX_GOLDEN, "{} is too large", path.display());
     // A checkout that turned line endings into CRLF still compares.
-    let golden = std::fs::read_to_string(&path)
+    let golden = crate::sys::fs::read_to_string(&path)
         .unwrap()
         .replace("\r\n", "\n");
     if golden != now {

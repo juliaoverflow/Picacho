@@ -5,7 +5,7 @@ use crate::sync::carddav::Card;
 use std::prelude::v1::test;
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-everywhere-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-everywhere-{}", uuid::Uuid::new_v4()));
     Ok((Backend::new(Arc::new(Store::open(&path)?)), path))
 }
 
@@ -139,6 +139,6 @@ fn everything_is_found_together() -> Result<()> {
     assert_eq!(search(&b, "quokka", &scope)?.count(Kind::Mail), 0);
     assert!(search(&b, "  ", &Scope::new(10))?.hits.is_empty());
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }

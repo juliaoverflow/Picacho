@@ -58,7 +58,7 @@ fn a_caldav_server_is_signed_in_to_in_the_browser() -> Result<()> {
     });
     let base = format!("http://127.0.0.1:{port}");
     *origin.lock().unwrap() = base.clone();
-    let path = std::env::temp_dir().join(format!("picacho-dav-oauth-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-dav-oauth-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     // What the keychain would give back: the access token.
     b.test_secret = Some(Secret {
@@ -100,7 +100,7 @@ fn a_caldav_server_is_signed_in_to_in_the_browser() -> Result<()> {
         "{seen:?}"
     );
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 

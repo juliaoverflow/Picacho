@@ -1152,7 +1152,7 @@ mod registry {
 /// appears as on the host's read-only files) and writable by no group or
 /// other user.
 #[cfg(unix)]
-fn secure(meta: &std::fs::Metadata, owners: &[u32]) -> bool {
+fn secure(meta: &crate::sys::fs::Metadata, owners: &[u32]) -> bool {
     use std::os::unix::fs::MetadataExt;
     meta.is_file() && owners.contains(&meta.uid()) && meta.mode() & 0o022 == 0
 }
@@ -1181,7 +1181,7 @@ pub(crate) fn read_checked(
         source: shown.clone(),
         error: e.to_string(),
     };
-    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let file = crate::sys::fs::File::open(path).map_err(unreadable)?;
     let meta = file.metadata().map_err(unreadable)?;
     #[cfg(unix)]
     if !secure(&meta, owners) {

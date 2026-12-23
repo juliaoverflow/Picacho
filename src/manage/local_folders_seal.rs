@@ -294,7 +294,7 @@ impl Backend {
                     return Ok(true);
                 }
                 let mut head = [0u8; HEADER];
-                let read = std::fs::File::open(&f.path)
+                let read = crate::sys::fs::File::open(&f.path)
                     .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
                     .unwrap_or(0);
                 let head = &head[..read];
@@ -338,7 +338,7 @@ impl Backend {
             f.unique,
             uuid::Uuid::new_v4().simple()
         ));
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = crate::sys::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -347,10 +347,10 @@ impl Backend {
             let mut file = options.open(&tmp)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
-            std::fs::rename(&tmp, &f.path)
+            crate::sys::fs::rename(&tmp, &f.path)
         })();
         if let Err(e) = written {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = crate::sys::fs::remove_file(&tmp);
             return Err(e).with_context(|| t!("local-folders-couldnt-write", path = dir.display()));
         }
         if let Some(parent) = f.path.parent() {

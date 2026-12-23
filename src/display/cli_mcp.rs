@@ -247,7 +247,7 @@ fn claim_stdout() -> Box<dyn std::io::Write + Send> {
                     libc::close(copy);
                     return Box::new(std::io::stdout());
                 }
-                return Box::new(std::fs::File::from_raw_fd(copy));
+                return Box::new(crate::sys::fs::File::from_raw_fd(copy));
             }
         }
     }
@@ -288,7 +288,7 @@ fn claim_stdout() -> Box<dyn std::io::Write + Send> {
                     if out != err {
                         CloseHandle(out);
                     }
-                    return Box::new(std::fs::File::from_raw_handle(copy));
+                    return Box::new(crate::sys::fs::File::from_raw_handle(copy));
                 }
             }
         }

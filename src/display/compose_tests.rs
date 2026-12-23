@@ -1332,10 +1332,10 @@ fn dragging_a_selection_past_the_edge_scrolls(cx: &mut TestAppContext) {
 /// Copied for other apps, the draft's pictures go with the text, in it.
 #[gpui::test]
 fn copies_for_other_apps_carry_their_pictures(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("picacho-copy-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-copy-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let picture = dir.join("dot.png");
-    std::fs::write(&picture, b"\x89PNG-dot").unwrap();
+    crate::sys::fs::write(&picture, b"\x89PNG-dot").unwrap();
     let (composer, cx) = rich_composer("<div>a <img src=\"file:dot.png\" alt=\"dot\"> b</div>", cx);
     let shared = composer.update_in(cx, |c, _, cx| {
         c.rich.update(cx, |r, _| {
@@ -1350,7 +1350,7 @@ fn copies_for_other_apps_carry_their_pictures(cx: &mut TestAppContext) {
         "{shared}"
     );
     assert!(!shared.contains("file:"), "{shared}");
-    std::fs::remove_dir_all(dir).unwrap();
+    crate::sys::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Copied to a clipboard with little room (Android's), the pictures that
@@ -1358,12 +1358,12 @@ fn copies_for_other_apps_carry_their_pictures(cx: &mut TestAppContext) {
 /// nothing is handed over and the text goes as plain text.
 #[gpui::test]
 fn copies_too_large_for_the_clipboard_leave_their_pictures_out(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("picacho-copy-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-copy-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let small = dir.join("dot.png");
-    std::fs::write(&small, b"\x89PNG-dot").unwrap();
+    crate::sys::fs::write(&small, b"\x89PNG-dot").unwrap();
     let large = dir.join("big.png");
-    std::fs::write(&large, vec![7u8; 3000]).unwrap();
+    crate::sys::fs::write(&large, vec![7u8; 3000]).unwrap();
     let (composer, cx) = rich_composer(
         "<div><b>bold</b> <img src=\"file:dot.png\"> <img src=\"file:big.png\"> \
          <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></div>",
@@ -1421,7 +1421,7 @@ fn copies_too_large_for_the_clipboard_leave_their_pictures_out(cx: &mut TestAppC
             assert_eq!(calls, 0);
         })
     });
-    std::fs::remove_dir_all(dir).unwrap();
+    crate::sys::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Copying from the formatted composer where the system's clipboard can't

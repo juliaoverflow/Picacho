@@ -1,10 +1,10 @@
 use super::*;
 
 fn temp_tree() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("local-watch-{}", uuid::Uuid::new_v4()));
+    let root = crate::sys::temp_dir().join(format!("local-watch-{}", uuid::Uuid::new_v4()));
     for folder in ["Inbox", "Archive/2026"] {
         for sub in ["cur", "new", "tmp"] {
-            std::fs::create_dir_all(root.join(folder).join(sub)).unwrap();
+            crate::sys::fs::create_dir_all(root.join(folder).join(sub)).unwrap();
         }
     }
     root
@@ -78,30 +78,30 @@ fn polling_sees_mail_arriving_marked_and_folders_made() {
     let watch = TreeWatch::start(&root);
     watch.forget();
     assert!(!watch.poll(), "nothing changed since the first look");
-    std::thread::sleep(Duration::from_millis(20));
+    crate::sys::thread::sleep(Duration::from_millis(20));
     // Delivered by another app.
-    std::fs::write(root.join("Inbox/new/1.host"), b"Subject: hi\r\n\r\n").unwrap();
+    crate::sys::fs::write(root.join("Inbox/new/1.host"), b"Subject: hi\r\n\r\n").unwrap();
     assert!(watch.poll());
     assert!(!watch.poll());
-    std::thread::sleep(Duration::from_millis(20));
+    crate::sys::thread::sleep(Duration::from_millis(20));
     // Seen and marked: moved into `cur` with its flags.
-    std::fs::rename(
+    crate::sys::fs::rename(
         root.join("Inbox/new/1.host"),
         root.join("Inbox/cur/1.host:2,S"),
     )
     .unwrap();
     assert!(watch.poll());
-    std::thread::sleep(Duration::from_millis(20));
+    crate::sys::thread::sleep(Duration::from_millis(20));
     // A folder made deep in the tree.
-    std::fs::create_dir_all(root.join("Archive/2026/Receipts/cur")).unwrap();
+    crate::sys::fs::create_dir_all(root.join("Archive/2026/Receipts/cur")).unwrap();
     assert!(watch.poll());
     // Writing into `tmp` alone isn't a change.
-    std::thread::sleep(Duration::from_millis(20));
-    std::fs::write(root.join("Inbox/tmp/2.host"), b"x").unwrap();
+    crate::sys::thread::sleep(Duration::from_millis(20));
+    crate::sys::fs::write(root.join("Inbox/tmp/2.host"), b"x").unwrap();
     assert!(!watch.poll());
     // What polling saw was noted for the window to take.
     assert!(watch.noted.pending.load(Ordering::SeqCst));
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -111,17 +111,17 @@ fn the_system_tells_of_changes_other_apps_make() {
     let watch = TreeWatch::start(&root);
     if !watch.native() {
         // No inotify (or its limits reached) here: polling covers it.
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         return;
     }
     watch.forget();
-    std::fs::write(root.join("Archive/2026/new/1.host"), b"Subject: hi\r\n\r\n").unwrap();
+    crate::sys::fs::write(root.join("Archive/2026/new/1.host"), b"Subject: hi\r\n\r\n").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !watch.noted.pending.load(Ordering::SeqCst) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sys::thread::sleep(Duration::from_millis(20));
     }
     assert!(watch.noted.pending.load(Ordering::SeqCst));
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -138,5 +138,5 @@ fn a_slow_tree_is_polled_less_often() {
     // A walk taking 10 seconds is run at most every 200.
     watch.took.store(10_000, Ordering::Relaxed);
     assert_eq!(watch.poll_every(), Duration::from_secs(200));
-    let _ = std::fs::remove_dir_all(root);
+    let _ = crate::sys::fs::remove_dir_all(root);
 }

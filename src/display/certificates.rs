@@ -901,7 +901,7 @@ impl MailApp {
 /// Reads `path`, refusing files larger than `max` before reading them.
 fn read_bounded(path: &std::path::Path, max: u64) -> anyhow::Result<Vec<u8>> {
     use std::io::Read as _;
-    let file = std::fs::File::open(path)?;
+    let file = crate::sys::fs::File::open(path)?;
     anyhow::ensure!(
         file.metadata()?.len() <= max,
         t!("trust-file-too-large", file = path.display().to_string())
@@ -966,10 +966,10 @@ mod tests {
 
     #[test]
     fn files_are_read_within_bounds() {
-        let path = std::env::temp_dir().join(format!("picacho-trust-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, vec![b'x'; 100]).unwrap();
+        let path = crate::sys::temp_dir().join(format!("picacho-trust-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::write(&path, vec![b'x'; 100]).unwrap();
         assert_eq!(read_bounded(&path, 100).unwrap().len(), 100);
         assert!(read_bounded(&path, 99).is_err());
-        std::fs::remove_file(&path).unwrap();
+        crate::sys::fs::remove_file(&path).unwrap();
     }
 }

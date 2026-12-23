@@ -22,7 +22,8 @@ use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// A platform's push distributor: registering an instance (one per
 /// account, named by a random token, as UnifiedPush asks: never the
@@ -290,7 +291,7 @@ struct Bell {
     /// its watchers do), so the first to listen looks at once.
     rung: AtomicBool,
     /// The watcher's thread, while one listens.
-    waiter: Mutex<Option<std::thread::Thread>>,
+    waiter: Mutex<Option<crate::sys::thread::Thread>>,
 }
 
 /// Each JMAP account's bell, by account id: no more than there are
@@ -341,7 +342,8 @@ impl Listening {
     /// Listens for `account`'s pushes on this thread.
     pub(crate) fn new(account: &str) -> Self {
         let bell = bell(account);
-        *bell.waiter.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
+        *bell.waiter.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(crate::sys::thread::current());
         Self {
             account: account.to_owned(),
             bell,
@@ -363,7 +365,7 @@ impl Listening {
             if now >= until {
                 return false;
             }
-            std::thread::park_timeout(until - now);
+            crate::sys::thread::park_timeout(until - now);
         }
     }
 }
@@ -371,7 +373,9 @@ impl Listening {
 impl Drop for Listening {
     fn drop(&mut self) {
         let mut waiter = self.bell.waiter.lock().unwrap_or_else(|e| e.into_inner());
-        if waiter.as_ref().map(std::thread::Thread::id) == Some(std::thread::current().id()) {
+        if waiter.as_ref().map(crate::sys::thread::Thread::id)
+            == Some(crate::sys::thread::current().id())
+        {
             *waiter = None;
         }
         drop(waiter);

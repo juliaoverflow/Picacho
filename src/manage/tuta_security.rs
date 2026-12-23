@@ -196,7 +196,7 @@ pub fn qr_text_in_picture(bytes: &[u8]) -> Result<String> {
 pub fn read_picture(path: &std::path::Path) -> Result<Vec<u8>> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    crate::sys::fs::File::open(path)?
         .take(MAX_PICTURE + 1)
         .read_to_end(&mut bytes)?;
     ensure!(

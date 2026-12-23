@@ -81,7 +81,7 @@ pub fn attachable_files(rules: &Rules, paths: Vec<PathBuf>) -> Result<Vec<PathBu
 pub fn opened_files(
     rules: &Rules,
     paths: Vec<PathBuf>,
-) -> Result<Vec<(std::fs::File, files::Attachable)>, Reply> {
+) -> Result<Vec<(crate::sys::fs::File, files::Attachable)>, Reply> {
     let mut seen = HashSet::new();
     let mut opened = Vec::with_capacity(paths.len());
     let mut total: u64 = 0;

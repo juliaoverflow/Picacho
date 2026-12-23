@@ -190,7 +190,7 @@ impl Session {
         {
             return Err(anyhow!(problem));
         }
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         ensure!(
             self.ctx.smtp_throttle.lock().unwrap().check(started),
             t!("sync-tuta-too-many-failed-sends")

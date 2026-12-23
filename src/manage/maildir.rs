@@ -99,12 +99,12 @@ pub fn ref_path(source: &[u8]) -> Option<PathBuf> {
 pub fn read(source: &[u8], limit: u64, whole: bool) -> Result<Vec<u8>> {
     use std::io::Read as _;
     let path = ref_path(source).context(t!("manage-maildir-bad-reference"))?;
-    let file = match std::fs::File::open(&path) {
+    let file = match crate::sys::fs::File::open(&path) {
         Ok(file) => file,
         // Renamed for new flags just as it was asked for: the same unique
         // name in its folder.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => renamed(&path)
-            .and_then(|p| std::fs::File::open(p).ok())
+            .and_then(|p| crate::sys::fs::File::open(p).ok())
             .with_context(|| t!("manage-maildir-file-missing", path = path.display()))?,
         Err(e) => {
             return Err(e)
@@ -130,7 +130,7 @@ fn renamed(path: &Path) -> Option<PathBuf> {
     let unique = unique_part(path.file_name()?.to_str()?).to_owned();
     let folder = path.parent()?.parent()?;
     ["cur", "new"].iter().find_map(|sub| {
-        std::fs::read_dir(folder.join(sub))
+        crate::sys::fs::read_dir(folder.join(sub))
             .ok()?
             .flatten()
             .find_map(|e| {
@@ -276,7 +276,7 @@ pub fn deliver(dir: &Path, raw: &[u8], flags: &str) -> Result<PathBuf> {
     );
     let tmp = dir.join("tmp").join(&unique);
     let cur = dir.join("cur").join(format!("{unique}{INFO}{flags}"));
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::sys::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
@@ -284,10 +284,10 @@ pub fn deliver(dir: &Path, raw: &[u8], flags: &str) -> Result<PathBuf> {
         let mut file = options.open(&tmp)?;
         file.write_all(raw)?;
         file.sync_all()?;
-        std::fs::rename(&tmp, &cur)
+        crate::sys::fs::rename(&tmp, &cur)
     })();
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::sys::fs::remove_file(&tmp);
         return Err(e).with_context(|| t!("manage-maildir-couldnt-write", path = dir.display()));
     }
     Ok(cur)
@@ -310,15 +310,18 @@ pub fn relocate(from: &Path, to: &Path, keep: bool) -> Result<()> {
         make_maildir(dir)?;
     }
     if keep {
-        if std::fs::hard_link(from, to).is_err() {
-            std::fs::copy(from, to)?;
+        if crate::sys::fs::hard_link(from, to).is_err() {
+            crate::sys::fs::copy(from, to)?;
         }
-    } else if std::fs::rename(from, to).is_err() {
+    } else if crate::sys::fs::rename(from, to).is_err() {
         // Across disks (a tree moved by hand): copied, then removed.
-        std::fs::copy(from, to)?;
+        crate::sys::fs::copy(from, to)?;
         // On the disk before the only other copy goes.
-        std::fs::File::options().write(true).open(to)?.sync_all()?;
-        std::fs::remove_file(from)?;
+        crate::sys::fs::File::options()
+            .write(true)
+            .open(to)?
+            .sync_all()?;
+        crate::sys::fs::remove_file(from)?;
     }
     Ok(())
 }
@@ -329,7 +332,7 @@ pub fn remove(source: &[u8]) -> Result<()> {
     let Some(path) = ref_path(source) else {
         return Ok(());
     };
-    match std::fs::remove_file(&path) {
+    match crate::sys::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
@@ -338,9 +341,9 @@ pub fn remove(source: &[u8]) -> Result<()> {
 
 /// Every message file in the tree at `root` (`cur` and `new` of each
 /// folder), with when it was last changed, at most `limit`.
-pub fn files(root: &Path, limit: usize) -> Vec<(PathBuf, std::time::SystemTime)> {
+pub fn files(root: &Path, limit: usize) -> Vec<(PathBuf, web_time::SystemTime)> {
     let mut out = Vec::new();
-    let Ok(accounts) = std::fs::read_dir(root) else {
+    let Ok(accounts) = crate::sys::fs::read_dir(root) else {
         return out;
     };
     for account in accounts.flatten() {
@@ -349,7 +352,7 @@ pub fn files(root: &Path, limit: usize) -> Vec<(PathBuf, std::time::SystemTime)>
             continue;
         }
         let mut folders = vec![account.clone()];
-        if let Ok(entries) = std::fs::read_dir(&account) {
+        if let Ok(entries) = crate::sys::fs::read_dir(&account) {
             for e in entries.flatten() {
                 if e.file_name().to_string_lossy().starts_with('.') && e.path().is_dir() {
                     folders.push(e.path());
@@ -358,7 +361,7 @@ pub fn files(root: &Path, limit: usize) -> Vec<(PathBuf, std::time::SystemTime)>
         }
         for folder in folders {
             for sub in ["cur", "new"] {
-                let Ok(entries) = std::fs::read_dir(folder.join(sub)) else {
+                let Ok(entries) = crate::sys::fs::read_dir(folder.join(sub)) else {
                     continue;
                 };
                 for e in entries.flatten() {
@@ -368,7 +371,7 @@ pub fn files(root: &Path, limit: usize) -> Vec<(PathBuf, std::time::SystemTime)>
                     if let Ok(meta) = e.metadata()
                         && meta.is_file()
                     {
-                        out.push((e.path(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
+                        out.push((e.path(), meta.modified().unwrap_or(web_time::UNIX_EPOCH)));
                     }
                 }
             }
@@ -380,14 +383,14 @@ pub fn files(root: &Path, limit: usize) -> Vec<(PathBuf, std::time::SystemTime)>
 /// Removes files left in the tree's `tmp` folders (deliveries cut short)
 /// older than `age`, as Maildir asks.
 pub fn clean_tmp(root: &Path, age: std::time::Duration) {
-    let now = std::time::SystemTime::now();
-    let Ok(accounts) = std::fs::read_dir(root) else {
+    let now = web_time::SystemTime::now();
+    let Ok(accounts) = crate::sys::fs::read_dir(root) else {
         return;
     };
     for account in accounts.flatten() {
         let account = account.path();
         let mut folders = vec![account.clone()];
-        if let Ok(entries) = std::fs::read_dir(&account) {
+        if let Ok(entries) = crate::sys::fs::read_dir(&account) {
             folders.extend(
                 entries
                     .flatten()
@@ -396,7 +399,7 @@ pub fn clean_tmp(root: &Path, age: std::time::Duration) {
             );
         }
         for folder in folders {
-            let Ok(entries) = std::fs::read_dir(folder.join("tmp")) else {
+            let Ok(entries) = crate::sys::fs::read_dir(folder.join("tmp")) else {
                 continue;
             };
             for e in entries.flatten() {
@@ -405,7 +408,7 @@ pub fn clean_tmp(root: &Path, age: std::time::Duration) {
                     .and_then(|m| m.modified())
                     .is_ok_and(|t| now.duration_since(t).unwrap_or_default() > age);
                 if old {
-                    let _ = std::fs::remove_file(e.path());
+                    let _ = crate::sys::fs::remove_file(e.path());
                 }
             }
         }
@@ -415,7 +418,7 @@ pub fn clean_tmp(root: &Path, age: std::time::Duration) {
 /// Removes the Maildir folders under `root` left empty (an account
 /// removed, a folder emptied), and `root` itself if it's empty.
 pub fn prune(root: &Path) {
-    let Ok(accounts) = std::fs::read_dir(root) else {
+    let Ok(accounts) = crate::sys::fs::read_dir(root) else {
         return;
     };
     for account in accounts.flatten() {
@@ -424,7 +427,7 @@ pub fn prune(root: &Path) {
             continue;
         }
         let mut folders = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&account) {
+        if let Ok(entries) = crate::sys::fs::read_dir(&account) {
             for e in entries.flatten() {
                 if e.file_name().to_string_lossy().starts_with('.') && e.path().is_dir() {
                     folders.push(e.path());
@@ -434,17 +437,17 @@ pub fn prune(root: &Path) {
         folders.push(account.clone());
         for folder in folders {
             let empty = ["cur", "new", "tmp"].iter().all(|s| {
-                std::fs::read_dir(folder.join(s)).map_or(true, |mut e| e.next().is_none())
+                crate::sys::fs::read_dir(folder.join(s)).map_or(true, |mut e| e.next().is_none())
             });
             if empty {
                 for s in ["cur", "new", "tmp"] {
-                    let _ = std::fs::remove_dir(folder.join(s));
+                    let _ = crate::sys::fs::remove_dir(folder.join(s));
                 }
-                let _ = std::fs::remove_dir(&folder);
+                let _ = crate::sys::fs::remove_dir(&folder);
             }
         }
     }
-    let _ = std::fs::remove_dir(root);
+    let _ = crate::sys::fs::remove_dir(root);
 }
 
 #[cfg(test)]
@@ -467,7 +470,7 @@ mod tests {
 
     #[test]
     fn files_are_delivered_read_moved_and_removed() -> Result<()> {
-        let data = std::env::temp_dir().join(format!("picacho-md-{}", uuid::Uuid::new_v4()));
+        let data = crate::sys::temp_dir().join(format!("picacho-md-{}", uuid::Uuid::new_v4()));
         let root = root_for(&data);
         register_root(&root);
         let place = Place {
@@ -526,7 +529,7 @@ mod tests {
         let sneaky = root.join("a/cur/../../../../etc/passwd");
         assert!(ref_path(&make_ref(&sneaky)).is_none());
         assert!(ref_path(&make_ref(&root.join("a/tmp/x"))).is_none());
-        let _ = std::fs::remove_dir_all(data);
+        let _ = crate::sys::fs::remove_dir_all(data);
         Ok(())
     }
 }

@@ -473,7 +473,7 @@ fn matching_stays_within_its_budget() {
         html.push_str(&"</div>".repeat(depth));
     }
     html.push_str("<p>shallow</p>");
-    let start = std::time::Instant::now();
+    let start = web_time::Instant::now();
     let text = seen(&html);
     assert!(start.elapsed() < std::time::Duration::from_secs(60));
     assert!(text.contains("deep0."), "{text}");

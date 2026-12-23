@@ -387,12 +387,12 @@ fn the_registry_reads_as_a_document() {
 #[test]
 fn files_others_can_change_are_refused() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let dir = std::env::temp_dir().join(format!("picacho-policy-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::sys::temp_dir().join(format!("picacho-policy-{}", uuid::Uuid::new_v4()));
+    crate::sys::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("policy.json");
-    std::fs::write(&path, br#"{"DisableExternalAI": true}"#).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let me = std::fs::metadata(&path).unwrap().uid();
+    crate::sys::fs::write(&path, br#"{"DisableExternalAI": true}"#).unwrap();
+    crate::sys::fs::set_permissions(&path, crate::sys::fs::Permissions::from_mode(0o644)).unwrap();
+    let me = crate::sys::fs::metadata(&path).unwrap().uid();
     if me != 0 {
         assert!(matches!(
             read_checked(&path, MAX_POLICY_BYTES, &[0]),
@@ -402,13 +402,14 @@ fn files_others_can_change_are_refused() {
     assert!(read_checked(&path, MAX_POLICY_BYTES, &[me]).is_ok());
     // Writable by the group or others: refused whoever owns it.
     for mode in [0o664, 0o646] {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        crate::sys::fs::set_permissions(&path, crate::sys::fs::Permissions::from_mode(mode))
+            .unwrap();
         assert!(matches!(
             read_checked(&path, MAX_POLICY_BYTES, &[me]),
             Err(Problem::Insecure { .. })
         ));
     }
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    crate::sys::fs::set_permissions(&path, crate::sys::fs::Permissions::from_mode(0o644)).unwrap();
     // Too large: refused, not cut.
     assert!(matches!(
         read_checked(&path, 4, &[me]),
@@ -422,7 +423,7 @@ fn files_others_can_change_are_refused() {
         &[0, 65534]
     );
     assert_eq!(owners(Path::new("/etc/picacho/policy.json")), &[0]);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::sys::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -442,7 +443,7 @@ fn tests_set_their_own_policy() {
 /// asks.
 #[test]
 fn the_store_stays_encrypted_under_the_policy() {
-    let dir = std::env::temp_dir().join(format!("picacho-policy-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-policy-{}", uuid::Uuid::new_v4()));
     let store = crate::manage::store::Store::open(&dir).unwrap();
     store.set_encrypted(true).unwrap();
     {
@@ -455,7 +456,7 @@ fn the_store_stays_encrypted_under_the_policy() {
     }
     store.set_encrypted(false).unwrap();
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::sys::fs::remove_dir_all(dir);
 }
 
 #[test]

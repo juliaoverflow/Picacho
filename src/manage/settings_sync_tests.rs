@@ -16,14 +16,14 @@ struct Temp {
 }
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = crate::sys::fs::remove_dir_all(&self.dir);
     }
 }
 
 /// A backend on a store of its own, sharing settings through account
 /// `acc` (me@example.com) with `groups`.
 fn backend(groups: &[Group], encrypted: bool) -> Temp {
-    let dir = std::env::temp_dir().join(format!("picacho-sync-{}", uuid::Uuid::new_v4()));
+    let dir = crate::sys::temp_dir().join(format!("picacho-sync-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(
         Store::open_with_keys(&dir, Arc::new(crate::manage::vault::MemoryKeys::default())).unwrap(),
     );

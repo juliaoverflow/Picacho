@@ -340,10 +340,10 @@ mod tests {
         );
         assert_eq!(by_hand.conditions[0].op, RuleOp::Regex);
 
-        let dir = std::env::temp_dir().join(format!("picacho-kmf-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-kmf-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("akonadi_mailfilter_agentrc");
-        std::fs::write(
+        crate::sys::fs::write(
             &path,
             "[Filter #0]\nname=Pop only\nApplicability=1\nrules=1\nfieldA=Subject\nfuncA=contains\ncontentsA=x\nactions=1\naction-name-0=set status\naction-args-0=R\n\n[Filter #1]\nname=Every\nrules=1\nfieldA=Subject\nfuncA=contains\ncontentsA=y\nactions=1\naction-name-0=delete\n\n[Filter #2]\nname=Status\nrules=1\nfieldA=<status>\nfuncA=contains\ncontentsA=Unread\nactions=1\naction-name-0=delete\n",
         )
@@ -363,6 +363,6 @@ mod tests {
         assert_eq!(found[0].emails, ["pop@example.org"]);
         assert_eq!(found[0].left_out, 1);
         assert_eq!(found[1].emails, ["ana@example.org", "pop@example.org"]);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::sys::fs::remove_dir_all(dir);
     }
 }

@@ -146,8 +146,9 @@ fn a_theme_written_in_settings_is_previewed_saved_and_chosen(cx: &mut TestAppCon
     act(&view, theme_action(ThemeAction::Save), cx);
 
     let dir = view.read_with(cx, |this, _| this.themes.dir.clone());
-    let saved = theme::ThemeFile::parse(&std::fs::read_to_string(dir.join("harbor.json")).unwrap())
-        .unwrap();
+    let saved =
+        theme::ThemeFile::parse(&crate::sys::fs::read_to_string(dir.join("harbor.json")).unwrap())
+            .unwrap();
     assert_eq!(saved.name, "Harbor");
     assert_eq!(saved.light.get(&Token::Accent), Some(&Hex(0x1f6f8b)));
     // Only what was given is written: worked-out colors stay worked out.
@@ -176,7 +177,7 @@ fn a_theme_written_in_settings_is_previewed_saved_and_chosen(cx: &mut TestAppCon
 
     // Editing the file elsewhere: read again (the watcher's job while
     // Picacho runs).
-    std::fs::write(
+    crate::sys::fs::write(
         dir.join("harbor.json"),
         r##"{ "name": "Harbor", "light": { "accent": "#7a3e9d", "bg": "#f3f1ec" } }"##,
     )
@@ -191,7 +192,7 @@ fn a_theme_written_in_settings_is_previewed_saved_and_chosen(cx: &mut TestAppCon
     assert_eq!(theme::mono_font(), None);
 
     // A broken file is reported, not applied, and the others stay.
-    std::fs::write(dir.join("broken.json"), r##"{ "light": { "bg": "red" } }"##).unwrap();
+    crate::sys::fs::write(dir.join("broken.json"), r##"{ "light": { "bg": "red" } }"##).unwrap();
     view.update_in(cx, |this, w, cx| this.reload_themes(w, cx));
     frame(cx);
     view.read_with(cx, |this, _| {

@@ -120,7 +120,7 @@ fn a_part_of_the_text_copies_as_that_part() {
 fn long_text_is_written_and_read_in_time() {
     let line = "2026-12-22  10:00:00\tINFO  a line of a log, https://example.org/a\n";
     let text = line.repeat(40_000);
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let markdown = plain_markdown(&text);
     assert_eq!(copied(&markdown, &written(&markdown).0), text.trim_end());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
@@ -175,7 +175,7 @@ fn the_reader_draws_and_copies_every_line(cx: &mut gpui::TestAppContext) {
                 heights.push(body.size.height);
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::sys::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(copied.as_ref(), m.body.as_ref());
     }

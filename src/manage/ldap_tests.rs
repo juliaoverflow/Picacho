@@ -10,7 +10,7 @@ use crate::sync::ldap::tests::fake::{
 use crate::sync::ldap::{self, Security, Target};
 
 fn backend() -> Result<(Backend, std::path::PathBuf)> {
-    let path = std::env::temp_dir().join(format!("picacho-ldap-{}", uuid::Uuid::new_v4()));
+    let path = crate::sys::temp_dir().join(format!("picacho-ldap-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
         password: "secret".into(),
@@ -166,7 +166,7 @@ fn a_directory_is_read_searched_and_kept_read_only() -> Result<()> {
     assert!(b.contacts_server().is_none());
     assert_eq!(b.contacts().len(), 2);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -201,7 +201,7 @@ fn a_directory_beside_another_source_isnt_where_new_contacts_go() -> Result<()> 
     b.remove_contacts_source(&id)?;
     assert_eq!(b.contacts().len(), 1);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -253,7 +253,7 @@ fn directories_are_asked_as_recipients_are_typed() -> Result<()> {
     // The setting is kept with the directory.
     assert!(b.contacts_server().unwrap().ldap.unwrap().live);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -315,7 +315,7 @@ fn a_directory_that_keeps_track_is_read_by_its_changes() -> Result<()> {
     assert_eq!(b.store.preference(state).unwrap_or_default(), "");
     assert!(state.starts_with("contacts_synced"));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -339,7 +339,7 @@ fn reading_a_directory_learns_who_is_signed_in() -> Result<()> {
     b.sync_contacts()?;
     assert_eq!(f.seen().who_am_i, 1);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -405,7 +405,7 @@ fn a_changed_password_is_saved_after_the_directory_has_it() -> Result<()> {
     // That sign-in saved it; from then on the keychain is asked again.
     assert!(b.sync_contacts().is_err());
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -476,7 +476,7 @@ fn a_changed_password_goes_to_the_sources_that_share_it() -> Result<()> {
     b.in_contacts_source(&anonymous, || b.sync_contacts())?;
     assert_eq!(binds(&f).last().unwrap().1, "newer");
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 
@@ -518,7 +518,7 @@ fn a_directory_only_searched_learns_who_is_signed_in() -> Result<()> {
     assert_eq!(b.set_ldap_offline(0)?, 0);
     assert_eq!((dir().identity, dir().changes_passwords), (None, true));
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 

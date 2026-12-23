@@ -39,7 +39,7 @@ struct Large {
     a: Account,
     listed: Mail,
     path: std::path::PathBuf,
-    server: Option<std::thread::JoinHandle<()>>,
+    server: Option<crate::sys::thread::JoinHandle<()>>,
     /// The sections downloaded.
     fetched: Arc<Mutex<Vec<String>>>,
 }
@@ -56,7 +56,7 @@ impl Large {
         let (cert, acceptor) = tls_fixture()?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
-        let server = std::thread::spawn(move || {
+        let server = crate::sys::thread::spawn(move || {
             while let Some(mut p) = Peer::accept(&listener, &acceptor) {
                 while let Some((tag, command, _)) = p.command() {
                     let upper = command.to_ascii_uppercase();
@@ -143,9 +143,9 @@ impl Drop for Large {
     fn drop(&mut self) {
         self.b.disconnect(&self.a.id);
         let _ = std::net::TcpStream::connect(("127.0.0.1", self.a.incoming_port));
-        let served = self.server.take().map(std::thread::JoinHandle::join);
-        let _ = std::fs::remove_dir_all(&self.path);
-        if !std::thread::panicking() {
+        let served = self.server.take().map(crate::sys::thread::JoinHandle::join);
+        let _ = crate::sys::fs::remove_dir_all(&self.path);
+        if !crate::sys::thread::panicking() {
             assert!(served.is_some_and(|s| s.is_ok()));
         }
     }
@@ -215,7 +215,7 @@ fn packed_parts_of_a_large_message_open() -> Result<()> {
     let saved = large.path.join("plan.txt");
     let written = b.attachment_to(a, &m, m.attachments()[1].part, &saved)?;
     assert_eq!(
-        (written.size, std::fs::read(&saved)?),
+        (written.size, crate::sys::fs::read(&saved)?),
         (8, b"the plan".to_vec())
     );
     let small = m.attachments()[..5].to_vec();
@@ -225,7 +225,7 @@ fn packed_parts_of_a_large_message_open() -> Result<()> {
     let forwarded = b.forward_files(a, &five, "f")?;
     let read: Vec<_> = forwarded
         .iter()
-        .map(|f| std::fs::read(f).unwrap())
+        .map(|f| crate::sys::fs::read(f).unwrap())
         .collect();
     assert_eq!(read, expected);
     b.store.save_messages(std::slice::from_ref(&m))?;
@@ -345,7 +345,7 @@ fn the_account_isnt_held_while_parts_download() -> Result<()> {
         ..large.listed.clone()
     };
     large.b.store.save_messages(std::slice::from_ref(&unread))?;
-    let read = std::thread::scope(|s| {
+    let read = crate::sys::thread::scope(|s| {
         let read = s.spawn(|| large.b.read(&large.a, &unread));
         waiting.recv_timeout(Duration::from_secs(20)).unwrap();
         let free = large.b.account_lock(&large.a.id).try_lock().is_ok();

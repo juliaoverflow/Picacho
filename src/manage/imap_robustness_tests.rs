@@ -11,7 +11,7 @@ use std::sync::Mutex as StdMutex;
 fn finish(b: Backend, a: &Account, path: std::path::PathBuf) -> Result<()> {
     b.disconnect(&a.id);
     drop(b);
-    std::fs::remove_dir_all(path)?;
+    crate::sys::fs::remove_dir_all(path)?;
     Ok(())
 }
 const HEADER: &str = "From: Ana <ana@example.com>\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\n";
@@ -256,7 +256,7 @@ fn failed_operations_log_out() -> Result<()> {
     let (cert, acceptor) = super::protocol_tests::tls_fixture()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut p = super::extension_tests::Peer::accept(&listener, &acceptor).unwrap();
         let mut seen = Vec::new();
         while let Some((tag, command, _)) = p.command() {
@@ -574,7 +574,7 @@ fn stopped_watches_say_goodbye() -> Result<()> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let (idling, waits) = std::sync::mpsc::channel();
-    let server = std::thread::spawn(move || {
+    let server = crate::sys::thread::spawn(move || {
         let mut p = super::extension_tests::Peer::accept(&listener, &acceptor).unwrap();
         while let Some(line) = p.line() {
             let line = line.trim_end();
@@ -603,12 +603,12 @@ fn stopped_watches_say_goodbye() -> Result<()> {
     b.watch_inbox(&a, |_| {});
     waits.recv_timeout(std::time::Duration::from_secs(20))?;
     // The go-ahead read, so the watch is waiting.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::sys::thread::sleep(std::time::Duration::from_millis(300));
     b.stop_watching(&a.id);
     let last = server.join().unwrap();
     assert!(last.trim_end().ends_with(" LOGOUT"), "{last:?}");
     drop(b);
-    let _ = std::fs::remove_dir_all(path);
+    let _ = crate::sys::fs::remove_dir_all(path);
     Ok(())
 }
 

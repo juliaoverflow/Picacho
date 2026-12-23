@@ -221,7 +221,7 @@ impl MailApp {
     /// Reads invitations from CalDAV and CardDAV servers where it's time.
     /// Called with the mail checks' timer.
     pub(super) fn dav_invitations_tick(&mut self, cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if self
             .dav_invitations_asked
             .is_some_and(|t| now.duration_since(t) < Duration::from_secs(60))

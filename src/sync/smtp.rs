@@ -3823,13 +3823,13 @@ mod tests {
 
     /// A formatted draft with its attachments in a fresh folder.
     fn with_files(files: &[(&str, &[u8])]) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-        let dir = std::env::temp_dir().join(format!("picacho-inline-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-inline-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         let paths = files
             .iter()
             .map(|(name, bytes)| {
                 let path = dir.join(name);
-                std::fs::write(&path, bytes).unwrap();
+                crate::sys::fs::write(&path, bytes).unwrap();
                 path
             })
             .collect();
@@ -3893,7 +3893,7 @@ mod tests {
             plain.contains("Pasted image") && !plain.contains("<file:"),
             "{plain}"
         );
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -3932,7 +3932,7 @@ mod tests {
             ),
             html_body("![web](https://example.com/a.png)")
         );
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -3966,7 +3966,7 @@ mod tests {
             parsed.subparts[1].get_content_disposition().disposition,
             mailparse::DispositionType::Attachment
         );
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -4027,7 +4027,7 @@ mod tests {
         );
         assert_eq!(parsed_mixed.subparts[1].ctype.mimetype, "application/pdf");
         d.attachments.clear();
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         // Its copy in Drafts: the HTML as written, no pictures.
         let saved = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()?).into_owned();
         assert!(!saved.contains("multipart/related") && !saved.contains("image/png"));
@@ -4296,15 +4296,15 @@ mod tests {
     /// lettre would have encoded it; small ones are held as before.
     #[test]
     fn large_attachments_are_encoded_as_written() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-defer-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-defer-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let big: Vec<u8> = (0..DEFER_FROM as usize * 3 + 7)
             .map(|i| (i * 31 % 251) as u8)
             .collect();
         let big_path = dir.join("big.bin");
-        std::fs::write(&big_path, &big)?;
+        crate::sys::fs::write(&big_path, &big)?;
         let small_path = dir.join("small.bin");
-        std::fs::write(&small_path, b"\x00\x01 small")?;
+        crate::sys::fs::write(&small_path, b"\x00\x01 small")?;
         let mut a = Account::new(crate::manage::model::Provider::Imap);
         a.email = "me@example.com".into();
         let d = Draft {
@@ -4334,16 +4334,16 @@ mod tests {
             .map(|p| p.get_body_raw())
             .collect::<Result<_, _>>()?;
         assert_eq!(bodies, vec![b"\x00\x01 small".to_vec(), big]);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::sys::fs::remove_dir_all(&dir);
         Ok(())
     }
 
     #[test]
     fn hand_written_html_is_sent_as_written() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("picacho-source-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::sys::temp_dir().join(format!("picacho-source-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir)?;
         let picture = dir.join("logo.png");
-        std::fs::write(&picture, b"\x89PNG\r\n\x1a\nnot really")?;
+        crate::sys::fs::write(&picture, b"\x89PNG\r\n\x1a\nnot really")?;
         let mut a = Account::new(crate::manage::model::Provider::Imap);
         a.email = "me@example.com".into();
         a.name = "Me".into();
@@ -4392,7 +4392,7 @@ mod tests {
         // Its draft copy says so, to be read back as hand-written HTML.
         let copy = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()?).into_owned();
         assert!(copy.contains("X-Picacho-Format: html-source"), "{copy}");
-        std::fs::remove_dir_all(dir)?;
+        crate::sys::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -4855,7 +4855,7 @@ mod tests {
         );
         assert_ne!(first, second);
         assert_eq!(first.len(), "<@example.com>".len() + 32);
-        let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+        let host = crate::sys::fs::read_to_string("/etc/hostname").unwrap_or_default();
         if !host.trim().is_empty() {
             assert!(!first.contains(host.trim()), "{first}");
         }

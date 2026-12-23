@@ -25,7 +25,7 @@ const ML_KEM: [(Algorithm, &str); 3] = [
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/smime/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    crate::sys::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 fn pem_der(pem: &[u8]) -> Vec<u8> {
@@ -202,13 +202,13 @@ fn chosen(certs: &Certificates, address: &str) -> Option<String> {
 struct Files(std::path::PathBuf);
 impl Files {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("picacho-modern-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::temp_dir().join(format!("picacho-modern-{}", uuid::Uuid::new_v4()));
+        crate::sys::fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
     fn put(&self, name: &str, data: &[u8]) -> String {
         let path = self.0.join(name);
-        std::fs::write(&path, data).unwrap();
+        crate::sys::fs::write(&path, data).unwrap();
         path.to_str().unwrap().to_owned()
     }
     /// `pair`'s certificate and key.
@@ -221,7 +221,7 @@ impl Files {
 }
 impl Drop for Files {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = crate::sys::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -1547,7 +1547,7 @@ fn ed25519_and_ml_dsa_authorities_vouch() {
 #[ignore = "writes files for another program to check"]
 fn writes_mail_for_other_programs() {
     let out = std::path::PathBuf::from(std::env::var("PICACHO_SMIME_OUT").unwrap());
-    let put = |name: &str, data: &[u8]| std::fs::write(out.join(name), data).unwrap();
+    let put = |name: &str, data: &[u8]| crate::sys::fs::write(out.join(name), data).unwrap();
     let pem = |der: &[u8]| {
         use base64::Engine as _;
         let text = base64::engine::general_purpose::STANDARD.encode(der);

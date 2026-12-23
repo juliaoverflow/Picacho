@@ -13,7 +13,8 @@ use super::Rate;
 use super::engine::{Control, Engine, Event};
 use super::script::{Script, word_at};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often an engine that is asked where it got to (Windows') is asked.
 const TICK: Duration = Duration::from_millis(50);
@@ -178,7 +179,7 @@ impl Player {
         let shared = status.clone();
         let wake: Box<dyn Fn() + Send> = Box::new(wake);
         // Made on its thread: the engine it opens needn't be `Send`.
-        let started = std::thread::Builder::new()
+        let started = crate::sys::thread::Builder::new()
             .name("read-aloud".into())
             .spawn(move || {
                 Driver {

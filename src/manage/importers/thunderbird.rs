@@ -66,10 +66,10 @@ pub(super) fn scan() -> Vec<FoundProfile> {
 /// The profiles `profiles.ini` in `root` lists: (name, folder).
 fn profiles_ini(root: &Path) -> Vec<(String, PathBuf)> {
     let file = root.join("profiles.ini");
-    if std::fs::metadata(&file).map_or(true, |m| m.len() > MAX_PREFS) {
+    if crate::sys::fs::metadata(&file).map_or(true, |m| m.len() > MAX_PREFS) {
         return Vec::new();
     }
-    let Ok(text) = std::fs::read_to_string(&file) else {
+    let Ok(text) = crate::sys::fs::read_to_string(&file) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -171,10 +171,10 @@ pub(super) fn scan_profile_dir(dir: &Path, name: &str) -> Option<FoundProfile> {
         return None;
     }
     // Preferences are kilobytes; a file far larger isn't Thunderbird's.
-    if std::fs::metadata(&prefs_file).ok()?.len() > MAX_PREFS {
+    if crate::sys::fs::metadata(&prefs_file).ok()?.len() > MAX_PREFS {
         return None;
     }
-    let text = std::fs::read_to_string(&prefs_file).ok()?;
+    let text = crate::sys::fs::read_to_string(&prefs_file).ok()?;
     let prefs = parse_prefs(&text);
     let mut profile = FoundProfile::new(App::Thunderbird, name, dir);
     let get = |key: &str| prefs.get(key).map(Pref::text).unwrap_or_default();
@@ -374,7 +374,7 @@ pub(super) fn mail_folders(
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::sys::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -538,14 +538,14 @@ mod tests {
 
     #[test]
     fn a_thunderbird_profile_is_read() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("picacho-tb-{}", uuid::Uuid::new_v4()));
+        let root = crate::sys::temp_dir().join(format!("picacho-tb-{}", uuid::Uuid::new_v4()));
         let profile = root.join("Profiles/abc.default");
-        std::fs::create_dir_all(profile.join("Mail/Local Folders/Inbox.sbd"))?;
-        std::fs::write(
+        crate::sys::fs::create_dir_all(profile.join("Mail/Local Folders/Inbox.sbd"))?;
+        crate::sys::fs::write(
             root.join("profiles.ini"),
             "[General]\nStartWithLastProfile=1\n\n[Profile0]\nName=default\nIsRelative=1\nPath=Profiles/abc.default\nDefault=1\n",
         )?;
-        std::fs::write(
+        crate::sys::fs::write(
             profile.join("prefs.js"),
             r#"// Mozilla User Preferences
 user_pref("mail.accountmanager.accounts", "account1,account2");
@@ -570,17 +570,17 @@ user_pref("mail.smtpserver.smtp1.try_ssl", 3);
 "#,
         )?;
         let local = profile.join("Mail/Local Folders");
-        std::fs::write(
+        crate::sys::fs::write(
             local.join("Inbox"),
             "From a@b Mon Jan  1 00:00:00 2024\nSubject: x\n\nx\n",
         )?;
-        std::fs::write(local.join("Inbox.msf"), "index")?;
-        std::fs::write(
+        crate::sys::fs::write(local.join("Inbox.msf"), "index")?;
+        crate::sys::fs::write(
             local.join("Inbox.sbd/Receipts"),
             "From a@b Mon Jan  1 00:00:00 2024\n\n",
         )?;
-        std::fs::write(local.join("Inbox.sbd/Receipts.msf"), "")?;
-        std::fs::write(local.join("Trash"), "")?;
+        crate::sys::fs::write(local.join("Inbox.sbd/Receipts.msf"), "")?;
+        crate::sys::fs::write(local.join("Trash"), "")?;
 
         let profiles = profiles_ini(&root);
         assert_eq!(profiles, [("default".to_owned(), profile.clone())]);
@@ -620,7 +620,7 @@ user_pref("mail.smtpserver.smtp1.try_ssl", 3);
         let cards = found.address_books[0].cards()?;
         let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Bo", "Cy"]);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::sys::fs::remove_dir_all(root);
         Ok(())
     }
 }

@@ -333,7 +333,7 @@ fn an_empty_message_says_so_and_a_sent_one_says_when_it_was_sent() {
 #[test]
 fn availability_is_told_without_starting_anything() {
     // Whatever this computer has, asking is quick and doesn't fail.
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let _ = availability();
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }

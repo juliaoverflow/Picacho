@@ -468,7 +468,8 @@ mod tests {
     use super::*;
 
     fn store() -> (Store, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("picacho-notes-{}.db", uuid::Uuid::new_v4()));
+        let path =
+            crate::sys::temp_dir().join(format!("picacho-notes-{}.db", uuid::Uuid::new_v4()));
         (Store::open(&path).unwrap(), path)
     }
 
@@ -513,7 +514,7 @@ mod tests {
         assert!(s.message_note_entries("a").is_empty());
         assert!(s.message_notes_gone("a").is_empty());
         drop(s);
-        let _ = std::fs::remove_file(path);
+        let _ = crate::sys::fs::remove_file(path);
         Ok(())
     }
 
@@ -551,7 +552,7 @@ mod tests {
         assert!(s.journal_notes_all("local:1").is_empty());
         assert!(s.journal_notebooks().is_empty());
         drop(s);
-        let _ = std::fs::remove_file(path);
+        let _ = crate::sys::fs::remove_file(path);
         Ok(())
     }
 }

@@ -45,7 +45,7 @@ fn busy_time_is_what_their_events_hold() {
 /// people whose calendars aren't shared with it aren't answered.
 #[test]
 fn own_time_comes_from_the_calendars_here() {
-    let p = std::env::temp_dir().join(format!("picacho-tuta-busy-{}", uuid::Uuid::new_v4()));
+    let p = crate::sys::temp_dir().join(format!("picacho-tuta-busy-{}", uuid::Uuid::new_v4()));
     let b = Backend::new(Arc::new(Store::open(&p).unwrap()));
     let mut a = Account::new(crate::manage::model::Provider::Tuta);
     a.email = "ana@tuta.com".into();
@@ -111,5 +111,5 @@ fn own_time_comes_from_the_calendars_here() {
         b.tuta_free_busy(&a, "ana@tuta.com", &[], day + 10, day)
             .is_err()
     );
-    let _ = std::fs::remove_dir_all(&p);
+    let _ = crate::sys::fs::remove_dir_all(&p);
 }
