@@ -11,6 +11,7 @@
 //! names for it.
 use super::xml::{self, TRUSTED_LIST};
 use super::{Coverage, Integrity, xmldsig};
+use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document::{self, QcStatements};
 use crate::manage::smime::revocation;
 use openssl::hash::MessageDigest;
@@ -31,6 +32,8 @@ const JOURNAL: [&str; 6] = [
     "236103f03a8031ae8f47f9059bf8de38564cdbfebedde4a597d50f8980aa653b",
     "d2064fdd70f6982dcc516b86d9d5c56aea939417c624b2e478c0b29de54f8474",
 ];
+/// How long reading a list may take.
+const TIME: std::time::Duration = std::time::Duration::from_secs(60);
 /// The most pivots followed from the Journal's certificates to today's.
 const MAX_PIVOTS: usize = 32;
 
@@ -183,13 +186,14 @@ impl List {
     /// Reads a list signed by one of `signers`. What is read is the very
     /// document whose signature was checked.
     pub fn open(bytes: &[u8], signers: &Signers) -> Result<Self, Refused> {
+        let budget = Budget::lasting(TIME);
         let text = xml::text_of(bytes, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
-        let doc = xml::parse(&text, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
+        let doc = xml::parse(&text, TRUSTED_LIST, &budget).ok_or(Refused::Unreadable)?;
         let root = doc.root_element();
         if !root.has_tag_name((TSL, "TrustServiceStatusList")) {
             return Err(Refused::Unreadable);
         }
-        let mut signatures = xmldsig::signatures(&doc, &xmldsig::NoFiles);
+        let mut signatures = xmldsig::signatures(&doc, &xmldsig::NoFiles, &budget);
         let signature = signatures
             .pop()
             .filter(|_| signatures.is_empty())
@@ -347,9 +351,10 @@ fn own_signers(lotl: &List) -> Result<Signers, Refused> {
 
 /// A list by whoever signed it.
 fn self_signed(bytes: &[u8]) -> Result<List, Refused> {
+    let budget = Budget::lasting(TIME);
     let text = xml::text_of(bytes, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
-    let doc = xml::parse(&text, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
-    let signer = xmldsig::signatures(&doc, &xmldsig::NoFiles)
+    let doc = xml::parse(&text, TRUSTED_LIST, &budget).ok_or(Refused::Unreadable)?;
+    let signer = xmldsig::signatures(&doc, &xmldsig::NoFiles, &budget)
         .into_iter()
         .find_map(|s| s.certificate)
         .ok_or(Refused::Unsigned)?;
@@ -857,7 +862,8 @@ impl List {
         carried: &[X509],
         at: i64,
     ) -> Option<(String, Vec<X509>)> {
-        if at < EIDAS {
+        // What has been so since the last list isn't known.
+        if at < EIDAS || self.closed.is_some_and(|closed| at > closed) {
             return None;
         }
         let found = self.matching("TSA/QTST", certificate, carried, at)?;

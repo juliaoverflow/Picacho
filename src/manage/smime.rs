@@ -11,6 +11,7 @@
 use crate::manage::store;
 /// RFC 8550 §3 and RFC 9598: a certificate's addresses, and comparing them.
 mod address;
+pub(crate) mod budget;
 /// What CAdES signatures and timestamp tokens carry to be checked with.
 mod cades;
 mod capabilities;

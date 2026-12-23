@@ -12,15 +12,17 @@
 //! Reading mail checks what is here, on this device (`Backend::
 //! signed_documents`). Certificates' issuers and the EU's trusted lists are
 //! asked only when the person chooses to (`Backend::check_signed_document`).
+use crate::manage::smime::budget::Budget;
 use crate::manage::smime::document;
 use crate::manage::smime::evidence::Evidence;
 use crate::manage::smime::revocation::{CrlCache, RevocationFetcher};
 use openssl::x509::X509;
-use std::cell::Cell;
 use std::sync::Arc;
 
 mod asic;
 mod c14n;
+#[cfg(test)]
+mod hostile_tests;
 #[cfg(test)]
 mod later_tests;
 mod lists;
@@ -35,6 +37,8 @@ mod proof;
 mod read;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod second_review_tests;
 #[cfg(test)]
 mod testing;
 mod trusted_list;
@@ -72,6 +76,8 @@ pub enum Unchecked {
     NoCertificate,
     /// It signs files that aren't in this one.
     OtherFiles,
+    /// Reading it takes more than is spent on a file (`Budget`).
+    TooMuch,
 }
 
 /// How much of the file a signature is over.
@@ -256,25 +262,28 @@ struct Sources<'a> {
     added: Option<crate::manage::smime::CrlCheck>,
     fetcher: Option<&'a dyn RevocationFetcher>,
     now: i64,
-    /// How many bytes of the lists and answers in the file are still read
-    /// (`Proof::said`).
-    work: Cell<usize>,
+    /// What judging one document may take.
+    budget: Budget,
 }
-
-/// `Sources::work` for one document.
-const MAX_EVIDENCE: usize = 512 << 20;
 
 /// The report on the attachment at `at`, `None` where it isn't signed.
 #[cfg(test)]
 fn examine(files: &[read::Attached<'_>], at: usize, sources: &Sources<'_>) -> Option<Report> {
-    let read = read::read(files, at);
+    let read = read::read(files, at, &Budget::new());
     (!read.found.is_empty()).then(|| Report::of(Arc::new(read.found), read.holds, sources))
 }
 
 impl Report {
     fn of(found: Arc<Vec<Found>>, holds: Option<String>, sources: &Sources<'_>) -> Self {
+        let assessed = |f: &Found| {
+            // Before and after: each may take long.
+            let judged = (!sources.budget.spent()).then(|| assess(f, sources));
+            judged
+                .filter(|_| !sources.budget.spent())
+                .unwrap_or_else(|| assess(&Found::unchecked(Unchecked::TooMuch), sources))
+        };
         Self {
-            signatures: found.iter().map(|f| assess(f, sources)).collect(),
+            signatures: found.iter().map(assessed).collect(),
             found,
             holds,
             asked: sources.fetcher.is_some(),
@@ -353,7 +362,7 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         Voucher::Device => chain,
         _ => listed,
     };
-    out.revocation = proof.revocation(vouched.as_deref().unwrap_or_default(), at);
+    out.revocation = proof.revocation(vouched.as_deref().unwrap_or_default(), shown);
     let ended = document::unix(certificate.not_after()).unwrap_or(0);
     out.fault = if !document::signs_documents(certificate) {
         Some(Fault::NotForSigning)

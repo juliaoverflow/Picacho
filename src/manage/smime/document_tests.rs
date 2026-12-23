@@ -1,5 +1,9 @@
 use super::*;
 
+fn check(contents: &[u8], signed: &[u8]) -> Signed {
+    super::check(contents, signed, &Budget::new())
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!(
         "{}/tests/fixtures/esign/{name}",
@@ -73,7 +77,7 @@ fn qc_statements_are_read() {
 fn only_a_timestamping_key_makes_timestamps() {
     assert!(makes_timestamps(&cert("tsa")));
     assert!(!makes_timestamps(&cert("ana")));
-    assert!(timestamp(b"", b"x").is_none());
+    assert!(timestamp(b"", b"x", &Budget::new()).is_none());
 }
 
 /// A signature made without its signer's certificate, over other bytes, and

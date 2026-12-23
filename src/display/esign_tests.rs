@@ -31,7 +31,7 @@ fn the_headline_claims_only_what_was_checked() {
     let doubts: [fn(&mut DocumentSignature); 9] = [
         |s| s.coverage = Coverage::AddedTo(Later::default()),
         |s| s.coverage = later(|l| l.filled = true),
-        |s| s.coverage = later(|l| l.pages = true),
+        |s| s.coverage = later(|l| l.changed = true),
         |s| s.revocation = Revocation::RevokedLater(0),
         |s| s.coverage = Coverage::Part,
         |s| s.revocation = Revocation::NotAsked,
@@ -73,11 +73,9 @@ fn later(set: fn(&mut Later)) -> Coverage {
 #[test]
 fn what_came_after_is_told_by_what_it_does() {
     let mut s = good();
-    for set in [
-        (|l| l.signatures = true) as fn(&mut Later),
-        |l| l.validation = true,
-        |l| l.properties = true,
-    ] {
+    for set in [(|l| l.signatures = true) as fn(&mut Later), |l| {
+        l.validation = true
+    }] {
         s.coverage = later(set);
         assert_eq!(headline(&s).0, Tone::Good);
         assert!(shortfall(&s).is_empty());
@@ -88,16 +86,21 @@ fn what_came_after_is_told_by_what_it_does() {
         &s,
         "A timestamp or data for checking it was added after this signature."
     ));
-    for (set, tone) in [
-        ((|l| l.filled = true) as fn(&mut Later), Tone::Plain),
-        (|l| l.comments = true, Tone::Plain),
-        (|l| l.pages = true, Tone::Doubt),
-        (|l| l.other = true, Tone::Doubt),
-    ] {
-        s.coverage = later(set);
-        assert_eq!((headline(&s).0, shortfall(&s).len()), (tone, 1));
-    }
+    // Anything else is said to be a change, before what kind it is.
+    const CHANGED: &str =
+        "Something was added or changed after this signature, which doesn't cover it.";
+    s.coverage = later(|l| l.changed = true);
+    assert_eq!(
+        (headline(&s).0, shortfall(&s)),
+        (Tone::Plain, vec![CHANGED.to_owned()])
+    );
     s.coverage = later(|l| {
+        l.changed = true;
+        l.signatures = true;
+    });
+    assert_ne!(headline(&s).0, Tone::Good);
+    s.coverage = later(|l| {
+        l.changed = true;
         l.filled = true;
         l.forbidden = true;
     });
@@ -105,6 +108,7 @@ fn what_came_after_is_told_by_what_it_does() {
     assert_eq!(
         shortfall(&s),
         [
+            CHANGED,
             "Form fields were filled in after this signature.",
             "The signer had said not to allow such changes."
         ]
@@ -118,11 +122,14 @@ fn files_signed_and_not_are_named() {
     s.of = vec!["Contract.txt".into(), "Annex.txt".into()];
     assert!(says(&s, "It covers Contract.txt, Annex.txt."));
     assert!(!says(&s, "It covers the whole file."));
+    // Closed too: the name says which of two files it is.
+    assert!(covered_files(&s).is_some());
     s.leaves = vec!["Note.txt".into()];
     s.coverage = Coverage::Part;
     assert_eq!(shortfall(&s), ["It doesn't cover Note.txt."]);
     assert_ne!(headline(&s).0, Tone::Good);
     s.integrity = Integrity::Altered;
+    assert!(covered_files(&s).is_none());
     assert!(says(
         &s,
         "The signature doesn't match Contract.txt, Annex.txt."

@@ -28,21 +28,20 @@ esign-why-unsupported = Picacho can't read this kind of signature.
 # SHA-1 and MD5 are algorithms' names.
 esign-why-weak = It uses an old algorithm (SHA-1 or MD5) that can be forged.
 esign-why-no-certificate = The signer's certificate isn't in the file.
-esign-why-files-missing = The signature is for files that aren't here.
+esign-why-files-missing = The signed file isn't here, or another one has its name.
+esign-why-too-much = This file would take too long to check.
 esign-covers-whole = It covers the whole file.
-esign-covers-before = Something was added to the file after this signature, which doesn't cover it.
+esign-covers-before = Something was added or changed after this signature, which doesn't cover it.
 esign-covers-part = It covers only part of the file.
 esign-covers-files = It covers { $files }.
 esign-covers-not = It doesn't cover { $files }.
 
-# What came after a signature in a PDF, a line each.
+# What came after a signature in a PDF, a line each; the first is
+# esign-covers-before where it may have changed what the document says.
 esign-later-signatures = It was signed again after this signature.
 esign-later-validation = A timestamp or data for checking it was added after this signature.
-esign-later-properties = Its title, author or other properties were changed after this signature.
 esign-later-filled = Form fields were filled in after this signature.
 esign-later-comments = Comments were added or changed after this signature.
-esign-later-pages = Its pages were changed after this signature.
-esign-later-other = The file was changed after this signature, and Picacho can't tell how.
 esign-later-forbidden = The signer had said not to allow such changes.
 
 # $issuer is the name of the authority that issued the certificate.

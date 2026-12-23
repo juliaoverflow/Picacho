@@ -2,15 +2,16 @@
 use super::lists::Lists;
 use super::online::{self, Asking};
 use super::read::{self, Attached, MAX_FILE, Read, may_be_signed};
-use super::{Found, MAX_EVIDENCE, Report, Sources};
+use super::{Found, Report, Sources};
 use crate::manage::backend::Backend;
 use crate::manage::model::{Account, Attachment, Mail};
+use crate::manage::smime::budget::Budget;
 use crate::manage::smime::revocation::{CrlCache, HttpFetcher};
 use anyhow::{Context, Result};
-use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The most attachments of one message looked at.
 const MAX_FILES: usize = 20;
@@ -18,6 +19,9 @@ const MAX_FILES: usize = 20;
 /// files may come to until they are looked at.
 const MAX_DECRYPTED: usize = 32;
 const MAX_WAITING: usize = 64 << 20;
+
+/// How long the files of one message are read for, and judged, together.
+const TIME: Duration = Duration::from_secs(15);
 
 /// Whether an attachment is here and small enough to be looked at.
 fn here(a: &Attachment) -> bool {
@@ -50,6 +54,10 @@ enum Opened {
 }
 
 impl Decrypted {
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
     fn keep(&mut self, id: &str, opened: Opened) {
         self.0.retain(|(i, _)| i != id);
         self.0.push_back((id.to_owned(), opened));
@@ -69,6 +77,7 @@ impl Decrypted {
 
 /// Reads the documents among attachments with this content.
 fn documents(m: &Mail, content: &dyn Fn(usize, &Attachment) -> Option<Vec<u8>>) -> Documents {
+    let until = Instant::now() + TIME;
     let files: Vec<Attached> = m
         .attachments()
         .iter()
@@ -84,7 +93,7 @@ fn documents(m: &Mail, content: &dyn Fn(usize, &Attachment) -> Option<Vec<u8>>) 
         .enumerate()
         .filter(|(_, a)| here(a) && may_be_signed(&a.mime, &a.name))
         .take(MAX_FILES)
-        .map(|(i, _)| (i, read::read(&files, i)))
+        .map(|(i, _)| (i, read::read(&files, i, &Budget::until(until))))
         .filter(|(_, read)| !read.found.is_empty())
         .map(|(i, Read { found, holds })| (i, Arc::new(found), holds))
         .collect()
@@ -98,6 +107,7 @@ impl Backend {
         if !worth_checking(m) {
             return Vec::new();
         }
+        self.forget_deleted_signed_files(&[]);
         let encrypted = self
             .store
             .raw(&m.id)
@@ -113,10 +123,11 @@ impl Backend {
             return Vec::new();
         }
         let lists = self.trusted_lists();
+        let until = Instant::now() + TIME;
         found
             .into_iter()
             .map(|(i, found, holds)| {
-                let sources = self.document_sources(&lists, None);
+                let sources = self.document_sources(&lists, None, Budget::until(until));
                 (i, Report::of(found, holds, &sources))
             })
             .collect()
@@ -182,6 +193,13 @@ impl Backend {
             .0
             .retain(|(id, _)| !id.starts_with(&mine));
     }
+    /// Forgets those of messages being deleted (`gone`), and of any that
+    /// were since: mail goes in many ways, on this device and others.
+    pub(in crate::manage) fn forget_deleted_signed_files(&self, gone: &[Mail]) {
+        self.signed_files().lock().unwrap().0.retain(|(id, _)| {
+            !gone.iter().any(|m| m.id == *id) && self.store.has_message(id).unwrap_or(true)
+        });
+    }
     /// The file inside `m`'s attachment `part`, a CMS file (`Report::
     /// holds`), written out to be opened by another app as an attachment
     /// is.
@@ -204,7 +222,8 @@ impl Backend {
         let (issuers, downloads) = (HttpFetcher::new()?, HttpFetcher::for_lists()?);
         let asking = Asking::new(&issuers, &downloads, online::MOST);
         let lists = self.trusted_lists();
-        let sources = self.document_sources(&lists, Some(&asking));
+        let sources =
+            self.document_sources(&lists, Some(&asking), Budget::lasting(2 * online::MOST));
         let (found, holds) = (Arc::clone(&report.found), report.holds.clone());
         Ok(Report::of(found, holds, &sources))
     }
@@ -215,6 +234,7 @@ impl Backend {
         &self,
         lists: &'a Lists,
         asking: Option<&'a Asking<'a>>,
+        budget: Budget,
     ) -> Sources<'a> {
         Sources {
             lists,
@@ -225,7 +245,7 @@ impl Backend {
             added: self.smime_crl_check(),
             fetcher: asking.map(|a| a as _),
             now: chrono::Utc::now().timestamp(),
-            work: Cell::new(MAX_EVIDENCE),
+            budget,
         }
     }
 }

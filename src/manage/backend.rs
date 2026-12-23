@@ -2823,6 +2823,7 @@ impl Backend {
                 .lock()
                 .unwrap()
                 .retain(|id, _| !gone.contains(id));
+            self.forget_deleted_signed_files(&[]);
         }
         self.store.save_mailbox_state(
             &a.id,

@@ -8,6 +8,8 @@
 //! signatures are wrapped around other content) isn't checked at all, and
 //! what follows the last byte named was added after signing.
 
+use crate::manage::smime::budget::Budget;
+
 const KEY: &[u8] = b"/ByteRange";
 /// The most signatures looked at, and the largest object one is in: a
 /// signature with its certificates and timestamps is some tens of KB.
@@ -65,10 +67,10 @@ pub(super) fn is_pdf(file: &[u8]) -> bool {
 }
 
 /// The signatures of a PDF, in the file's order.
-pub(super) fn signatures(file: &[u8]) -> Vec<PdfSignature> {
+pub(super) fn signatures(file: &[u8], budget: &Budget) -> Vec<PdfSignature> {
     memchr::memmem::find_iter(file, KEY)
         .take(MAX_SIGNATURES)
-        .filter_map(|at| dictionary(file, at))
+        .filter_map(|at| dictionary(file, at, budget))
         .filter_map(|entries| signature(file, &entries))
         .collect()
 }
@@ -77,7 +79,7 @@ pub(super) type Entries = Vec<(Vec<u8>, Value)>;
 
 /// The dictionary whose own ByteRange key is at `key`, in the object around
 /// it.
-fn dictionary(file: &[u8], key: usize) -> Option<Entries> {
+fn dictionary(file: &[u8], key: usize, budget: &Budget) -> Option<Entries> {
     let from = key.saturating_sub(MAX_OBJECT);
     let mut before = &file[from..key];
     // The words "obj" before it that begin an object: the nearest, unless
@@ -89,7 +91,11 @@ fn dictionary(file: &[u8], key: usize) -> Option<Entries> {
             continue;
         }
         let start = from + at + 3;
-        let mut reader = Reader::new(&file[..file.len().min(start + 2 * MAX_OBJECT)], start);
+        let mut reader = Reader::new(
+            &file[..file.len().min(start + 2 * MAX_OBJECT)],
+            start,
+            budget,
+        );
         if let Some(value) = reader.value(0)
             && let Some(found) = holding(value, key)
         {
@@ -260,7 +266,7 @@ impl PartialEq for Value {
 }
 
 impl Value {
-    fn decimal(&self) -> Option<f64> {
+    pub fn decimal(&self) -> Option<f64> {
         match &self.kind {
             What::Number(n) => Some(*n as f64),
             What::Word(word) => {
@@ -289,22 +295,35 @@ pub(super) struct Reader<'a> {
     pub at: usize,
     values: usize,
     strict: bool,
+    budget: &'a Budget,
+    /// Up to where reading is paid for.
+    paid: usize,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(file: &'a [u8], at: usize) -> Self {
+    pub fn new(file: &'a [u8], at: usize, budget: &'a Budget) -> Self {
+        let at = at.min(file.len());
         Self {
             file,
-            at: at.min(file.len()),
+            at,
             values: 0,
             strict: false,
+            budget,
+            paid: at,
         }
     }
+    /// Pays for what was gone over since the last time.
+    pub fn pay(&mut self) -> Option<()> {
+        let since = self.at.abs_diff(self.paid);
+        self.paid = self.at;
+        self.budget.step()?;
+        self.budget.read(since)
+    }
     /// One that reads nothing that isn't written as it must be.
-    pub fn strict(file: &'a [u8], at: usize) -> Self {
+    pub fn strict(file: &'a [u8], at: usize, budget: &'a Budget) -> Self {
         Self {
             strict: true,
-            ..Self::new(file, at)
+            ..Self::new(file, at, budget)
         }
     }
     fn peek(&self) -> Option<u8> {
@@ -371,6 +390,7 @@ impl<'a> Reader<'a> {
         out
     }
     pub fn value(&mut self, depth: usize) -> Option<Value> {
+        self.pay()?;
         self.values += 1;
         if depth > MAX_DEPTH || self.values > MAX_VALUES {
             return None;

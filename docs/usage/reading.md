@@ -138,10 +138,11 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   Their resource fork, which only classic Mac apps used, isn't saved with them.
   A damaged one shows as it was sent.
 - **Signed documents**: a file signed electronically, as European companies and authorities do, says so under its row, with whose signature it is.
-  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is of is attached to the same message.
+  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is named after is attached to the same message, and no other has its name.
   **Signature Details** lists what was checked, each on its own: whether what was signed is unchanged, whether the signature covers the whole file or which files, who issued the signer's certificate and whether anyone trusted vouches for it, whether it was revoked, when it was signed, and whether it is a qualified signature or seal under eIDAS.
-  For a PDF that was added to after a signature, they say what came after: another signature, data for checking it, filled-in form fields, comments, changed pages, or something Picacho can't tell, and whether the signer had said not to allow it.
-  A certificate that has ended since is still good where the file has timestamps and revocation data that show it was when it signed.
+  For a PDF with something added after a signature, they say so, and what is known of it: another signature, data for checking it, filled-in form fields or comments, and whether the signer had said not to allow it.
+  Only another signature that shows nothing on the page, and data for checking one, leave the document as it was signed; most signing programs change more than that.
+  A certificate that has ended since is still good where the file has timestamps, and revocation data from after it was signed, that show it was good then.
   What Picacho didn't check or can't tell says so.
   Opening mail asks nobody.
   **Check Online**, in the details, asks the certificate's issuer whether it was revoked (which tells it the document was opened) and downloads the EU's trusted lists it needs, which are kept in the cache for a day before they are downloaded again.

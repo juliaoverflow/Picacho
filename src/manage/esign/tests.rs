@@ -60,7 +60,7 @@ fn ask(folder: &Folder, file: &str, fetcher: Option<&FakeFetcher>, now: i64) -> 
         added: None,
         fetcher: fetcher.map(|f| f as _),
         now,
-        work: Cell::new(MAX_EVIDENCE),
+        budget: Budget::new(),
     };
     look(&fixture(file), file, &sources)
 }
@@ -91,7 +91,7 @@ fn only_signed_documents_are_reported() {
         added: None,
         fetcher: None,
         now: SIGNED,
-        work: Cell::new(MAX_EVIDENCE),
+        budget: Budget::new(),
     };
     let lists = folder.lists();
     for file in [
@@ -155,7 +155,7 @@ fn a_changed_document_names_no_signer() {
         added: None,
         fetcher: None,
         now: SIGNED,
-        work: Cell::new(MAX_EVIDENCE),
+        budget: Budget::new(),
     };
     let mut file = fixture("pdf/pades.pdf");
     let at = memchr::memmem::find(&file, b"I agree to 100").unwrap();
@@ -247,12 +247,13 @@ fn a_timestamp_counts_once_it_is_proven() {
         assert!(asked.stamp.unwrap().proven, "{file}");
         assert_eq!(asked.qualified, Qualified::Signature);
     }
-    // The document timestamp was added after what was signed.
+    // The document timestamp was added after what was signed, with other
+    // things by pyHanko.
     let s = one(&folder, "pdf/document-timestamp.pdf", None, SIGNED);
     assert_eq!(
         s.coverage,
         Coverage::AddedTo(Later {
-            validation: true,
+            changed: true,
             ..Later::default()
         })
     );
@@ -288,7 +289,7 @@ fn each_signature_of_a_document_has_its_own_answers() {
         (
             "Ana",
             Coverage::AddedTo(Later {
-                signatures: true,
+                changed: true,
                 ..Later::default()
             })
         )

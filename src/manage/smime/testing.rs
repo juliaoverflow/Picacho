@@ -269,6 +269,51 @@ impl Party {
         self.cms(oids::DATA, content, false, reversed, &[], &[])
     }
 
+    /// `detached`, carrying `count` things that aren't certificates, and an
+    /// archive timestamp whose index names as many hashes.
+    pub fn crowded(&self, content: &[u8], count: u32) -> Vec<u8> {
+        let plain = self.detached(content, false);
+        let signed = der::SignedData::parse(&plain).unwrap();
+        let signer = signed.signer_infos[0];
+        let with = |junk: &[u8], attributes: &[u8]| {
+            let signer = seq(&[signer.value, &der::encode(der::CONTEXT_1, &[attributes])]);
+            let fields = seq(&[
+                &der::encode(der::INTEGER, &[&[1]]),
+                &der::encode(der::SET, &[&seq(&[&der::oid(oids::SHA256)])]),
+                &seq(&[&der::oid(oids::DATA)]),
+                &der::encode(der::CONTEXT_0, &[junk]),
+                &der::encode(der::SET, &[&signer]),
+            ]);
+            seq(&[
+                &der::oid(der::SIGNED_DATA),
+                &der::encode(der::CONTEXT_0, &[&fields]),
+            ])
+        };
+        let attribute = |kind: &str, value: &[u8]| {
+            seq(&[&der::oid(&oid(kind)), &der::encode(der::SET, &[value])])
+        };
+        // RFC 5652 §10.2.2: other, of a format nobody knows.
+        let each = |i: u32| {
+            let number = der::encode(der::INTEGER, &[&(i | 1 << 24).to_be_bytes()]);
+            der::encode(0xa3, &[&der::oid(&oid("1.2.3.4")), &number])
+        };
+        // Named from the last to the first, each is looked for the longest.
+        let hashes: Vec<u8> = (0..count)
+            .rev()
+            .flat_map(|i| der::encode(der::OCTET_STRING, &[&sha256(&each(i))]))
+            .collect();
+        let index = seq(&[
+            &seq(&[&der::oid(oids::SHA256)]),
+            &seq(&[&hashes]),
+            &seq(&[]),
+            &seq(&[]),
+        ]);
+        let token = with(&self.der(), &attribute("0.4.0.19122.1.5", &index));
+        let mut junk = self.der();
+        junk.extend((0..count).flat_map(each));
+        with(&junk, &attribute("0.4.0.1733.2.4", &token))
+    }
+
     fn cms(
         &self,
         kind: &[u8],

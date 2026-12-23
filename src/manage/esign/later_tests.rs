@@ -40,12 +40,13 @@ fn ask(name: &str) -> DocumentSignature {
     report.signatures.remove(0)
 }
 
-/// Ana's certificate ended in 2022 and the timestamp's in 2023. An archive
-/// timestamp from between shows that both, and the lists and answers that
-/// say they were good, are from before.
+/// Ana's certificate ended in 2022. A timestamp shows the signature to be
+/// from before, and the file has a list or an answer from after it.
 #[test]
 fn a_long_term_signature_outlives_its_certificate() {
     for name in [
+        "pades-lt.pdf",
+        "cades-lt.txt.p7m",
         "pades-lta.pdf",
         "xades-lta.xml",
         "cades-lta.txt.p7m",
@@ -64,27 +65,29 @@ fn a_long_term_signature_outlives_its_certificate() {
     }
 }
 
-/// Without the archive timestamp nothing shows when the rest is from: the
-/// timestamp's own certificate has ended since.
+/// An answer by a responder whose certificate has ended since counts only
+/// under a timestamp from before that: without the archive timestamp,
+/// anyone with its key could have made it today.
 #[test]
 fn validation_data_alone_isnt_proof_of_when_it_is_from() {
-    for name in ["pades-lt.pdf", "xades-lt.xml", "cades-lt.txt.p7m"] {
-        let s = ask(name);
-        assert_eq!(s.integrity, Integrity::Intact, "{name}");
-        assert!(!s.stamp.unwrap().proven, "{name}");
-        assert!(matches!(s.fault, Some(Fault::Ended(_))), "{name}");
-        assert!(!s.revocation.settled(), "{name}");
-        assert_eq!(s.qualified, Qualified::Unknown(Doubt::Certificate));
-    }
-    // Asked in time, it was enough: the timestamp's certificate was good,
-    // and the signer's had been when it was made.
-    let then = SIGNED + 20 * 86_400;
-    let s = world()
-        .ask_of("pades-lt.pdf", &fixture("pades-lt.pdf"), then)
-        .signatures
-        .remove(0);
-    assert!(s.stamp.unwrap().proven && s.revocation.settled());
-    assert_eq!(s.qualified, Qualified::Signature);
+    let s = ask("xades-lt.xml");
+    assert_eq!(s.integrity, Integrity::Intact);
+    assert!(s.stamp.unwrap().proven);
+    assert!(!s.revocation.settled(), "{:?}", s.revocation);
+    assert_eq!(s.qualified, Qualified::Unknown(Doubt::Revocation));
+}
+
+/// The timestamp's own certificate has ended too. The archive timestamp
+/// shows both to have been there a month later, and the lists in the file
+/// are from before that: they say nothing of what happened between.
+#[test]
+fn lists_from_before_the_proof_of_a_timestamp_dont_clear_it() {
+    let s = ask("pades-lta-ended.pdf");
+    assert_eq!(s.integrity, Integrity::Intact);
+    assert_eq!(s.fault, None);
+    assert!(s.stamp.is_some_and(|s| s.proven && s.at > SIGNED));
+    assert!(!s.revocation.settled(), "{:?}", s.revocation);
+    assert_eq!(s.qualified, Qualified::Unknown(Doubt::Revocation));
 }
 
 /// Revoked after the signature is shown to have been there, and before.
@@ -108,7 +111,7 @@ fn an_archive_timestamp_is_of_every_byte_it_says() {
         file.splice(at..at + from.len(), to.bytes());
         let s = world().ask_of(name, &file, NOW).signatures.remove(0);
         assert_eq!(s.integrity, Integrity::Intact, "{name}");
-        assert!(!s.stamp.is_some_and(|s| s.proven), "{name}");
+        assert!(!s.revocation.settled(), "{name}");
         assert_ne!(s.qualified, Qualified::Signature, "{name}");
     };
     changed("pades-lta.pdf", "/DSS", "/DSX");
@@ -128,7 +131,7 @@ fn evidence_speaks_only_for_its_own() {
     let cert = |name: &str| X509::from_pem(&fixture(name)).unwrap();
     let (ca, other) = (cert("ca.pem"), cert("tsa-ca.pem"));
     let (ana, bo) = (cert("ana.pem"), cert("bo.pem"));
-    let answer = Answer::ocsp(&fixture("answer.ocsp")).unwrap();
+    let answer = Answer::ocsp(&fixture("answer.ocsp"), &Budget::new()).unwrap();
     let said = answer.words(&ana, &ca, &[]);
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].revoked, None);
@@ -137,15 +140,15 @@ fn evidence_speaks_only_for_its_own() {
     let mut bytes = fixture("answer.ocsp");
     let last = bytes.len() - 400;
     bytes[last] ^= 1;
-    let changed = Answer::ocsp(&bytes);
+    let changed = Answer::ocsp(&bytes, &Budget::new());
     assert!(changed.is_none_or(|a| a.words(&ana, &ca, &[]).is_empty()));
     // A list now, long after Ana's certificate ended, doesn't clear her.
-    let list = Answer::list(&fixture("signers-now.crl")).unwrap();
+    let list = Answer::list(&fixture("signers-now.crl"), &Budget::new()).unwrap();
     assert!(list.words(&ana, &ca, &[]).is_empty());
     assert_eq!(list.words(&bo, &ca, &[]).len(), 1);
     assert!(list.words(&bo, &other, &[]).is_empty());
     for cut in (0..bytes.len()).step_by(11) {
-        if let Some(answer) = Answer::ocsp(&fixture("answer.ocsp")[..cut]) {
+        if let Some(answer) = Answer::ocsp(&fixture("answer.ocsp")[..cut], &Budget::new()) {
             assert!(answer.words(&ana, &ca, &[]).is_empty());
         }
     }
@@ -199,39 +202,30 @@ fn coverage(name: &str) -> (Integrity, Coverage) {
 #[test]
 fn what_was_added_to_a_pdf_is_told() {
     let none = Later::default();
+    let changed = Later {
+        changed: true,
+        ..none
+    };
     let filled = Later {
         filled: true,
-        ..none
+        ..changed
     };
     let comments = Later {
         comments: true,
-        ..none
-    };
-    let validation = Later {
-        validation: true,
-        ..none
+        ..changed
     };
     let forbidden = |later: Later| Later {
         forbidden: true,
         ..later
     };
-    let pages = Later {
-        pages: true,
-        ..none
-    };
-    let other = Later {
-        other: true,
-        ..none
-    };
     assert_eq!(coverage("form.pdf"), (Integrity::Intact, Coverage::Whole));
     for (name, later) in [
         ("form-filled.pdf", filled),
         ("form-commented.pdf", comments),
-        ("form-rewritten.pdf", pages),
+        ("form-rewritten.pdf", changed),
         // The page isn't touched; the font it is written in is.
-        ("form-redefined.pdf", pages),
-        // A comment that runs something is no comment.
-        ("form-script.pdf", other),
+        ("form-redefined.pdf", changed),
+        ("form-script.pdf", comments),
         // What the signer allowed (§12.8.2.2).
         ("certified-1-filled.pdf", forbidden(filled)),
         ("certified-2-filled.pdf", filled),
@@ -239,11 +233,12 @@ fn what_was_added_to_a_pdf_is_told() {
         ("certified-1-commented.pdf", forbidden(comments)),
         ("certified-2-commented.pdf", forbidden(comments)),
         ("certified-3-commented.pdf", comments),
-        // EN 319 142-1 §5.4.2.3 and §5.4.3: always allowed.
-        ("certified-1-stamped.pdf", validation),
-        ("certified-3-stamped.pdf", validation),
+        // Always allowed (EN 319 142-1 §5.4.2.3 and §5.4.3), but pyHanko
+        // changes the document's metadata with it.
+        ("certified-1-stamped.pdf", changed),
+        ("certified-3-stamped.pdf", changed),
         ("locked-filled.pdf", forbidden(filled)),
-        ("pades-lta.pdf", validation),
+        ("pades-lta.pdf", changed),
     ] {
         let found = coverage(name);
         assert_eq!(
@@ -255,14 +250,9 @@ fn what_was_added_to_a_pdf_is_told() {
     let name = "form-signed-filled.pdf";
     let report = world().ask_of(name, &fixture(name), NOW);
     let coverages: Vec<Coverage> = report.signatures.iter().map(|s| s.coverage).collect();
-    let both = Later {
-        signatures: true,
-        filled: true,
-        ..none
-    };
     assert_eq!(
         coverages,
-        [Coverage::AddedTo(both), Coverage::AddedTo(filled)]
+        [Coverage::AddedTo(filled), Coverage::AddedTo(filled)]
     );
 }
 
@@ -294,12 +284,9 @@ fn what_isnt_recognized_counts_as_changed() {
     };
     let note = "80 0 obj<</Type/Font>>endobj\n";
     let entry = format!("80 1\n{:010} 00000 n \n", base + 1);
-    // One nothing leads to is nothing.
-    assert_eq!(
-        after(section(note, &entry, "").as_bytes()),
-        Later::default()
-    );
-    let odd = |more: String| assert!(after(more.as_bytes()).other, "{more}");
+    // One nothing leads to is something too.
+    assert!(after(section(note, &entry, "").as_bytes()).changed);
+    let odd = |more: String| assert!(after(more.as_bytes()).changed, "{more}");
     odd("8 0 obj<</Type/Annot>>endobj\n".into());
     odd("trailing words".into());
     // Not listed, listed elsewhere, listed and not there.
@@ -425,15 +412,14 @@ fn a_signature_on_its_own_finds_its_file() {
             "{name}"
         );
     }
-    // Under another name it is still told by what is in it.
+    // Under another name it isn't said which file it is of.
     let renamed = beside(&[
         ("signature.p7s", fixture("Contract 1.txt.p7s")),
         ("Lease.txt", contract.1.clone()),
     ]);
-    let s = renamed[0].clone().unwrap();
     assert_eq!(
-        (s.integrity, &s.of[..]),
-        (Integrity::Intact, &["Lease.txt".to_owned()][..])
+        renamed[0].clone().unwrap().integrity,
+        Integrity::Unchecked(Unchecked::OtherFiles)
     );
     // A signed message's own isn't a document's.
     assert!(beside(&[("smime.p7s", fixture("Contract 1.txt.p7s"))])[0].is_none());

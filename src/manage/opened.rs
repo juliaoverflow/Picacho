@@ -288,6 +288,7 @@ impl Backend {
     /// Removes Picacho's copies of opened attachments for `mails` (when
     /// deleted for good from this computer's cache).
     pub(super) fn remove_opened_attachments(&self, mails: &[Mail]) {
+        self.forget_deleted_signed_files(mails);
         for m in mails {
             for a in m.attachments() {
                 let dir = self
@@ -308,6 +309,7 @@ impl Backend {
     /// Removes copies of opened attachments nobody opened for 30 days (of
     /// encrypted mail, for a day).
     pub(super) fn tidy_opened_attachments(&self) {
+        self.forget_deleted_signed_files(&[]);
         let Ok(dirs) = std::fs::read_dir(self.opened_attachments()) else {
             return;
         };

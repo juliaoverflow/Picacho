@@ -40,8 +40,12 @@ The time the signer's computer gave is shown as that, and nothing is judged by i
   One that is proven gives everything it is over a proof of existence at its time; what no proven timestamp is over is only shown to be from now.
 - A list or answer counts only once its signature by the certificate's issuer, or a responder it delegated to, is checked, for a time while that signer's certificate was valid, and where it is shown to be from before that certificate ended (§5.6.2.4 step 1).
   One signed with SHA-1 or MD5 doesn't count.
+- One that came with the file clears a certificate only where it was issued at or after the time a proven timestamp shows for what the certificate signed (`Heard::carried`).
+  This is stricter than the standard, which takes one that was still fresh then: whoever signs chooses what the file carries, and can leave out that the certificate was revoked since.
+  Without a proven timestamp the file clears nothing, and only issuers asked now make `Revocation::Good`.
+  What says a certificate was revoked counts wherever it is from.
+- The same goes for a timestamp's own certificate, from the time a timestamp over that one shows.
 - `Proof::slid` is the validation time sliding process (§5.6.2.2), over the verified chain from the top: control time goes back to when a certificate was revoked, or to when the newest list was issued where that is no longer fresh.
-- `Proof::stood` is §5.5.4 steps 4 and 6: without archive timestamps, what the file carries was fresh when the signature was timestamped, and the authorities haven't ended.
 
 Freshness is a CRL's nextUpdate, and an OCSP answer's or seven days.
 The evidence comes from:
@@ -63,18 +67,16 @@ What follows the range was added later (`Coverage::AddedTo`).
 `smime::document::check` checks the CMS: one signer, detached, content type `id-data`, SHA-2 or SHA-3, and the certificate its ESS attribute names.
 Document timestamps (`ETSI.RFC3161`) count for the signatures before them.
 
-`esign/pdf_changes.rs` says what was added (`Later`).
-Each revision is compared with the one before it as `esign/pdf_file.rs` reads both, strictly by their cross-reference sections: every byte after the signature must belong to an object or section listed there, and every new or different object must be explained.
-What can be explained:
+`esign/pdf_changes.rs` says what was added (`Later`), comparing the file as signed with the file as it is, as `esign/pdf_file.rs` reads both, strictly by their cross-reference sections.
+Two things leave the document as it was (`Later::harmless`), and every object new or different must be part of one:
 
-- a new signature field, or an empty one signed, whose signature was found in the file and matches; a document timestamp;
-- a DSS and the streams it leads to (always allowed: EN 319 142-1 §5.4.2.3);
-- the value and look of a form field, not its place or kind;
-- markup annotations (comments) without actions;
-- the Info dictionary, XMP metadata, `Extensions`, and default resources that keep the fonts there were.
+- another signature or document timestamp that was looked at and matches, in a new field at the end of the form without a size, a look or anything else but its name, and that field at the end of a page's annotations;
+- a DSS, the streams it leads to, and the versions in `Extensions`.
 
-An object left over is a change to the pages where the pages as signed lead to it, else `other`; new objects nothing leads to are passed over.
-Files that can't be read this way, an encrypted one's object streams among them, and a section old readers would read differently (a new XRefStm), are `other` too.
+None of those objects may be one the document as signed refers to, whether it was there or not, its DSS aside (`Changes::used`): put there later, it would show where that refers to it.
+Every byte after the signature must belong to an object or section listed there, and an object stream may hold nothing unlisted.
+Anything else is `Later::changed`, and so is whatever can't be read this way: a visible signature field, new metadata, dates or form resources (many signing programs write some with a second signature), an encrypted file's object streams, a section old readers would read differently (a new XRefStm).
+`filled` and `comments` say what kind of change some of it is, never that it is no more than that.
 `Later::forbidden` is DocMDP's P, FieldMDP's fields and the signature field's own Lock, of this signature.
 
 ## XML
@@ -88,7 +90,7 @@ Coverage comes from the nodes the digests were taken of: the root is `Whole`, an
 So do a processing instruction outside a signed root (a stylesheet), elements beside signed base64, and anything but the signature's own elements in KeyInfo or the unsigned properties.
 Comments aren't content: a signature with no comments in its canonicalization doesn't cover them, and is still `Whole`.
 XAdES properties count only where a digest covers them, and a second set beside the signed one makes the signature `Damaged`.
-Work is bounded for each file (`MAX_WORK`: bytes gone over, bytes written, namespaces looked through), and before the parser runs for each element's attributes, as nothing here needs a signature that matches.
+What it takes is bounded (Limits), and before the parser runs for each element's attributes, as nothing here needs a signature that matches.
 
 `Reference`s to other files are followed only where there are some: in a container, or among the message's attachments (`xmldsig::Files`).
 A signed manifest's references must all match too.
@@ -97,11 +99,15 @@ A signed manifest's references must all match too.
 
 `esign/read.rs` takes each attachment by its kind.
 `esign/asic.rs` opens a container of at most 1,000 files, 100 MB each and 160 MB together, and none whose central directory and local headers disagree, or name a file twice.
-Files are found by the name the zip has; what isn't in META-INF and isn't covered is in `leaves`.
+A name with `..`, a backslash, a colon or a leading slash, two that show or are kept as the same, and a folder with content are refused.
+Files are found by the name the zip has.
+Only META-INF's files with the names the standard gives them are metadata (`Meta::of`); any other that isn't covered is in `leaves`.
 ASiC-S and ASiC-E are read with XAdES and with CAdES; a container with nothing but a timestamp or an evidence record has no signer, and shows nothing.
 
 A CMS file with its content inside (`.p7m`) is unwrapped up to four times, DER or base64, and `Backend::signed_content` writes the content out to be opened as an attachment is.
-A detached `.p7s` or XAdES file is of the attachment it is named after, or whichever it matches; none is guessed where none does.
+A detached `.p7s` is of the one attachment it is named after, and a XAdES file of the one its reference names.
+No other is tried, and where two show the same name neither is taken: the signature would then be of another file than the reader thinks.
+The file is named under the headline, closed or open.
 `smime.p7s` and `smime.p7m` are S/MIME's own and left to it.
 
 ## Trusted lists
@@ -128,6 +134,14 @@ At most 64 MB wait, and what was found is kept for the 32 messages opened last.
 A certificate's first three addresses of each kind are asked, no address twice, and none after a minute (`esign/online.rs`).
 Requests go the account's way (`sync::proxy::scope`) through `smime::revocation::HttpFetcher`, which refuses local addresses.
 
+## Limits
+
+Reading a file spends from one `Budget` (`smime/budget.rs`), handed to everything that reads it: steps (objects, elements, entries), bytes gone over, bytes kept or inflated, and six seconds.
+It is spent inside loops, as a small file can name one thing any number of times; once any of it runs out, all of it has, and the file "would take too long to check" (`Unchecked::TooMuch`), whatever was made out before.
+Judging the certificates has another one, and a message's files have fifteen seconds together.
+Nothing recurses without a limit on how deep, and a PDF without a signature isn't read further than looking for one.
+
+`hostile_tests.rs` reads files made to break this in a process of their own, with little memory.
 ## Not read
 
 - Evidence records (RFC 4998, RFC 6283), XAdES' distributed properties outside the signature, and signed files' own signatures inside a container.

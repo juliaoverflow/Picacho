@@ -5,6 +5,7 @@
 //! select: a document or an element with everything in it, less the
 //! signatures the transforms take out (`skip`).
 use super::xml::{prefix, qualified_name, start_tag};
+use crate::manage::smime::budget::Budget;
 use roxmltree::Node;
 use std::collections::BTreeMap;
 use std::io::{Error, Result, Write};
@@ -67,21 +68,21 @@ impl Method {
 
 /// Writes `node` (a document's root, or an element) to `out`, leaving out
 /// the elements `skip` names. An error where it can't be written right, or
-/// takes more than is left of `work`: a unit for each byte written and each
-/// namespace looked through, as elements repeating a long namespace make a
-/// small file a large canonical one.
+/// takes more than `budget`: each byte written and each namespace looked
+/// through is paid for, as elements repeating a long namespace make a small
+/// file a large canonical one.
 pub(super) fn write(
     node: Node<'_, '_>,
     method: &Method,
     skip: &dyn Fn(Node<'_, '_>) -> bool,
     out: &mut dyn Write,
-    work: &mut usize,
+    budget: &Budget,
 ) -> Result<()> {
     let mut writer = Writer {
         method,
         skip,
         out,
-        work,
+        budget,
         declared: Vec::new(),
     };
     if node.is_element() {
@@ -107,9 +108,9 @@ pub(super) fn write(
 }
 
 /// `write`, as bytes.
-pub(super) fn bytes(node: Node<'_, '_>, method: &Method, work: &mut usize) -> Result<Vec<u8>> {
+pub(super) fn bytes(node: Node<'_, '_>, method: &Method, budget: &Budget) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    write(node, method, &|_| false, &mut out, work)?;
+    write(node, method, &|_| false, &mut out, budget)?;
     Ok(out)
 }
 
@@ -117,18 +118,16 @@ struct Writer<'w, 'n> {
     method: &'w Method,
     skip: &'w dyn Fn(Node<'_, '_>) -> bool,
     out: &'w mut dyn Write,
-    work: &'w mut usize,
+    budget: &'w Budget,
     /// The namespaces declared by the elements open, innermost last.
     declared: Vec<(&'n str, &'n str)>,
 }
 
 impl<'n> Writer<'_, 'n> {
     fn spend(&mut self, work: usize) -> Result<()> {
-        *self.work = self
-            .work
-            .checked_sub(work)
-            .ok_or_else(|| Error::other("canonical XML past the limit"))?;
-        Ok(())
+        self.budget
+            .read(work)
+            .ok_or_else(|| Error::other("canonical XML past the limit"))
     }
     fn put(&mut self, text: &str) -> Result<()> {
         self.spend(text.len())?;
@@ -162,6 +161,7 @@ impl<'n> Writer<'_, 'n> {
         }
     }
     fn element(&mut self, node: Node<'n, '_>, apex: bool) -> Result<()> {
+        self.spend(1 + node.attributes().len())?;
         let name = qualified_name(node);
         let source = node.document().input_text();
         let mut attributes: Vec<(&str, &str, String, &str)> = node

@@ -1,6 +1,7 @@
 //! XML from strangers, read for its signatures: bounded before it is
 //! parsed, no DTD (so no entities of its own, inside or out), and names as
 //! they are written, which canonicalization needs and roxmltree leaves out.
+use crate::manage::smime::budget::Budget;
 use roxmltree::{Document, Node, ParsingOptions};
 
 /// How much XML is read: more for a trusted list than for an attachment.
@@ -128,9 +129,17 @@ fn tag_end(bytes: &[u8]) -> usize {
     bytes.len()
 }
 
+/// What the parser keeps for each element, text or attribute, about.
+const NODE: usize = 80;
+
 /// Parses `text`: `None` for one past the limits, with a DTD, or that isn't
 /// well-formed XML 1.0.
-pub(super) fn parse(text: &str, limits: Limits) -> Option<Document<'_>> {
+pub(super) fn parse<'a>(text: &'a str, limits: Limits, budget: &Budget) -> Option<Document<'a>> {
+    budget.clock()?;
+    // Gone through before it is parsed, by the parser, and by who asked.
+    budget.read(text.len().saturating_mul(4))?;
+    let marks = memchr::memchr2_iter(b'<', b'=', text.as_bytes()).count();
+    budget.hold(marks.saturating_mul(NODE))?;
     // Canonical XML is defined for XML 1.0 alone.
     let declaration = text
         .trim_start_matches('\u{feff}')
@@ -225,25 +234,32 @@ mod tests {
             "<a>&x;</a>",
             "<?xml version=\"1.1\"?><a/>",
         ] {
-            assert!(parse(text, ATTACHMENT).is_none(), "{text}");
+            assert!(parse(text, ATTACHMENT, &Budget::new()).is_none(), "{text}");
         }
-        assert!(parse("<?xml version=\"1.0\"?><a>&lt;&#65;</a>", ATTACHMENT).is_some());
+        assert!(
+            parse(
+                "<?xml version=\"1.0\"?><a>&lt;&#65;</a>",
+                ATTACHMENT,
+                &Budget::new()
+            )
+            .is_some()
+        );
     }
 
     #[test]
     fn deep_and_crowded_documents_are_refused() {
         let nested = |n: usize| "<a>".repeat(n) + &"</a>".repeat(n);
-        assert!(parse(&nested(MAX_DEPTH), ATTACHMENT).is_some());
-        assert!(parse(&nested(MAX_DEPTH + 1), ATTACHMENT).is_none());
-        assert!(parse(&nested(1_000_000), ATTACHMENT).is_none());
+        assert!(parse(&nested(MAX_DEPTH), ATTACHMENT, &Budget::new()).is_some());
+        assert!(parse(&nested(MAX_DEPTH + 1), ATTACHMENT, &Budget::new()).is_none());
+        assert!(parse(&nested(1_000_000), ATTACHMENT, &Budget::new()).is_none());
         let wide = format!("<r>{}</r>", "<a b='>'/>".repeat(MAX_DEPTH * 2));
-        assert!(parse(&wide, ATTACHMENT).is_some());
+        assert!(parse(&wide, ATTACHMENT, &Budget::new()).is_some());
         let quoted = format!("<r><!--{0}--><![CDATA[{0}]]></r>", "<a>".repeat(500));
-        assert!(parse(&quoted, ATTACHMENT).is_some());
+        assert!(parse(&quoted, ATTACHMENT, &Budget::new()).is_some());
         let crowded: String = (0..=ATTACHMENT.namespaces)
             .map(|i| format!(" xmlns:n{i}='urn:{i}'"))
             .collect();
-        assert!(parse(&format!("<r{crowded}/>"), ATTACHMENT).is_none());
+        assert!(parse(&format!("<r{crowded}/>"), ATTACHMENT, &Budget::new()).is_none());
     }
 
     #[test]

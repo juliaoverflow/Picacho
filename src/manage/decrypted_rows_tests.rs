@@ -176,7 +176,12 @@ fn a_document_in_encrypted_mail_is_checked_without_decrypting_again() -> Result<
         assert_eq!(of("Contract 1.txt.p7s").of, ["Contract 1.txt"]);
         assert!(matches!(of("form-filled.pdf").coverage, Coverage::AddedTo(later) if later.filled));
     }
-    b.forget_signed_files(&a.id);
+    // Deleted here, and elsewhere: nothing of it is kept.
+    b.note_signed_files(&read, b"");
+    b.store.delete_ids(&a.id, std::slice::from_ref(&read.id))?;
+    assert!(!b.signed_files().lock().unwrap().is_empty());
+    b.tidy_opened_attachments();
+    assert!(b.signed_files().lock().unwrap().is_empty());
     assert!(b.signed_documents(&a, &read).is_empty());
     drop(b);
     std::fs::remove_dir_all(path)?;

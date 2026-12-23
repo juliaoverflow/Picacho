@@ -91,13 +91,12 @@ fn headline(s: &DocumentSignature) -> (Tone, String) {
         Integrity::Intact => {
             let as_signed = match s.coverage {
                 Coverage::Whole => true,
-                Coverage::AddedTo(later) => later.harmless() && later != Later::default(),
+                Coverage::AddedTo(later) => later.harmless(),
                 Coverage::Part | Coverage::Unknown => false,
             };
             let good = matches!(s.revocation, Revocation::Good | Revocation::GoodThen);
-            let changed = matches!(s.coverage, Coverage::AddedTo(later)
-                if later.pages || later.other || later.forbidden);
-            let tone = match (changed, as_signed && good) {
+            let forbidden = matches!(s.coverage, Coverage::AddedTo(later) if later.forbidden);
+            let tone = match (forbidden, as_signed && good) {
                 (true, _) => Tone::Doubt,
                 (false, true) => Tone::Good,
                 (false, false) => Tone::Plain,
@@ -121,11 +120,9 @@ fn shortfall(s: &DocumentSignature) -> Vec<String> {
     match s.coverage {
         Coverage::AddedTo(later) => {
             let said = [
-                (later == Later::default(), t!("esign-covers-before")),
+                (!later.harmless(), t!("esign-covers-before")),
                 (later.filled, t!("esign-later-filled")),
                 (later.comments, t!("esign-later-comments")),
-                (later.pages, t!("esign-later-pages")),
-                (later.other, t!("esign-later-other")),
                 (later.forbidden, t!("esign-later-forbidden")),
             ];
             let said = said.into_iter().filter(|(so, _)| *so);
@@ -139,12 +136,18 @@ fn shortfall(s: &DocumentSignature) -> Vec<String> {
     }
 }
 
+/// The files a signature that matches is of, where they aren't the
+/// attachment it shows under: said closed or open.
+fn covered_files(s: &DocumentSignature) -> Option<String> {
+    (s.integrity == Integrity::Intact && !s.of.is_empty())
+        .then(|| t!("esign-covers-files", files = names(&s.of)))
+}
+
 /// What came after a signature and leaves what it signed as it was.
 fn harmless(later: Later) -> Vec<String> {
     let said = [
         (later.signatures, t!("esign-later-signatures")),
         (later.validation, t!("esign-later-validation")),
-        (later.properties, t!("esign-later-properties")),
     ];
     let said = said.into_iter().filter(|(so, _)| *so);
     said.map(|(_, text)| text.into()).collect()
@@ -172,17 +175,18 @@ fn lines(s: &DocumentSignature) -> Vec<(Tone, String)> {
                 Unchecked::Weak => t!("esign-why-weak"),
                 Unchecked::NoCertificate => t!("esign-why-no-certificate"),
                 Unchecked::OtherFiles => t!("esign-why-files-missing"),
+                Unchecked::TooMuch => t!("esign-why-too-much"),
             };
             out.push((Tone::Doubt, why.into()));
             return out;
         }
     }
-    if !s.of.is_empty() {
+    if let Some(text) = covered_files(s) {
         let tone = match s.coverage {
             Coverage::Whole => Tone::Good,
             _ => Tone::Plain,
         };
-        out.push((tone, t!("esign-covers-files", files = names(&s.of))));
+        out.push((tone, text));
     } else if s.coverage == Coverage::Whole {
         out.push((Tone::Good, t!("esign-covers-whole").into()));
     }
@@ -442,7 +446,10 @@ impl MailApp {
                 let more = shortfall(s)
                     .into_iter()
                     .map(|text| (text, tone_color(Tone::Doubt, c)));
-                std::iter::once((text, tone_color(tone, c))).chain(more)
+                let files = covered_files(s).map(|text| (text, c.muted));
+                std::iter::once((text, tone_color(tone, c)))
+                    .chain(files)
+                    .chain(more)
             })
             .collect()
     }
@@ -484,6 +491,11 @@ impl MailApp {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(text),
                         ),
+                )
+                .children(
+                    covered_files(s)
+                        .filter(|_| !open)
+                        .map(|text| div().pl(px(23.)).text_color(rgb(c.muted)).child(text)),
                 )
                 .children(shortfall(s).into_iter().filter(|_| !open).map(|text| {
                     div()

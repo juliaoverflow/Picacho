@@ -3,16 +3,18 @@
 //! have to guess, there is nothing here, and what is asked of it stays
 //! unknown.
 use super::pdf::{Entries, Reader, Value, What, entry, space};
-use std::cell::{Cell, RefCell};
+use crate::manage::smime::budget::Budget;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-/// The most cross-reference sections and objects a file may have, and the
-/// most its streams read here may come to.
+/// The most cross-reference sections a file may have, and entries in them
+/// together.
 const MAX_SECTIONS: usize = 1024;
-const MAX_OBJECTS: usize = 2_000_000;
-const MAX_INFLATED: usize = 96 << 20;
+const MAX_OBJECTS: usize = 1_000_000;
+/// The most one stream may come to inflated.
+const MAX_STREAM: usize = 64 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
@@ -41,7 +43,14 @@ pub(super) struct Object {
     pub end: usize,
 }
 
-type Streams = HashMap<u32, Option<Rc<Vec<(u32, Value)>>>>;
+/// An object stream: what it holds, and the number of each object in it
+/// and where it begins.
+struct Held {
+    data: Vec<u8>,
+    index: Vec<(u32, usize)>,
+}
+
+type Streams = HashMap<u32, Option<Rc<Held>>>;
 
 pub(super) struct Pdf<'a> {
     pub file: &'a [u8],
@@ -49,26 +58,11 @@ pub(super) struct Pdf<'a> {
     /// The newest first.
     pub sections: Vec<Section>,
     streams: RefCell<Streams>,
-    /// How much more may be inflated.
-    budget: Cell<usize>,
+    budget: &'a Budget,
 }
 
 impl<'a> Pdf<'a> {
-    pub fn open(file: &'a [u8]) -> Option<Self> {
-        Self::read(file, file.len())
-    }
-
-    /// `open`, for a file that reads the same to readers that know nothing
-    /// of the streams beside the tables (§7.5.8.4) that begin at `from` or
-    /// after.
-    pub fn open_unambiguous(file: &'a [u8], from: usize) -> Option<Self> {
-        let (new, old) = (Self::open(file)?, Self::read(file, from)?);
-        (new.places == old.places).then_some(new)
-    }
-
-    /// Reads the file; tables that begin at `plain` or after without the
-    /// streams beside them.
-    fn read(file: &'a [u8], plain: usize) -> Option<Self> {
+    pub fn open(file: &'a [u8], budget: &'a Budget) -> Option<Self> {
         if !file.starts_with(b"%PDF-") {
             return None;
         }
@@ -77,20 +71,16 @@ impl<'a> Pdf<'a> {
             places: HashMap::new(),
             sections: Vec::new(),
             streams: RefCell::default(),
-            budget: Cell::new(MAX_INFLATED),
+            budget,
         };
-        let mut next = Some(last_startxref(file)?);
+        let mut next = Some(last_startxref(file, budget)?);
         let mut seen = HashSet::new();
-        let mut objects = 0;
+        let mut left = MAX_OBJECTS;
         while let Some(at) = next {
             if !seen.insert(at) || seen.len() > MAX_SECTIONS {
                 return None;
             }
-            let section = out.section(at, at < plain)?;
-            objects += section.places.len();
-            if objects > MAX_OBJECTS {
-                return None;
-            }
+            let section = out.section(at, &mut left)?;
             // What a newer section says of an object holds.
             for (number, place) in &section.places {
                 out.places.entry(*number).or_insert(*place);
@@ -113,11 +103,12 @@ impl<'a> Pdf<'a> {
         self.places.get(&number).copied().unwrap_or(Place::Free)
     }
 
-    fn section(&self, at: usize, beside: bool) -> Option<Section> {
-        let mut reader = Reader::strict(self.file, at);
+    /// The section at `at`, of `left` entries at most.
+    fn section(&self, at: usize, left: &mut usize) -> Option<Section> {
+        let mut reader = Reader::strict(self.file, at, self.budget);
         reader.skip_space();
         if !reader.starts_with(b"xref") {
-            return self.stream_section(at);
+            return self.stream_section(at, left);
         }
         reader.word();
         let mut places = Vec::new();
@@ -128,10 +119,9 @@ impl<'a> Pdf<'a> {
                 break;
             }
             let (first, count) = (number(word)?, number(next(&mut reader))?);
-            if count > MAX_OBJECTS {
-                return None;
-            }
+            *left = left.checked_sub(count)?;
             for i in 0..count {
+                reader.pay()?;
                 let (offset, generation) = (number(next(&mut reader))?, number(next(&mut reader))?);
                 let place = match next(&mut reader) {
                     b"n" => Place::At(offset, u16::try_from(generation).ok()?),
@@ -148,9 +138,8 @@ impl<'a> Pdf<'a> {
         // What the table doesn't have is looked for in the stream, before
         // the sections before.
         let beside = match entry(&trailer, "XRefStm").map(|v| &v.kind) {
-            Some(_) if !beside => None,
             None => None,
-            Some(What::Number(beside)) => Some(self.stream_section(*beside)?),
+            Some(What::Number(beside)) => Some(self.stream_section(*beside, left)?),
             Some(_) => return None,
         };
         if let Some(beside) = &beside {
@@ -166,7 +155,7 @@ impl<'a> Pdf<'a> {
     }
 
     /// §7.5.8: a cross-reference stream.
-    fn stream_section(&self, at: usize) -> Option<Section> {
+    fn stream_section(&self, at: usize, left: &mut usize) -> Option<Section> {
         let (_, object) = self.object_at(at)?;
         let What::Dictionary(entries, _) = &object.value.kind else {
             return None;
@@ -203,7 +192,9 @@ impl<'a> Pdf<'a> {
         let mut places = Vec::new();
         for pair in index.chunks(2) {
             let &[first, count] = pair else { return None };
+            *left = left.checked_sub(count)?;
             for i in 0..count {
+                self.budget.step()?;
                 let row = rows.next()?;
                 let field = |from: usize, width: usize| {
                     row[from..from + width]
@@ -230,7 +221,7 @@ impl<'a> Pdf<'a> {
 
     /// The object at `at` in the file, and its number and generation.
     pub fn object_at(&self, at: usize) -> Option<((u32, u16), Object)> {
-        let mut reader = Reader::strict(self.file, at);
+        let mut reader = Reader::strict(self.file, at, self.budget);
         reader.skip_space();
         let start = reader.at;
         let id = u32::try_from(number(reader.word())?).ok()?;
@@ -253,10 +244,7 @@ impl<'a> Pdf<'a> {
             };
             let length = match entry(entries, "Length")?.kind {
                 What::Number(n) => n,
-                What::Reference(n, _) if n != id => match self.object(n)?.value.kind {
-                    What::Number(n) => n,
-                    _ => return None,
-                },
+                What::Reference(n, _) => self.number_at(n)?,
                 _ => return None,
             };
             let end = reader.at.checked_add(length)?;
@@ -273,6 +261,7 @@ impl<'a> Pdf<'a> {
             return None;
         }
         let end = reader.at;
+        reader.pay()?;
         Some((
             (id, generation),
             Object {
@@ -282,6 +271,21 @@ impl<'a> Pdf<'a> {
                 end,
             },
         ))
+    }
+
+    /// The number object `number` is: a stream's length, which has to be
+    /// known without reading another stream, or that one's.
+    fn number_at(&self, number: u32) -> Option<usize> {
+        let Place::At(at, generation) = self.place(number) else {
+            return None;
+        };
+        let mut reader = Reader::strict(self.file, at, self.budget);
+        let id = [next(&mut reader), next(&mut reader)].map(self::number);
+        if id != [Some(number as usize), Some(generation.into())] || next(&mut reader) != b"obj" {
+            return None;
+        }
+        let length = self::number(next(&mut reader));
+        length.filter(|_| next(&mut reader) == b"endobj")
     }
 
     /// Object `number`, wherever it is.
@@ -303,9 +307,10 @@ impl<'a> Pdf<'a> {
                     self.streams.borrow_mut().insert(stream, read.clone());
                     read
                 })?;
-                let (id, value) = held.get(index)?;
-                (*id == number).then(|| Object {
-                    value: value.clone(),
+                let &(id, at) = held.index.get(index)?;
+                let value = || Reader::strict(&held.data, at, self.budget).value(0);
+                (id == number).then(value)?.map(|value| Object {
+                    value,
                     data: None,
                     start: holder.start,
                     end: holder.end,
@@ -314,8 +319,14 @@ impl<'a> Pdf<'a> {
         }
     }
 
-    /// §7.5.7: the objects in an object stream.
-    fn object_stream(&self, holder: &Object) -> Option<Vec<(u32, Value)>> {
+    /// The numbers of the objects in object stream `number`.
+    pub fn numbers_in(&self, number: u32) -> Option<Vec<u32>> {
+        let held = self.object_stream(&self.object(number)?)?;
+        Some(held.index.iter().map(|(id, _)| *id).collect())
+    }
+
+    /// §7.5.7: an object stream.
+    fn object_stream(&self, holder: &Object) -> Option<Held> {
         let What::Dictionary(entries, _) = &holder.value.kind else {
             return None;
         };
@@ -328,14 +339,14 @@ impl<'a> Pdf<'a> {
         if !named(entries, "Type", b"ObjStm") || n > MAX_OBJECTS || first > data.len() {
             return None;
         }
-        let mut index = Reader::strict(&data[..first], 0);
-        let mut out = Vec::new();
+        let mut reader = Reader::strict(&data[..first], 0, self.budget);
+        let mut index = Vec::new();
         for _ in 0..n {
-            let (id, at) = (number(next(&mut index))?, number(next(&mut index))?);
-            let value = Reader::strict(&data, first.checked_add(at)?).value(0)?;
-            out.push((u32::try_from(id).ok()?, value));
+            reader.pay()?;
+            let (id, at) = (number(next(&mut reader))?, number(next(&mut reader))?);
+            index.push((u32::try_from(id).ok()?, first.checked_add(at)?));
         }
-        Some(out)
+        Some(Held { data, index })
     }
 
     /// An object's stream, decoded: as it is, or by FlateDecode alone.
@@ -354,7 +365,7 @@ impl<'a> Pdf<'a> {
             Some(_) => Some(entry(entries, key).cloned()),
         };
         let filter = match one("Filter")?.map(|v| v.kind) {
-            None => return self.spend(raw.len()).map(|()| raw.to_vec()),
+            None => return self.budget.hold(raw.len()).map(|()| raw.to_vec()),
             Some(What::Name(name)) => name,
             Some(_) => return None,
         };
@@ -364,10 +375,14 @@ impl<'a> Pdf<'a> {
         use std::io::Read as _;
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(raw)
-            .take(self.budget.get() as u64 + 1)
+            .take(self.budget.room().min(MAX_STREAM) as u64 + 1)
             .read_to_end(&mut out)
             .ok()?;
-        self.spend(out.len())?;
+        if out.len() > MAX_STREAM {
+            return None;
+        }
+        self.budget.hold(out.len())?;
+        self.budget.read(out.len())?;
         let parameters = match one("DecodeParms")?.map(|v| v.kind) {
             Some(What::Dictionary(entries, _)) => entries,
             _ => return Some(out),
@@ -384,11 +399,6 @@ impl<'a> Pdf<'a> {
             }
             _ => None,
         }
-    }
-
-    fn spend(&self, bytes: usize) -> Option<()> {
-        self.budget.set(self.budget.get().checked_sub(bytes)?);
-        Some(())
     }
 
     /// What `value` is: itself, or the object it refers to.
@@ -439,10 +449,10 @@ fn number(word: &[u8]) -> Option<usize> {
 
 /// §7.5.5: where the newest cross-reference section is, from the file's
 /// last lines.
-fn last_startxref(file: &[u8]) -> Option<usize> {
+fn last_startxref(file: &[u8], budget: &Budget) -> Option<usize> {
     let from = file.len().saturating_sub(2048);
     let at = from + memchr::memmem::rfind(&file[from..], b"startxref")?;
-    let mut reader = Reader::strict(file, at + b"startxref".len());
+    let mut reader = Reader::strict(file, at + b"startxref".len(), budget);
     let place = number(next(&mut reader)).filter(|n| *n > 0)?;
     // `%%EOF` is a comment to the reader.
     let rest = file.get(reader.at..)?;
@@ -520,10 +530,8 @@ impl Pdf<'_> {
                 .into_iter()
                 .zip([Kept::Certificate, Kept::List, Kept::Answer])
             {
-                for value in entry(entries, key)
-                    .and_then(|v| self.array(v))
-                    .unwrap_or_default()
-                {
+                let values = entry(entries, key).and_then(|v| self.array(v));
+                for value in self.budget.each(values.unwrap_or_default()) {
                     if let What::Reference(number, _) = value.kind
                         && numbers.len() < MAX_ITEMS
                         && !numbers.contains(&(kind, number))

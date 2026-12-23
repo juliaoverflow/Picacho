@@ -1,6 +1,7 @@
 use super::super::xml::{ATTACHMENT, parse};
 use super::super::{Coverage, Integrity, Unchecked};
 use super::{NoFiles, XmlSignature, may_be_signed, signatures};
+use crate::manage::smime::budget::Budget;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -10,7 +11,12 @@ macro_rules! fixture {
 
 fn check(text: &str) -> Vec<XmlSignature> {
     assert!(may_be_signed(text));
-    signatures(&parse(text, ATTACHMENT).unwrap(), &NoFiles)
+    let budget = Budget::new();
+    signatures(
+        &parse(text, ATTACHMENT, &budget).unwrap(),
+        &NoFiles,
+        &budget,
+    )
 }
 
 fn one(text: &str) -> (Integrity, Coverage) {
