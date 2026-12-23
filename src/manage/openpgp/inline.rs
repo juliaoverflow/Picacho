@@ -58,7 +58,7 @@ fn protect_with(
     let armored = match signer {
         _ if how.encrypt => String::from_utf8(encrypt(text.into_bytes(), &keys, signer, true)?)?,
         Some(key) => CleartextSignedMessage::sign(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             // RFC 9580 §7.2: trailing spaces aren't signed, and are left
             // out when checked; rPGP signs the text as given.
             &text
@@ -99,7 +99,7 @@ fn protect_with(
             // The file as it was, and its signature beside it.
             parts.push(attachment.raw_bytes.to_vec());
             let signature = DetachedSignature::sign_binary_data(
-                rand08::thread_rng(),
+                &mut rand::rng(),
                 &Box::new(key),
                 &Password::empty(),
                 HashAlgorithm::Sha256,

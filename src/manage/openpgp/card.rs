@@ -440,14 +440,12 @@ mod tests {
         };
         let sub = super::super::encryption_subkey(&public).unwrap();
         let mut builder = MessageBuilder::from_bytes("", b"hello".to_vec()).seipd_v1(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             pgp::crypto::sym::SymmetricKeyAlgorithm::AES128,
         );
-        builder
-            .encrypt_to_key(rand08::thread_rng(), &sub.key)
-            .unwrap();
+        builder.encrypt_to_key(&mut rand::rng(), &sub.key).unwrap();
         let armored = builder
-            .to_armored_string(rand08::thread_rng(), Default::default())
+            .to_armored_string(&mut rand::rng(), Default::default())
             .unwrap();
         let (message, _) = Message::from_string(&armored).unwrap();
         // Locked: nothing, and no card is looked for.

@@ -628,7 +628,7 @@ fn v6_keys_without_features_read_seipd_v2_with_the_implied_suite() {
     // preferences.
     let primary = &ana.primary_key;
     let mut config =
-        SignatureConfig::from_key(rand08::thread_rng(), primary, SignatureType::Key).unwrap();
+        SignatureConfig::from_key(&mut rand::rng(), primary, SignatureType::Key).unwrap();
     config.hashed_subpackets = vec![
         Subpacket::regular(SubpacketData::SignatureCreationTime(
             pgp::types::Timestamp::now(),
@@ -691,9 +691,5 @@ fn v6_key(uid: &str) -> SignedSecretKey {
         .preferred_aead_algorithms(vec![(SymmetricKeyAlgorithm::AES256, AeadAlgorithm::Ocb)].into())
         .feature_seipd_v2(true)
         .subkeys(vec![sign.build().unwrap(), encrypt.build().unwrap()]);
-    params
-        .build()
-        .unwrap()
-        .generate(rand08::thread_rng())
-        .unwrap()
+    params.build().unwrap().generate(&mut rand::rng()).unwrap()
 }

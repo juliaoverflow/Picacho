@@ -197,9 +197,9 @@ psl = "2"
 native-tls = { version = "0.2", features = ["alpn"] }
 open = "5"
 # `pqc`: post-quantum keys (RFC 9980: ML-KEM, ML-DSA, SLH-DSA), made and
-# read by manage/openpgp/pqc.rs. The version Protected-Email-Bridge uses:
-# 0.23 needs a `kem` its ml-kem 0.2 can't share.
-pgp = { version = "0.22", features = ["pqc"] }
+# read by manage/openpgp/pqc.rs. The version Protected-Email-Bridge and
+# openpgp-card-rpgp use, whose types Picacho passes them; patched below.
+pgp = { version = "0.23", features = ["pqc"] }
 # S/MIME (manage/smime.rs): PKCS#7 and PKCS#12, from the OpenSSL already
 # linked for native-tls and Proton's push encryption.
 openssl = "0.10"
@@ -213,8 +213,8 @@ foreign-types = "0.3"
 # build), signing and decrypting with rPGP through openpgp-card-rpgp; and
 # PKCS#11 tokens for S/MIME, whose module (OpenSC, YubiKey's ykcs11, a
 # vendor's) cryptoki loads at run time.
-openpgp-card = "0.7"
-openpgp-card-rpgp = "0.10"
+openpgp-card = "0.8"
+openpgp-card-rpgp = "0.11"
 card-backend = "0.2"
 cryptoki = "0.12"
 secrecy = "0.10"
@@ -232,12 +232,12 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4fa8c76902a275255077182eb0d7571cfbcbe07d", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "bed38778bb8a4e50d2911cfedf1dfaac45a3409c", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4fa8c76902a275255077182eb0d7571cfbcbe07d", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "bed38778bb8a4e50d2911cfedf1dfaac45a3409c", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -253,8 +253,6 @@ qrcode = { version = "0.15", default-features = false }
 # own `image`.
 rqrr = { version = "0.11", default-features = false }
 rand = "0.10"
-# The rand pgp takes, for signing and encrypting outgoing mail (manage/openpgp.rs).
-rand08 = { package = "rand", version = "0.8" }
 # CardDAV answers (WebDAV XML), for the address book.
 roxmltree = "0.21"
 # Finds candidate sign-in codes for the local model (Local AI).
@@ -886,6 +884,11 @@ hickory-net = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180
 # (upstream pins ~2.3), the version parley (Blitz) needs, so there is one.
 boa_engine = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180445e4e92dff780be78f0a8cc17c9d1f3c2027" }
 boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "180445e4e92dff780be78f0a8cc17c9d1f3c2027" }
+# RSA secret keys of sizes such as 2080, 3073 or 4064 bits are written so
+# they open again: 0.23.0 corrupts them on a password change or export, and
+# can't read them without a password (rpgp#987; its patch 0001). For
+# manage/openpgp.rs and protected_email_bridge.
+pgp = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "c2f0ed181edc60fbb88f72b26d27beb6aa13fa2e" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only

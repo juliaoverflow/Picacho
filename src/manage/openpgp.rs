@@ -1937,7 +1937,7 @@ pub fn protect(
         let signature = key
             .with(|signer| {
                 Ok(DetachedSignature::sign_binary_data(
-                    rand08::thread_rng(),
+                    &mut rand::rng(),
                     &Box::new(signer),
                     &Password::empty(),
                     HashAlgorithm::Sha256,
@@ -2034,16 +2034,16 @@ fn encrypt(
             }
             for key in keys {
                 match encryption_subkey(key) {
-                    Some(sub) => builder.encrypt_to_key(rand08::thread_rng(), &sub.key)?,
-                    None => builder.encrypt_to_key(rand08::thread_rng(), &key.primary_key)?,
+                    Some(sub) => builder.encrypt_to_key(&mut rand::rng(), &sub.key)?,
+                    None => builder.encrypt_to_key(&mut rand::rng(), &key.primary_key)?,
                 };
             }
             if armored {
                 builder
-                    .to_armored_string(rand08::thread_rng(), ArmorOptions::default())?
+                    .to_armored_string(&mut rand::rng(), ArmorOptions::default())?
                     .into_bytes()
             } else {
-                builder.to_vec(rand08::thread_rng())?
+                builder.to_vec(&mut rand::rng())?
             }
         }};
     }
@@ -2054,7 +2054,7 @@ fn encrypt(
     Ok(if keys.iter().all(reads_seipd_v2) {
         let (sym, aead) = seipd_v2_suite(keys);
         finish!(MessageBuilder::from_bytes("", content).seipd_v2(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             sym,
             aead,
             pgp::crypto::aead::ChunkSize::default(),
@@ -2062,7 +2062,7 @@ fn encrypt(
     } else {
         finish!(
             MessageBuilder::from_bytes("", content)
-                .seipd_v1(rand08::thread_rng(), preferred_cipher(keys))
+                .seipd_v1(&mut rand::rng(), preferred_cipher(keys))
         )
     })
 }
@@ -2217,7 +2217,7 @@ pub fn generate_key(
             _ => v6_key_params(uid)?,
         };
         let key = params
-            .generate(rand08::thread_rng())
+            .generate(&mut rand::rng())
             .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?;
         return keys::expiring(key, lasts);
     }
@@ -2250,7 +2250,7 @@ pub fn generate_key(
     let key = params
         .build()
         .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?
-        .generate(rand08::thread_rng())
+        .generate(&mut rand::rng())
         .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?;
     keys::expiring(key, lasts)
 }
@@ -2412,11 +2412,7 @@ pub fn test_key(uid: &str, passphrase: &str) -> SignedSecretKey {
             .primary_user_id(uid.into())
             .passphrase((!passphrase.is_empty()).then(|| passphrase.to_owned()))
             .subkeys(vec![sign.build().unwrap(), encrypt.build().unwrap()]);
-        params
-            .build()
-            .unwrap()
-            .generate(rand08::thread_rng())
-            .unwrap()
+        params.build().unwrap().generate(&mut rand::rng()).unwrap()
     }
 }
 
@@ -2447,7 +2443,7 @@ mod tests {
             .find(|s| s.signatures.iter().any(|g| g.key_flags().sign()))
             .unwrap();
         let signed = CleartextSignedMessage::sign(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             "Meet at noon.\n- Ana",
             &signing.key,
             &Password::empty(),

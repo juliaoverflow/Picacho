@@ -885,9 +885,9 @@ fn encrypted_pinal_mail_is_decrypted_in_memory_only() -> Result<()> {
     let html = "<h1>Secret HTML</h1><p>Only in memory</p>";
     let inner = format!("Content-Type: text/html; charset=utf-8\r\n\r\n{html}");
     let mut builder = MessageBuilder::from_bytes("", inner.into_bytes())
-        .seipd_v1(rand08::thread_rng(), SymmetricKeyAlgorithm::AES256);
-    builder.encrypt_to_key(rand08::thread_rng(), &public.public_subkeys[0])?;
-    let armored = builder.to_armored_string(rand08::thread_rng(), Default::default())?;
+        .seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
+    builder.encrypt_to_key(&mut rand::rng(), &public.public_subkeys[0])?;
+    let armored = builder.to_armored_string(&mut rand::rng(), Default::default())?;
     let raw = format!("From: Bill <bill@example.org>\r\nSubject: Encrypted HTML\r\nMIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=enc\r\n\r\n--enc\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--enc\r\nContent-Type: application/octet-stream\r\n\r\n{armored}\r\n--enc--\r\n").into_bytes();
     let encrypted = parse_message(&raw, &account, "enc-html", Folder::Inbox, "INBOX", 2)?;
     backend.store.save_download(&encrypted, &raw)?;
