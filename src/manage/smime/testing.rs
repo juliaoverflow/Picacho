@@ -35,7 +35,6 @@ pub(crate) struct Kind<'a> {
 }
 
 pub(crate) const TIMESTAMPING: &str = "1.3.6.1.5.5.7.3.8";
-pub(crate) const OCSP_SIGNING: &str = "1.3.6.1.5.5.7.3.9";
 
 impl Default for Kind<'_> {
     fn default() -> Self {
