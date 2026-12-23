@@ -240,10 +240,11 @@ pub(crate) struct Unpacks {
     /// BinHex files' bytes (`mac::MAX_DECODED`).
     bytes: usize,
 }
-impl Default for Unpacks {
-    fn default() -> Self {
+impl Unpacks {
+    /// For one that has `files` listed from inside its parts already.
+    pub(crate) fn after(files: usize) -> Self {
         Self {
-            files: MAX_UNPACKED,
+            files: MAX_UNPACKED.saturating_sub(files),
             bytes: mac::MAX_DECODED,
         }
     }
