@@ -2173,11 +2173,11 @@ fn check_one(
     };
     if attempt(CMSOptions::BINARY) {
         // OpenSSL may have built the chain through an authority RFC 9608
-        // says is invalid: one without it has to vouch instead.
-        let vouched = !untrusted.iter().any(|c| no_rev_avail::invalid(c))
-            || constraints::verified_chain(store, cert, untrusted, constraints::Purpose::Sign)
-                .is_some();
-        return if vouched {
+        // says is invalid, even one not among `untrusted`, which holds the
+        // first of the message's: one without it has to vouch instead.
+        let vouched =
+            constraints::verified_chain(store, cert, untrusted, constraints::Purpose::Sign);
+        return if vouched.is_some() {
             SignerResult::Good
         } else {
             SignerResult::Untrusted

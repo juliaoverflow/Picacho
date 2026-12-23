@@ -74,6 +74,9 @@ pub struct Mark {
     /// The certificate and its issuer, for checking revocation.
     pub leaf: X509,
     pub issuer: X509,
+    /// Those that vouch for it, from its issuer to the last one below the
+    /// root.
+    pub intermediates: Vec<X509>,
 }
 
 /// Why a message's sender has no logo shown, when it doesn't.
@@ -213,7 +216,7 @@ pub fn verify(pem: &[u8], domains: &[&str], now: i64) -> Result<Mark> {
     verify_with(pem, domains, now, &roots()?)
 }
 
-fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result<Mark> {
+pub(crate) fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result<Mark> {
     let roots = store_at(roots, now)?;
     let chain = X509::stack_from_pem(pem)
         .map_err(|_| anyhow::anyhow!(t!("bimi-the-certificate-cant-be-read")))?;
@@ -230,19 +233,24 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
     let mut context = openssl::x509::X509StoreContext::new()?;
     let checked = context.init(&roots, &leaf, &untrusted, |c| {
         let ok = c.verify_cert()?;
-        let issuer = c
+        let chain: Vec<X509> = c
             .chain()
-            .and_then(|chain| chain.get(1).map(|i| i.to_owned()));
-        Ok((ok, c.error(), issuer))
+            .map(|chain| chain.iter().skip(1).map(|c| c.to_owned()).collect())
+            .unwrap_or_default();
+        Ok((ok, c.error(), chain))
     })?;
-    let (ok, error, issuer) = checked;
+    let (ok, error, mut intermediates) = checked;
     if !ok {
         bail!(t!(
             "bimi-the-certificate-isnt-vouched-for",
             error = error.error_string()
         ));
     }
-    let issuer = issuer.with_context(|| t!("bimi-the-certificate-cant-be-read"))?;
+    let issuer = intermediates
+        .first()
+        .cloned()
+        .with_context(|| t!("bimi-the-certificate-cant-be-read"))?;
+    intermediates.pop();
     let der = leaf.to_der()?;
     let (_, parsed) = x509_parser::parse_x509_certificate(&der)
         .map_err(|_| anyhow::anyhow!(t!("bimi-the-certificate-cant-be-read")))?;
@@ -316,6 +324,7 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
         until: parsed.validity().not_after.timestamp(),
         leaf,
         issuer,
+        intermediates,
     })
 }
 
@@ -500,6 +509,9 @@ mod tests {
         assert!(mark.until > DECEMBER_2026);
         let png = rasterize(&mark.svg).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
+        // PayPal's is DigiCert's, whose own is the root's.
+        assert_eq!(mark.intermediates.len(), 1);
+        assert_eq!(mark.intermediates[0], mark.issuer);
         // Another domain's mail can't use it.
         assert!(verify(PAYPAL, &["paypal.example"], DECEMBER_2026).is_err());
         // Nor before it was issued.
