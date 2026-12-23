@@ -456,9 +456,7 @@ pub(crate) fn signs_documents(certificate: &X509Ref) -> bool {
             let p = purposes.value;
             p.any
                 || p.email_protection
-                || p.other
-                    .iter()
-                    .any(|o| SIGNING.contains(&o.to_id_string().as_str()))
+                || p.other.iter().any(for_documents)
                 || (commits && p.client_auth && !p.server_auth && !p.code_signing)
         }
         Err(_) => false,
@@ -532,9 +530,47 @@ fn chain_in(
                     .unwrap_or_default()
             }))
         })??;
+    let above = chain.get(1..).unwrap_or_default();
+    // OpenSSL leaves such a certificate's names to who asks (`verify_with`).
+    if super::address::has_mailbox(certificate) && !super::constraints::within(certificate, above) {
+        return None;
+    }
+    let timestamps = makes_timestamps(certificate);
+    if !above.iter().all(|c| issues_for(c, timestamps)) {
+        return None;
+    }
     // RFC 9608 §3, for all but the authority trusted at its end.
     let below = &chain[..chain.len().saturating_sub(1)];
     (!below.iter().any(|c| super::no_rev_avail::invalid(c))).then_some(chain)
+}
+
+/// Whether an authority that names what its certificates are for (RFC 5280
+/// §4.2.1.12) names signing documents, or making timestamps: one for
+/// websites vouches for nobody's signature.
+fn issues_for(authority: &X509Ref, timestamps: bool) -> bool {
+    let Ok(der) = authority.to_der() else {
+        return false;
+    };
+    let Ok((_, parsed)) = x509_parser::parse_x509_certificate(&der) else {
+        return false;
+    };
+    match parsed.extended_key_usage() {
+        Ok(None) => true,
+        Ok(Some(purposes)) => {
+            let p = purposes.value;
+            p.any
+                || if timestamps {
+                    p.time_stamping
+                } else {
+                    p.email_protection || p.other.iter().any(for_documents)
+                }
+        }
+        Err(_) => false,
+    }
+}
+
+fn for_documents(purpose: &x509_parser::der_parser::oid::Oid<'_>) -> bool {
+    SIGNING.contains(&purpose.to_id_string().as_str())
 }
 
 /// What a certificate says of itself in its QCStatements (ETSI EN 319
