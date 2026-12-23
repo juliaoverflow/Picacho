@@ -1103,3 +1103,29 @@ After patch 0003 the crate and GnuPG 2.5.25 opened 1,200 of each other's message
 No independent review of the LibrePGP patches to `pgp` has been completed yet: `pgp/LIBREPGP.md` in Picacho-Patches is a guide for one.
 
 Not verified here: a real card beside a version 5 key (a test uses a card's record without the card), **Find Key** against a server, and the translations read by native speakers.
+
+## Removing attachments: where the original goes (December 23, 2026)
+
+A third review's findings, each by a test that failed first (`manage/detach_tests.rs`, `detach_copy_tests.rs`, `saving_tests.rs`, `sync/mime/removal_tests.rs`), but for Android's:
+two detaches to one new file, eight at once into one folder, a link in the way; all of a listing that didn't know of a file in the text;
+an invitation, a reply's References, a list's header and a plain text beside HTML on the Graph fake, which now gives back only what it was given, and one that loses files;
+the Gmail fake and an IMAP server answering with the original, also with the next upload failing; IMAP servers that don't say where the copy is, or have another message there; a contact with a manager, and a Mac file with a resource fork.
+
+`sync/mime/stored_tests.rs` changes a copy put together another way in fourteen ways, each of which the comparison refuses.
+Tuta's rule is tested against `safe_email_bridge`'s own parser, not a server.
+
+Twelve of the new tests ran on `712e13e2` too, and all fail there: detaching over another file (one name, one folder, a link), the Graph and Gmail ones, the IMAP ones, and the two below about moving and archiving.
+"All" of a listing taking a file it didn't name came after it, as did Outlook items and Mac files shown as other files.
+
+Other places that delete an original after copying it were read.
+Mail moved to a service that makes it anew was deleted for good, and archiving to Local Folders took a message for kept by its Message-ID alone; each has a test that failed first.
+
+Two tests that failed now and then had causes in the code.
+`a_disconnected_directory_leaves_no_one_behind`: a directory's watch stopped while keeping a change ended without a goodbye.
+`serving_can_be_stopped`: the instance lock was closed but not let go of, so a program being started at that moment held it on.
+Both passed 60 times in a row after.
+
+`cargo ndk check` passes for `arm64-v8a`; `SaveFile.java` compiles by itself.
+
+Not verified here: any of these services' real servers, reading a document back on a phone, and Windows' and macOS' save dialogs.
+

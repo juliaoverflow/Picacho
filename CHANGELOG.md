@@ -635,7 +635,7 @@ same version in `Cargo.toml`.
 - **Remove attachments from Tuta mail.** Delete and Detach Attachments
   work on Tuta mail: the copy without them is imported where the
   original was, read or unread, answered or forwarded and labelled as it
-  was, before the original is deleted.
+  was, before the original goes to Trash.
 - **Large attachments from Tuta Drive.** Settings → Composing → Large
   attachments → Tuta Drive shares large files from a Tuta account's
   Tuta Drive, encrypted on this device as they upload, with links that
@@ -2715,10 +2715,11 @@ same version in `Cargo.toml`.
   attachment's place (Thunderbird's `text/x-moz-deleted`, so Thunderbird
   shows it too); the message keeps its headers, text, marks, labels and
   date. The rewritten copy is added before the original goes, so a failure
-  leaves both: REPLACE (RFC 8508) or APPEND and UID EXPUNGE on IMAP, Trash
-  then delete on Gmail, Email/import then destroy on JMAP, import then
-  delete through Gmail's and Microsoft's APIs, Exchange and Proton, and in
-  place for POP3. Encrypted mail, drafts and messages over 200 MB are
+  leaves both: REPLACE (RFC 8508) or APPEND and UID EXPUNGE on IMAP, in
+  place for POP3, and elsewhere the original goes to Trash once the copy is
+  checked. Mail a service wouldn't keep whole without them is refused, which
+  on Outlook is most mail from others. Encrypted mail, drafts and messages
+  over 200 MB are
   refused; a signed message's signature goes with the attachments.
   Thunderbird's notes for removed attachments are no longer listed as
   attachments.
@@ -3214,6 +3215,21 @@ same version in `Cargo.toml`.
   what each file holds, saves a detached file to disk in full, and reads the
   rewritten message back before it's used. Anything it can't be sure of stays
   as it was, and it says why.
+- **A detached file never replaces another.** Two detached at once to the same
+  name, or into one folder, could leave only the last. Each now gets a file of
+  its own, and one you chose to replace is only replaced while it's unchanged.
+- **The original stays until its copy is whole.** Removing attachments on
+  Outlook could lose an invitation, the plain text or the conversation, on
+  Tuta the plain text, and on Gmail both messages if the connection broke.
+  Picacho now reads the copy back first, moves the original to Trash instead of
+  deleting it, and refuses where the service wouldn't keep all of it. Labels
+  and categories stay on.
+- **Moving mail to Outlook, Exchange, Proton or Tuta keeps the original in
+  Trash**, as they may leave parts of a message out. **Move Mail** only copies
+  to Outlook and Tuta for the same reason.
+- **Archiving to Local Folders checks what's there.** A message whose copy
+  there had lost its attachments counted as kept, and the server's was
+  deleted. It's now kept whole first.
 - **Files next to one you remove keep their bytes.** In a message with a file
   sent in binary, removing another attachment could change that file's line
   endings. It's refused now.

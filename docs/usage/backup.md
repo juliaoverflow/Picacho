@@ -94,7 +94,7 @@ Backups, archives, importing from other apps, Settings Sync, Maildir, Mbox.
   Proton's and Tuta's labels are offered as folders too and go first; a JMAP message in two mailboxes is copied to each.
   The destination is asked what each folder has (IMAP, JMAP, Gmail's API, Graph, EWS, Proton and zero-access Pinal Mail list their Message-IDs;
   Tuta lists none, so what's cached here is used). **Remove from the old account** (asked first) removes each message once it's copied or found there already: deleted, or on Gmail its label taken off and All Mail's moved to Trash (Sent's stay until All Mail's turn);
-  a JMAP message in another mailbox too leaves this one only; labels of Proton and Tuta are left as they are, their messages going with their folder.
+  it is refused for mail going to Outlook or Tuta, which may leave parts of a message out; a JMAP message in another mailbox too leaves this one only; labels of Proton and Tuta are left as they are, their messages going with their folder.
   Messages over 40 MB and ones the destination refuses are left out and counted. A server limiting requests or dropping the connection is waited for (30 seconds, doubling to 15 minutes) and asked again;
   where the connection dropped while adding, the destination folder is asked first whether it kept the message, so none is added twice.
   The move is kept as it goes (an IMAP folder's UIDVALIDITY and the last UID handled;

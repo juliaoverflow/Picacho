@@ -157,14 +157,16 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - **Delete and Detach Attachments**, to free room on the server and on this computer: an attachment's ⋯ menu offers **Detach…** and **Delete Attachment…**, and a message's menu (right-click, or the reader's ⋯) **Detach Attachments…** and **Delete Attachments…** for all of them.
   Picacho asks first, naming what goes and how large it is. Deleting takes the attachments out of the message for good;
   detaching saves each first (one as a file you name, several into a folder, numbered where names repeat), and takes nothing out unless every file was saved whole.
+  A detached file never goes over another, but one you agreed to replace, and only while that is as it was. On Android the document is read back first.
+  A file that wouldn't be saved with all it has stays in the message: an email, contact, appointment or task Outlook attached, or a Mac file with a resource fork. Save or delete it instead.
   Picacho takes out only what holds the bytes you chose, and checks that the rest of the message is unchanged before it replaces it. Where it can't be sure (the message changed meanwhile, a file would be altered), it says so and changes nothing.
   The message keeps its headers, text, other attachments and structure, with a short note in each removed attachment's place saying what it was, when it went and, when detached, where it was saved: the same `text/x-moz-deleted` part Thunderbird writes, so Thunderbird shows it as a removed attachment, other apps as a small text file, and Picacho not at all (Thunderbird's own notes aren't listed as attachments either).
   The rewritten message takes the original's place with its marks, labels and date before the original is removed, so a failure in between leaves both, never neither: on IMAP servers with REPLACE (RFC 8508) in one step, elsewhere appended and then the original expunged (UID EXPUNGE, or refused beforehand where other messages are already marked deleted and the server lacks UIDPLUS);
-  on Gmail over IMAP the original goes to Trash and is deleted there, as Gmail deletes mail;
-  over JMAP it is imported into the same mailboxes with the same keywords and arrival time, then the original destroyed;
-  through Gmail's and Microsoft's APIs, Exchange, Proton and Tuta it is imported into the same place, then the original deleted (a Tuta copy also read or unread, answered and labelled as the original;
-  one Tuta hasn't filed within 20 seconds leaves the original where it is, to delete once the copy shows up).
-  A server that answers with the original itself (Gmail and JMAP keep one copy of a message they think they have) is caught, and nothing is removed.
+  on Gmail, Outlook, Exchange, JMAP, Proton, Tuta and Pinal's zero-access mail the copy is added in the same place with the same marks and labels, read back and compared, and only then does the original go to Trash. It takes up its room there until Trash is emptied.
+  A copy that isn't whole is taken away again, and nothing is removed.
+  Outlook and Tuta make each message anew from its pieces. Where they'd lose some of it, Picacho refuses beforehand: on Outlook, nearly all mail received from others (its delivery and conversation headers would go); on Tuta, mail with both plain text and formatting.
+  Gmail may keep one message for each Message-ID, and answer with the original instead of adding the copy: refused too.
+  A copy Tuta hasn't filed within 20 seconds leaves the original where it is, to delete once the copy shows up.
   POP3 mail is rewritten on this computer only. Encrypted mail is refused (its attachments are inside the encryption, and removing them would mean keeping it decrypted), as are drafts (changed in the composer) and messages over 200 MB.
   A signed message loses its signature with them, since it would no longer match;
   Picacho says so afterwards.

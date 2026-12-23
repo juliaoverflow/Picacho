@@ -47,7 +47,7 @@ Delete and Detach Attachment (`mime/strip.rs`) take a packed file out of its par
 - winmail.dat isn't removed itself while files in it are listed and not chosen with it. What only it says (text, a meeting, links) stays, as parts of the message's own.
 - A block that is in the HTML version beside a text too is cut from both where they hold the same bytes, else nothing is.
 - A text signed in the clear becomes what was signed, as its signature can't match any more.
-- An attached message that couldn't be read whole isn't taken out once saved: the file saved isn't all of it.
+- An attached message or Outlook item isn't taken out for being saved, nor is a Mac file with a resource fork (`removal::whole`): the file saved isn't all of it. Deleting takes them out.
 
 A signed entity is unwrapped to what it signed, and encrypted mail refused, as for any attachment.
 
@@ -57,6 +57,7 @@ The rewritten message is then read back without asking `strip`: every other part
 Anything missing refuses the removal.
 `manage/removal.rs` finds the files chosen in the source as it is now.
 A listing from before the message was rewritten is told by what each file held (`REWRITTEN`), never by a name or number alone.
+All of a listing made from a message's parts is only what that named: with a file in the source it didn't name, it's refused and listed again.
 Files inside one language of a multilingual message still can't be removed.
 
 ## Files in the text (uuencode)
