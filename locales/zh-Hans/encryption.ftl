@@ -125,6 +125,7 @@ encryption-the-key-found-couldnt-be-read = 找到的密钥无法读取。
 encryption-you-already-have-a-key-for-2 = 你已经自行导入 { $email } 的密钥。
 encryption-found-key-isnt-the-checked-one = 找到的 { $email } 的密钥与你已核对的密钥不同。如果对方更换了密钥，请先移除旧密钥。
 encryption-found-key-is-no-use = 无法加密到找到的 { $email } 的密钥，因此保留你原有的密钥。
+encryption-found-key-is-gnupgs = 除 GnuPG 外，很少有应用能读取找到的 { $email } 的密钥，因此保留你原有的密钥。
 encryption-from-autocrypt = 来自 Autocrypt
 encryption-reset-autocrypt = 重设 Autocrypt
 encryption-reset-autocrypt-for = 重设某人的 Autocrypt

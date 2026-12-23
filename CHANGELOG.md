@@ -3234,7 +3234,9 @@ same version in `Cargo.toml`.
   makes and few other apps read, can be imported: signatures by them are
   checked, mail to them opens, and you can reply encrypted. Someone who also has
   a key every app reads is still sent mail for that one. With a version 5 key of
-  your own, Picacho opens mail but doesn't sign.
+  your own, Picacho opens mail but doesn't sign: another key of yours does, here
+  or on a security key, and you can create one beside it. Fingerprints can be
+  checked as `gpg --fingerprint` shows them.
 - **A key that can't be used says why.** Importing one used to say that no
   OpenPGP keys were found. One that only can't be encrypted to is kept, and its
   row in Settings → Encryption names the algorithm.

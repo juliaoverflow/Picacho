@@ -238,6 +238,8 @@ encryption-found-key-isnt-the-checked-one = 見つかった { $email } の鍵は
 
 encryption-found-key-is-no-use = 見つかった { $email } の鍵では暗号化できないため、お持ちの鍵をそのまま使います。
 
+encryption-found-key-is-gnupgs = 見つかった { $email } の鍵を読み取れるのは GnuPG 以外にほとんどないため、お持ちの鍵をそのまま使います。
+
 encryption-from-autocrypt = Autocrypt から取得
 
 encryption-reset-autocrypt = Autocrypt をリセット

@@ -604,7 +604,7 @@ impl Keyring {
                     })
                 })?;
                 key.verify_bindings().with_context(|| {
-                    v5::unsupported_reason(&key.primary_key).unwrap_or_else(|| {
+                    v5::unsupported_reason(&key.clone().into()).unwrap_or_else(|| {
                         t!("manage-openpgp-that-keys-signatures-dont-check-out").into()
                     })
                 })?;
@@ -630,7 +630,7 @@ impl Keyring {
                     })
                 })?;
                 key.verify_bindings().with_context(|| {
-                    v5::unsupported_reason(&key.primary_key).unwrap_or_else(|| {
+                    v5::unsupported_reason(&key).unwrap_or_else(|| {
                         t!("manage-openpgp-that-keys-signatures-dont-check-out").into()
                     })
                 })?;
@@ -738,8 +738,8 @@ impl Keyring {
     /// Checks a key against a fingerprint its owner gave you (read out,
     /// pasted from their mail or chat, or from their QR code): spaces,
     /// colons and case don't matter, an `openpgp4fpr:` link prefix is
-    /// accepted, and the whole fingerprint must match. A key that matches
-    /// is marked as checked.
+    /// accepted, and the whole fingerprint must match, or as much of it as
+    /// GnuPG shows (`v5`). A key that matches is marked as checked.
     pub fn check(&mut self, fp: &str, given: &str) -> Result<()> {
         let given = given.trim();
         // `openpgp4fpr:` in any case, and without its query (`?a=…`),
@@ -755,15 +755,17 @@ impl Keyring {
             .filter(|c| c.is_ascii_hexdigit())
             .collect::<String>()
             .to_ascii_uppercase();
+        let whole = fp.to_ascii_uppercase();
+        let compared = self.compared(&whole, &given);
         ensure!(
-            given.len() >= fp.len(),
+            given.len() >= compared.len(),
             t!(
                 "manage-openpgp-paste-the-whole-fingerprint",
                 count = fp.len()
             )
         );
         ensure!(
-            given == fp.to_ascii_uppercase(),
+            given == compared,
             t!("manage-openpgp-that-fingerprint-doesnt-match-this-key")
         );
         self.verify(fp);

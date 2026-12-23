@@ -268,6 +268,8 @@ encryption-found-key-isnt-the-checked-one = Найденный ключ для {
 
 encryption-found-key-is-no-use = Найденный ключ для { $email } не подходит для шифрования, поэтому остаётся ваш прежний.
 
+encryption-found-key-is-gnupgs = Найденный ключ для { $email } читают немногие приложения, кроме GnuPG, поэтому остаётся ваш прежний.
+
 encryption-from-autocrypt = Из Autocrypt
 
 encryption-reset-autocrypt = Сбросить Autocrypt

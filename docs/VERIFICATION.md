@@ -1023,3 +1023,23 @@ pgp can't encrypt to Elgamal, so that key is refused in words instead of with pg
 `ed25519_zeros_tests.rs` imports two unlocked keys from GnuPG 2.4.9 whose secret starts with a zero octet, and signs with them.
 
 Not verified here: a real card beside an expired key (a test uses a card's record without the card), and the translations read by native speakers.
+
+## Which key is chosen beside a version 5 key (December 22, 2026)
+
+A review of how version 5 and Kyber keys are chosen was gone through; each finding failed first as a test in `openpgp/v5_choice_tests.rs`:
+a version 4 key that expired, was revoked or only signs came before a version 5 key that works;
+keys whose X448 subkey ended counted as usable, and an RSA key whose Kyber subkey isn't supported was encrypted to against its flags;
+a key from an Autocrypt header, which anyone can send, kept out the one a lookup found;
+a version 5 key hid the key on a card, kept its owner from creating another, and offered to ask for encrypted replies without an Autocrypt header to do it in;
+a primary key that only certifies signed in place of a version 5 subkey;
+and a key with a signing subkey over Brainpool P-512 was called one whose signatures don't check out.
+
+`gpg --fingerprint` and `--with-fingerprint` (2.4.9, and `format_hexfingerprint` in 2.5.25) show the first 50 digits of a version 5 fingerprint, in fives; `gpg -k` and `--with-colons` all 64.
+Both are taken when a key is checked. 50 digits are 200 bits, more than a version 4 fingerprint has.
+
+The keys were made with GnuPG 2.5.25.
+After patch 0003 the crate and GnuPG 2.5.25 opened 1,200 of each other's messages each way, to keys made anew, and GnuPG 2.4.9 70 without Kyber (`pgp/librepgp-interop/run.sh` in Picacho-Patches).
+
+No independent review of the LibrePGP patches to `pgp` has been completed yet: `pgp/LIBREPGP.md` in Picacho-Patches is a guide for one.
+
+Not verified here: a real card beside a version 5 key (a test uses a card's record without the card), **Find Key** against a server, and the translations read by native speakers.

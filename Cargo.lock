@@ -9259,7 +9259,7 @@ dependencies = [
 [[package]]
 name = "pgp"
 version = "0.23.0"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=94997b80cb270a6dd5f5ddc0999437508b464096#94997b80cb270a6dd5f5ddc0999437508b464096"
+source = "git+https://github.com/pinaltech/Picacho-Patches?rev=2c302f464dd204b863e0e418889aafbf540202f9#2c302f464dd204b863e0e418889aafbf540202f9"
 dependencies = [
  "aead",
  "aes",

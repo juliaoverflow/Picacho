@@ -7,13 +7,13 @@
 //! for the session key's packet. A version 5 key of yours doesn't sign, as
 //! only GnuPG could check it, and none is published or sent by Autocrypt.
 use super::{
-    Keyring, encryption_subkey,
+    Keyring, encryption_subkey, fingerprint,
     usable::{encrypts, takes_mail},
 };
 use anyhow::{Result, ensure};
 use pgp::composed::{SignedPublicKey, SignedPublicSubKey};
 use pgp::crypto::{ecc_curve::ecc_curve_from_oid, public_key::PublicKeyAlgorithm};
-use pgp::packet::PacketHeader;
+use pgp::packet::{PacketHeader, Signature};
 use pgp::types::{
     EcdhPublicParamsCurve, EcdsaPublicParams, EddsaLegacyPublicParams, KeyDetails, KeyVersion,
     PublicParams, Tag,
@@ -141,7 +141,28 @@ pub(super) fn ensure_changes(key: &impl KeyDetails) -> Result<()> {
     Ok(())
 }
 
+/// How many digits of a version 5 key's fingerprint `gpg --fingerprint`
+/// shows, of 64 (`format_hexfingerprint` in GnuPG's `g10/keyid.c`).
+const SHOWN_BY_GNUPG: usize = 50;
+
 impl Keyring {
+    /// The part of `fp`, a key's fingerprint, that `given` is compared with:
+    /// all of it, but for a version 5 key what GnuPG shows, where `given` is
+    /// as long.
+    pub(super) fn compared<'f>(&self, fp: &'f str, given: &str) -> &'f str {
+        let is_v5 =
+            |k: &SignedPublicKey| k.primary_key.version() == KeyVersion::V5 && fingerprint(k) == fp;
+        if given.len() == SHOWN_BY_GNUPG && self.each_public().any(|k| is_v5(&k)) {
+            &fp[..SHOWN_BY_GNUPG]
+        } else {
+            fp
+        }
+    }
+    /// Whether mail from your address `email` carries an Autocrypt header,
+    /// which is what asks for encrypted replies.
+    pub fn sends_autocrypt(&self, email: &str) -> bool {
+        self.own_public_bytes(email).is_some()
+    }
     /// Your public keys as key directories get them (see `without_v5`).
     pub fn publishable_keys(&self) -> Result<Vec<SignedPublicKey>> {
         let own = self.own_public_keys();
@@ -155,9 +176,25 @@ impl Keyring {
     }
 }
 
-/// Why a key's signatures can't be checked: its own algorithm.
-pub(super) fn unsupported_reason(key: &impl KeyDetails) -> Option<String> {
-    let algorithm = unsupported(key)?;
+/// Why a key's signatures can't be checked: its own algorithm, or a signing
+/// subkey's, whose signature on the binding (RFC 9580 §5.2.1.9) can't be.
+/// `None` where one of them is wrong.
+pub(super) fn unsupported_reason(key: &SignedPublicKey) -> Option<String> {
+    let primary = &key.primary_key;
+    let algorithm = unsupported(primary).or_else(|| {
+        let mut rest = key.clone();
+        let mut named = None;
+        rest.public_subkeys.retain(|sub| {
+            let bound = |s: &Signature| s.verify_subkey_binding(primary, &sub.key).is_ok();
+            let found = unsupported(&sub.key)
+                .filter(|_| sub.signatures.iter().any(|s| s.key_flags().sign()))
+                .filter(|_| sub.signatures.iter().all(bound));
+            let keep = found.is_none();
+            named = named.take().or(found);
+            keep
+        });
+        named.filter(|_| rest.verify_bindings().is_ok())
+    })?;
     Some(t!(
         "manage-openpgp-key-algorithm-unsupported",
         algorithm = algorithm
@@ -203,6 +240,9 @@ pub(super) fn unreadable_reason(armored: &str) -> Option<String> {
     None
 }
 
+#[cfg(test)]
+#[path = "v5_choice_tests.rs"]
+mod choice_tests;
 #[cfg(test)]
 #[path = "v5_tests.rs"]
 mod tests;

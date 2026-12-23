@@ -254,6 +254,8 @@ encryption-found-key-isnt-the-checked-one = A chave encontrada para { $email } n
 
 encryption-found-key-is-no-use = Não é possível criptografar para a chave encontrada de { $email }, então a que você tem permanece.
 
+encryption-found-key-is-gnupgs = Poucos apps além do GnuPG leem a chave encontrada de { $email }, então a que você tem permanece.
+
 encryption-from-autocrypt = Do Autocrypt
 
 encryption-reset-autocrypt = Redefinir Autocrypt

@@ -161,6 +161,7 @@ encryption-the-key-found-couldnt-be-read = تعذّرت قراءة المفتا�
 encryption-you-already-have-a-key-for-2 = لديك بالفعل مفتاح لـ { $email } استوردته بنفسك.
 encryption-found-key-isnt-the-checked-one = المفتاح الذي عُثر عليه لـ { $email } ليس المفتاح الذي لديك وقد جرى التحقق منه. إن تغيّر مفتاحهم فأزل القديم أولًا.
 encryption-found-key-is-no-use = لا يمكن التشفير إلى المفتاح الذي عُثر عليه لـ { $email }، لذا يبقى المفتاح الذي لديك.
+encryption-found-key-is-gnupgs = قليل من التطبيقات غير GnuPG يقرأ المفتاح الذي عُثر عليه لـ { $email }، لذا يبقى المفتاح الذي لديك.
 encryption-from-autocrypt = من Autocrypt
 encryption-reset-autocrypt = إعادة ضبط Autocrypt
 encryption-reset-autocrypt-for = إعادة ضبط Autocrypt لشخص ما

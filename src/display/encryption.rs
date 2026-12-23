@@ -432,7 +432,7 @@ impl MailApp {
             .rows(
                 self.accounts
                     .iter()
-                    .filter(|a| ring.own_public(&a.email).is_some())
+                    .filter(|a| ring.sends_autocrypt(&a.email))
                     .map(|a| {
                         self.switch_setting(
                             &t!("encryption-ask-for-encrypted-replies", email = a.email),

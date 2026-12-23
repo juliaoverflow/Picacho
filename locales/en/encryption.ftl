@@ -254,6 +254,8 @@ encryption-found-key-isnt-the-checked-one = The key found for { $email } isn't t
 
 encryption-found-key-is-no-use = Mail can't be encrypted to the key found for { $email }, so the one you have stays.
 
+encryption-found-key-is-gnupgs = Few apps besides GnuPG read the key found for { $email }, so the one you have stays.
+
 encryption-from-autocrypt = From Autocrypt
 
 encryption-reset-autocrypt = Reset Autocrypt

@@ -253,6 +253,8 @@ encryption-found-key-isnt-the-checked-one = Der gefundene Schlüssel für { $ema
 
 encryption-found-key-is-no-use = An den gefundenen Schlüssel für { $email } kann nicht verschlüsselt werden, daher bleibt Ihr bisheriger.
 
+encryption-found-key-is-gnupgs = Außer GnuPG lesen nur wenige Apps den gefundenen Schlüssel für { $email }, daher bleibt Ihr bisheriger.
+
 encryption-from-autocrypt = Von Autocrypt
 
 encryption-reset-autocrypt = Autocrypt zurücksetzen

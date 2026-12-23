@@ -3,8 +3,8 @@
 //! algorithm and flags allow it (RFC 9580 §5.2.3.29). A signature without a
 //! Key Flags subpacket, as old keys have, allows whatever the algorithm can.
 use super::{
-    Keyring, Signer, bound, by_primary, certifies, encryption_subkey, fingerprint, has_address,
-    keys, past, primary_expired, v5,
+    Keyring, Signer, autocrypt, bound, by_primary, certifies, encryption_subkey, fingerprint,
+    has_address, keys, past, primary_expired, v5,
 };
 use crate::manage::compose_rules::{self, KeyState, Method, Readiness};
 use anyhow::{Result, bail};
@@ -159,9 +159,9 @@ fn said_first(one: KeyState, other: KeyState) -> KeyState {
 }
 
 /// The key of yours that signs: a subkey made for signing, as most keys
-/// have, else the primary key where its flags allow it. Not LibrePGP's
-/// version 5 keys (see `v5`). One that ended signs
-/// only without another, as it did: no one could check it.
+/// have, else the primary key where its flags allow it. One that ended signs
+/// only without another, as it did: no one could check it. Not LibrePGP's
+/// version 5 keys (see `v5`).
 pub(super) fn signing_key(key: &SignedSecretKey) -> Result<&dyn SigningKey> {
     v5::ensure_signs(&key.primary_key)?;
     let public = SignedPublicKey::from(key.clone());
@@ -189,10 +189,17 @@ pub(super) fn signing_key(key: &SignedSecretKey) -> Result<&dyn SigningKey> {
     }
     match signs(true) {
         Some((sub, _)) => Ok(&sub.key),
-        None => bail!(t!(
-            "manage-openpgp-your-key-doesnt-sign",
-            key = super::signer_name(&public)
-        )),
+        None => {
+            for sub in &key.secret_subkeys {
+                if sub.signatures.iter().any(|b| b.key_flags().sign()) {
+                    v5::ensure_signs(&sub.key)?;
+                }
+            }
+            bail!(t!(
+                "manage-openpgp-your-key-doesnt-sign",
+                key = super::signer_name(&public)
+            ))
+        }
     }
 }
 
@@ -244,10 +251,13 @@ impl Keyring {
             .fold(KeyState::Missing, said_first)
     }
     /// Your secret key for `email`: one that signs before one that doesn't
-    /// (it was revoked, has expired, or isn't for signing).
+    /// (it was revoked, has expired, or isn't for signing), and a version 5
+    /// one, which only opens mail, last.
     pub fn own_key(&self, email: &str) -> Option<SignedSecretKey> {
         let mut own = self.own_keys(email);
-        let at = own.iter().position(signs).unwrap_or(0);
+        let is_v5 = |k: &SignedSecretKey| k.primary_key.version() == KeyVersion::V5;
+        let other = || own.iter().position(|k| !is_v5(k));
+        let at = own.iter().position(signs).or_else(other).unwrap_or(0);
         (!own.is_empty()).then(|| own.swap_remove(at))
     }
     fn own_keys(&self, email: &str) -> Vec<SignedSecretKey> {
@@ -331,15 +341,17 @@ impl Keyring {
             t!("encryption-you-already-have-a-key-for-2", email = email)
         } else if kept(&|f| self.checked(f)) {
             t!("encryption-found-key-isnt-the-checked-one", email = email)
+        } else if autocrypt::served(data, email).is_some_and(|k| takes_mail(&k)) {
+            t!("encryption-found-key-is-gnupgs", email = email)
         } else {
             t!("encryption-found-key-is-no-use", email = email)
         })
     }
     /// Whether the key a lookup from `source` found for `email` stays out, as
     /// the one kept comes before it: mail can be encrypted to that one and not
-    /// to it, or takes LibrePGP with it (`v5::rank`). A key that came
-    /// in mail alone never keeps one out, as anyone could have sent it, nor
-    /// does any keep out what the domain itself vouches for.
+    /// to it, or only as LibrePGP has it (`v5::rank`). A key that came in mail
+    /// alone never keeps one out, as anyone could have sent it, nor does any
+    /// keep out what the domain itself vouches for.
     pub(super) fn keeps_out(
         &self,
         email: &str,
