@@ -109,7 +109,8 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - **winmail.dat**: Outlook sends some attachments packed in a file of that name. Picacho shows the files inside it as the message's attachments, and its text where the message has no other.
   winmail.dat itself is listed only where it can't be read, or not all of it.
   A meeting request, answer or cancellation in it shows as an invitation does, and contacts, appointments and tasks attached as Outlook items are `.vcf` and `.ics` files. A file Outlook only linked to on the web is a link at the end of the message.
-  A file in it is deleted or detached on its own; winmail.dat goes with the last one, unless it has a text or meeting of its own.
+  A file in it is deleted or detached on its own; winmail.dat goes with the last one, unless it has a text or meeting of its own. winmail.dat itself can't be removed while files in it that you didn't choose are listed.
+  In a message too large to download whole, one over 25 MB is listed as winmail.dat until you open it, which lists its files.
 - **Files in old mail's text**: a file uuencoded in a plain-text message (`begin 644 photo.gif` … `end`, or `begin-base64`) shows as an attachment and is left out of the text, also in HTML mail without a plain text. Deleted or detached, it's cut from the text.
   Quoted or incomplete ones, and files split over several messages, stay in the text.
 - Attachments: **Open** opens one with the system's app for its type, and the ⋯ menu offers **Quick Look** (macOS), **Open With…** (Windows, macOS and Linux), **Show in Finder/Folder** and **Save…**.
@@ -150,6 +151,7 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - **Delete and Detach Attachments**, to free room on the server and on this computer: an attachment's ⋯ menu offers **Detach…** and **Delete Attachment…**, and a message's menu (right-click, or the reader's ⋯) **Detach Attachments…** and **Delete Attachments…** for all of them.
   Picacho asks first, naming what goes and how large it is. Deleting takes the attachments out of the message for good;
   detaching saves each first (one as a file you name, several into a folder, numbered where names repeat), and takes nothing out unless every file was saved whole.
+  Picacho takes out only what holds the bytes you chose, and checks that the rest of the message is unchanged before it replaces it. Where it can't be sure (the message changed meanwhile, a file would be altered), it says so and changes nothing.
   The message keeps its headers, text, other attachments and structure, with a short note in each removed attachment's place saying what it was, when it went and, when detached, where it was saved: the same `text/x-moz-deleted` part Thunderbird writes, so Thunderbird shows it as a removed attachment, other apps as a small text file, and Picacho not at all (Thunderbird's own notes aren't listed as attachments either).
   The rewritten message takes the original's place with its marks, labels and date before the original is removed, so a failure in between leaves both, never neither: on IMAP servers with REPLACE (RFC 8508) in one step, elsewhere appended and then the original expunged (UID EXPUNGE, or refused beforehand where other messages are already marked deleted and the server lacks UIDPLUS);
   on Gmail over IMAP the original goes to Trash and is deleted there, as Gmail deletes mail;

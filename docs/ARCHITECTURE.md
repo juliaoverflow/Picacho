@@ -110,7 +110,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Widgets](architecture/widgets.md): `manage/widgets.rs`, `widget-snapshot.json`, `customize.json`
 - [macOS's extensions](architecture/macos-extensions.md): `packaging/macos/project.yml`, `scripts/bundle.sh`, `manage/group_container.rs`
 - [Workspaces (sets of accounts, calendars and address books shown together)](architecture/workspaces.md): `manage/workspaces.rs`, `display/tray.rs`, `shell.rs`
-- [Attachments across mail and the reader's contact panel](architecture/attachments.md): `manage/attachments.rs`, `manage/detach.rs`, `sync/mime/strip.rs`
+- [Attachments across mail and the reader's contact panel](architecture/attachments.md): `manage/attachments.rs`, `manage/detach.rs`, `manage/removal.rs`, `sync/mime/removal.rs`, `sync/mime/strip.rs`
 - [Files packed inside a part (winmail.dat, uuencode)](architecture/packed-files.md): `sync/mime/inside.rs`, `sync/mime/tnef.rs`, `sync/mime/uuencode.rs`, `sync/msg.rs`
 - [Companies and Keep in Touch (Contacts' tabs)](architecture/relationships.md): `manage/relationships.rs`, `relationships_tests.rs`, `display/relationships.rs`
 - [Settings → Storage](architecture/storage-report.md): `manage/storage.rs`, `store_storage.rs`, `local_folders.rs`

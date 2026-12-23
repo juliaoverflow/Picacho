@@ -23,13 +23,16 @@ It must give the same files in the same order every time.
 ## Messages read in parts
 
 A message too large to download whole lists its attachments without their contents (`manage/large.rs`, `manage/api_parts.rs`).
-`manage/packed_parts.rs` downloads those that may hold files (winmail.dat, Mac files) when the message is opened, up to 100 MB each and 200 MB in all, and lists what's in them.
+`manage/packed_parts.rs` downloads those that may hold files (winmail.dat, Mac files) when the message is opened, up to `MOST_UNASKED` (25 MB) for a message, and lists what's in them.
+A larger part is listed as it came until the person opens it (`open_packed`, up to 100 MB): its files are listed instead.
+The account's lock isn't held meanwhile, so what the message's marks and folder became is kept (`Store::refresh_message`).
 
 - `inside::read_alone` reads such a part as a message of its own, told by its bytes, and `bytes_alone` gives one of its files.
-- A file found keeps the `section` of the part it's in. Its number is `nested_part(outer, inner)`, with an outer number of its own (`OUTER`).
+- A file found keeps the `section` of the part it's in. Its number is `nested_part(outer, inner)`, with an outer number of its own (from `OUTER`).
   Opening it downloads the part again, unless it's the one last used (`KEPT`: 32 MB at most, let go when the app locks or after two minutes).
 - Files uuencoded in the text have the section `:text` (`TEXT`): they come from the text, read again.
-- A part that can't be opened is tried once per message and session.
+- A part tried is numbered from `OUTER` on itself where it stays listed. That is saved, so one that can't be read isn't downloaded again, and no two parts' files are numbered alike.
+  One that couldn't be downloaded keeps its number and is tried again the next time.
 - An AppleDouble header is left out where the file beside it has its name: the services don't all say which parts belong together.
 
 Mail small enough to download whole, of which only the text was read ahead, still lists winmail.dat itself until it's opened.
@@ -41,10 +44,19 @@ Delete and Detach Attachment (`mime/strip.rs`) take a packed file out of its par
 - A uuencoded block is cut from the text. The rest stays byte for byte, except that text in base64 or quoted-printable is written again in base64.
 - winmail.dat loses the attributes of that attachment (`tnef::without`). All its other bytes stay: text, formatting, meeting details, other files.
 - The part goes with its last file, unless it holds a text the message doesn't have elsewhere, an Outlook item, or something that couldn't be read.
-- winmail.dat removed as itself leaves a text only it has, as a text part of the message's own.
-- The rewritten part is read back first: the files left must be the others, byte for byte.
+- winmail.dat isn't removed itself while files in it are listed and not chosen with it. What only it says (text, a meeting, links) stays, as parts of the message's own.
+- A block that is in the HTML version beside a text too is cut from both where they hold the same bytes, else nothing is.
+- A text signed in the clear becomes what was signed, as its signature can't match any more.
+- An attached message that couldn't be read whole isn't taken out once saved: the file saved isn't all of it.
 
 A signed entity is unwrapped to what it signed, and encrypted mail refused, as for any attachment.
+
+`sync/mime/removal.rs` is the only way any attachment is taken out, packed or not.
+Each is given by its number and the SHA-256 of what it holds, which must be what the source has there.
+The rewritten message is then read back without asking `strip`: every other part as it was written, every other packed file by its hash, every text, meeting and header field.
+Anything missing refuses the removal.
+`manage/removal.rs` finds the files chosen in the source as it is now.
+A listing from before the message was rewritten is told by what each file held (`REWRITTEN`), never by a name or number alone.
 Files inside one language of a multilingual message still can't be removed.
 
 ## Files in the text (uuencode)

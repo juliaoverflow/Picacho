@@ -933,3 +933,27 @@ In one of them only: a contact and a link from winmail.dat, a file from HTML mai
 The full test suite ran with other builds beside it: 5,484 passed and 2 failed, `the_background_waits_for_the_command_line_to_finish` and `a_disconnected_directory_leaves_no_one_behind`, which wait for time to pass and pass alone.
 
 Not verified here: mail from a current Outlook or Exchange, answers taken by Outlook, and very large mail on JMAP, Proton, Tuta, Gmail, Graph and Exchange accounts, whose parts go through the same code as IMAP's.
+
+## Removing attachments, checked by what they hold (December 22, 2026)
+
+A second review's findings were each reproduced by a test that failed first.
+Four of them were in Picacho before packed files were (`712e13e2`), tried there with ordinary attachments:
+the same file deleted twice from one listing took the other file of its name;
+detached twice, it saved the note as the file and then removed the other;
+a file sent in binary beside the one removed had its line endings changed;
+and text after a `WWW.` address could be a link under another name.
+
+`manage/removal_tests.rs` makes messages at random (text, base64, binary, unnamed and same-named files, uuencoded text, x-uuencode, winmail.dat with several files and damage after them, BinHex, AppleDouble, text beside HTML) and deletes or detaches files one after another, half the time from an older listing.
+After each step every file and word not chosen is there, byte for byte, each file saved holds what was chosen, and a removal refused left the source as it was.
+A file listed now, or told apart in an older listing, is never refused.
+`PICACHO_REMOVALS` sets how many messages it makes: 120 with the suite, and 2,000 once here, where 7,864 removals were done (997 from an older listing) and 2,809 refused.
+
+`sync/mime/removal_tests.rs` changes a rewritten message in eleven or twelve ways (another file, a word, a header field, a picture, a note, a file or the text of winmail.dat), each of which the check refuses.
+Over loopback IMAP: a large message whose part fails to download at first, one over 25 MB opened when asked, and the account free while a part downloads.
+
+Not verified here: a phone (the document written there is now synced; `SaveFile.java` was only compiled for errors of its own), opening a winmail.dat over 25 MB in the window, and services other than POP3 and IMAP.
+What a server stored isn't downloaded again to be compared: the copy is checked before it's sent.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite passed, 5,520 tests.
+In the run before it, `a_patchs_lines_select_and_copy_without_their_numbers` failed with nothing selected; it passed 25 times alone, and in the last run.
