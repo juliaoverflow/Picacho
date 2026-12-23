@@ -264,6 +264,9 @@ fn open_patch(view: &Entity<MailApp>, account: &str, cx: &mut VisualTestContext)
         let mut options = this.reading_options(&m);
         options.html = false;
         *this.options_cache.borrow_mut() = Some((m.id.clone(), options));
+        // A fade ending between a press and a release, as on a busy computer,
+        // rebuilds the reader, and a selection being made is lost.
+        this.open_at = None;
     });
     frame(cx);
     id
