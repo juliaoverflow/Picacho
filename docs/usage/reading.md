@@ -108,8 +108,9 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   The text file has each message's headers (as chosen in the preview) above its text, with a rule (or a form feed, each on a new page) between messages.
 - **winmail.dat**: Outlook sends some attachments packed in a file of that name. Picacho shows the files inside it as the message's attachments, and its text where the message has no other.
   winmail.dat itself is listed only where it can't be read, or not all of it.
-  Files in it can't be deleted or detached. Very large mail (over 200 MB) shows winmail.dat as it is.
-- **Files in old mail's text**: a file uuencoded in a plain-text message (`begin 644 photo.gif` … `end`, or `begin-base64`) shows as an attachment and is left out of the text. It can't be deleted or detached.
+  A meeting request, answer or cancellation in it shows as an invitation does, and contacts, appointments and tasks attached as Outlook items are `.vcf` and `.ics` files. A file Outlook only linked to on the web is a link at the end of the message.
+  A file in it is deleted or detached on its own; winmail.dat goes with the last one, unless it has a text or meeting of its own.
+- **Files in old mail's text**: a file uuencoded in a plain-text message (`begin 644 photo.gif` … `end`, or `begin-base64`) shows as an attachment and is left out of the text, also in HTML mail without a plain text. Deleted or detached, it's cut from the text.
   Quoted or incomplete ones, and files split over several messages, stay in the text.
 - Attachments: **Open** opens one with the system's app for its type, and the ⋯ menu offers **Quick Look** (macOS), **Open With…** (Windows, macOS and Linux), **Show in Finder/Folder** and **Save…**.
   Opening an attachment reuses the file it was saved as (while unchanged), or a single cached copy in Picacho's own `attachments` folder beside the cache (cleaned up after 30 days or when the message is permanently deleted), rather than copying to a temporary folder every time.
@@ -133,7 +134,7 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - Links to `imap://` addresses another person authorized (URLAUTH, RFC 4467: a `;URLAUTH=` part) are fetched from the mail server they name, decoded (URLFETCH with BINARY, RFC 5524), when it's the IMAP server of one of your accounts (the one signing in as the address's user, where several are), and Picacho asks where to save what came.
   A server without BINARY sends a part as it's encoded in the message: Picacho decodes it where it's plainly base64 (lines of one length, 60 to 76 characters), and saves it as it came otherwise.
   A link to any other server isn't followed, and nothing is sent anywhere else. An IMAP account's Settings has **Revoke Links** where its server makes such links (URLAUTH): every link it made stops working, also those used to send large mail through the outgoing server (RESETKEY).
-- Files sent from old Macs (AppleDouble, AppleSingle, and BinHex's `.hqx`) show as the file itself, under its own name.
+- Files sent from old Macs (AppleDouble, AppleSingle, MacBinary, and BinHex's `.hqx`) show as the file itself, under its own name.
   Their resource fork, which only classic Mac apps used, isn't saved with them.
   A damaged one shows as it was sent.
 - **Signed documents**: a PDF or XML file signed electronically (PAdES, XAdES, as European companies and authorities do) says so under its row, with whose signature it is.

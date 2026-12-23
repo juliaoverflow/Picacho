@@ -334,7 +334,7 @@ message's text alone:
   its languages are message parts, not files, and it's read in the
   person's language from its source.
 - Mail with a file a Mac wrapped (application/applefile,
-  application/mac-binhex40 or a name ending in `.hqx`, `mac::wrapped`)
+  application/mac-binhex40, application/x-macbinary or a name ending in `.hqx`, `mac::wrapped`)
   downloads whole on every protocol (`text_only_row`): the file's name is
   inside it.
 - JMAP and Proton read the text alone (`read_jmap_parts`,
@@ -361,9 +361,11 @@ message's text alone:
   message. A message larger than one answer may carry whole (about 48 MB
   through Gmail, 64 MB through Graph, 120 MB through EWS) is read this way
   when opened, and its attachments download when saved.
-- Files packed inside a part (`sync/mime/inside.rs`; winmail.dat, MS-OXTNEF, and uuencoded text) are read from the message's source, never from a part listed apart from it:
-  a `partial` row lists winmail.dat itself, and shows the text as it is, until the message is downloaded whole.
+- Files packed inside a part (`sync/mime/inside.rs`; winmail.dat, MS-OXTNEF, uuencoded text, and Mac files) are read from the message's source.
+  Of a message read in parts because it is too large, opening it downloads the parts that may hold files (up to 100 MB each, 200 MB in all) and lists what is in them (`manage/packed_parts.rs`).
+  A `partial` row of a smaller message lists winmail.dat itself, and shows the text as it is, until the message is downloaded whole.
   A TNEF stream is read up to 100 MB, 256 files, 16,384 attributes and as many properties of each object, and five attached messages deep.
+  A message's packed files are listed up to 500, and its BinHex files decoded up to 100 MB in all.
 - Opening a `partial` message small enough to keep downloads it whole;
   offline, the text read before is shown. `Store::missing` and
   `download_counts` leave out rows already read as far as the account goes.

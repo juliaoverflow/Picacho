@@ -10,16 +10,42 @@ Some attachments come inside a part in a format that isn't MIME.
 - The files are numbered past the message's leaves (`nested_part(outer, inner)`), as the files of a multilingual message's language are.
   `mime::with_part` and `part_bytes` open the part again to find one by its number, which is how opening, saving, previews, forwarding and drafts get their bytes.
 - Files come first in the entity, so their numbers don't depend on whether a text was asked for.
-- Nothing inside an opened part is opened in turn: a winmail.dat in a winmail.dat stays a file.
-  At most `MAX_FILES` (256) are listed from one part.
-- Such files can't be removed from the message (`is_nested`, checked in `manage/detach.rs`), as the format would have to be written again.
+- Nothing inside an opened part is opened in turn: a winmail.dat in a winmail.dat stays a file, as does a BinHex file.
+- At most `MAX_FILES` (256) are listed from one part, and `MAX_UNPACKED` (500) from all of a message's: a part whose files come past that stays as it came, which changes no other file's number.
 - `attachment_text::message` opens parts the same way, so the files are in the full-text index.
+- Your own drafts keep uuencoded text as you typed it (`ReadAs::typed`).
 
 Signatures and encryption aren't affected: they are checked on the message as it came, and this only reads what that gives.
-A message whose attachments weren't downloaded (`Mail::partial`) lists the part itself until it is downloaded whole.
 
-To add a format, write a module that gives `Option<Packed>` for a part and call it from `inside::open`.
+To add a format, write a module that gives `Option<Packed>` for a part and call it from `inside::unpack`.
 It must give the same files in the same order every time.
+
+## Messages read in parts
+
+A message too large to download whole lists its attachments without their contents (`manage/large.rs`, `manage/api_parts.rs`).
+`manage/packed_parts.rs` downloads those that may hold files (winmail.dat, Mac files) when the message is opened, up to 100 MB each and 200 MB in all, and lists what's in them.
+
+- `inside::read_alone` reads such a part as a message of its own, told by its bytes, and `bytes_alone` gives one of its files.
+- A file found keeps the `section` of the part it's in. Its number is `nested_part(outer, inner)`, with an outer number of its own (`OUTER`).
+  Opening it downloads the part again, unless it's the one last used (`KEPT`: 32 MB at most, let go when the app locks or after two minutes).
+- Files uuencoded in the text have the section `:text` (`TEXT`): they come from the text, read again.
+- A part that can't be opened is tried once per message and session.
+- An AppleDouble header is left out where the file beside it has its name: the services don't all say which parts belong together.
+
+Mail small enough to download whole, of which only the text was read ahead, still lists winmail.dat itself until it's opened.
+
+## Taking a file out
+
+Delete and Detach Attachment (`mime/strip.rs`) take a packed file out of its part (`mime/repack.rs`) and put the note after what's left, in a `multipart/mixed` in the part's place.
+
+- A uuencoded block is cut from the text. The rest stays byte for byte, except that text in base64 or quoted-printable is written again in base64.
+- winmail.dat loses the attributes of that attachment (`tnef::without`). All its other bytes stay: text, formatting, meeting details, other files.
+- The part goes with its last file, unless it holds a text the message doesn't have elsewhere, an Outlook item, or something that couldn't be read.
+- winmail.dat removed as itself leaves a text only it has, as a text part of the message's own.
+- The rewritten part is read back first: the files left must be the others, byte for byte.
+
+A signed entity is unwrapped to what it signed, and encrypted mail refused, as for any attachment.
+Files inside one language of a multilingual message still can't be removed.
 
 ## Files in the text (uuencode)
 
@@ -28,7 +54,12 @@ The rest of the text goes into the entity under the part's own Content-Type, so 
 
 Only a whole block that starts its line is taken: an octal mode of three or four digits, a name, lines of one length (at most 45 bytes) save the last, a line of none, and `end`.
 Spaces lost at the ends of lines are put back, unless the block is a single line that lost several.
-Quoted, indented and cut blocks, and files split over several messages, stay text, as do blocks in HTML.
+Quoted, indented and cut blocks, and files split over several messages, stay text.
+
+In mail that is only HTML, a block counts where it reads as one: in a `<pre>`, or in lines each ended by `<br>`, with nothing in it but text, `<br>` and character references.
+
+A part whose Content-Transfer-Encoding is `uuencode`, `x-uuencode` or `x-uue` (not MIME's, but old mail apps sent it) is decoded where it holds one block and nothing else (`decoded_part`).
+A part made here stands in for it, as for a Mac file (`mac::Forks::stand_in`).
 
 ## winmail.dat (TNEF)
 
@@ -38,7 +69,26 @@ Quoted, indented and cut blocks, and files split over several messages, stay tex
 - An attached message is a whole TNEF stream of its own (§2.1.3.4). It's written as `.eml` by `msg::eml_from_mapi`, as messages from `.msg` and PST files are, five deep at most.
 - 8-bit strings are in the code page of the part's `charset`, else attOemCodepage, else PidTagInternetCodepage, else Windows-1252 (§2.3.3.2).
 - The body (`msg::mapi_texts`: plain, HTML, or compressed RTF, MS-OXRTFCP) is shown only where the message has no text of its own.
+  If text comes after winmail.dat and says something else (a mailing list's footer), that text is shown and winmail.dat listed.
   HTML kept in RTF (MS-OXRTFEX) is read by `attachment_text/rtf.rs`.
-- Checksums aren't compared, since some writers get them wrong (§2.3.3.4).
-- A stream cut short lists what came whole, and winmail.dat with it. One with nothing to show stays an attachment.
-- Meeting details, tasks and contacts in the properties, recipients, and MacBinary attachments aren't read.
+- A file in MacBinary (attAttachRendData's flag, or PidTagAttachEncoding) is given as its data fork (`mime/macbinary.rs`).
+- A file attached by reference (MS-OXCMSG §2.2.2.9) is a link at the end of the message if its address is `http` or `https`, without a user name. Any other path (a server's share, a disk) isn't shown, and winmail.dat is listed. Nothing is fetched.
+- A stream cut short or damaged lists what came whole, and winmail.dat with it. One with nothing to show stays an attachment.
+
+Checksums decide only whether winmail.dat is listed as well:
+
+- An attribute's sum that's wrong counts as damage, unless it's a message class's, which §2.3.3.4 says to ignore, or no sum in the stream is right (the writer doesn't fill them in).
+  In 27 sample streams, most of them real mail, every attribute's sum was right but in one made to break readers.
+- MS-OXRTFCP §2.2.3.2 calls RTF with a wrong CRC corrupt: it's shown only where there's no other text.
+
+Recipients and the sender aren't read for the message itself, whose header says them (§2.1.3.5.2), only for attached messages.
+
+## Outlook's items
+
+`mime/tnef_items.rs` finds Outlook's own items in a stream by their message class, and `manage/importers/outlook_mailed.rs` writes them, with the code that reads PST files (`outlook_items.rs`).
+
+- `ical::from_message` gives a meeting's request, answer, proposal or cancellation as the iTIP message it would have been (MS-OXCICAL §2.1.3.1.1.1), where the message has no calendar part of its own. The invitation card and answers then work as for any other.
+  Who it's from and to comes from the mail's header, the rest from the properties.
+- The UID is PidLidGlobalObjectId's (§2.1.3.1.1.20.26). A request without one can only be looked at, an answer or cancellation isn't read.
+- One occurrence of a series needs PidLidExceptionReplaceTime. Without it nothing is offered, as an answer would be for the whole series. The same goes for series only Outlook 97's properties describe (PidLidTimeZone, MS-OXOCAL §2.2.5.6).
+- An attached appointment or task is an `.ics` file, a contact or distribution list a `.vcf` one. One with files of its own stays an `.eml`, with that file in it, as does an attached meeting request.

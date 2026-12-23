@@ -19,11 +19,13 @@ Where the panel can't show (`signature_in_banner`: phones, which render `reader_
 
 ## Mac files
 
-Files a Mac wrapped are read as the file they hold: `sync/mime/mac.rs` (which of a message's leaves are such, and what stands in for each), `sync/mime/applefile.rs` (AppleSingle and AppleDouble, RFC 1740) and `sync/mime/binhex.rs` (BinHex 4.0, RFC 1741, its header's and data fork's CRCs checked).
+Files a Mac wrapped are read as the file they hold: `sync/mime/mac.rs` (which of a message's leaves are such, and what stands in for each), `sync/mime/applefile.rs` (AppleSingle and AppleDouble, RFC 1740), `sync/mime/macbinary.rs` (MacBinary) and `sync/mime/binhex.rs` (BinHex 4.0, RFC 1741, its header's and data fork's CRCs checked).
+The resource fork's CRC isn't: that fork isn't kept, so a warning about it would be about nothing the reader has.
+BinHex writes repeated bytes in next to nothing, so a message's files are decoded up to `mac::MAX_DECODED` in all, by the sizes their headers give; the index counts them towards what a message may inflate to.
 Leaves keep their numbers.
 `Forks::of` looks at a message's tree, `hides` says a leaf is an AppleDouble's header (not listed), and `stand_in` gives the source of a MIME part made in a leaf's place, holding the data fork under its own name.
 `mime::with_part` reads parts through it, so everything that reads an attachment by its number gets the file; the listing (`read_content`), `strip` and `attachment_text` ask `Forks` themselves.
 An AppleDouble whose data fork's part has a name is left as it is but for its header; a nameless one takes its name from the multipart, the header's Real Name, or the header's own part.
 What can't be decoded, has no data fork, or is past `mac::MAX_DATA` is listed as it came.
 Mail carrying such files (`mac::wrapped`) is downloaded whole rather than its text apart (`text_only_row`), as their names are inside.
-A message too large to keep, whose attachments download one at a time, lists them as they were sent.
+In a message too large to keep, they are opened as winmail.dat is ([Files packed inside a part](packed-files.md)).

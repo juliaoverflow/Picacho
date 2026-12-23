@@ -875,3 +875,24 @@ Fourteen are the sign-in code model's (`local_ai`), whose trained file isn't in 
 `a_patchs_lines_select_and_copy_without_their_numbers` failed in the full run and passes alone, with these changes and without.
 
 Not verified here: mail a real old Mac sent, signed files from other signing software than the above, Check Online clicked in the app (its parts were run against the real servers), a signature by a card or in the LT and LTA forms, macOS, Windows and phones, and the translations read by native speakers.
+
+## Packed files: deleting them, Outlook items, very large mail, and plain text (December 22, 2026)
+
+Tests cover (`sync/mime/repack_tests.rs`, `tnef_items_tests.rs`, `inside_limits_tests.rs`, `packed_parts_tests.rs`, and those of each format):
+a file taken out of winmail.dat with every other byte of it unchanged, its last file with and without a text or meeting left in it, a text only it has kept when winmail.dat itself goes;
+a uuencoded file cut from 8-bit, base64 and signed text; both through a POP3 account's Delete and Detach.
+Meeting requests, answers, proposals and cancellations with the UID and times of MS-OXCICAL §3.3's example, one occurrence, and those that don't say enough; attached contacts with a picture, tasks, appointments and requests; every byte of an item changed.
+Wrong checksums (one, all, the message class's), MS-OXRTFCP §3.1.1's CRC, MacBinary of both versions with any header byte changed, links to the web and to a server, a disk, a script and an address with a user name.
+uuencode in HTML and as a transfer encoding, and HTML that only looks like it.
+A 500 MB message over a loopback IMAP server: winmail.dat, uuencoded text, AppleDouble and BinHex listed as their files, opened, saved and forwarded; a part that can't be opened asked for once.
+
+A review found, and tests now hold, that a message unpacks to 500 files and 100 MB of BinHex at most, also in the index; that a text only winmail.dat has is shown or winmail.dat listed; damage between a stream's attributes; typed drafts; and in OpenPGP, a bad signature after one that can't be read, and names of unsigned files.
+Each failed before its fix.
+
+Read once, not added here: the 27 streams noted above.
+All their files are listed as before, each file was deleted in turn and left the others, and two streams that are appointments give an event.
+
+Plain text in the reader lost its line breaks, runs of spaces and indentation: gpui-base joins and folds them since 0.13 (December 8, after 0.2.0), in 1.0 and 1.1 alike.
+Tests compare what its Markdown parser gives with the text for lists, tables, code, quotes, tabs and headings, draw a message and copy all of it back unchanged, and write and read 40,000 lines.
+
+Not verified here: mail from a current Outlook or Exchange, answers taken by Outlook, and very large mail on JMAP, Proton, Tuta, Gmail, Graph and Exchange accounts, whose parts go through the same code as IMAP's.
