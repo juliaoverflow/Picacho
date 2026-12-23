@@ -48,14 +48,29 @@ fn tokens() -> Vec<String> {
     tokens
 }
 
-fn random(shape: &[usize], dtype: GgmlDType) -> QTensor {
-    let t = Tensor::randn(0f32, 0.5, shape, &Device::Cpu).unwrap();
-    QTensor::quantize(&t, dtype).unwrap()
-}
+/// Weights from a fixed seed: about 1 in 200 models drawn afresh answers the
+/// same whatever the sampling seed.
+struct Weights(Sampler);
 
-fn ones(len: usize) -> QTensor {
-    let t = (Tensor::randn(0f32, 0.05, len, &Device::Cpu).unwrap() + 1.).unwrap();
-    QTensor::quantize(&t, GgmlDType::F32).unwrap()
+impl Weights {
+    fn normal(&mut self, mean: f32, deviation: f32, shape: &[usize]) -> Tensor {
+        let values: Vec<f32> = (0..shape.iter().product())
+            .map(|_| {
+                let radius = (-2. * (1. - self.0.uniform()).ln()).sqrt();
+                let angle = std::f32::consts::TAU * self.0.uniform();
+                mean + deviation * radius * angle.cos()
+            })
+            .collect();
+        Tensor::from_vec(values, shape, &Device::Cpu).unwrap()
+    }
+
+    fn random(&mut self, shape: &[usize], dtype: GgmlDType) -> QTensor {
+        QTensor::quantize(&self.normal(0., 0.5, shape), dtype).unwrap()
+    }
+
+    fn ones(&mut self, len: usize) -> QTensor {
+        QTensor::quantize(&self.normal(1., 0.05, &[len]), GgmlDType::F32).unwrap()
+    }
 }
 
 /// A tiny Qwen3 with random weights (quantized as the published files'
@@ -64,44 +79,54 @@ fn ones(len: usize) -> QTensor {
 fn write_model(path: &Path, architecture: &str) {
     let tokens = tokens();
     let vocab = tokens.len();
+    let mut weights = Weights(Sampler::new(1));
     let mut tensors: Vec<(String, QTensor)> = vec![
         (
             "token_embd.weight".into(),
-            random(&[vocab, HIDDEN], GgmlDType::Q8_0),
+            weights.random(&[vocab, HIDDEN], GgmlDType::Q8_0),
         ),
-        ("output_norm.weight".into(), ones(HIDDEN)),
+        ("output_norm.weight".into(), weights.ones(HIDDEN)),
     ];
     for i in 0..LAYERS {
         let q8 = GgmlDType::Q8_0;
         tensors.extend([
-            (format!("blk.{i}.attn_norm.weight"), ones(HIDDEN)),
-            (format!("blk.{i}.ffn_norm.weight"), ones(HIDDEN)),
-            (format!("blk.{i}.attn_q_norm.weight"), ones(HEAD_DIM)),
-            (format!("blk.{i}.attn_k_norm.weight"), ones(HEAD_DIM)),
+            (format!("blk.{i}.attn_norm.weight"), weights.ones(HIDDEN)),
+            (format!("blk.{i}.ffn_norm.weight"), weights.ones(HIDDEN)),
+            (
+                format!("blk.{i}.attn_q_norm.weight"),
+                weights.ones(HEAD_DIM),
+            ),
+            (
+                format!("blk.{i}.attn_k_norm.weight"),
+                weights.ones(HEAD_DIM),
+            ),
             (
                 format!("blk.{i}.attn_q.weight"),
-                random(&[HEADS * HEAD_DIM, HIDDEN], q8),
+                weights.random(&[HEADS * HEAD_DIM, HIDDEN], q8),
             ),
             (
                 format!("blk.{i}.attn_k.weight"),
-                random(&[KV_HEADS * HEAD_DIM, HIDDEN], q8),
+                weights.random(&[KV_HEADS * HEAD_DIM, HIDDEN], q8),
             ),
             (
                 format!("blk.{i}.attn_v.weight"),
-                random(&[KV_HEADS * HEAD_DIM, HIDDEN], q8),
+                weights.random(&[KV_HEADS * HEAD_DIM, HIDDEN], q8),
             ),
             (
                 format!("blk.{i}.attn_output.weight"),
-                random(&[HIDDEN, HEADS * HEAD_DIM], q8),
+                weights.random(&[HIDDEN, HEADS * HEAD_DIM], q8),
             ),
             (
                 format!("blk.{i}.ffn_gate.weight"),
-                random(&[FFN, HIDDEN], q8),
+                weights.random(&[FFN, HIDDEN], q8),
             ),
-            (format!("blk.{i}.ffn_up.weight"), random(&[FFN, HIDDEN], q8)),
+            (
+                format!("blk.{i}.ffn_up.weight"),
+                weights.random(&[FFN, HIDDEN], q8),
+            ),
             (
                 format!("blk.{i}.ffn_down.weight"),
-                random(&[HIDDEN, FFN], q8),
+                weights.random(&[HIDDEN, FFN], q8),
             ),
         ]);
     }
