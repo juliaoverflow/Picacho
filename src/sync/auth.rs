@@ -1159,6 +1159,40 @@ async fn txt_lookup(checker: &Checker, name: &str, joint: &str) -> anyhow::Resul
         .collect())
 }
 
+/// The CAA records at `name` itself (RFC 8659), as tag and value.
+pub(crate) fn caa(name: &str) -> anyhow::Result<Vec<(String, String)>> {
+    use anyhow::Context as _;
+    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
+    let checker = checker().with_context(|| t!("sync-auth-dns-isnt-available"))?;
+    checker.runtime.block_on(async {
+        tokio::time::timeout(TIMEOUT, async {
+            let found = match checker
+                .authenticator
+                .resolver()
+                .lookup(format!("{name}."), RecordType::CAA)
+                .await
+            {
+                Ok(found) => found,
+                Err(e) if e.is_no_records_found() || e.is_nx_domain() => return Ok(vec![]),
+                Err(e) => anyhow::bail!("{e}"),
+            };
+            Ok(found
+                .answers()
+                .iter()
+                .filter_map(|r| match &r.data {
+                    RData::CAA(c) => Some((
+                        c.tag.clone(),
+                        String::from_utf8_lossy(&c.value).into_owned(),
+                    )),
+                    _ => None,
+                })
+                .collect())
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+    })
+}
+
 pub(crate) fn srv(name: &str) -> anyhow::Result<Vec<(String, u16)>> {
     use anyhow::Context as _;
     use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};

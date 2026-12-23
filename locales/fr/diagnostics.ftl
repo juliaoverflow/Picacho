@@ -200,3 +200,9 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = Le serveur DNS indique : { $reason } (code { $code })
 diagnostics-dns-says-more = Le serveur DNS indique : { $reason } (code { $code }), « { $text } »
+
+diagnostics-health-caa-none = Aucun enregistrement CAA « issuemail » : toute autorité peut émettre des certificats S/MIME pour ses adresses
+
+diagnostics-health-caa-issuers = Seul { $issuers } peut émettre des certificats S/MIME pour ses adresses, selon { $at }
+
+diagnostics-health-caa-nobody = Aucune autorité ne peut émettre de certificats S/MIME pour ses adresses, selon { $at }

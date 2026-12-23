@@ -200,3 +200,10 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = يقول خادم DNS: { $reason } (الرمز { $code })
 diagnostics-dns-says-more = يقول خادم DNS: { $reason } (الرمز { $code })، «{ $text }»
+
+diagnostics-health-caa-none = لا يوجد سجل CAA من نوع «issuemail»: يمكن لأي مرجع إصدار شهادات S/MIME لعناوينه
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = وفقًا لـ { $at }، لا يمكن إلا لـ { $issuers } إصدار شهادات S/MIME لعناوينه
+
+diagnostics-health-caa-nobody = وفقًا لـ { $at }، لا يمكن لأي مرجع إصدار شهادات S/MIME لعناوينه

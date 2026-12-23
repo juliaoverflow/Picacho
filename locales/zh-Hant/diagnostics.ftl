@@ -200,3 +200,10 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = DNS 伺服器的說明：{ $reason }（代碼 { $code }）
 diagnostics-dns-says-more = DNS 伺服器的說明：{ $reason }（代碼 { $code }），「{ $text }」
+
+diagnostics-health-caa-none = 沒有 CAA「issuemail」記錄：任何憑證機構都可以為其地址簽發 S/MIME 憑證
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = 根據 { $at }，只有 { $issuers } 可以為其地址簽發 S/MIME 憑證
+
+diagnostics-health-caa-nobody = 根據 { $at }，任何憑證機構都不能為其地址簽發 S/MIME 憑證

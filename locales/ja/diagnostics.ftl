@@ -199,3 +199,10 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = DNS サーバーの説明: { $reason }（コード { $code }）
 diagnostics-dns-says-more = DNS サーバーの説明: { $reason }（コード { $code }）「{ $text }」
+
+diagnostics-health-caa-none = CAA の「issuemail」レコードがありません。どの認証局もこのドメインのアドレスに S/MIME 証明書を発行できます
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = { $at } の指定により、このドメインのアドレスに S/MIME 証明書を発行できるのは { $issuers } だけです
+
+diagnostics-health-caa-nobody = { $at } の指定により、どの認証局もこのドメインのアドレスに S/MIME 証明書を発行できません

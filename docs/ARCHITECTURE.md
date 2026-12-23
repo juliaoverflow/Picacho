@@ -70,6 +70,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   iCloud Hide My Email has no API for other apps (only Apple's own, behind an Apple ID session), so it isn't offered.
 - Reports that arrive as mail are read by `sync/dsn.rs` (delivery, RFC 3464), `sync/tls_rpt.rs` (TLS-RPT, RFC 8460), `sync/dmarc_report.rs` (DMARC aggregate, RFC 9990, and RFC 7489's) and `sync/arf.rs` (feedback reports, ARF, RFC 5965 with RFC 6430, RFC 6591, RFC 6692 and RFC 9991), once per message in `Backend::reports` (`manage/message_reports.rs`), and drawn above the text by `display/report_cards.rs`.
 - Unobtrusive signatures (draft-ietf-mailmaint-unobtrusive-signatures, reading only): `manage/unobtrusive.rs` finds them, `openpgp::open` and `smime::open_checked` check them; one that fails is never mentioned.
+- Who may issue S/MIME certificates for a domain's addresses (CAA `issuemail`, RFC 9495): `sync/caa.rs`, for domain health.
 - A domain's own configuration for mail apps (PACC): `sync/pacc.rs`, the first of `discover.rs`'s sources.
 - Whether a DKIM signature asked for reports of its failure, and a domain's reporting record (RFC 6651): `sync/dkim_reports.rs`, for the report card and domain health.
 - Server filters that look in an address book (`sync/sieve_lists.rs`, RFC 6134), notify by mail (`sync/sieve_notify.rs`, RFC 5436), send mail on without failure notices (`sync/sieve_delivery.rs`, RFC 6009) or snooze mail (`sync/sieve_snooze.rs`), beside `sync/sieve.rs` (writing) and `sync/sieve_parse.rs` (reading, and checking a script written by hand).

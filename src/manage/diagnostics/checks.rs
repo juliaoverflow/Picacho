@@ -230,6 +230,9 @@ pub struct DomainCheck {
     /// `None`: it publishes no BIMI record.
     pub bimi: Result<Option<BimiCheck>, String>,
     pub wkd: Result<WkdCheck, String>,
+    /// Which authorities may issue S/MIME certificates for its addresses
+    /// (RFC 9495); `None`: any.
+    pub mail_issuers: Result<Option<crate::sync::caa::MailIssuers>, String>,
     /// What DNS blocklists say of its servers and itself.
     pub blocklists: Result<crate::sync::dnsbl::Report, String>,
 }
@@ -477,10 +480,11 @@ pub fn check_domain(
             let _route = route.enter();
             check_blocklists(domain, outgoing)
         });
-        // DMARC and WKD here, meanwhile.
+        // DMARC, WKD and CAA here, meanwhile.
         let dmarc = domain_audit::dmarc(domain).map_err(error);
         let wkd = check_wkd(email);
-        let extras = bimi.join().ok().map(|bimi| (dmarc, bimi, wkd));
+        let caa = crate::sync::caa::mail_issuers(domain).map_err(error);
+        let extras = bimi.join().ok().map(|bimi| (dmarc, bimi, wkd, caa));
         (
             delivery.join().ok(),
             senders.join().ok(),
@@ -494,8 +498,8 @@ pub fn check_domain(
     let dns = delivery_reasons(domain, &mx, &mx_dane);
     let (spf, dkim, dkim_reports) =
         senders.unwrap_or_else(|| (Err(failed()), Err(failed()), Err(failed())));
-    let (dmarc, bimi, wkd) =
-        extras.unwrap_or_else(|| (Err(failed()), Err(failed()), Err(failed())));
+    let (dmarc, bimi, wkd, mail_issuers) =
+        extras.unwrap_or_else(|| (Err(failed()), Err(failed()), Err(failed()), Err(failed())));
     DomainCheck {
         domain: domain.to_owned(),
         email: email.trim().to_owned(),
@@ -515,6 +519,7 @@ pub fn check_domain(
         dmarc,
         bimi,
         wkd,
+        mail_issuers,
         blocklists: blocklists.unwrap_or_else(|| Err(failed())),
     }
 }
@@ -693,7 +698,8 @@ pub struct HealthRow {
 const MOST_NAMED: usize = 8;
 
 /// `d` as rows of the domain health table: MX, SPF, DKIM, DMARC,
-/// MTA-STS, TLS-RPT, DANE, DNSBL, BIMI and WKD, each graded and worded.
+/// MTA-STS, TLS-RPT, DANE, DNSBL, BIMI, WKD and CAA, each graded and
+/// worded.
 pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
     let row = |name, grade, details| HealthRow {
         name,
@@ -1087,6 +1093,35 @@ pub fn health(d: &DomainCheck) -> Vec<HealthRow> {
         }
         Err(e) => unknown("WKD", e),
     });
+    // CAA, for S/MIME certificates (RFC 9495). Optional.
+    rows.push(match &d.mail_issuers {
+        Ok(None) => row(
+            "CAA",
+            Grade::Absent,
+            vec![t!("diagnostics-health-caa-none").to_owned()],
+        ),
+        Ok(Some(found)) if found.issuers.is_empty() => row(
+            "CAA",
+            Grade::Good,
+            vec![t!("diagnostics-health-caa-nobody", at = found.at.as_str())],
+        ),
+        Ok(Some(found)) => row(
+            "CAA",
+            Grade::Good,
+            vec![t!(
+                "diagnostics-health-caa-issuers",
+                issuers = found
+                    .issuers
+                    .iter()
+                    .take(MOST_NAMED)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                at = found.at.as_str()
+            )],
+        ),
+        Err(e) => unknown("CAA", e),
+    });
     rows
 }
 
@@ -1172,6 +1207,7 @@ pub fn sample_domain_check() -> DomainCheck {
             method: None,
             key: None,
         }),
+        mail_issuers: Ok(None),
         blocklists: Ok(crate::sync::dnsbl::Report {
             subjects: vec![
                 crate::sync::dnsbl::Subject::Address(
@@ -1198,7 +1234,8 @@ mod tests {
         assert_eq!(
             rows.iter().map(|r| r.name).collect::<Vec<_>>(),
             [
-                "MX", "SPF", "DKIM", "DMARC", "MTA-STS", "TLS-RPT", "DANE", "DNSBL", "BIMI", "WKD"
+                "MX", "SPF", "DKIM", "DMARC", "MTA-STS", "TLS-RPT", "DANE", "DNSBL", "BIMI", "WKD",
+                "CAA"
             ]
         );
         assert_eq!(grade("MX"), Some(Grade::Good));
@@ -1213,6 +1250,7 @@ mod tests {
         // A logo needs DMARC enforced.
         assert_eq!(grade("BIMI"), Some(Grade::Bad));
         assert_eq!(grade("WKD"), Some(Grade::Absent));
+        assert_eq!(grade("CAA"), Some(Grade::Absent));
         let dmarc = rows.iter().find(|r| r.name == "DMARC").unwrap();
         assert!(dmarc.details.iter().any(|d| d.contains("hasn't agreed")));
         // RFC 6651: where DKIM failures are reported, beside the keys.

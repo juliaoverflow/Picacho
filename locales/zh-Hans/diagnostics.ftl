@@ -200,3 +200,10 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = DNS 服务器的说明：{ $reason }（代码 { $code }）
 diagnostics-dns-says-more = DNS 服务器的说明：{ $reason }（代码 { $code }），“{ $text }”
+
+diagnostics-health-caa-none = 没有 CAA “issuemail” 记录：任何证书颁发机构都可以为其地址颁发 S/MIME 证书
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = 根据 { $at }，只有 { $issuers } 可以为其地址颁发 S/MIME 证书
+
+diagnostics-health-caa-nobody = 根据 { $at }，任何证书颁发机构都不能为其地址颁发 S/MIME 证书

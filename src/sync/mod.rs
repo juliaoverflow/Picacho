@@ -117,6 +117,7 @@ pub(crate) fn shared_runtime() -> Option<&'static tokio::runtime::Runtime> {
 #[cfg_attr(target_family = "wasm", path = "../web/stubs/bimi.rs")]
 pub(crate) mod bimi;
 pub(crate) mod booking;
+pub(crate) mod caa;
 pub mod caldav;
 pub mod carddav;
 /// USB smart card readers (CCID), for security keys plugged into a phone.

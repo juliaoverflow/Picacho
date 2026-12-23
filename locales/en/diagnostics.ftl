@@ -248,3 +248,10 @@ diagnostics-dns-reason =
 diagnostics-dns-says = The DNS server says: { $reason } (code { $code })
 # $reason: diagnostics-dns-reason. $text: the server's own words.
 diagnostics-dns-says-more = The DNS server says: { $reason } (code { $code }), “{ $text }”
+
+diagnostics-health-caa-none = No CAA “issuemail” record: any authority may issue S/MIME certificates for its addresses
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = Only { $issuers } may issue S/MIME certificates for its addresses, as { $at } says
+
+diagnostics-health-caa-nobody = No authority may issue S/MIME certificates for its addresses, as { $at } says

@@ -199,3 +199,10 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = DNS-сервер сообщает: { $reason } (код { $code })
 diagnostics-dns-says-more = DNS-сервер сообщает: { $reason } (код { $code }), «{ $text }»
+
+diagnostics-health-caa-none = Нет записи CAA «issuemail»: любой центр сертификации может выпускать сертификаты S/MIME для адресов домена
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = Согласно { $at }, сертификаты S/MIME для адресов домена может выпускать только { $issuers }
+
+diagnostics-health-caa-nobody = Согласно { $at }, ни один центр сертификации не может выпускать сертификаты S/MIME для адресов домена

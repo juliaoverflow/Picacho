@@ -198,3 +198,10 @@ diagnostics-dns-reason =
     }
 diagnostics-dns-says = שרת ה-DNS מדווח: { $reason } (קוד { $code })
 diagnostics-dns-says-more = שרת ה-DNS מדווח: { $reason } (קוד { $code }), „{ $text }”
+
+diagnostics-health-caa-none = אין רשומת CAA מסוג „issuemail“: כל רשות יכולה להנפיק אישורי S/MIME לכתובות שלו
+
+# $issuers: certificate authorities, by domain; $at: the domain whose record it is
+diagnostics-health-caa-issuers = לפי { $at }, רק { $issuers } יכולה להנפיק אישורי S/MIME לכתובות שלו
+
+diagnostics-health-caa-nobody = לפי { $at }, אף רשות אינה יכולה להנפיק אישורי S/MIME לכתובות שלו

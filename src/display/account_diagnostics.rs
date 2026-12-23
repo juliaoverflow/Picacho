@@ -1113,10 +1113,12 @@ impl MailApp {
             });
         }
         // Who may send as it, blocklists, its logo and its key directory.
-        for row in checks::health(d)
-            .into_iter()
-            .filter(|r| matches!(r.name, "SPF" | "DKIM" | "DMARC" | "DNSBL" | "BIMI" | "WKD"))
-        {
+        for row in checks::health(d).into_iter().filter(|r| {
+            matches!(
+                r.name,
+                "SPF" | "DKIM" | "DMARC" | "DNSBL" | "BIMI" | "WKD" | "CAA"
+            )
+        }) {
             out = out.child(
                 self.diag_pair(row.name, row.details.join(" · "))
                     .text_color(rgb(self.grade_tone(row.grade))),
