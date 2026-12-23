@@ -1906,10 +1906,14 @@ impl Backend {
     /// After a key rotation (a newer version granted), reseals the content
     /// keys of messages sealed to older versions, or to folder keys made
     /// under them (whose records only an old key opens), to what their
-    /// mailbox's content is sealed to now, a few pages each time; once every
-    /// mailbox (and the calendars and contacts, where this sign-in reaches
-    /// them) holds nothing sealed so, tells Pinal Accounts it can retire the
-    /// old versions, and forgets their keys.
+    /// mailbox's content is sealed to now, a few pages each time; once a
+    /// pass over every mailbox (and the calendars and contacts, where this
+    /// sign-in reaches them) finds nothing sealed so, has Pinal Accounts
+    /// retire the old versions, and forgets their keys.
+    ///
+    /// Retiring deletes the keys for good, so the pass that resealed isn't
+    /// taken as proof: mail moved meanwhile may have kept its old key in a
+    /// mailbox already done.
     fn reseal_za(&self, a: &Account, s: &ZaSession) -> Result<()> {
         let za = a.zero_access.clone().unwrap_or_default();
         let old: Vec<u64> = s
@@ -1917,7 +1921,10 @@ impl Backend {
             .versions()
             .filter(|v| *v < s.version && !za.retired.contains(v))
             .collect();
-        if old.is_empty() {
+        // The server caches the version it seals to for a minute: until it
+        // says the new one, mail still arrives sealed to the old.
+        let behind = s.keys.get().1.is_some_and(|v| v < s.version);
+        if old.is_empty() || behind {
             return Ok(());
         }
         // Which folder keys were made under which service key.
@@ -1929,12 +1936,20 @@ impl Backend {
             done: Vec<String>,
             before: i64,
             dav: bool,
+            #[serde(default)]
+            resealed: bool,
+            /// When a pass found nothing left, seconds since the epoch.
+            #[serde(default)]
+            clean: i64,
         }
+        let now = chrono::Utc::now().timestamp();
         let mut progress: Progress = self
             .store
             .preference(&key)
             .and_then(|p| serde_json::from_str(&p).ok())
             .filter(|p: &Progress| p.version == s.version)
+            // Pinal Accounts refused for long: look again before asking.
+            .filter(|p| p.clean == 0 || now - p.clean < 3600)
             .unwrap_or_else(|| Progress {
                 version: s.version,
                 ..Default::default()
@@ -1974,6 +1989,7 @@ impl Backend {
                         &public,
                     )?;
                     s.api.rekey(&l.id, &to, &resealed)?;
+                    progress.resealed = true;
                     if let Some(mut row) = self.store.za_row(&row_id(a, &l.id))? {
                         row.fv = to.version();
                         row.folder = to.folder().unwrap_or_default().to_owned();
@@ -1992,7 +2008,10 @@ impl Backend {
         // Calendars and contacts are sealed to the same keys.
         if !progress.dav {
             match self.reseal_za_dav(s) {
-                Ok(()) => progress.dav = true,
+                Ok(resealed) => {
+                    progress.dav = true;
+                    progress.resealed |= resealed;
+                }
                 Err(e) => {
                     // Without calendar and contacts access, nothing old can
                     // be said to be gone: the old keys stay.
@@ -2002,11 +2021,21 @@ impl Backend {
                 }
             }
         }
-        let origin = self.za_accounts();
-        let secret = self.credentials(a)?;
-        for v in &old {
-            crate::sync::za::grant::retire(&origin, &secret.access_token, *v)?;
+        if progress.resealed {
+            progress = Progress {
+                version: s.version,
+                ..Default::default()
+            };
+        } else if progress.clean == 0 {
+            progress.clean = now;
         }
+        self.store
+            .set_preference(&key, &serde_json::to_string(&progress)?)?;
+        if progress.clean == 0 {
+            return Ok(());
+        }
+        let secret = self.credentials(a)?;
+        crate::sync::za::grant::retire(&self.za_accounts(), &secret.access_token, s.version)?;
         // The retired keys are forgotten here too (tests keep theirs: the
         // keychain is the system's).
         let mut kept = KeyRing::from_json(&secret.za_keys)?;
@@ -2027,8 +2056,9 @@ impl Backend {
 
     /// Reseals every calendar object and card sealed to an older key (or a
     /// folder key made under one) to what its collection's objects are
-    /// sealed to now.
-    fn reseal_za_dav(&self, s: &ZaSession) -> Result<()> {
+    /// sealed to now. Whether there were any.
+    fn reseal_za_dav(&self, s: &ZaSession) -> Result<bool> {
+        let mut resealed = false;
         let (number, collections) = s.api.collections()?;
         for c in collections {
             let extension = if c.kind == "calendar" { ".ics" } else { ".vcf" };
@@ -2063,6 +2093,7 @@ impl Backend {
                         &comp,
                         Some(&o.etag),
                     )?;
+                    resealed = true;
                 }
                 match page.after {
                     Some(next) => after = Some(next),
@@ -2070,7 +2101,7 @@ impl Backend {
                 }
             }
         }
-        Ok(())
+        Ok(resealed)
     }
 }
 

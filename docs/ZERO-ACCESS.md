@@ -324,8 +324,12 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
   opens) to their mailbox's key now (`POST …/messages/{id}/key`), and such
   calendar objects and cards (opened and sealed again to their collection's
   key); new folder keys are made under the new version meanwhile. Once all
-  are, Picacho calls
-  `POST /api/keys/services/mail/retire` with `{version}` and forgets the key.
+  are, and a whole pass after that finds nothing left, Picacho calls
+  `POST /api/keys/services/mail/retire` with `{below}` (the version to keep)
+  and its access token, and forgets the older keys. Pinal Accounts takes it
+  from an app listed as holding the mail keys whose token has the mail,
+  calendar and contacts scopes (its `server/key-app.js`).
+  Nothing is resealed until the server says it seals to the new version.
   Without calendar and contacts access, nothing is retired.
 - **Mode and rotation, at each check**: `GET /v1/mail/za/mailboxes` also
   answers Mail's `mode` and current key `version` (Pinal Accounts', cached a

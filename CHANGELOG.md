@@ -3196,6 +3196,10 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Pinal Mail's old keys are retired after a rotation.** Picacho asked Pinal
+  Accounts in a way it didn't accept, so old keys stayed for good. Now they
+  go once everything is sealed to the new ones, which Picacho looks through
+  a second time to be sure of.
 - **Signing in to zero-access Pinal Mail works.** Picacho refused the keys
   Pinal Accounts gave it, and showed another confirmation code than Pinal's
   page. An account without zero-access storage now says so in its settings,

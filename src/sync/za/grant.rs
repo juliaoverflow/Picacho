@@ -365,13 +365,14 @@ pub fn fetch(
     Ok(None)
 }
 
-/// Tells Pinal Accounts that nothing is sealed to mail key `version` any
-/// more (everything resealed to newer ones), so it can retire it.
-pub fn retire(origin: &str, token: &str, version: u64) -> Result<()> {
+/// Has Pinal Accounts delete the mail keys older than `below`: nothing is
+/// sealed to them any more. It takes this from an app holding the mail keys
+/// whose token also reaches calendars and contacts, sealed to them too.
+pub fn retire(origin: &str, token: &str, below: u64) -> Result<()> {
     let response = client(origin)?
         .post(format!("{origin}/api/keys/services/{MAIL}/retire"))
         .bearer_auth(token)
-        .json(&serde_json::json!({ "version": version }))
+        .json(&serde_json::json!({ "below": below }))
         .send()
         .with_context(|| t!("zero-access-couldnt-reach-pinal-accounts"))?;
     let status = response.status();

@@ -73,7 +73,7 @@ pub(super) struct Fake {
     /// (mailbox, uid, modseq)
     expunged: Vec<(i64, i64, i64)>,
     sent: Vec<(String, Vec<String>, Vec<u8>)>,
-    /// Key versions Pinal Accounts was told to retire.
+    /// What Pinal Accounts was asked to retire the mail keys below.
     retired: Vec<u64>,
     /// Mail's mode and current key version, as Pinal Accounts says.
     mode: String,
@@ -618,8 +618,8 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
         }
         // Pinal Accounts, at the same address in tests.
         ("POST", ["api", "keys", "services", "mail", "retire"]) => {
-            f.retired.push(r.json()["version"].as_u64().unwrap());
-            answer(200, json!({}))
+            f.retired.push(r.json()["below"].as_u64().unwrap());
+            answer(200, json!({"ok": true}))
         }
         _ => answer(
             404,
@@ -902,14 +902,29 @@ fn mail_sealed_to_a_key_not_granted_asks_to_sign_in_again_and_old_keys_are_resea
     let mut a = a;
     a.zero_access.as_mut().unwrap().version = 2;
     b.store.save_account(&a)?;
+    // The server still seals to the old key: nothing to do yet.
     let inbox = b.sync(&a, Folder::Inbox, 50)?;
     assert_eq!(inbox.len(), 2);
-    assert_eq!(fake.lock().unwrap().message(old).unwrap().fv, 2);
-    // A few pages each check: by the next, nothing is sealed to the old
-    // key any more, and it's retired.
-    assert!(fake.lock().unwrap().retired.is_empty());
+    assert_eq!(fake.lock().unwrap().message(old).unwrap().fv, 1);
+    fake.lock().unwrap().version = 2;
+    // A few pages each check.
     b.sync(&a, Folder::Inbox, 50)?;
-    assert_eq!(fake.lock().unwrap().retired, [1]);
+    assert_eq!(fake.lock().unwrap().message(old).unwrap().fv, 2);
+    // Moved here by an app without the new key, in a mailbox already done:
+    // the pass that resealed isn't the last, so it's found.
+    let late = fake
+        .lock()
+        .unwrap()
+        .deliver("INBOX", &mail("Late", "Still under key 1."), 1);
+    for _ in 0..8 {
+        if !fake.lock().unwrap().retired.is_empty() {
+            break;
+        }
+        b.sync(&a, Folder::Inbox, 50)?;
+    }
+    assert_eq!(fake.lock().unwrap().message(late).unwrap().fv, 2);
+    // Pinal Accounts takes the oldest version to keep.
+    assert_eq!(fake.lock().unwrap().retired, [2]);
     assert_eq!(saved(&b, &a).zero_access.unwrap().retired, [1]);
     // And it still opens with the new key alone.
     let mut new_only = KeyRing::default();
@@ -1715,7 +1730,7 @@ fn a_rotation_reseals_what_folder_keys_made_under_the_old_key_hold() -> Result<(
     let mut a = a;
     a.zero_access.as_mut().unwrap().version = 2;
     b.store.save_account(&a)?;
-    for _ in 0..4 {
+    for _ in 0..8 {
         // As saved after each check (what it retired), as the window passes it.
         b.sync(&saved(&b, &a), Folder::Inbox, 50)?;
     }
@@ -1731,7 +1746,7 @@ fn a_rotation_reseals_what_folder_keys_made_under_the_old_key_hold() -> Result<(
     );
     assert_eq!((m.folder.clone(), m.fv), (folder.clone(), fv));
     // Nothing needs key 1 any more: retired, and the message opens without it.
-    assert_eq!(f.retired, [1]);
+    assert_eq!(f.retired, [2]);
     let mut only2 = KeyRing::default();
     only2.insert(2, zeroize::Zeroizing::new(*ring.private(2)?));
     let fk = folder_private(&f, &only2, folder.as_deref().unwrap(), fv);
