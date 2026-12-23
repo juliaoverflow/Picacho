@@ -58,16 +58,33 @@ pub fn checked_url(url: &str) -> Result<url::Url> {
     Ok(parsed)
 }
 
-/// Reads `reader` to its end, refusing more than `limit` bytes.
-fn bounded(reader: impl std::io::Read, limit: u64) -> Result<Vec<u8>> {
-    use std::io::Read as _;
+/// Reads `reader` to its end, refusing more than `limit` bytes or one that
+/// isn't done by `until`: a timeout of its own is for each read, and a
+/// server can send a byte at a time.
+fn bounded(
+    mut reader: impl std::io::Read,
+    limit: u64,
+    until: std::time::Instant,
+) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= limit,
-        t!("manage-smime-revocation-the-revocation-servers-answer-is-too")
-    );
-    Ok(bytes)
+    let mut part = [0; 16 << 10];
+    loop {
+        let read = match reader.read(&mut part) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            read => read?,
+        };
+        if read == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&part[..read]);
+        ensure!(
+            bytes.len() as u64 <= limit,
+            t!("manage-smime-revocation-the-revocation-servers-answer-is-too")
+        );
+        if std::time::Instant::now() >= until {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into());
+        }
+    }
 }
 
 /// The fetcher the app uses: reqwest with short timeouts, only to servers
@@ -75,6 +92,8 @@ fn bounded(reader: impl std::io::Read, limit: u64) -> Result<Vec<u8>> {
 /// stay on http: or https: and off local networks.
 pub struct HttpFetcher {
     client: reqwest::blocking::Client,
+    /// How long one answer may take, all of it.
+    time: std::time::Duration,
 }
 
 impl HttpFetcher {
@@ -87,9 +106,10 @@ impl HttpFetcher {
         Self::with_timeout(60)
     }
     fn with_timeout(seconds: u64) -> Result<Self> {
+        let time = std::time::Duration::from_secs(seconds);
         let client = crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .timeout(std::time::Duration::from_secs(seconds))
+            .timeout(time)
             .connect_timeout(std::time::Duration::from_secs(5))
             .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
@@ -101,22 +121,24 @@ impl HttpFetcher {
                 }
             }))
             .build()?;
-        Ok(Self { client })
+        Ok(Self { client, time })
     }
     /// `get`, for an answer of up to `limit` bytes.
     pub fn get_up_to(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
+        let until = std::time::Instant::now() + self.time;
         let response = self
             .client
             .get(checked_url(url)?)
             .send()
             .with_context(|| t!("manage-smime-revocation-couldnt-fetch", url = url))?;
-        self.body(url, response, limit)
+        self.body(url, response, limit, until)
     }
     fn body(
         &self,
         url: &str,
         response: reqwest::blocking::Response,
         limit: u64,
+        until: std::time::Instant,
     ) -> Result<Vec<u8>> {
         let status = response.status();
         ensure!(
@@ -132,7 +154,7 @@ impl HttpFetcher {
                 "manage-smime-revocation-the-revocation-servers-answer-is-too"
             ));
         }
-        bounded(response, limit)
+        bounded(response, limit, until)
     }
 }
 
@@ -142,6 +164,7 @@ impl RevocationFetcher for HttpFetcher {
     }
     fn post_ocsp(&self, url: &str, der: &[u8]) -> Result<Vec<u8>> {
         let at = checked_url(url)?;
+        let until = std::time::Instant::now() + self.time;
         let response = self
             .client
             .post(at)
@@ -150,7 +173,7 @@ impl RevocationFetcher for HttpFetcher {
             .body(der.to_vec())
             .send()
             .with_context(|| t!("manage-smime-revocation-couldnt-ask", url = url))?;
-        self.body(url, response, MAX_RESPONSE)
+        self.body(url, response, MAX_RESPONSE, until)
     }
 }
 
@@ -1107,13 +1130,32 @@ mod tests {
 
     #[test]
     fn revocation_answers_are_read_up_to_the_cap() {
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let at_cap = vec![0u8; MAX_RESPONSE as usize];
         assert_eq!(
-            bounded(&at_cap[..], MAX_RESPONSE).unwrap().len(),
+            bounded(&at_cap[..], MAX_RESPONSE, later).unwrap().len(),
             at_cap.len()
         );
         let over = vec![0u8; MAX_RESPONSE as usize + 1];
-        assert!(bounded(&over[..], MAX_RESPONSE).is_err());
+        assert!(bounded(&over[..], MAX_RESPONSE, later).is_err());
+    }
+
+    /// A server that never stops, and never waits long enough for a read
+    /// to time out.
+    #[test]
+    fn an_answer_sent_a_byte_at_a_time_ends() {
+        struct Drip;
+        impl std::io::Read for Drip {
+            fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                into[0] = 0;
+                Ok(1)
+            }
+        }
+        let started = std::time::Instant::now();
+        let until = started + std::time::Duration::from_millis(100);
+        assert!(bounded(Drip, 10_000, until).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     /// The real fetcher against a server on this computer (allowed in
