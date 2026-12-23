@@ -243,6 +243,19 @@ fn inline_pgp_attachments_are_encrypted_each_and_opened_when_read() {
     assert_eq!(verdict.uncovered, ["invoice.pdf"]);
     let (line, good) = verdict.signature_line().unwrap();
     assert!(!good && line.contains("invoice.pdf"), "{line}");
+    // One packed in another is named as it's listed.
+    let hqx = crate::sync::mime::mac::tests::hqx_file(b"invoice.pdf", b"PDF ", b"%PDF-evil");
+    let winmail = crate::sync::mime::tnef::tests::Tnef::new(1252)
+        .plain_file(b"a.pdf", b"%PDF-evil")
+        .plain_file(b"b.pdf", b"%PDF-evil")
+        .build();
+    for (name, bytes, listed) in [
+        ("old.hqx", hqx, vec!["invoice.pdf"]),
+        ("winmail.dat", winmail, vec!["a.pdf", "b.pdf"]),
+    ] {
+        let (_, verdict) = open(&with_file(&sent, name, &bytes), &p.bos).unwrap();
+        assert_eq!(verdict.uncovered, listed);
+    }
     assert!(attached(&readable).iter().any(|(n, _)| n == "invoice.pdf"));
 }
 

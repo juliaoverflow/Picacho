@@ -82,6 +82,7 @@ pub fn set_locked(locked: bool) {
     if locked {
         // What an import kept of an archive (contacts, calendars) goes.
         crate::manage::backend::importers::forget_kept_archives(false);
+        crate::manage::backend::packed_parts::forget(false);
     }
 }
 

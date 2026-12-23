@@ -759,119 +759,8 @@ pub(super) fn app_bindings(cx: &App) -> Vec<KeyBinding> {
     app_bindings_from(&shortcuts::file_path(), cx).0
 }
 
-pub(super) fn plain_markdown(text: &str) -> String {
-    let mut result = String::with_capacity(text.len() + 100);
-    // GPUI Component 0.5's native renderer drops markdown hard breaks and
-    // paragraph margins in fit-content mode. Keep literal soft line breaks,
-    // with a non-breaking space on empty lines to preserve plain email spacing.
-    let text = text.replace("\r\n", "\n").replace("\n\n", "\n\u{00a0}\n");
-    let escape = |out: &mut String, words: &str| {
-        for ch in words.chars() {
-            if "\\`*_{}[]<>()#+-.!|>".contains(ch) {
-                out.push('\\');
-            }
-            out.push(ch);
-        }
-    };
-    // Links go out as autolinks in angle brackets, which Markdown takes
-    // literally: escaped, a bare link would keep the backslashes in its
-    // address (GFM's literal autolinks don't read escapes).
-    let mut rest = text.as_str();
-    while let Some((start, end)) = plain_link(rest) {
-        escape(&mut result, &rest[..start]);
-        let link = &rest[start..end];
-        if link.starts_with("www.") {
-            result.push('[');
-            escape(&mut result, link);
-            result.push_str("](<http://");
-            result.push_str(link);
-            result.push_str(">)");
-        } else {
-            result.push('<');
-            result.push_str(link);
-            result.push('>');
-        }
-        rest = &rest[end..];
-    }
-    escape(&mut result, rest);
-    result
-}
-
-/// The first link in plain text, as byte offsets: from a scheme
-/// (`https://`, `mailto:`…) or `www.` at the start of a word, to the next
-/// space, without the punctuation that ends a sentence or an unmatched
-/// closing bracket.
-pub(super) fn plain_link(text: &str) -> Option<(usize, usize)> {
-    const STARTS: [&str; 6] = [
-        "https://", "http://", "ftp://", "mailto:", "www.", "ftps://",
-    ];
-    // ASCII lowercasing keeps byte offsets.
-    let lower = text.to_ascii_lowercase();
-    let mut from = 0;
-    while from < text.len() {
-        let (offset, prefix) = STARTS
-            .iter()
-            .filter_map(|p| lower[from..].find(p).map(|i| (from + i, *p)))
-            .min_by_key(|(i, _)| *i)?;
-        let after_word = text[..offset].chars().next_back().is_none_or(|c| {
-            !c.is_alphanumeric() && !matches!(c, '@' | '.' | '/' | ':' | '-' | '_')
-        });
-        let tail = &text[offset..];
-        let mut end = tail
-            .find(|c: char| {
-                c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`')
-            })
-            .unwrap_or(tail.len());
-        // Trailing punctuation, and closing brackets the link didn't open.
-        loop {
-            let link = &tail[..end];
-            let Some(last) = link.chars().next_back() else {
-                break;
-            };
-            let unmatched = |open: char, close: char| {
-                last == close && link.matches(close).count() > link.matches(open).count()
-            };
-            if matches!(
-                last,
-                '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | '~'
-            ) || unmatched('(', ')')
-                || unmatched('[', ']')
-                || unmatched('{', '}')
-            {
-                end -= last.len_utf8();
-            } else {
-                break;
-            }
-        }
-        // A scheme or `www.` alone isn't a link.
-        if after_word && end > prefix.len() && !tail[prefix.len()..end].starts_with(['.', '/']) {
-            return Some((offset, offset + end));
-        }
-        from = offset + prefix.len();
-    }
-    None
-}
-
-#[cfg(test)]
-mod plain_markdown_tests {
-    use super::plain_markdown;
-
-    #[test]
-    fn links_keep_their_addresses() {
-        assert_eq!(
-            plain_markdown(
-                "Read it at:\nhttps://addons.mozilla.org/addon/roseal/reviews/2797911/\n"
-            ),
-            "Read it at:\n<https://addons.mozilla.org/addon/roseal/reviews/2797911/>\n"
-        );
-        assert_eq!(
-            plain_markdown("See (https://x.org/a_(b)), then www.y.com."),
-            "See \\(<https://x.org/a_(b)>\\), then [www\\.y\\.com](<http://www.y.com>)\\."
-        );
-        assert_eq!(plain_markdown("a.b_c"), "a\\.b\\_c");
-        assert_eq!(plain_markdown("not https:// alone"), "not https:// alone");
-    }
-}
+mod plain_text;
+pub(in crate::display) use plain_text::*;
 
 /// The open message's details, read from its original source.
 pub(super) struct MessageInfo {
@@ -961,21 +850,6 @@ pub(super) fn safe_file_name(name: &str) -> String {
     crate::manage::backend::opened::safe_file_name(name)
 }
 
-#[cfg(test)]
-mod save_name_tests {
-    use super::safe_file_name;
-    #[test]
-    fn attachment_names_are_made_safe() {
-        assert_eq!(safe_file_name("report.pdf"), "report.pdf");
-        assert_eq!(safe_file_name("../../.bashrc"), "bashrc");
-        assert_eq!(safe_file_name("C:\\Windows\\evil.dll"), "evil.dll");
-        assert_eq!(safe_file_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
-        assert_eq!(safe_file_name("a\r\nb.txt"), "ab.txt");
-        assert_eq!(safe_file_name("..."), "attachment");
-        assert_eq!(safe_file_name("Ana's résumé.pdf"), "Ana's résumé.pdf");
-    }
-}
-
 /// The thread `MailApp::write_in_order` runs writes on, in the order queued.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn queue_write<T: Send + 'static>(
@@ -1030,4 +904,19 @@ pub(super) fn translation_service(id: &str) -> Option<crate::manage::translate::
     ]
     .into_iter()
     .find(|s| s.id() == id)
+}
+
+#[cfg(test)]
+mod save_name_tests {
+    use super::safe_file_name;
+    #[test]
+    fn attachment_names_are_made_safe() {
+        assert_eq!(safe_file_name("report.pdf"), "report.pdf");
+        assert_eq!(safe_file_name("../../.bashrc"), "bashrc");
+        assert_eq!(safe_file_name("C:\\Windows\\evil.dll"), "evil.dll");
+        assert_eq!(safe_file_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
+        assert_eq!(safe_file_name("a\r\nb.txt"), "ab.txt");
+        assert_eq!(safe_file_name("..."), "attachment");
+        assert_eq!(safe_file_name("Ana's résumé.pdf"), "Ana's résumé.pdf");
+    }
 }

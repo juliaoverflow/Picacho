@@ -233,6 +233,7 @@ pub(super) fn read_language(
     for (version, part) in candidates {
         let mut found = Content {
             inline: std::mem::take(&mut out.inline),
+            unpacked: out.unpacked,
             ..Content::default()
         };
         if is_message(part) {
@@ -259,6 +260,7 @@ pub(super) fn read_language(
             read_content(part, with_inline, read, depth + 1, &numbered, &mut found);
         }
         out.inline = std::mem::take(&mut found.inline);
+        out.unpacked = found.unpacked;
         if found.body.trim().is_empty() && found.html.is_none() {
             continue;
         }
@@ -425,6 +427,7 @@ mod tests {
         let read = crate::sync::mime::ReadAs {
             charset: None,
             language: Some(0),
+            typed: false,
         };
         let m = crate::sync::mime::parse_message_as(
             raw.as_bytes(),

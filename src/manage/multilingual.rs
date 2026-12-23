@@ -54,6 +54,7 @@ impl Backend {
         crate::sync::mime::ReadAs {
             charset: self.chosen_charset(m),
             language: self.chosen_language(m),
+            typed: false,
         }
     }
 

@@ -1089,6 +1089,49 @@ fn decompress_rtf(data: &[u8]) -> Result<String> {
     Ok(decode_ansi(&out))
 }
 
+/// Whether compressed RTF is as its CRC says (MS-OXRTFCP §2.2.3.2). RTF
+/// that isn't compressed has none to compare (§2.2.3.1), and one of zero is
+/// taken as never written.
+pub(crate) fn rtf_is_whole(data: &[u8]) -> bool {
+    let (Ok(size), Some(b"LZFu"), Ok(crc)) = (u32_le(data, 0), data.get(8..12), u32_le(data, 12))
+    else {
+        return true;
+    };
+    // The size counts what comes after itself.
+    let end = (size as usize).saturating_add(4);
+    crc == 0
+        || data
+            .get(16..end)
+            .is_some_and(|contents| rtf_crc(contents) == crc)
+}
+
+/// MS-OXRTFCP §2.1.3.2's CRC: the usual 32-bit one, from zero and not
+/// inverted.
+pub(crate) fn rtf_crc(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut crc = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                crc = if crc & 1 != 0 {
+                    crc >> 1 ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+                bit += 1;
+            }
+            table[i] = crc;
+            i += 1;
+        }
+        table
+    };
+    bytes
+        .iter()
+        .fold(0, |crc, &b| TABLE[(crc as u8 ^ b) as usize] ^ crc >> 8)
+}
+
 /// The HTML an RTF body was written from (MS-OXRTFEX), where it was.
 fn extract_html_from_rtf(rtf: &str) -> Option<String> {
     crate::manage::attachment_text::rtf_html(rtf.as_bytes(), MAX_STREAM_BYTES)

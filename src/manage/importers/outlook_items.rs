@@ -23,6 +23,9 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use outlook_pst::messaging::named_prop::{NamedPropertyGuid, NamedPropertyId};
 use std::collections::HashMap;
 
+#[path = "outlook_mailed.rs"]
+pub(crate) mod mailed;
+
 /// The most items read from one folder.
 const MAX_ITEMS: usize = 100_000;
 /// The most changed or deleted occurrences of one repeating appointment.
@@ -170,7 +173,7 @@ fn string_at(stream: &[u8], at: usize) -> Option<String> {
 
 /// A property's value, as an item's are kept for reading.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Value {
+pub(crate) enum Value {
     Text(String),
     Texts(Vec<String>),
     Int(i64),
@@ -1118,8 +1121,14 @@ fn people_lines(lines: &mut Lines, p: &ItemProps, recipients: &[MapiProps]) {
         } else {
             format!(";CN={}", ical_text::param(name))
         };
+        // PidTagResponseRequested, read of mailed meetings alone.
+        let rsvp = if p.flag(Some(0x0063)) {
+            ";RSVP=TRUE"
+        } else {
+            ""
+        };
         lines.raw(&format!(
-            "ATTENDEE;ROLE={role}{cutype};PARTSTAT={partstat}{cn}:mailto:{email}"
+            "ATTENDEE;ROLE={role}{cutype};PARTSTAT={partstat}{rsvp}{cn}:mailto:{email}"
         ));
     }
 }
@@ -1478,8 +1487,17 @@ fn v(value: &str) -> String {
     vcard_escape(ical_text::cut(value.trim(), ical_text::MOST_TEXT))
 }
 
-/// A contact (`IPM.Contact`) as a vCard, with its picture where it has one.
+/// A contact (`IPM.Contact`) as a card, with its picture where it has one.
 pub(super) fn contact(p: &ItemProps, named: &Named, photo: Option<&[u8]>) -> Option<Card> {
+    first_card(&contact_text(p, named, photo)?)
+}
+
+fn first_card(text: &str) -> Option<Card> {
+    crate::sync::carddav::parse_vcards(text).into_iter().next()
+}
+
+/// `contact` as a vCard.
+fn contact_text(p: &ItemProps, named: &Named, photo: Option<&[u8]>) -> Option<String> {
     let address = |n| named.id(PSETID_ADDRESS, n);
     let s = |id: u16| p.text(Some(id)).trim().to_owned();
     let mut lines = Lines::new();
@@ -1642,12 +1660,7 @@ pub(super) fn contact(p: &ItemProps, named: &Named, photo: Option<&[u8]>) -> Opt
         ));
     }
     lines.raw("END:VCARD");
-    if emails.is_empty() && tels == 0 {
-        return None;
-    }
-    crate::sync::carddav::parse_vcards(&lines.into_string())
-        .into_iter()
-        .next()
+    (!emails.is_empty() || tels > 0).then(|| lines.into_string())
 }
 
 /// The display name and address a one-off entry id names ([MS-OXCDATA]
@@ -1698,6 +1711,11 @@ fn one_off(entry: &[u8]) -> Option<(String, String)> {
 /// addresses (those written as addresses; members that are contacts of
 /// the file are named by their one-off entries too).
 pub(super) fn distribution_list(p: &ItemProps, named: &Named) -> Option<Card> {
+    first_card(&distribution_list_text(p, named)?)
+}
+
+/// `distribution_list` as a vCard.
+fn distribution_list_text(p: &ItemProps, named: &Named) -> Option<String> {
     let address = |n| named.id(PSETID_ADDRESS, n);
     let name = p.text(Some(0x3001));
     let name = if name.trim().is_empty() {
@@ -1734,9 +1752,7 @@ pub(super) fn distribution_list(p: &ItemProps, named: &Named) -> Option<Card> {
         lines.raw(&format!("NOTE:{}", v(&note)));
     }
     lines.raw("END:VCARD");
-    crate::sync::carddav::parse_vcards(&lines.into_string())
-        .into_iter()
-        .next()
+    Some(lines.into_string())
 }
 
 /// The kind of item a message class is.

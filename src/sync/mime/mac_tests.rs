@@ -1,4 +1,4 @@
-use super::super::{applefile, binhex, parse_message, part_bytes, strip};
+use super::super::{applefile, binhex, macbinary, parse_message, part_bytes, strip};
 use crate::manage::model::{Account, Attachment, Folder, Mail, Provider};
 use base64::Engine as _;
 
@@ -31,6 +31,14 @@ fn message(parts: &[String]) -> Vec<u8> {
     }
     out.push_str("--mix--\r\n");
     out.into_bytes()
+}
+
+/// An AppleDouble header, and a BinHex file, for others' tests.
+pub(crate) fn apple_header(entries: &[(u32, &[u8])]) -> Vec<u8> {
+    applefile::encode(true, entries)
+}
+pub(crate) fn hqx_file(name: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    binhex::encode(name, kind, data, b"")
 }
 
 fn double(outer: &str, header: &str, header_bytes: &[u8], data: &str) -> String {
@@ -299,4 +307,25 @@ fn a_mac_file_in_an_odd_place_never_panics() {
     ] {
         read(&message(&[part]));
     }
+}
+
+#[test]
+fn a_macbinary_attachment_is_the_file_in_it() {
+    let bytes = macbinary::encode(b"R\x8esum\x8e", b"PDF ", b"%PDF-1.4", b"icons");
+    let part = |mime: &str| {
+        format!(
+            "Content-Type: {mime}; name=\"resume.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+            base64(&bytes)
+        )
+    };
+    let raw = message(&[
+        part("application/x-macbinary"),
+        part("application/octet-stream"),
+    ]);
+    let m = read(&raw);
+    // Only what says it's MacBinary is taken for it.
+    assert_eq!(names(&m), ["Résumé", "resume.bin"]);
+    assert_eq!(m.attachments()[0].mime, "application/pdf");
+    assert_eq!(bytes_of(&raw, &m.attachments()[0]), b"%PDF-1.4");
+    assert_eq!(bytes_of(&raw, &m.attachments()[1]), bytes);
 }

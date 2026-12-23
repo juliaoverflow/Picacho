@@ -31,6 +31,7 @@ use std::rc::Rc;
 
 #[path = "outlook_items.rs"]
 mod items;
+pub(crate) use items::mailed;
 
 /// How deep folders are followed.
 const MAX_DEPTH: usize = 32;

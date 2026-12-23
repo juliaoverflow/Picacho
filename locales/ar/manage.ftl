@@ -275,7 +275,6 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = لا يتيح
 manage-dav-accounts-this-accounts-address-has-no-domain = ليس لعنوان هذا الحساب نطاق يُعثر على خادم به.
 manage-detach-this-message-has-no-attachments = ليست لهذه الرسالة مرفقات.
 manage-detach-inside-a-language-version = لا يمكن إزالة الملفات الموجودة داخل إحدى لغات الرسالة.
-manage-detach-inside-another-part = لا يمكن إزالة الملفات المضمّنة داخل جزء آخر من الرسالة.
 manage-detach-drafts-attachments-are-changed-in-the = تُغيَّر مرفقات المسودة في المحرر. افتح المسودة لإزالتها.
 manage-detach-this-message-is-too-large-to = هذه الرسالة أكبر من أن يعيد Picacho كتابتها دون مرفقاتها (أكثر من 200 ميغابايت).
 manage-detach-attachments-cant-be-removed-from-encrypted = لا يمكن إزالة المرفقات من رسالة مشفّرة: فهي مختومة داخل تشفيرها، وإخراجها يعني إبقاء الرسالة مفكوكة التشفير.

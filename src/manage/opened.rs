@@ -143,11 +143,13 @@ impl Backend {
         };
         let mut write = || -> Result<u64> {
             // Proton's come whole from its API, to be decrypted, and are
-            // at most 25 MB: as `attachment` gives them.
+            // at most 25 MB, and files packed in a part come out of it: as
+            // `attachment` gives them.
             if let Some(attachment) = m
                 .attachments()
                 .iter()
                 .find(|x| x.part == part && !x.section.is_empty())
+                && !crate::sync::mime::is_nested(part)
                 && a.provider != Provider::Proton
                 && !a.tuta()
                 && !self.store.has_raw(&m.id)?
@@ -656,7 +658,7 @@ mod tests {
 
     /// Files packed in winmail.dat open, save, forward and are found as
     /// attached ones are, also where the message was listed before they
-    /// were read; only removing them is refused.
+    /// were read.
     #[test]
     fn packed_files_are_attachments() -> Result<()> {
         use crate::sync::mime::tnef::tests::{Tnef, carrying};
@@ -717,8 +719,39 @@ mod tests {
                 .attachment_text_matches(&["aardvark".to_owned()], 10)?
                 .is_empty()
         );
-        let refused = b.delete_attachments(&a, &m, files).unwrap_err();
-        assert_eq!(refused.to_string(), t!("manage-detach-inside-another-part"));
+        // One detached: its file holds it, and the message no longer does.
+        let folder = path.join("detached");
+        std::fs::create_dir_all(&folder)?;
+        let to = detach::DetachTo::Folder(folder.clone());
+        let done = b.detach_attachments(&a, &m, &files[..1], &to)?;
+        assert_eq!(done.names, ["notes.txt"]);
+        assert_eq!(std::fs::read(&done.saved[0])?, b"The aardvark notes");
+        let left = b.read(&a, &m)?;
+        assert_eq!(left.attachments().len(), 1);
+        let part = left.attachments()[0].part;
+        assert_eq!(b.attachment(&a, &left, part)?, b"More notes");
+        // And the other, with all that's left of winmail.dat.
+        b.delete_attachments(&a, &left, &[])?;
+        assert!(b.read(&a, &left)?.attachments().is_empty());
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
+    /// A draft of your own reads back as you typed it, an example of a
+    /// uuencoded file too; mail from others has its files taken out.
+    #[test]
+    fn a_draft_keeps_the_uuencode_typed_in_it() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-typed-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
+        let a = Account::new(Provider::Pop3);
+        let raw = b"To: bo@example.org\r\nContent-Type: text/plain\r\n\r\nTry:\r\n\r\nbegin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
+        let own = b.draft_parts(&a, "own", raw, true)?;
+        assert!(own.body.contains("#0V%T"), "{}", own.body);
+        assert!(own.attachments.is_empty());
+        let other = b.draft_parts(&a, "other", raw, false)?;
+        assert!(!other.body.contains("#0V%T"));
+        assert_eq!(other.attachments.len(), 1);
         drop(b);
         std::fs::remove_dir_all(path)?;
         Ok(())

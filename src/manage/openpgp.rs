@@ -1687,19 +1687,14 @@ fn open_inline(
         let (message, _) = CleartextSignedMessage::from_string(&body[start..end]).ok()?;
         let public = ring.public_keys();
         let signed = message.signed_text();
-        // Good when one of its signatures is good, else what the first says.
+        // Good when one of its signatures is good.
         let verdicts: Vec<Signature> = message
             .signatures()
             .iter()
             .take(signers::MAX_SIGNATURES)
             .map(|sig| signers::verdict(sig, &public, from, |v| v.verifies(sig, signed.as_bytes())))
             .collect();
-        let signature = verdicts
-            .iter()
-            .find(|s| matches!(s, Signature::Good(_) | Signature::OtherSender(_)))
-            .or(verdicts.first())
-            .cloned()
-            .unwrap_or(Signature::UnknownKey);
+        let signature = signers::overall(verdicts);
         // A file is covered by a signature beside it that says what the
         // text's does: made by the same key, which counted.
         let covers = |file: &[u8], sig: &[u8]| {

@@ -547,12 +547,13 @@ impl Render for MessageWindow {
             has_quotes = *quoted;
             let id = format!("window-body-{}-{}", m.id, self.quotes_open);
             let text_view = |id: SharedString, markdown: SharedString| {
-                gpui_component::text::TextView::markdown(id, markdown)
+                let view = gpui_component::text::TextView::markdown(id, markdown.clone())
                     .selectable(true)
                     .h_auto()
                     .text_size(px(14.))
                     .line_height(relative(1.8))
-                    .into_any_element()
+                    .into_any_element();
+                copying_plain_text(markdown, view).into_any_element()
             };
             match self.shown_patch.clone() {
                 Some(patch) => {

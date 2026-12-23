@@ -32,10 +32,15 @@ same version in `Cargo.toml`.
   locked in a file called winmail.dat. Picacho now shows the files in it as
   the message's own attachments, so they open, preview, save, forward and are
   found by a search. Where the message's text is only in there, that shows
-  too. Mail you already have shows them once you open it.
+  too. Mail you already have shows them once you open it. Deleting or
+  detaching one takes it out of winmail.dat and leaves the rest.
+- **Outlook's meetings are invitations.** Meeting requests, answers and
+  cancellations that Outlook packed in winmail.dat show as an invitation you
+  can answer. Contacts, appointments and tasks attached as Outlook items are
+  `.vcf` and `.ics` files other apps open too.
 - **Files written into old mail's text.** Before mail had attachments, apps
   wrote files into the message (uuencode), which showed as pages of gibberish.
-  They're attachments now, and gone from the text.
+  They're attachments now, and gone from the text, in HTML mail too.
 - **Signed PDFs and XML files say who signed them.** An attachment signed
   electronically (PAdES, XAdES) shows whose signature it is under its row, and
   **Signature Details** what was checked: whether it was changed since, how much
@@ -3200,8 +3205,8 @@ same version in `Cargo.toml`.
   OCB), which Picacho couldn't open. Now it does.
 - **A signature Picacho can't read isn't called a bad one.** Mail signed with
   GnuPG's version 5 keys now says the signer's key isn't known.
-- **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle or
-  BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
+- **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle,
+  MacBinary or BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
   preview and forward as any other. The separate resource-fork file some Mac
   mail came with no longer shows. One that is damaged, or holds only a
   resource fork, shows as it was sent.

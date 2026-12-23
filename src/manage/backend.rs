@@ -157,6 +157,8 @@ pub mod mail_move;
 mod multilingual;
 #[path = "opened.rs"]
 pub mod opened;
+#[path = "packed_parts.rs"]
+pub(crate) mod packed_parts;
 #[path = "pim_sharing.rs"]
 mod pim_sharing;
 #[path = "pim_sources.rs"]
@@ -3993,18 +3995,18 @@ impl Backend {
             // when saved.
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
-                    return Ok(m.clone());
+                    return self.with_packed_parts(a, m.clone());
                 }
                 let next = self.read_proton_parts(a, m)?;
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return Ok(next);
+                return self.with_packed_parts(a, next);
             }
             self.download_proton(a, m)?
         } else if a.tuta() {
             // Tuta doesn't list sizes: a mail is read whole, and its text
             // alone only where the whole of it is past the limit.
             if m.partial && m.body.is_some() {
-                return Ok(m.clone());
+                return self.with_packed_parts(a, m.clone());
             }
             match self.download_tuta(a, m) {
                 Ok((raw, None)) => raw,
@@ -4021,18 +4023,18 @@ impl Backend {
                 {
                     let next = self.read_tuta_parts(a, m)?;
                     self.store.save_messages(std::slice::from_ref(&next))?;
-                    return Ok(next);
+                    return self.with_packed_parts(a, next);
                 }
                 Err(e) => return Err(e),
             }
         } else if a.provider == Provider::Jmap {
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
-                    return Ok(m.clone());
+                    return self.with_packed_parts(a, m.clone());
                 }
                 let next = self.read_jmap_parts(a, m)?;
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return Ok(next);
+                return self.with_packed_parts(a, next);
             }
             self.download_jmap(a, m)?
         } else if a.zero_access() {
@@ -4042,11 +4044,11 @@ impl Backend {
             // and attachments one at a time when saved.
             if m.size as usize > api_whole_most(a) {
                 if m.partial && m.body.is_some() {
-                    return Ok(m.clone());
+                    return self.with_packed_parts(a, m.clone());
                 }
                 let next = apart_mail(m, self.read_api_parts(a, m)?);
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return Ok(next);
+                return self.with_packed_parts(a, next);
             }
             if a.gmail_api() {
                 self.download_gmail(a, m)?
@@ -4067,11 +4069,11 @@ impl Backend {
             // and attachments download when saved.
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
-                    return Ok(m.clone());
+                    return self.with_packed_parts(a, m.clone());
                 }
                 let next = self.with_imap(a, |c| self.read_parts(c, a, m))?;
                 self.store.save_messages(std::slice::from_ref(&next))?;
-                return Ok(next);
+                return self.with_packed_parts(a, next);
             }
             let shared = match self.store.gmail_raw(&a.id, m.gmail_id)? {
                 Some(raw) => Some(raw),
@@ -7866,7 +7868,11 @@ impl Backend {
         use mailparse::MailHeaderMap;
         let parsed = mailparse::parse_mail(raw)?;
         let header = |name: &str| parsed.headers.get_first_value(name).unwrap_or_default();
-        let m = parse_message(raw, a, id, Folder::Drafts, "", 0)?;
+        let typed = crate::sync::mime::ReadAs {
+            typed: own,
+            ..Default::default()
+        };
+        let m = crate::sync::mime::parse_message_as(raw, a, id, Folder::Drafts, "", 0, typed)?;
         let mut d = Draft {
             id: id.into(),
             account: a.id.clone(),
@@ -8023,23 +8029,7 @@ impl Backend {
         {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
-            let attachment = attachment.clone();
-            if a.provider == Provider::Proton {
-                return self.proton_attachment(a, m, &attachment.section);
-            }
-            if a.tuta() {
-                return self.tuta_attachment(a, m, &attachment.section);
-            }
-            if a.provider == Provider::Jmap {
-                return self.jmap_attachment(a, &attachment);
-            }
-            if a.native_api() || a.ews() {
-                return self.api_attachment(a, m, &attachment);
-            }
-            return self.with_imap(a, |c| {
-                let (_, m) = &c.here(m)?;
-                self.fetch_attachment(c, m, &attachment)
-            });
+            return self.attachment_apart(a, m, attachment);
         }
         let raw = self.cached_readable_source(a, m)?;
         crate::sync::mime::part_bytes(&mailparse::parse_mail(&raw)?, part)

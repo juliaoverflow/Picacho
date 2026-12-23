@@ -182,6 +182,19 @@ impl Backend {
         let leaves = structure(&mut c.session, m.uid)?;
         self.read_parts_of(c, a, m, &leaves, true)
     }
+    /// The first plain text of a message too large to keep, as `read_parts`
+    /// reads it.
+    pub(super) fn imap_text(&self, c: &mut Connection, m: &Mail) -> Result<String> {
+        let (_, m) = &c.here(m)?;
+        let ext = c.extensions()?;
+        let leaves = structure(&mut c.session, m.uid)?;
+        let leaf = leaves
+            .iter()
+            .find(|l| l.is_text() && l.mime == "text/plain")
+            .with_context(|| t!("manage-backend-attachment-not-found"))?;
+        let bytes = fetch_part(&mut c.session, &ext, m.uid, leaf, PART_IN_ONE)?;
+        Ok(decode_text(&bytes, leaf))
+    }
     /// `read_parts` for a message whose parts (`leaves`) are known, in its
     /// selected mailbox; with `pictures`, the pictures its HTML shows too.
     /// The background reads mail's text this way, without its attachments

@@ -26,7 +26,7 @@ fn files_come_back_byte_for_byte() {
             .collect(),
         ..Packed::default()
     };
-    let opened = write(&packed);
+    let opened = write(packed);
     let entity = mailparse::parse_mail(&opened.entity).unwrap();
     assert_eq!(entity.subparts.len(), contents.len());
     for (part, expected) in entity.subparts.iter().zip(contents) {
