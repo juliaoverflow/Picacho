@@ -270,6 +270,11 @@ impl World {
         self.sources(now, |sources| examine(&files, 0, sources))
     }
 
+    /// The report on the first of several attachments together.
+    pub fn report(&self, files: &[Attached<'_>], now: i64) -> Option<Report> {
+        self.sources(now, |sources| examine(files, 0, sources))
+    }
+
     /// The first signature of each of several attachments together.
     pub fn each(&self, files: &[Attached<'_>], now: i64) -> Vec<Option<DocumentSignature>> {
         self.sources(now, |sources| {

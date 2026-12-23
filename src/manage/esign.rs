@@ -28,6 +28,8 @@ mod later_tests;
 mod lists;
 mod mail;
 #[cfg(test)]
+mod mutation_tests;
+#[cfg(test)]
 mod notice_tests;
 mod online;
 mod pdf;

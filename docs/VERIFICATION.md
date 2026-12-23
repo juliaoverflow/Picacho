@@ -960,3 +960,24 @@ A certified form filled in against the signer's word, a container with a file no
 The full test suite ran: 5,511 passed, none failed.
 
 Not verified here: **Open Signed File** clicked (a test opens the file through the same backend call), encrypted mail with a real security key (a test takes the keys away once the message is open), old signatures from real life rather than from the test corpora, a new Journal notice, as there has been none, macOS, Windows and phones, and the translations read by native speakers.
+
+## Signed files: a second review, hostile files and random changes (December 22, 2026)
+
+The second review's eight findings and its notes on slow answers and deleted mail have tests that failed before their fixes (`second_review_tests.rs`, `hostile_tests.rs`, `trusted_list_tests.rs`, `revocation.rs`, `decrypted_rows_tests.rs`).
+The files that crashed Picacho or kept it busy are made and read in a process of their own (`hostile_tests.rs`): lengths that refer to each other, crowded object streams and sections, fields and annotations without end, half a million `Include`s, two hundred thousand hashes, thirty million elements of two bytes, one list named hundreds of times.
+Before, four of them crashed and five took more than 50 seconds; now each takes under 150 MB and, unoptimized, a few seconds (one, which looks for ids in a long document 16 times, about 12).
+
+`mutation_tests.rs` changes 50 signed files at random (bytes, objects added with a table of their own, elements moved, files in containers renamed, signatures and validation data added the way they may be or nearly) and holds what is said against checks of its own.
+Twenty-five minutes on eight processors, 2,477,099 changed files, 937,000 of them still with a signature that matches: no crash, none over 0.6 seconds, and none said to be as signed, or qualified, that isn't.
+It found three of the gaps fixed here: an element around signed content, what an unsigned attribute says to read it as, and an empty folder in a container.
+Taking out a check at a time (what the signed document refers to, a field's size, leftover objects, names in META-INF, what stands beside signed content, what follows the last signature, digests, the limit on lengths) makes it fail each time.
+
+The 745 test documents of the European Commission's DSS library: the same answers as before but for three, now more cautious, and none runs out of its budget.
+Of the 161 signatures there whose documents were only signed or timestamped again, 146 are now said to have something changed after them: those programs also write visible fields, form resources or metadata.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,577 passed and one failed, `sorting_a_large_inbox_is_quick`, which compares two times and passes alone; it ran beside the eight processes above.
+
+On the headless desktop, in light and dark: a form filled in and a PDF signed twice, a `.p7s` naming its file while closed, and one beside two files of one name, which couldn't be checked.
+
+Not verified here: the phone's layout, macOS and Windows, and the new translations read by native speakers.

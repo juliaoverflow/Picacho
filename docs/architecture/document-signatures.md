@@ -142,6 +142,12 @@ Judging the certificates has another one, and a message's files have fifteen sec
 Nothing recurses without a limit on how deep, and a PDF without a signature isn't read further than looking for one.
 
 `hostile_tests.rs` reads files made to break this in a process of their own, with little memory.
+`mutation_tests.rs` changes the fixtures at random and holds what is said against simple checks of its own; run it longer after changing a reader:
+
+```sh
+PICACHO_MUTATION_SECONDS=1200 cargo test -q --locked whatever_is_done_for_long -- --ignored --nocapture
+```
+
 ## Not read
 
 - Evidence records (RFC 4998, RFC 6283), XAdES' distributed properties outside the signature, and signed files' own signatures inside a container.
