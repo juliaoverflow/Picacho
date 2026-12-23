@@ -408,6 +408,9 @@ mod keyword_tests;
 #[path = "ldap_tests.rs"]
 mod ldap_tests;
 #[cfg(test)]
+#[path = "object_ids_tests.rs"]
+mod object_ids_tests;
+#[cfg(test)]
 #[path = "pim_sharing_tests.rs"]
 mod pim_sharing_tests;
 #[cfg(test)]
@@ -2528,6 +2531,9 @@ impl Backend {
         names: &[Name],
     ) -> Result<Vec<(String, String)>> {
         use std::collections::{HashMap, HashSet};
+        if let Some(own) = c.session.object_account() {
+            self.store.ids_belong_to(&a.id, own)?;
+        }
         if !c.statuses.values().any(|s| s.mailbox_id.is_some()) {
             return Ok(Vec::new());
         }
@@ -3308,10 +3314,10 @@ impl Backend {
             } else {
                 ""
             },
-            if ext.objectid && !gmail {
-                " EMAILID THREADID"
-            } else {
-                ""
+            match (gmail, ext.objectid, ext.objectid_plus) {
+                (false, true, true) => " OBJECTID",
+                (false, true, false) => " EMAILID THREADID",
+                _ => "",
             },
             if ext.preview { " PREVIEW (LAZY)" } else { "" },
             if ext.savedate { " SAVEDATE" } else { "" },

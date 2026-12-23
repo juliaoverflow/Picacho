@@ -279,6 +279,8 @@ pub use store_pins::{
     MOST_FOLDER_BYTES, MOST_KEY_BYTES, MOST_LOCAL_PINS, PINS_GUARD, ThreadOverrideRow,
     pins_revision,
 };
+#[path = "store_object_ids.rs"]
+mod store_object_ids;
 #[path = "store_rules.rs"]
 mod store_rules;
 #[path = "store_sender_fields.rs"]
@@ -1646,6 +1648,7 @@ impl Store {
             format!("snoozed:{id}"),
             format!("snoozed_gone:{id}"),
             format!("snoozed_synced:{id}"),
+            format!("objectid_account:{id}"),
             // Notes on its messages, as shared, and whether its server
             // keeps notes itself (ANNOTATE).
             format!("message_notes_synced:{id}"),

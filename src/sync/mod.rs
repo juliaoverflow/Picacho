@@ -161,6 +161,7 @@ pub(crate) mod imap_alerts;
 pub(crate) mod imap_context;
 mod imap_ext;
 mod imap_extra;
+mod imap_objectid;
 pub(crate) mod imap_session;
 pub mod jcal;
 pub(crate) mod jmap;

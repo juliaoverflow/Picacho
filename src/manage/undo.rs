@@ -103,6 +103,12 @@ impl Backend {
                     continue;
                 }
                 let selected = c.select(&target)?;
+                // Another account's folder may give the same id to another
+                // message.
+                let email_id = email_id.filter(|_| !c.session.ids_are_anothers());
+                if id.is_empty() && email_id.is_none() {
+                    continue;
+                }
                 let criteria = match email_id {
                     Some(criteria) => criteria,
                     None => format!("HEADER Message-ID {}", quote(id)?),

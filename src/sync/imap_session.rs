@@ -169,6 +169,8 @@ pub(crate) struct ImapSession {
     ended: bool,
     /// An IDLE was left without DONE, as its wait was interrupted.
     idling: bool,
+    /// OBJECTID+ is on: its ids are read as RFC 8474's (`imap_objectid`).
+    pub(super) object_ids: Option<super::imap_objectid::ObjectIds>,
 }
 impl ImapSession {
     /// A session on a connection whose greeting was already read.
@@ -186,7 +188,17 @@ impl ImapSession {
             account: String::new(),
             ended: false,
             idling: false,
+            object_ids: None,
         }
+    }
+    /// The account whose ids OBJECTID+ gives, where it is on.
+    pub(crate) fn object_account(&self) -> Option<&str> {
+        self.object_ids.as_ref().map(|ids| ids.own.as_str())
+    }
+    /// Whether ids of one's own messages say nothing in the mailbox
+    /// selected (it's another account's).
+    pub(crate) fn ids_are_anothers(&self) -> bool {
+        self.object_ids.as_ref().is_some_and(|ids| ids.elsewhere())
     }
     /// Notes the server's `[ALERT]`s as `account`'s.
     pub(crate) fn alerts_for(&mut self, account: &str) {
@@ -326,6 +338,9 @@ impl ImapSession {
             return Err(ImapError::Protocol(
                 t!("sync-imap-session-sign-in-too-many-steps").into(),
             ));
+        }
+        if let Some(ids) = &mut self.object_ids {
+            untagged = untagged.into_iter().map(|r| ids.plain(r)).collect();
         }
         Ok(Answer { untagged, tagged })
     }

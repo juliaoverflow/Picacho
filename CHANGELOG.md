@@ -29,6 +29,9 @@ same version in `Cargo.toml`.
   account now also names the servers it signs in to, above the password.
 - **Domain health shows who may issue S/MIME certificates** for your
   domain's addresses (CAA `issuemail`, RFC 9495).
+- **Permanent IDs from newer IMAP servers.** Folders renamed elsewhere and
+  copies of a message are recognized on servers that only have the new
+  OBJECTID+, with shared folders kept apart from yours.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you

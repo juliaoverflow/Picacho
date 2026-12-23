@@ -116,6 +116,11 @@ After signing in, a session sends `ID` where offered and turns on
 - `SPECIAL-USE`: LIST asks servers to mark standard folders by role
   (`RETURN (SPECIAL-USE)`), rather than guessing from names.
   Marked or found by name, a `\Noselect` or `\NonExistent` folder isn't one.
+- `OBJECTID+` (draft-ietf-mailmaint-imap-objectid-bis-09, `sync/imap_objectid.rs`), only for servers without `OBJECTID`: turned on by `STATUS INBOX (OBJECTID)`, whose ACCOUNTID is one's own account.
+  FETCH and STATUS ask for `OBJECTID`; replies are rewritten into RFC 8474's items before they're read.
+  Ids are only unique within an account: another account's MAILBOXID is kept as `<ACCOUNTID>-<MAILBOXID>`, and its messages' ids are left out.
+  Where one's own ACCOUNTID changes, the ids kept are forgotten (`Store::ids_belong_to`).
+  SELECT by id isn't used.
 - `OBJECTID` with `LIST-STATUS`: the listing's counters include each
   folder's `MAILBOXID` (RFC 8474 §4.1), and sync follows a folder renamed
   elsewhere from the listing before checking any folder

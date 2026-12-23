@@ -72,6 +72,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - Unobtrusive signatures (draft-ietf-mailmaint-unobtrusive-signatures, reading only): `manage/unobtrusive.rs` finds them, `openpgp::open` and `smime::open_checked` check them; one that fails is never mentioned.
 - Who may issue S/MIME certificates for a domain's addresses (CAA `issuemail`, RFC 9495): `sync/caa.rs`, for domain health.
 - A domain's own configuration for mail apps (PACC): `sync/pacc.rs`, the first of `discover.rs`'s sources.
+- OBJECTID+ (IMAP): `sync/imap_objectid.rs` rewrites its replies into RFC 8474's as `ImapSession` reads them.
 - Whether a DKIM signature asked for reports of its failure, and a domain's reporting record (RFC 6651): `sync/dkim_reports.rs`, for the report card and domain health.
 - Server filters that look in an address book (`sync/sieve_lists.rs`, RFC 6134), notify by mail (`sync/sieve_notify.rs`, RFC 5436), send mail on without failure notices (`sync/sieve_delivery.rs`, RFC 6009) or snooze mail (`sync/sieve_snooze.rs`), beside `sync/sieve.rs` (writing) and `sync/sieve_parse.rs` (reading, and checking a script written by hand).
   The check follows which extensions a script may use where (`sync/sieve_ihave.rs`, RFC 5463; `sync/sieve_needs.rs` says what needs which) and the arguments of `environment` (`sync/sieve_environment.rs`, RFC 5183) and `convert` (`sync/sieve_convert.rs`, RFC 6558).

@@ -781,11 +781,16 @@ impl Connection {
     }
     /// ENABLE what the session uses (see `open`).
     fn turn_on(&mut self) -> Result<()> {
-        let ext = self.extensions()?;
+        let mut ext = self.extensions()?;
         self.enabled = crate::sync::transport::enable(&mut self.session, &ext)?;
         if self.enabled.rev2 {
-            self.extensions = Some(ext.as_rev2());
+            ext = ext.as_rev2();
         }
+        if ext.offers_objectid_plus {
+            ext.objectid_plus = crate::sync::transport::turn_on_object_ids(&mut self.session)?;
+            ext.objectid = ext.objectid_plus;
+        }
+        self.extensions = Some(ext);
         Ok(())
     }
     /// The ManageSieve server the IMAP server names (IMAPSIEVE=, RFC 6785
@@ -820,6 +825,7 @@ impl Connection {
                 list_status: ext.list_status,
                 condstore: ext.condstore,
                 objectid: ext.objectid,
+                objectid_plus: ext.objectid_plus,
                 subscribed_only: self.subscribed_only,
                 mailbox_referrals: ext.mailbox_referrals,
             };

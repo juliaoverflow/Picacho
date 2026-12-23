@@ -421,6 +421,16 @@ fn note_imap(heard: &Heard<'_>, listed: &[String]) {
     }
     super::health::note_server(server);
 }
+/// What the server answers `command`, `None` where it refuses.
+pub(super) fn optional_reply(session: &mut ImapSession, command: &str) -> Result<Option<Vec<u8>>> {
+    let mut reply = Vec::new();
+    let answered = optional(
+        session
+            .run_command_and_read_response(command)
+            .map(|data| reply = data),
+    )?;
+    Ok(answered.then_some(reply))
+}
 /// An optional command's result: whether the server accepted it. A refusal
 /// is no error; a broken connection is.
 pub(crate) fn optional(result: ImapResult<()>) -> Result<bool> {
@@ -814,6 +824,8 @@ pub(crate) struct ListOptions {
     /// With `list_status`, each folder's MAILBOXID too (OBJECTID, RFC 8474
     /// §4.1), so a rename made elsewhere shows in the listing.
     pub(crate) objectid: bool,
+    /// OBJECTID+ is on: its OBJECTID is asked for instead.
+    pub(crate) objectid_plus: bool,
     /// Only subscribed folders are shown: the others get `HIDDEN`, unless
     /// none of the account's own folders is subscribed (a server or person
     /// that doesn't use subscriptions).
@@ -878,7 +890,11 @@ pub(crate) fn list_full(
             } else {
                 ""
             },
-            if mailbox_id { " MAILBOXID" } else { "" }
+            match (mailbox_id, options.objectid_plus) {
+                (true, true) => " OBJECTID",
+                (true, false) => " MAILBOXID",
+                (false, _) => "",
+            }
         )
     };
     let returns_with = |mailbox_id: bool| {
@@ -1983,6 +1999,11 @@ pub(crate) struct Extensions {
     pub(crate) metadata: bool,
     /// RFC 8474: permanent message and thread ids (OBJECTID).
     pub(crate) objectid: bool,
+    /// OBJECTID+ (draft-ietf-mailmaint-imap-objectid-bis) without
+    /// OBJECTID, and whether it was turned on (`imap_objectid`), which
+    /// gives what `objectid` says too.
+    pub(crate) offers_objectid_plus: bool,
+    pub(crate) objectid_plus: bool,
     /// RFC 8970: a short preview of each message (PREVIEW).
     pub(crate) preview: bool,
     /// RFC 8514: when a message was saved in its mailbox (SAVEDATE).
@@ -2192,6 +2213,8 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         utf8_only: caps.has_str("UTF8=ONLY"),
         literal_minus: !caps.has_str("LITERAL+") && (rev2 || caps.has_str("LITERAL-")),
         objectid: caps.has_str("OBJECTID"),
+        offers_objectid_plus: caps.has_str("OBJECTID+") && !caps.has_str("OBJECTID"),
+        objectid_plus: false,
         preview: caps.has_str("PREVIEW"),
         savedate: caps.has_str("SAVEDATE"),
         binary: rev2 || caps.has_str("BINARY"),
