@@ -354,15 +354,17 @@ fn address(leaf: &ParsedMail<'_>) -> usize {
     std::ptr::from_ref(leaf) as usize
 }
 
+/// `text`'s letters and digits, to tell whether one text is in another.
+pub(super) fn bare(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Whether a text is in the message's own: its letters and digits, in
 /// their order, in one of its text parts.
 fn own_text(leaves: &[&ParsedMail<'_>]) -> impl Fn(&str) -> bool + use<> {
-    let bare = |text: &str| -> String {
-        text.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     let own: Vec<String> = leaves
         .iter()
         .filter(|l| l.ctype.mimetype.starts_with("text/") && !is_attachment(l))

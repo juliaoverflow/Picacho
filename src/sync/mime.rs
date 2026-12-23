@@ -91,6 +91,9 @@ pub fn parse_message(
 pub struct ReadAs {
     pub charset: Option<&'static encoding_rs::Encoding>,
     pub language: Option<usize>,
+    /// The person's own draft: its text is as they typed it, a uuencoded
+    /// file in it too.
+    pub typed: bool,
 }
 
 /// `parse_message` as the reader chose to read it (`ReadAs`).
@@ -217,6 +220,7 @@ fn parse_message_with(
         inline,
         subject: chosen_subject,
         languages,
+        ..
     } = content;
     if body.is_empty()
         && let Some(html) = &html
@@ -361,6 +365,10 @@ struct Content {
     inline: InlineParts,
     subject: Option<String>,
     languages: Vec<LanguageVersion>,
+    /// How many files came out of parts (`inside::MAX_UNPACKED`).
+    unpacked: usize,
+    /// This is what a part held, made here (`inside::Opened`).
+    packed: bool,
 }
 
 /// How a part's files are numbered as `Attachment::part`, from each leaf
@@ -412,7 +420,8 @@ pub(crate) fn with_part<R>(
             .map(|leaf| mac::Forks::of(parsed).with(leaf, f));
     }
     let outer = leaves.get((part / NESTED).checked_sub(1)?)?;
-    let bytes = if multilingual::is_message(outer) {
+    let message = multilingual::is_message(outer);
+    let bytes = if message {
         outer.get_body_raw().ok()?
     } else {
         inside::open(outer, false)?.entity
@@ -420,9 +429,14 @@ pub(crate) fn with_part<R>(
     let inner = mailparse::parse_mail(&bytes).ok()?;
     let mut inner_leaves = Vec::new();
     collect_leaves(&inner, &mut inner_leaves);
+    let forks = if message {
+        mac::Forks::of(&inner)
+    } else {
+        mac::Forks::default()
+    };
     inner_leaves
         .get(part % NESTED)
-        .map(|leaf| mac::Forks::of(&inner).with(leaf, f))
+        .map(|leaf| forks.with(leaf, f))
 }
 
 /// The decoded bytes of part `part` of `parsed` (`with_part`).
@@ -466,13 +480,18 @@ fn read_content(
         .map(|leaf| std::ptr::from_ref(leaf).cast())
         .collect();
     let mut merged = false;
-    // A text packed beside files (winmail.dat's), for a message without any.
-    let mut spare = None;
+    // A text packed beside files (winmail.dat's), for a message without any,
+    // and winmail.dat with its place, for one that has another.
+    let mut spare: Option<(String, Option<String>, usize, Attachment)> = None;
     let mut links = Vec::new();
     let html_only = !leaves
         .iter()
         .any(|(l, _)| l.ctype.mimetype == "text/plain" && !strip::is_attachment(l));
-    let forks = mac::Forks::of(p);
+    let forks = if out.packed {
+        mac::Forks::default()
+    } else {
+        mac::Forks::of(p)
+    };
     for (index, &(part, alternative)) in leaves.iter().enumerate() {
         // A note left where an attachment was removed (Delete or Detach
         // Attachment, here or in Thunderbird): neither an attachment nor
@@ -499,12 +518,15 @@ fn read_content(
         if let Some(outer) = number(part, index).filter(|&n| !is_nested(n))
             // HTML beside a plain text says the same: its files are there.
             && (part.ctype.mimetype != "text/html" || html_only)
+            && !(read.typed && part.ctype.mimetype.starts_with("text/"))
+            && out.unpacked < inside::MAX_UNPACKED
             && let Some(opened) = {
                 let wanted = out.body.trim().is_empty() && out.html.is_none() && spare.is_none();
                 inside::open(part, wanted)
+                    .filter(|opened| out.unpacked + opened.files <= inside::MAX_UNPACKED)
             }
         {
-            let is_text = matches!(part.ctype.mimetype.as_str(), "text/plain" | "text/html");
+            let is_text = !opened.is_tnef;
             // What winmail.dat carries is decoded already: a chosen encoding
             // isn't for it.
             let read = ReadAs {
@@ -513,7 +535,7 @@ fn read_content(
             };
             let (text, html) = inside::read(&opened, outer, with_inline, read, out);
             links.extend(opened.links);
-            if part.ctype.mimetype == "text/html" {
+            if is_text && part.ctype.mimetype == "text/html" {
                 out.html = out.html.take().or(html);
             } else if is_text {
                 // The message's text, its uuencoded files taken out.
@@ -523,8 +545,9 @@ fn read_content(
                     out.body.push_str("\n\n");
                     out.body.push_str(text.trim_end());
                 }
-            } else if !text.trim().is_empty() || html.is_some() {
-                spare = spare.or(Some((text, html)));
+            } else if spare.is_none() && (!text.trim().is_empty() || html.is_some()) {
+                let listed = attachment_of(part, outer, "winmail.dat");
+                spare = Some((text, html, out.attachments.len(), listed));
             }
             if !opened.keep_part {
                 continue;
@@ -591,15 +614,8 @@ fn read_content(
             let Some(listed) = number(numbered, index) else {
                 continue;
             };
-            out.attachments.push(Attachment {
-                name: filename.cloned().unwrap_or_else(|| "attachment".into()),
-                // Counted, not decoded (a 25 MB attachment, to read its length).
-                size: decoded_size(part),
-                mime: part.ctype.mimetype.clone(),
-                part: listed,
-                section: String::new(),
-                encoding: String::new(),
-            });
+            out.attachments
+                .push(attachment_of(part, listed, "attachment"));
         } else if part.ctype.mimetype == "text/html" && out.html.is_none() {
             out.html = text_of(part, read.charset).ok();
         } else if part.ctype.mimetype == "text/plain" && !out.body.is_empty() && !alternative {
@@ -628,14 +644,46 @@ fn read_content(
             }
         }
     }
-    if let Some((text, html)) = spare
-        && out.body.trim().is_empty()
-        && out.html.is_none()
-    {
-        out.body = text;
-        out.html = html;
+    if let Some((text, html, at, listed)) = spare {
+        if out.body.trim().is_empty() && out.html.is_none() {
+            out.body = text;
+            out.html = html;
+        } else if !out.attachments.iter().any(|a| a.part == listed.part) {
+            // The message says something else: what it isn't shown to say
+            // stays within reach.
+            let bare = strip::bare;
+            let shown = out.html.as_deref().map(html_to_text).unwrap_or_default();
+            let theirs = match &html {
+                Some(html) if text.trim().is_empty() => bare(&html_to_text(html)),
+                _ => bare(&text),
+            };
+            if !bare(&out.body).contains(&theirs) && !bare(&shown).contains(&theirs) {
+                out.attachments
+                    .insert(at.min(out.attachments.len()), listed);
+            }
+        }
     }
     inside::add_links(&links, out);
+}
+
+/// `part` as an attachment numbered `listed`, called `name` where it has
+/// no name of its own.
+fn attachment_of(part: &mailparse::ParsedMail<'_>, listed: usize, name: &str) -> Attachment {
+    let filename = part
+        .get_content_disposition()
+        .params
+        .get("filename")
+        .or_else(|| part.ctype.params.get("name"))
+        .cloned();
+    Attachment {
+        name: filename.unwrap_or_else(|| name.into()),
+        // Counted, not decoded (a 25 MB attachment, to read its length).
+        size: decoded_size(part),
+        mime: part.ctype.mimetype.clone(),
+        part: listed,
+        section: String::new(),
+        encoding: String::new(),
+    }
 }
 
 /// Whether the receiving server's `Authentication-Results` (RFC 8601; the
@@ -1682,6 +1730,7 @@ mod tests {
         let read = ReadAs {
             charset: Some(encoding_rs::WINDOWS_1251),
             language: None,
+            typed: false,
         };
         let chosen = parse_message_as(&raw, &a, "id", Folder::Inbox, "INBOX", 1, read).unwrap();
         assert_eq!(chosen.body.as_deref(), Some("Привет"));

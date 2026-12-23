@@ -7868,7 +7868,11 @@ impl Backend {
         use mailparse::MailHeaderMap;
         let parsed = mailparse::parse_mail(raw)?;
         let header = |name: &str| parsed.headers.get_first_value(name).unwrap_or_default();
-        let m = parse_message(raw, a, id, Folder::Drafts, "", 0)?;
+        let typed = crate::sync::mime::ReadAs {
+            typed: own,
+            ..Default::default()
+        };
+        let m = crate::sync::mime::parse_message_as(raw, a, id, Folder::Drafts, "", 0, typed)?;
         let mut d = Draft {
             id: id.into(),
             account: a.id.clone(),

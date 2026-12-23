@@ -143,6 +143,7 @@ impl Backend {
                 next.snippet = read.snippet.clone();
             }
         }
+        let mut most = inside::Unpacks::default();
         let mut left = large::MAX_DOWNLOAD;
         let listed = m.attachments().to_vec();
         for (i, x) in listed.iter().enumerate() {
@@ -172,7 +173,7 @@ impl Backend {
                 continue;
             }
             let inline = (*next.inline).clone();
-            let Some(opened) = inside::read_alone(&bytes, OUTER + i, inline) else {
+            let Some(opened) = inside::read_alone(&bytes, OUTER + i, inline, &mut most) else {
                 files.push(x.clone());
                 continue;
             };

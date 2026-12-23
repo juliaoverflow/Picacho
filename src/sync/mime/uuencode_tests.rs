@@ -35,6 +35,7 @@ fn read(raw: &[u8], charset: Option<&'static encoding_rs::Encoding>) -> Mail {
     let read = ReadAs {
         charset,
         language: None,
+        typed: false,
     };
     parse_message_as(raw, &a, "id", Folder::Inbox, "INBOX", 1, read).unwrap()
 }

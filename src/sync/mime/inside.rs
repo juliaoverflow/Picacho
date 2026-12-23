@@ -17,8 +17,10 @@ use crate::sync::apart::{clean_mime, clean_name};
 use mailparse::ParsedMail;
 use std::borrow::Cow;
 
-/// The most files listed from inside one part.
+/// The most files listed from inside one part, and from inside all of a
+/// message's: a part whose files come past that stays as it came.
 pub(super) const MAX_FILES: usize = 256;
+pub(crate) const MAX_UNPACKED: usize = 500;
 
 pub(super) struct PackedFile<'a> {
     pub(super) name: String,
@@ -48,6 +50,10 @@ pub(crate) struct Opened {
     pub(crate) keep_part: bool,
     /// Files kept elsewhere on the web (`Packed::links`).
     pub(super) links: Vec<(String, String)>,
+    /// How many files it holds.
+    pub(super) files: usize,
+    /// It came from winmail.dat, whatever type that was sent as.
+    pub(super) is_tnef: bool,
 }
 
 /// What's packed inside `part`; `None` for an ordinary part, or one that
@@ -68,7 +74,11 @@ pub(crate) fn open(part: &ParsedMail<'_>, with_text: bool) -> Option<Opened> {
 fn unpack(part: &ParsedMail<'_>, with_text: bool) -> Option<Opened> {
     if tnef::is_tnef(part) {
         let bytes = part.get_body_raw().ok()?;
-        return Some(write(tnef::unpack(&bytes, &part.ctype, with_text)?));
+        let opened = write(tnef::unpack(&bytes, &part.ctype, with_text)?);
+        return Some(Opened {
+            is_tnef: true,
+            ..opened
+        });
     }
     uuencode::unpack(part).map(write)
 }
@@ -116,6 +126,8 @@ fn write(packed: Packed<'_>) -> Opened {
         entity: out,
         keep_part: packed.incomplete || packed.files.len() > MAX_FILES,
         links: packed.links,
+        files: packed.files.len().min(MAX_FILES),
+        is_tnef: false,
     }
 }
 
@@ -157,8 +169,10 @@ pub(super) fn read(
     };
     let mut found = Content {
         inline: std::mem::take::<InlineParts>(&mut out.inline),
+        packed: true,
         ..Content::default()
     };
+    out.unpacked += opened.files;
     read_content(
         &entity,
         with_inline,
@@ -214,6 +228,21 @@ fn alone(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What a message read in parts may still unpack to.
+pub(crate) struct Unpacks {
+    files: usize,
+    /// BinHex files' bytes (`mac::MAX_DECODED`).
+    bytes: usize,
+}
+impl Default for Unpacks {
+    fn default() -> Self {
+        Self {
+            files: MAX_UNPACKED,
+            bytes: mac::MAX_DECODED,
+        }
+    }
+}
+
 /// What `read_alone` found in a part.
 #[derive(Default)]
 pub(crate) struct OpenedAlone {
@@ -225,15 +254,41 @@ pub(crate) struct OpenedAlone {
     pub(crate) keep_part: bool,
 }
 
+/// The names `leaf`'s files are listed under: the part's own, or those of
+/// the files packed in it.
+pub(crate) fn listed_names(leaf: &ParsedMail<'_>) -> Vec<String> {
+    let Ok(alone) = mailparse::parse_mail(leaf.raw_bytes) else {
+        return Vec::new();
+    };
+    let mut found = Content::default();
+    read_content(
+        &alone,
+        false,
+        ReadAs::default(),
+        MAX_LANGUAGE_NESTING,
+        &|_, i| Some(i),
+        &mut found,
+    );
+    found.attachments.into_iter().map(|a| a.name).collect()
+}
+
 /// The files in a part downloaded apart from its message, each numbered as
 /// a file inside `outer` (`nested_part`), and the text winmail.dat carries;
-/// `None` where there's nothing to open. `inline` holds what the message's
-/// HTML shows, and is added to.
-pub(crate) fn read_alone(bytes: &[u8], outer: usize, inline: InlineParts) -> Option<OpenedAlone> {
+/// `None` where there's nothing to open, or it holds more than `most`, what
+/// the message may still unpack to. `inline` holds what the message's HTML
+/// shows, and is added to.
+pub(crate) fn read_alone(
+    bytes: &[u8],
+    outer: usize,
+    inline: InlineParts,
+    most: &mut Unpacks,
+) -> Option<OpenedAlone> {
     let source = alone(bytes)?;
     let part = mailparse::parse_mail(&source).ok()?;
     let is_tnef = tnef::is_stream(bytes);
-    if !is_tnef && mac::Forks::of(&part).stand_in(&part).is_none() {
+    let forks = mac::Forks::of(&part);
+    let decodes = forks.decodes(&part);
+    if decodes > most.bytes || !is_tnef && forks.stand_in(&part).is_none() {
         return None;
     }
     let mut found = Content {
@@ -267,6 +322,11 @@ pub(crate) fn read_alone(bytes: &[u8], outer: usize, inline: InlineParts) -> Opt
             Some(Attachment { part, ..f })
         })
         .collect();
+    if files.len() > most.files {
+        return None;
+    }
+    most.files -= files.len();
+    most.bytes -= decodes;
     let has_text = !found.body.trim().is_empty() || found.html.is_some();
     (!files.is_empty() || has_text).then_some(OpenedAlone {
         body: found.body,
@@ -288,6 +348,9 @@ pub(crate) fn bytes_alone(bytes: &[u8], part: usize) -> Option<Vec<u8>> {
     with_part(&whole, part, |leaf| leaf.get_body_raw().ok())?
 }
 
+#[cfg(test)]
+#[path = "inside_limits_tests.rs"]
+mod limits_tests;
 #[cfg(test)]
 #[path = "inside_tests.rs"]
 mod tests;

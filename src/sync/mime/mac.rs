@@ -17,6 +17,9 @@ use std::collections::HashMap;
 /// The largest file unwrapped; a larger one stays as it came. BinHex writes
 /// up to 255 bytes for three, so its text's size says little.
 pub(super) const MAX_DATA: usize = 100 * 1024 * 1024;
+/// The most a message's BinHex files are decoded to in all, by the sizes
+/// they give: those past it stay as they came.
+pub(super) const MAX_DECODED: usize = if cfg!(test) { 1024 * 1024 } else { MAX_DATA };
 
 /// The data fork of a Mac file, and what its wrapping says of it.
 pub(super) struct File {
@@ -119,6 +122,8 @@ pub(crate) struct Forks {
     doubles: HashMap<*const (), Fork>,
     /// Each AppleDouble's data fork and header, by address.
     headers: HashMap<*const (), *const ()>,
+    /// What each BinHex file that is decoded says it holds, by address.
+    decoded: HashMap<*const (), usize>,
 }
 
 fn address(part: &ParsedMail<'_>) -> *const () {
@@ -129,7 +134,25 @@ impl Forks {
     pub(crate) fn of(root: &ParsedMail<'_>) -> Self {
         let mut out = Self::default();
         out.find(root);
+        let mut leaves = Vec::new();
+        super::collect_leaves(root, &mut leaves);
+        let mut left = MAX_DECODED;
+        for leaf in leaves {
+            if is_binhex(&leaf.ctype.mimetype, &name_of(leaf).unwrap_or_default())
+                && let Ok(text) = leaf.get_body_raw()
+                && let Some(size) = binhex::size(&text)
+                && size <= left
+            {
+                left -= size;
+                out.decoded.insert(address(leaf), size);
+            }
+        }
         out
+    }
+    /// How many bytes giving the file `leaf` stands for decodes to beyond
+    /// its own: BinHex's, which writes repeated bytes in next to nothing.
+    pub(crate) fn decodes(&self, leaf: &ParsedMail<'_>) -> usize {
+        self.decoded.get(&address(leaf)).copied().unwrap_or(0)
     }
     fn find(&mut self, part: &ParsedMail<'_>) {
         if part
@@ -198,7 +221,7 @@ impl Forks {
     pub(crate) fn stand_in(&self, leaf: &ParsedMail<'_>) -> Option<Vec<u8>> {
         if let Some(decoded) = uuencode::decoded_part(leaf) {
             let part = mailparse::parse_mail(&decoded).ok()?;
-            let unwrapped = unwrapped_part(&part);
+            let unwrapped = unwrapped_part(&part, false);
             return unwrapped.or(Some(decoded));
         }
         if let Some(Fork::Data(name)) = self.doubles.get(&address(leaf)) {
@@ -209,7 +232,7 @@ impl Forks {
         if self.hides(leaf) {
             return None;
         }
-        unwrapped_part(leaf)
+        unwrapped_part(leaf, self.decoded.contains_key(&address(leaf)))
     }
     /// Calls `f` with `leaf`, or the part that stands in for it.
     pub(crate) fn with<R>(&self, leaf: &ParsedMail<'_>, f: impl FnOnce(&ParsedMail<'_>) -> R) -> R {
@@ -222,9 +245,10 @@ impl Forks {
     }
 }
 
-/// The part for the file `leaf` holds in a Mac's wrapping.
-fn unwrapped_part(leaf: &ParsedMail<'_>) -> Option<Vec<u8>> {
-    let file = unwrapped(leaf)?;
+/// The part for the file `leaf` holds in a Mac's wrapping, in BinHex only
+/// if `binhex` says so (`Forks::decoded`).
+fn unwrapped_part(leaf: &ParsedMail<'_>, binhex: bool) -> Option<Vec<u8>> {
+    let mut file = unwrapped(leaf, binhex)?;
     let name = Some(file.name.trim())
         .filter(|n| !n.is_empty())
         .map(str::to_owned)
@@ -240,12 +264,13 @@ fn unwrapped_part(leaf: &ParsedMail<'_>) -> Option<Vec<u8>> {
         }
     }
     out.extend_from_slice(b"Content-Transfer-Encoding: binary\r\n\r\n");
-    out.extend_from_slice(&file.data);
-    Some(out)
+    // Put before the data where it is, not copied beside it.
+    file.data.splice(0..0, out);
+    Some(file.data)
 }
 
 /// The file a leaf holds in BinHex, AppleSingle or MacBinary.
-fn unwrapped(leaf: &ParsedMail<'_>) -> Option<File> {
+fn unwrapped(leaf: &ParsedMail<'_>, binhex: bool) -> Option<File> {
     let mime = &leaf.ctype.mimetype;
     if is_applefile(mime) {
         return AppleFile::read(&leaf.get_body_raw().ok()?)?.file();
@@ -259,8 +284,10 @@ fn unwrapped(leaf: &ParsedMail<'_>) -> Option<File> {
             data: file.data.to_vec(),
         });
     }
-    is_binhex(mime, &name_of(leaf).unwrap_or_default())
-        .then(|| binhex::decode(&leaf.get_body_raw().ok()?))?
+    if binhex && is_binhex(mime, &name_of(leaf).unwrap_or_default()) {
+        return binhex::decode(&leaf.get_body_raw().ok()?);
+    }
+    None
 }
 
 pub(crate) fn without_hqx(name: &str) -> String {

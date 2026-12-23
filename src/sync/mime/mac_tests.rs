@@ -37,7 +37,7 @@ fn message(parts: &[String]) -> Vec<u8> {
 pub(crate) fn apple_header(entries: &[(u32, &[u8])]) -> Vec<u8> {
     applefile::encode(true, entries)
 }
-pub(crate) fn hqx(name: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+pub(crate) fn hqx_file(name: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     binhex::encode(name, kind, data, b"")
 }
 

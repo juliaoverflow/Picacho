@@ -342,6 +342,7 @@ fn a_chosen_encoding_leaves_its_text_alone() {
     let read = crate::sync::mime::ReadAs {
         charset: Some(encoding_rs::KOI8_R),
         language: None,
+        typed: false,
     };
     let a = Account::new(Provider::Imap);
     let m = crate::sync::mime::parse_message_as(&raw, &a, "id", Folder::Inbox, "INBOX", 1, read)
@@ -624,5 +625,24 @@ fn files_kept_elsewhere_are_links_only_on_the_web() {
         let m = read_mail(&carrying(&by_reference(method, path), Some("Hi"), TNEF));
         assert_eq!(names(&m), ["winmail.dat"], "{path}");
         assert_eq!(m.body.as_deref().map(str::trim), Some("Hi"));
+    }
+}
+
+/// A damaged level byte ends what can be read, and says so (§2.1.3.2: 1 or
+/// 2); line breaks and zeros after the end are what gateways leave.
+#[test]
+fn damage_between_attributes_lists_the_stream_too() {
+    let first = Tnef::new(1252).plain_file(b"a.txt", b"first").build();
+    let whole = Tnef(first.clone()).plain_file(b"b.txt", b"second").build();
+    let mut damaged = whole.clone();
+    damaged[first.len()] = 3;
+    let listed = |stream: &[u8]| names(&read_mail(&carrying(stream, Some("Hi"), TNEF))).join(" ");
+    assert_eq!(listed(&damaged), "a.txt winmail.dat");
+    for tail in [&b"\r\n"[..], &[0; 40], b"\r\n\r\n\0", b"--x"] {
+        assert_eq!(
+            listed(&[&whole[..], tail].concat()),
+            "a.txt b.txt",
+            "{tail:?}"
+        );
     }
 }

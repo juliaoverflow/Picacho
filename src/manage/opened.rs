@@ -737,4 +737,23 @@ mod tests {
         std::fs::remove_dir_all(path)?;
         Ok(())
     }
+
+    /// A draft of your own reads back as you typed it, an example of a
+    /// uuencoded file too; mail from others has its files taken out.
+    #[test]
+    fn a_draft_keeps_the_uuencode_typed_in_it() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-typed-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
+        let a = Account::new(Provider::Pop3);
+        let raw = b"To: bo@example.org\r\nContent-Type: text/plain\r\n\r\nTry:\r\n\r\nbegin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
+        let own = b.draft_parts(&a, "own", raw, true)?;
+        assert!(own.body.contains("#0V%T"), "{}", own.body);
+        assert!(own.attachments.is_empty());
+        let other = b.draft_parts(&a, "other", raw, false)?;
+        assert!(!other.body.contains("#0V%T"));
+        assert_eq!(other.attachments.len(), 1);
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
 }

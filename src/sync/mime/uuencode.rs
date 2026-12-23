@@ -128,6 +128,7 @@ fn take_out_of_html(html: &[u8], gone: &dyn Fn(usize) -> bool) -> Option<Taken> 
     let mut rest = Vec::new();
     let mut from = 0;
     let mut at = 0;
+    let mut pre = Pre::default();
     // Each beginning is read up to the end of its block at most, and one
     // that isn't a block's as far as its lines are data.
     while let Some(found) = memchr::memmem::find(&html[at..], b"begin") {
@@ -136,7 +137,7 @@ fn take_out_of_html(html: &[u8], gone: &dyn Fn(usize) -> bool) -> Option<Taken> 
         if files.len() >= MAX_FILES {
             break;
         }
-        let Some((file, end)) = html_block(html, start) else {
+        let Some((file, end)) = html_block(html, start, pre.at(html, start)) else {
             continue;
         };
         files.push(file);
@@ -155,13 +156,13 @@ fn take_out_of_html(html: &[u8], gone: &dyn Fn(usize) -> bool) -> Option<Taken> 
 /// `<br>` and character references: any other tag, and it stays as it is.
 /// Its lines are those of the text itself in `<pre>`, else those `<br>`
 /// ends.
-fn html_block(html: &[u8], start: usize) -> Option<(PackedFile<'static>, usize)> {
-    let before = html[..start].trim_ascii_end();
-    let begins_line = before.is_empty() || before.ends_with(b">");
-    // The `<pre>` it's in. (Bounded: a block's own tag is near.)
-    let near = html[start.saturating_sub(NEAR)..start].to_ascii_lowercase();
-    let open = memchr::memmem::rfind(&near, b"<pre");
-    let pre = open.is_some() && open > memchr::memmem::rfind(&near, b"</pre");
+fn html_block(html: &[u8], start: usize, pre: bool) -> Option<(PackedFile<'static>, usize)> {
+    let begins_line = html[..start]
+        .iter()
+        .rev()
+        .take(NEAR)
+        .find(|b| !b.is_ascii_whitespace())
+        .map_or(start <= NEAR, |&b| b == b'>');
     if !begins_line && !(pre && html[..start].ends_with(b"\n")) {
         return None;
     }
@@ -176,8 +177,34 @@ fn html_block(html: &[u8], start: usize) -> Option<(PackedFile<'static>, usize)>
     Some((file, lines.at))
 }
 
-/// How far before a block its `<pre>` is looked for.
-const NEAR: usize = 64 * 1024;
+/// How much white space may come between a tag and its block.
+const NEAR: usize = 256;
+/// Whether a place in HTML, asked of from its start on, is in a `<pre>`.
+#[derive(Default)]
+struct Pre {
+    at: usize,
+    inside: bool,
+}
+impl Pre {
+    fn at(&mut self, html: &[u8], place: usize) -> bool {
+        while let Some(tag) = memchr::memchr(b'<', &html[self.at..place]) {
+            self.at += tag + 1;
+            let rest = &html[self.at..];
+            let named = |name: &[u8]| {
+                rest.get(..name.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(name))
+                    && !rest.get(name.len()).is_some_and(u8::is_ascii_alphanumeric)
+            };
+            if named(b"pre") {
+                self.inside = true;
+            } else if named(b"/pre") {
+                self.inside = false;
+            }
+        }
+        self.at = place;
+        self.inside
+    }
+}
 /// The longest line read in HTML: a block's first may have a long name.
 const HTML_LINE: usize = 1024;
 

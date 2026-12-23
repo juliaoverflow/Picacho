@@ -32,6 +32,8 @@ const MAX_PROPERTIES: usize = 16_384;
 const MAX_RECIPIENTS: usize = 2_048;
 /// The most values of one object's properties kept for `tnef_items`.
 const MAX_VALUES: usize = 65_536;
+/// The shortest attribute: its level, ID, length and checksum.
+const ATTRIBUTE: usize = 11;
 /// How deep attached messages are read into one another.
 const MAX_DEPTH: usize = 5;
 
@@ -335,9 +337,13 @@ pub(super) fn read(bytes: &[u8]) -> Option<Stream<'_>> {
     let (mut sums, mut wrong) = (false, false);
     for count in 0.. {
         let start = bytes.len() - c.0.len();
-        // Levels 1 (the message) and 2 (an attachment); anything else is
-        // what some gateways leave after the end.
-        let Some(&(1 | 2)) = c.0.first() else { break };
+        // Levels 1 (the message) and 2 (an attachment).
+        let Some(&(1 | 2)) = c.0.first() else {
+            // Too short for an attribute, or only what gateways add.
+            out.incomplete |=
+                c.0.len() >= ATTRIBUTE && !c.0.iter().all(|b| matches!(b, b'\r' | b'\n' | 0));
+            break;
+        };
         let attribute = (|| {
             c.take(1)?;
             let id = c.u32()?;
