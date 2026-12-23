@@ -14,9 +14,11 @@ import android.util.Log;
 import android.webkit.MimeTypeMap;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.SyncFailedException;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -249,6 +251,13 @@ public final class SaveFile extends Activity {
                 total += n;
             }
             out.flush();
+            if (out instanceof FileOutputStream) {
+                try {
+                    ((FileOutputStream) out).getFD().sync();
+                } catch (SyncFailedException e) {
+                    // A provider's pipe, which nothing can be synced through.
+                }
+            }
             return total;
         } catch (IOException | RuntimeException e) {
             // Closing (where a cloud provider uploads) fails here too.

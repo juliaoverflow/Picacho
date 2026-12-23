@@ -1,5 +1,5 @@
 //! Blitz document and software painting, independent of GPUI and mailbox state.
-use super::resources;
+use super::{fonts::fonts, resources};
 use crate::manage::model::InlineParts;
 use anyrender::{ImageRenderer, PaintScene};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
@@ -8,37 +8,9 @@ use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use kurbo::Shape as _;
 use std::sync::{
-    Arc, LazyLock, Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-
-/// The fonts every email is laid out with, found and loaded once.
-///
-/// Left to itself, Blitz gives each document a font collection of its own:
-/// every opened email scanned the system's fonts and loaded the files it
-/// used again, some 80 ms before its first paint even for a short email.
-/// Each document gets a copy of this one instead: the system's fonts and
-/// the loaded font files are shared, while fonts an email brings itself
-/// (`@font-face`) stay in its own copy, unseen by other emails.
-static FONTS: LazyLock<Mutex<blitz_dom::FontContext>> = LazyLock::new(|| {
-    use fontique::{Blob, Collection, CollectionOptions, SourceCache};
-    let mut fonts = blitz_dom::FontContext {
-        source_cache: SourceCache::new_shared(),
-        collection: Collection::new(CollectionOptions {
-            shared: false,
-            system_fonts: true,
-        }),
-    };
-    // As Blitz does for a collection of its own: list markers' font.
-    fonts
-        .collection
-        .register_fonts(Blob::new(Arc::new(blitz_dom::BULLET_FONT) as _), None);
-    Mutex::new(fonts)
-});
-
-fn fonts() -> blitz_dom::FontContext {
-    FONTS.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
 
 /// Finds and loads the system's common fonts in the background, so that
 /// the first email opened needn't wait for them: Latin text, and an emoji,

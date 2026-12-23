@@ -3420,7 +3420,7 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = self.colors();
-        gpui_component::text::TextView::markdown(id, markdown)
+        let view = gpui_component::text::TextView::markdown(id, markdown.clone())
             .selectable(true)
             // Its links open as the email's own do (warned of on a phone).
             .on_link_click({
@@ -3436,7 +3436,8 @@ impl MailApp {
             .h_auto()
             .text_size(c.ts(14.))
             .line_height(relative(1.8))
-            .into_any_element()
+            .into_any_element();
+        copying_plain_text(markdown, view).into_any_element()
     }
 
     /// A plain email with a patch in it: its words as plain text, its

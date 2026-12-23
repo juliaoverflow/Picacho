@@ -1055,6 +1055,14 @@ sync-mime-only-attachments-can-be-removed = De un mensaje solo se pueden quitar 
 
 sync-mime-the-message-couldnt-be-rewritten = No se pudo reescribir el mensaje sin sus adjuntos; se dejó como estaba.
 
+sync-mime-still-holds-files = { $name } también contiene { $files }. Quítalos también o consérvalo.
+
+sync-mime-formatted-version-differs = { $name } no es igual en la versión de texto y en la versión con formato, así que no se puede quitar.
+
+sync-mime-line-endings-cant-be-kept = Al quitarlo cambiaría otro archivo de este mensaje, así que no se quitó nada.
+
+sync-mime-saved-file-is-incomplete = El mensaje tiene más de este archivo de lo que se pudo guardar, así que se dejó ahí. Guarda winmail.dat en su lugar.
+
 # src/sync/models.rs
 
 sync-models-couldnt-reach-the-model-download = No se pudo conectar con la descarga del modelo

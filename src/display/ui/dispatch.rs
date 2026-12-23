@@ -637,6 +637,7 @@ impl MailApp {
             Action::ToggleSetupSso => {
                 self.setup_sso = !self.setup_sso;
                 self.setup_kerberos &= !self.setup_sso;
+                self.find_exchange_issuer(w, cx);
             }
             Action::ToggleSetupBasic => self.setup_basic = !self.setup_basic,
             Action::ToggleEwsBasic(id) => {
@@ -1861,8 +1862,8 @@ impl MailApp {
             Action::DetachAttachments(id, index) => {
                 self.ask_remove_attachments(id, index, true, w, cx)
             }
-            Action::RemoveAttachments(id, attachments, detach) => {
-                self.remove_attachments(id, attachments, detach, cx)
+            Action::RemoveAttachments(m, attachments, detach) => {
+                self.remove_attachments(*m, attachments, detach, cx)
             }
             Action::PreviewAttachment(i) => self.preview_attachment(i, cx),
             Action::SaveAttachmentToServer(i) => self.save_attachment_to_server(i, cx),

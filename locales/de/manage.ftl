@@ -497,7 +497,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = Die Adresse dieses Kon
 
 manage-detach-this-message-has-no-attachments = Diese Nachricht hat keine Anhänge.
 manage-detach-inside-a-language-version = Dateien in einer Sprachfassung einer Nachricht lassen sich nicht entfernen.
-manage-detach-inside-another-part = Dateien, die in einem anderen Teil der Nachricht verpackt sind, lassen sich nicht entfernen.
+
+manage-detach-message-changed = Die Nachricht hat sich geändert. Öffnen Sie sie erneut und wählen Sie die Dateien noch einmal aus.
+
+manage-detach-saved-copy-differs = Die gesicherte Kopie stimmt nicht mit dem Anhang überein.
 
 manage-detach-drafts-attachments-are-changed-in-the = Die Anhänge eines Entwurfs werden beim Verfassen geändert. Öffnen Sie den Entwurf, um sie zu entfernen.
 
@@ -811,7 +814,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = Es wurden keine OpenPGP-Schlüs
 
 manage-openpgp-no-usable-key-for-was-found = Für { $email } wurde kein verwendbarer Schlüssel gefunden.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Fügen Sie den ganzen Fingerabdruck ein (40 Zeichen); eine kurze Schlüssel-ID kann gefälscht werden.
+manage-openpgp-paste-the-whole-fingerprint = Fügen Sie den ganzen Fingerabdruck ein ({ $count } Zeichen); eine kurze Schlüssel-ID kann gefälscht werden.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Dieser Fingerabdruck passt nicht zu diesem Schlüssel. Verwenden Sie den Schlüssel erst, wenn Sie wissen, warum: Er gehört möglicherweise nicht der Person.
 
@@ -835,7 +838,13 @@ manage-openpgp-key-version-unsupported = Picacho kann Schlüssel der Version { $
 
 manage-openpgp-key-algorithm-unsupported = Picacho kann diesen Schlüssel nicht verwenden: { $algorithm } wird nicht unterstützt.
 
+manage-openpgp-your-key-doesnt-sign = Ihr OpenPGP-Schlüssel { $key } ist nicht zum Signieren gedacht. Erstellen oder importieren Sie einen anderen unter Einstellungen → Verschlüsselung, oder schalten Sie „Signieren“ aus.
+
 manage-openpgp-theres-no-openpgp-key-for-import = Es gibt keinen OpenPGP-Schlüssel für { $addresses }. Importieren Sie ihre unter Einstellungen → Verschlüsselung, oder schalten Sie „Verschlüsseln“ aus.
+
+manage-openpgp-cant-be-encrypted = Das kann nicht verschlüsselt werden: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = An Ihren eigenen OpenPGP-Schlüssel für { $email } kann nicht verschlüsselt werden, daher könnten Sie die Kopie in „Gesendet“ nicht lesen. Verlängern Sie ihn oder erstellen Sie einen anderen unter Einstellungen → Verschlüsselung, oder schalten Sie „Verschlüsseln“ aus.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Inline-PGP sendet nur reinen Text. Schalten Sie die Formatierung aus oder wechseln Sie zu PGP/MIME.
 
@@ -1049,6 +1058,8 @@ manage-smime-revocation-list-for-other-certificates = sie gilt für andere Zerti
 
 manage-smime-revocation-list-only-some-reasons = { $url } hat eine Liste von nur aus bestimmten Gründen widerrufenen Zertifikaten geliefert, die dieses nicht nennt.
 
+manage-smime-revocation-list-after-it-ended = { $url } hat eine Liste geliefert, die nach dem Ablauf des Zertifikats entstand und es auslassen kann.
+
 manage-smime-revocation-the-request-couldnt-be-made = die Anfrage konnte nicht gestellt werden
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = die Antwort ist keine OCSP-Antwort
@@ -1062,6 +1073,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = die Antwort ist nicht vo
 manage-smime-revocation-the-answer-isnt-about-this-certificate = die Antwort betrifft nicht dieses Zertifikat
 
 manage-smime-revocation-the-answer-is-out-of-date = die Antwort ist veraltet
+
+manage-smime-revocation-answer-after-it-ended = das Zertifikat ist abgelaufen, und die Antwort reicht nicht so weit zurück
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = der Responder kennt dieses Zertifikat nicht
 

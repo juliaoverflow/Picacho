@@ -1028,6 +1028,14 @@ sync-mime-only-attachments-can-be-removed = Nur Anhänge können aus einer Nachr
 
 sync-mime-the-message-couldnt-be-rewritten = Die Nachricht konnte nicht ohne ihre Anhänge neu geschrieben werden; sie wurde gelassen, wie sie war.
 
+sync-mime-still-holds-files = { $name } enthält auch { $files }. Entfernen Sie diese ebenfalls oder behalten Sie die Datei.
+
+sync-mime-formatted-version-differs = { $name } ist in der Textfassung und der formatierten Fassung nicht gleich und kann deshalb nicht entfernt werden.
+
+sync-mime-line-endings-cant-be-kept = Beim Entfernen würde eine andere Datei dieser Nachricht verändert, daher wurde nichts entfernt.
+
+sync-mime-saved-file-is-incomplete = Die Nachricht enthält mehr von dieser Datei, als gesichert werden konnte, daher blieb sie dort. Sichern Sie stattdessen winmail.dat.
+
 sync-models-couldnt-reach-the-model-download = Der Modell-Download war nicht erreichbar
 
 sync-models-the-model-download-answered = Der Modell-Download antwortete { $status }

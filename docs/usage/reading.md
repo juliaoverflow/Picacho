@@ -108,8 +108,10 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   The text file has each message's headers (as chosen in the preview) above its text, with a rule (or a form feed, each on a new page) between messages.
 - **winmail.dat**: Outlook sends some attachments packed in a file of that name. Picacho shows the files inside it as the message's attachments, and its text where the message has no other.
   winmail.dat itself is listed only where it can't be read, or not all of it.
-  Files in it can't be deleted or detached. Very large mail (over 200 MB) shows winmail.dat as it is.
-- **Files in old mail's text**: a file uuencoded in a plain-text message (`begin 644 photo.gif` … `end`, or `begin-base64`) shows as an attachment and is left out of the text. It can't be deleted or detached.
+  A meeting request, answer or cancellation in it shows as an invitation does, and contacts, appointments and tasks attached as Outlook items are `.vcf` and `.ics` files. A file Outlook only linked to on the web is a link at the end of the message.
+  A file in it is deleted or detached on its own; winmail.dat goes with the last one, unless it has a text or meeting of its own. winmail.dat itself can't be removed while files in it that you didn't choose are listed.
+  In a message too large to download whole, one over 25 MB is listed as winmail.dat until you open it, which lists its files.
+- **Files in old mail's text**: a file uuencoded in a plain-text message (`begin 644 photo.gif` … `end`, or `begin-base64`) shows as an attachment and is left out of the text, also in HTML mail without a plain text. Deleted or detached, it's cut from the text.
   Quoted or incomplete ones, and files split over several messages, stay in the text.
 - Attachments: **Open** opens one with the system's app for its type, and the ⋯ menu offers **Quick Look** (macOS), **Open With…** (Windows, macOS and Linux), **Show in Finder/Folder** and **Save…**.
   Opening an attachment reuses the file it was saved as (while unchanged), or a single cached copy in Picacho's own `attachments` folder beside the cache (cleaned up after 30 days or when the message is permanently deleted), rather than copying to a temporary folder every time.
@@ -133,22 +135,28 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
 - Links to `imap://` addresses another person authorized (URLAUTH, RFC 4467: a `;URLAUTH=` part) are fetched from the mail server they name, decoded (URLFETCH with BINARY, RFC 5524), when it's the IMAP server of one of your accounts (the one signing in as the address's user, where several are), and Picacho asks where to save what came.
   A server without BINARY sends a part as it's encoded in the message: Picacho decodes it where it's plainly base64 (lines of one length, 60 to 76 characters), and saves it as it came otherwise.
   A link to any other server isn't followed, and nothing is sent anywhere else. An IMAP account's Settings has **Revoke Links** where its server makes such links (URLAUTH): every link it made stops working, also those used to send large mail through the outgoing server (RESETKEY).
-- Files sent from old Macs (AppleDouble, AppleSingle, and BinHex's `.hqx`) show as the file itself, under its own name.
+- Files sent from old Macs (AppleDouble, AppleSingle, MacBinary, and BinHex's `.hqx`) show as the file itself, under its own name.
   Their resource fork, which only classic Mac apps used, isn't saved with them.
   A damaged one shows as it was sent.
-- **Signed documents**: a PDF or XML file signed electronically (PAdES, XAdES, as European companies and authorities do) says so under its row, with whose signature it is.
-  **Signature Details** lists what was checked, each on its own: whether what was signed is unchanged, whether the signature covers the whole file, who issued the signer's certificate and whether anyone trusted vouches for it, whether it was revoked, when it was signed, and whether it is a qualified signature or seal under eIDAS.
+- **Signed documents**: a file signed electronically, as European companies and authorities do, says so under its row, with whose signature it is.
+  PDFs (PAdES), XML files (XAdES), signed containers (`.asice`, `.asics`, `.bdoc`, `.edoc`, `.adoc`) and `.p7m` files are read, and a signature on its own (`.p7s`, XAdES) where the file it is of is attached to the same message.
+  **Signature Details** lists what was checked, each on its own: whether what was signed is unchanged, whether the signature covers the whole file or which files, who issued the signer's certificate and whether anyone trusted vouches for it, whether it was revoked, when it was signed, and whether it is a qualified signature or seal under eIDAS.
+  For a PDF that was added to after a signature, they say what came after: another signature, data for checking it, filled-in form fields, comments, changed pages, or something Picacho can't tell, and whether the signer had said not to allow it.
+  A certificate that has ended since is still good where the file has timestamps and revocation data that show it was when it signed.
   What Picacho didn't check or can't tell says so.
   Opening mail asks nobody.
   **Check Online**, in the details, asks the certificate's issuer whether it was revoked (which tells it the document was opened) and downloads the EU's trusted lists it needs, which are kept in the cache for a day before they are downloaded again.
+  **Open Signed File** opens the file a `.p7m` holds.
   "Signed in the name of" means that nobody trusted here confirms who that is.
-  Files without a signature show nothing, nor do those in encrypted mail. Detached signatures, ASiC containers and `.p7m` files aren't read.
+  Files without a signature show nothing. In encrypted mail they are checked once the message is open, without asking for your security key again.
+  Local Folders doesn't show them.
 - **Voice notes**: an Ogg Opus attachment (`.opus`, or `.ogg`/`.oga` sent as `audio/ogg`) gets a player under its row on Windows, macOS and Linux: **Play** downloads it, draws its waveform and plays it, and a click on the waveform goes there.
   One plays at a time; it stops when another message opens or the app locks. Recordings past 15 minutes play their first 15.
   Phones open them with the system's player, as other attachments.
 - **Delete and Detach Attachments**, to free room on the server and on this computer: an attachment's ⋯ menu offers **Detach…** and **Delete Attachment…**, and a message's menu (right-click, or the reader's ⋯) **Detach Attachments…** and **Delete Attachments…** for all of them.
   Picacho asks first, naming what goes and how large it is. Deleting takes the attachments out of the message for good;
   detaching saves each first (one as a file you name, several into a folder, numbered where names repeat), and takes nothing out unless every file was saved whole.
+  Picacho takes out only what holds the bytes you chose, and checks that the rest of the message is unchanged before it replaces it. Where it can't be sure (the message changed meanwhile, a file would be altered), it says so and changes nothing.
   The message keeps its headers, text, other attachments and structure, with a short note in each removed attachment's place saying what it was, when it went and, when detached, where it was saved: the same `text/x-moz-deleted` part Thunderbird writes, so Thunderbird shows it as a removed attachment, other apps as a small text file, and Picacho not at all (Thunderbird's own notes aren't listed as attachments either).
   The rewritten message takes the original's place with its marks, labels and date before the original is removed, so a failure in between leaves both, never neither: on IMAP servers with REPLACE (RFC 8508) in one step, elsewhere appended and then the original expunged (UID EXPUNGE, or refused beforehand where other messages are already marked deleted and the server lacks UIDPLUS);
   on Gmail over IMAP the original goes to Trash and is deleted there, as Gmail deletes mail;

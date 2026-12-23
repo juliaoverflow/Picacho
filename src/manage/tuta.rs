@@ -843,17 +843,21 @@ impl Backend {
     ) -> Result<Mail> {
         let mut next = parse_message(text, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
         next.set_attachments(
-            attachments
+            packed_parts::text_files(&next)
                 .into_iter()
-                .enumerate()
-                .map(|(i, (id, name, size, mime))| Attachment {
-                    name,
-                    size,
-                    mime,
-                    part: 10_000 + i,
-                    section: id,
-                    encoding: String::new(),
-                })
+                .chain(
+                    attachments
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (id, name, size, mime))| Attachment {
+                            name,
+                            size,
+                            mime,
+                            part: 10_000 + i,
+                            section: id,
+                            encoding: String::new(),
+                        }),
+                )
                 .collect(),
         );
         next.has_attachments = !next.attachments().is_empty();
@@ -865,6 +869,11 @@ impl Backend {
         next.set_thread_id(m.thread_id());
         next.set_encryption_auth(m.encryption_auth());
         Ok(next)
+    }
+    /// `m`'s text without its attachments, as MIME.
+    pub(super) fn tuta_text(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        let id = tuta_id(a, m).with_context(|| t!("manage-tuta-this-message-isnt-from-tuta"))?;
+        Ok(self.with_tuta(a, |s| s.text_only(&id))?.0)
     }
     pub(super) fn tuta_attachment(&self, a: &Account, m: &Mail, section: &str) -> Result<Vec<u8>> {
         let id = tuta_id(a, m).with_context(|| t!("manage-tuta-this-message-isnt-from-tuta"))?;

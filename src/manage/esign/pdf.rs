@@ -11,10 +11,10 @@
 const KEY: &[u8] = b"/ByteRange";
 /// The most signatures looked at, and the largest object one is in: a
 /// signature with its certificates and timestamps is some tens of KB.
-const MAX_SIGNATURES: usize = 32;
+const MAX_SIGNATURES: usize = 64;
 const MAX_OBJECT: usize = 4 << 20;
 const MAX_DEPTH: usize = 16;
-const MAX_VALUES: usize = 20_000;
+const MAX_VALUES: usize = 200_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -27,7 +27,7 @@ pub(super) enum Kind {
     Other,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct PdfSignature {
     pub kind: Kind,
     /// The CMS or timestamp token, and the zeros after it.
@@ -35,6 +35,10 @@ pub(super) struct PdfSignature {
     /// Where the bytes left out begin and end, and where those signed end;
     /// `None` where the ByteRange doesn't frame the signature.
     pub range: Option<(usize, usize, usize)>,
+    /// Where its Contents ends.
+    pub place: usize,
+    /// What the signer allowed later (Reference), as written.
+    pub references: Option<Value>,
     /// The dictionary's own date (M): what the signer's computer said.
     pub claimed: Option<i64>,
 }
@@ -69,7 +73,7 @@ pub(super) fn signatures(file: &[u8]) -> Vec<PdfSignature> {
         .collect()
 }
 
-type Entries = Vec<(Vec<u8>, Value)>;
+pub(super) type Entries = Vec<(Vec<u8>, Value)>;
 
 /// The dictionary whose own ByteRange key is at `key`, in the object around
 /// it.
@@ -85,11 +89,7 @@ fn dictionary(file: &[u8], key: usize) -> Option<Entries> {
             continue;
         }
         let start = from + at + 3;
-        let mut reader = Reader {
-            file: &file[..file.len().min(start + 2 * MAX_OBJECT)],
-            at: start,
-            values: 0,
-        };
+        let mut reader = Reader::new(&file[..file.len().min(start + 2 * MAX_OBJECT)], start);
         if let Some(value) = reader.value(0)
             && let Some(found) = holding(value, key)
         {
@@ -124,7 +124,7 @@ fn holding(value: Value, key: usize) -> Option<Entries> {
 }
 
 /// The entry `name`, which must be there once.
-fn entry<'a>(entries: &'a Entries, name: &str) -> Option<&'a Value> {
+pub(super) fn entry<'a>(entries: &'a Entries, name: &str) -> Option<&'a Value> {
     let mut found = entries.iter().filter(|(k, _)| k == name.as_bytes());
     let first = found.next()?;
     found.next().is_none().then_some(&first.1)
@@ -187,6 +187,8 @@ fn signature(file: &[u8], entries: &Entries) -> Option<PdfSignature> {
         kind,
         contents: bytes.clone(),
         range,
+        place: contents.end,
+        references: entry(entries, "Reference").cloned(),
         claimed: match entry(entries, "M").map(|v| &v.kind) {
             Some(What::Text(date)) => pdf_date(date),
             _ => None,
@@ -216,13 +218,15 @@ fn pdf_date(bytes: &[u8]) -> Option<i64> {
 }
 
 /// One value, and where it is in the file.
-struct Value {
-    start: usize,
-    end: usize,
-    kind: What,
+#[derive(Clone, Debug)]
+pub(super) struct Value {
+    pub start: usize,
+    pub end: usize,
+    pub kind: What,
 }
 
-enum What {
+#[derive(Clone, Debug)]
+pub(super) enum What {
     /// Its entries, and where each of its keys is.
     Dictionary(Entries, Vec<usize>),
     Array(Vec<Value>),
@@ -230,12 +234,47 @@ enum What {
     Text(Vec<u8>),
     Name(Vec<u8>),
     Number(usize),
-    /// Any other word: a real number, `true`, a reference's `R`.
-    Word,
+    /// Another object, by its number and generation: `12 0 R`.
+    Reference(u32, u16),
+    /// Any other word: a real number, `true`.
+    Word(Vec<u8>),
+}
+
+/// The same value, wherever each is: written another way or not.
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.kind, &other.kind) {
+            (What::Dictionary(a, _), What::Dictionary(b, _)) => a == b,
+            (What::Array(a), What::Array(b)) => a == b,
+            (What::Text(a), What::Text(b)) | (What::Name(a), What::Name(b)) => a == b,
+            (What::Number(a), What::Number(b)) => a == b,
+            (What::Word(a), What::Word(b)) if a == b => true,
+            // The same number as `612` and as `612.0`.
+            (What::Word(_) | What::Number(_), What::Word(_) | What::Number(_)) => {
+                self.decimal().is_some() && self.decimal() == other.decimal()
+            }
+            (What::Reference(a, x), What::Reference(b, y)) => (a, x) == (b, y),
+            _ => false,
+        }
+    }
+}
+
+impl Value {
+    fn decimal(&self) -> Option<f64> {
+        match &self.kind {
+            What::Number(n) => Some(*n as f64),
+            What::Word(word) => {
+                let digits = |b: &u8| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+');
+                let text = std::str::from_utf8(word).ok()?;
+                word.iter().all(digits).then(|| text.parse().ok())?
+            }
+            _ => None,
+        }
+    }
 }
 
 /// §7.2.2: white space, and §7.2.3: the characters that end a word.
-fn space(b: u8) -> bool {
+pub(super) fn space(b: u8) -> bool {
     matches!(b, 0 | 9 | 10 | 12 | 13 | 32)
 }
 fn delimiter(b: u8) -> bool {
@@ -245,22 +284,38 @@ fn delimiter(b: u8) -> bool {
     )
 }
 
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     file: &'a [u8],
-    at: usize,
+    pub at: usize,
     values: usize,
+    strict: bool,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub fn new(file: &'a [u8], at: usize) -> Self {
+        Self {
+            file,
+            at: at.min(file.len()),
+            values: 0,
+            strict: false,
+        }
+    }
+    /// One that reads nothing that isn't written as it must be.
+    pub fn strict(file: &'a [u8], at: usize) -> Self {
+        Self {
+            strict: true,
+            ..Self::new(file, at)
+        }
+    }
     fn peek(&self) -> Option<u8> {
         self.file.get(self.at).copied()
     }
-    fn starts_with(&self, what: &[u8]) -> bool {
+    pub fn starts_with(&self, what: &[u8]) -> bool {
         self.file
             .get(self.at..)
             .is_some_and(|rest| rest.starts_with(what))
     }
-    fn skip_space(&mut self) {
+    pub fn skip_space(&mut self) {
         while let Some(b) = self.peek() {
             if b == b'%' {
                 while self.peek().is_some_and(|b| !matches!(b, b'\r' | b'\n')) {
@@ -273,7 +328,26 @@ impl Reader<'_> {
             }
         }
     }
-    fn word(&mut self) -> &[u8] {
+    pub fn skip_white(&mut self) {
+        while self.peek().is_some_and(space) {
+            self.at += 1;
+        }
+    }
+    /// The rest of a reference whose number was just read.
+    fn reference(&mut self) -> Option<u16> {
+        let start = self.at;
+        self.skip_space();
+        let generation = std::str::from_utf8(self.word())
+            .ok()
+            .and_then(|w| w.parse().ok());
+        self.skip_space();
+        let found = generation.filter(|_| self.word() == b"R");
+        if found.is_none() {
+            self.at = start;
+        }
+        found
+    }
+    pub fn word(&mut self) -> &'a [u8] {
         let start = self.at;
         while self.peek().is_some_and(|b| !space(b) && !delimiter(b)) {
             self.at += 1;
@@ -296,7 +370,7 @@ impl Reader<'_> {
         }
         out
     }
-    fn value(&mut self, depth: usize) -> Option<Value> {
+    pub fn value(&mut self, depth: usize) -> Option<Value> {
         self.values += 1;
         if depth > MAX_DEPTH || self.values > MAX_VALUES {
             return None;
@@ -314,9 +388,11 @@ impl Reader<'_> {
                         break;
                     }
                     if self.peek()? != b'/' {
-                        // The rest of a reference: `12 0 R`.
-                        self.value(depth + 1)
-                            .filter(|v| matches!(v.kind, What::Number(_) | What::Word))?;
+                        // A word that belongs to no key: passed over to find
+                        // the signature, but no file it is in is relied on.
+                        self.value(depth + 1).filter(|v| {
+                            !self.strict && matches!(v.kind, What::Number(_) | What::Word(_))
+                        })?;
                         continue;
                     }
                     keys.push(self.at);
@@ -343,10 +419,17 @@ impl Reader<'_> {
             b'/' => What::Name(self.name()),
             _ => match self.word() {
                 b"" => return None,
-                word => std::str::from_utf8(word)
-                    .ok()
-                    .and_then(|w| w.parse().ok())
-                    .map_or(What::Word, What::Number),
+                word => {
+                    let number: Option<usize> =
+                        std::str::from_utf8(word).ok().and_then(|w| w.parse().ok());
+                    match number {
+                        Some(n) => match u32::try_from(n).ok().zip(self.reference()) {
+                            Some((object, generation)) => What::Reference(object, generation),
+                            None => What::Number(n),
+                        },
+                        None => What::Word(word.to_vec()),
+                    }
+                }
             },
         };
         Some(Value {

@@ -28,7 +28,7 @@ abuse-report-tells-sender = The sender learns that you complained and that your 
 abuse-report-what = Send
 
 # Offered only for the sender's own complaint address: the Message-ID, and the sender's own reference where it has one
-abuse-report-identifiers = Message ID only
+abuse-report-identifiers = Message identifiers only
 
 abuse-report-identifiers-caption = Enough for the sender to find the message.
 abuse-report-whole = Whole message

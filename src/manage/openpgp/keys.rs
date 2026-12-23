@@ -398,6 +398,9 @@ impl Keyring {
 }
 
 #[cfg(test)]
+#[path = "ed25519_zeros_tests.rs"]
+mod ed25519_zeros_tests;
+#[cfg(test)]
 #[path = "rsa_sizes_tests.rs"]
 mod rsa_sizes_tests;
 

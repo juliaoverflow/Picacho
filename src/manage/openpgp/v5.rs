@@ -6,7 +6,10 @@
 //! only where its owner has nothing every app reads: as other mail is, but
 //! for the session key's packet. A version 5 key of yours doesn't sign, as
 //! only GnuPG could check it, and none is published or sent by Autocrypt.
-use super::{Keyring, encryption_subkey};
+use super::{
+    Keyring, encryption_subkey,
+    usable::{encrypts, takes_mail},
+};
 use anyhow::{Result, ensure};
 use pgp::composed::{SignedPublicKey, SignedPublicSubKey};
 use pgp::crypto::{ecc_curve::ecc_curve_from_oid, public_key::PublicKeyAlgorithm};
@@ -41,6 +44,8 @@ fn unsupported(key: &impl KeyDetails) -> Option<String> {
         PublicParams::EdDSALegacy(EddsaLegacyPublicParams::Unsupported { curve, .. }) => {
             over("EdDSA", curve.name())
         }
+        // Its keys sign, but pgp doesn't encrypt to them.
+        PublicParams::Elgamal(_) => Some("Elgamal".to_owned()),
         PublicParams::Unknown { .. } => {
             Some(format!("OpenPGP algorithm {}", u8::from(key.algorithm())))
         }
@@ -48,9 +53,9 @@ fn unsupported(key: &impl KeyDetails) -> Option<String> {
     }
 }
 
-/// Whether mail can be encrypted to a key packet, as far as its algorithm
-/// goes.
-pub(super) fn encrypts(key: &impl KeyDetails) -> bool {
+/// Whether pgp encrypts to a key packet, as far as its algorithm goes: not
+/// to Elgamal, nor over curves it doesn't have.
+pub(super) fn algorithm_encrypts(key: &impl KeyDetails) -> bool {
     let algorithm = key.algorithm();
     (algorithm.can_encrypt() || algorithm == PublicKeyAlgorithm::Kyber)
         && unsupported(key).is_none()
@@ -76,27 +81,17 @@ pub(super) fn unsupported_encryption(key: &SignedPublicKey) -> Option<String> {
             .any(|b| b.key_flags().encrypt_comms() || b.key_flags().encrypt_storage());
         unsupported(&s.key).filter(|_| meant)
     })?;
-    (encryption_subkey(key).is_none() && !encrypts(&key.primary_key)).then_some(named)
+    encrypts(key).is_none().then_some(named)
 }
 
 /// How far down the choice among a person's keys `key` is: 0 for one every
 /// app reads, 1 where mail takes LibrePGP, 2 where it can't be encrypted.
-fn rank(key: &SignedPublicKey) -> u8 {
-    let is_v5 = key.primary_key.version() == KeyVersion::V5;
-    if !is_v5
-        && key
-            .public_subkeys
-            .iter()
-            .all(|s| s.key.version() != KeyVersion::V5 && unsupported(&s.key).is_none())
-    {
-        return 0;
+pub(super) fn rank(key: &SignedPublicKey) -> u8 {
+    if !takes_mail(key) {
+        return 2;
     }
-    if unsupported_encryption(key).is_some() {
-        2
-    } else {
-        let to_v5 = || encryption_subkey(key).is_some_and(|s| s.key.version() == KeyVersion::V5);
-        u8::from(is_v5 || to_v5())
-    }
+    let to_v5 = || encryption_subkey(key).is_some_and(|s| s.key.version() == KeyVersion::V5);
+    u8::from(key.primary_key.version() == KeyVersion::V5 || to_v5())
 }
 
 /// Of a person's keys the first every app reads, else the best there is.
@@ -124,8 +119,7 @@ pub fn without_v5(mut key: SignedPublicKey) -> Option<SignedPublicKey> {
     let before = key.public_subkeys.len();
     key.public_subkeys
         .retain(|s| s.key.version() != KeyVersion::V5);
-    let encrypts = || encryption_subkey(&key).is_some() || encrypts(&key.primary_key);
-    (key.public_subkeys.len() == before || encrypts()).then_some(key)
+    (key.public_subkeys.len() == before || encrypts(&key).is_some()).then_some(key)
 }
 
 /// Fails for a version 5 key of yours, which Picacho doesn't sign with.

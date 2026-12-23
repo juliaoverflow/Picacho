@@ -162,6 +162,8 @@ encryption-no-key-was-found-for = Nenhuma chave foi encontrada para { $email }.
 
 encryption-found-the-key-for-on = Chave de { $email } encontrada em { $label }
 
+encryption-found-another-key-for-on = Outra chave de { $email } foi encontrada em { $label }. Ela substitui a que você tinha.
+
 encryption-imported-certificates = { $n ->
         [one] { $n } certificado importado
        *[other] { $n } certificados importados
@@ -247,6 +249,10 @@ encryption-no-key-with-that-fingerprint-was = Nenhuma chave com essa impressão 
 encryption-the-key-found-couldnt-be-read = Não foi possível ler a chave encontrada.
 
 encryption-you-already-have-a-key-for-2 = Você já tem uma chave para { $email } que você mesmo importou.
+
+encryption-found-key-isnt-the-checked-one = A chave encontrada para { $email } não é a que você tem, que já foi verificada. Se a deles mudou, remova antes a antiga.
+
+encryption-found-key-is-no-use = Não é possível criptografar para a chave encontrada de { $email }, então a que você tem permanece.
 
 encryption-from-autocrypt = Do Autocrypt
 

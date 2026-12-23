@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::io::{Error, Result, Write};
 
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
-/// The most written: elements repeating a long namespace make a small file
-/// a large canonical one.
-const MAX_OUTPUT: usize = if cfg!(test) { 16 << 20 } else { 256 << 20 };
+/// The most prefixes a PrefixList may have: each is looked up for every
+/// element.
+const MAX_PREFIXES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Version {
@@ -47,12 +47,16 @@ impl Method {
             "http://www.w3.org/2001/10/xml-exc-c14n#WithComments" => (Version::Exclusive, true),
             _ => return None,
         };
-        let inclusive = list
+        let inclusive: Vec<String> = list
             .filter(|_| version == Version::Exclusive)
             .unwrap_or_default()
             .split_ascii_whitespace()
+            .take(MAX_PREFIXES + 1)
             .map(|p| if p == "#default" { "" } else { p }.to_owned())
             .collect();
+        if inclusive.len() > MAX_PREFIXES {
+            return None;
+        }
         Some(Self {
             version,
             comments,
@@ -62,18 +66,22 @@ impl Method {
 }
 
 /// Writes `node` (a document's root, or an element) to `out`, leaving out
-/// the elements `skip` names. An error where it can't be written right.
+/// the elements `skip` names. An error where it can't be written right, or
+/// takes more than is left of `work`: a unit for each byte written and each
+/// namespace looked through, as elements repeating a long namespace make a
+/// small file a large canonical one.
 pub(super) fn write(
     node: Node<'_, '_>,
     method: &Method,
     skip: &dyn Fn(Node<'_, '_>) -> bool,
     out: &mut dyn Write,
+    work: &mut usize,
 ) -> Result<()> {
     let mut writer = Writer {
         method,
         skip,
         out,
-        written: 0,
+        work,
         declared: Vec::new(),
     };
     if node.is_element() {
@@ -99,9 +107,9 @@ pub(super) fn write(
 }
 
 /// `write`, as bytes.
-pub(super) fn bytes(node: Node<'_, '_>, method: &Method) -> Result<Vec<u8>> {
+pub(super) fn bytes(node: Node<'_, '_>, method: &Method, work: &mut usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    write(node, method, &|_| false, &mut out)?;
+    write(node, method, &|_| false, &mut out, work)?;
     Ok(out)
 }
 
@@ -109,17 +117,21 @@ struct Writer<'w, 'n> {
     method: &'w Method,
     skip: &'w dyn Fn(Node<'_, '_>) -> bool,
     out: &'w mut dyn Write,
-    written: usize,
+    work: &'w mut usize,
     /// The namespaces declared by the elements open, innermost last.
     declared: Vec<(&'n str, &'n str)>,
 }
 
 impl<'n> Writer<'_, 'n> {
+    fn spend(&mut self, work: usize) -> Result<()> {
+        *self.work = self
+            .work
+            .checked_sub(work)
+            .ok_or_else(|| Error::other("canonical XML past the limit"))?;
+        Ok(())
+    }
     fn put(&mut self, text: &str) -> Result<()> {
-        self.written += text.len();
-        if self.written > MAX_OUTPUT {
-            return Err(Error::other("canonical XML past the limit"));
-        }
+        self.spend(text.len())?;
         self.out.write_all(text.as_bytes())
     }
     /// `text` with the characters `with` names written as references.
@@ -168,6 +180,8 @@ impl<'n> Writer<'_, 'n> {
                 .find(|n| n.name().unwrap_or_default() == prefix)
                 .map(|n| n.uri())
         };
+        let lookups = 1 + attributes.len() + self.method.inclusive.len();
+        self.spend(lookups * (node.namespaces().count() + self.declared.len()))?;
         let mut new = BTreeMap::new();
         if self.method.version == Version::Exclusive {
             // §3: those it uses itself, and those listed.

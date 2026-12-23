@@ -478,7 +478,7 @@ impl MailApp {
         let names = attachment_names(&chosen);
         let freed: u64 = chosen.iter().map(|a| a.size as u64).sum();
         let size = human_size(freed);
-        let action = Action::RemoveAttachments(m.id.clone(), chosen, detach);
+        let action = Action::RemoveAttachments(Box::new(m), chosen, detach);
         let ask = if detach {
             Self::ask(
                 &t!(
@@ -512,19 +512,17 @@ impl MailApp {
         };
         self.handle(ask, w, cx);
     }
-    /// Removes `attachments` (none: all) from message `id`, once asked;
+    /// Removes `attachments` (none: all) from `m`, as it was listed when
+    /// they were chosen, once asked;
     /// detaching asks where they are saved first, a file for one, a folder
     /// for several. The message is shown again as it is now.
     pub(super) fn remove_attachments(
         &mut self,
-        id: String,
+        m: Mail,
         attachments: Vec<Attachment>,
         detach: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(m) = self.mail_for_attachments(&id) else {
-            return;
-        };
         let Some(account) = self.account_of(&m) else {
             return;
         };

@@ -66,7 +66,7 @@ pub(super) fn combine(outer: Verdict, inner: Verdict) -> Verdict {
     }
 }
 
-fn stronger(outer: Signature, inner: Signature) -> Signature {
+pub(super) fn stronger(outer: Signature, inner: Signature) -> Signature {
     fn rank(s: &Signature) -> u8 {
         match s {
             Signature::None => 0,
@@ -167,13 +167,7 @@ pub(super) fn message_signature(
                 }))
             })
             .collect();
-        let verdict = verdicts
-            .iter()
-            .find(|s| matches!(s, Signature::Good(_) | Signature::OtherSender(_)))
-            .or(verdicts.first())
-            .cloned()
-            .unwrap_or(Signature::UnknownKey);
-        signature = stronger(signature, verdict);
+        signature = stronger(signature, super::signers::overall(verdicts));
         let Ok(inner) = reader.get_ref() else {
             break;
         };
@@ -216,13 +210,7 @@ pub(super) fn message_signature_and_signers<'k>(
             }
             verdicts.push(super::signers::judged(made, &candidates, made_by, from));
         }
-        let verdict = verdicts
-            .iter()
-            .find(|s| matches!(s, Signature::Good(_) | Signature::OtherSender(_)))
-            .or(verdicts.first())
-            .cloned()
-            .unwrap_or(Signature::UnknownKey);
-        signature = stronger(signature, verdict);
+        signature = stronger(signature, super::signers::overall(verdicts));
         let Ok(inner) = reader.get_ref() else {
             break;
         };

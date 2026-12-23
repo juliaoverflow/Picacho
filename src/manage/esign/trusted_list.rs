@@ -1,12 +1,14 @@
 //! The EU's trusted lists (ETSI TS 119 612): the Commission's list of the
 //! countries' lists (LOTL), and each country's list of the services its
 //! authority grants qualified status. What they say of a certificate is
-//! worked out as ETSI TS 119 615 has it, for certificates issued since the
-//! eIDAS regulation applied (1 July 2016).
+//! worked out as ETSI TS 119 615 has it, by the rules of the eIDAS
+//! regulation, and for what is from before it applied (1 July 2016) by
+//! those of the directive before it (1999/93/EC).
 //!
 //! A list says anything only once its signature is checked: the LOTL's by a
 //! certificate published in the Official Journal (or one that followed from
-//! those, pivot by pivot), a country's by one the LOTL names for it.
+//! those, pivot by pivot and notice by notice), a country's by one the LOTL
+//! names for it.
 use super::xml::{self, TRUSTED_LIST};
 use super::{Coverage, Integrity, xmldsig};
 use crate::manage::smime::document::{self, QcStatements};
@@ -70,10 +72,29 @@ pub(super) fn sha256(certificate: &X509Ref) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Signers(Vec<String>);
 
-impl Signers {
-    pub fn journal() -> Self {
-        Self(JOURNAL.iter().map(|s| (*s).to_owned()).collect())
+/// A notice in the Official Journal, by its address, and the certificates
+/// in it that may sign the LOTL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Journal {
+    pub url: String,
+    pub signers: Signers,
+}
+
+impl Journal {
+    /// The one known here.
+    pub fn known() -> Self {
+        Self::with(Signers(JOURNAL.iter().map(|s| (*s).to_owned()).collect()))
     }
+    /// With other certificates in its place (tests).
+    pub fn with(signers: Signers) -> Self {
+        Self {
+            url: JOURNAL_URL.to_owned(),
+            signers,
+        }
+    }
+}
+
+impl Signers {
     pub fn of<'a>(certificates: impl IntoIterator<Item = &'a X509>) -> Self {
         Self(certificates.into_iter().map(|c| sha256(c)).collect())
     }
@@ -88,6 +109,9 @@ pub(super) struct List {
     pub sequence: u64,
     /// When the next is due, as seconds since 1970.
     next: Option<i64>,
+    /// When it was issued, for one that is the last: it says so by having
+    /// an empty NextUpdate (TS 119 612 §5.3.15).
+    closed: Option<i64>,
     /// Its signer's certificate.
     signer: X509,
     /// Where the scheme is described: a LOTL's pivots and Journal notices.
@@ -165,7 +189,7 @@ impl List {
         if !root.has_tag_name((TSL, "TrustServiceStatusList")) {
             return Err(Refused::Unreadable);
         }
-        let mut signatures = xmldsig::signatures(&doc);
+        let mut signatures = xmldsig::signatures(&doc, &xmldsig::NoFiles);
         let signature = signatures
             .pop()
             .filter(|_| signatures.is_empty())
@@ -210,6 +234,9 @@ impl List {
             next: child(scheme, "NextUpdate")
                 .and_then(|n| text(n, "dateTime"))
                 .and_then(|t| time(&t)),
+            closed: child(scheme, "NextUpdate")
+                .filter(|n| !n.children().any(|c| c.is_element()))
+                .and_then(|_| time(&text(scheme, "ListIssueDateTime")?)),
             signer,
             about: child(scheme, "SchemeInformationURI")
                 .into_iter()
@@ -222,9 +249,14 @@ impl List {
             incomplete,
         })
     }
-    /// Whether the next list isn't due yet: one that is closed has none.
+    /// Whether it is still by one of `signers`.
+    pub fn signed_by(&self, signers: &Signers) -> bool {
+        signers.has(&self.signer)
+    }
+    /// Whether the next list isn't due yet; the last one stays what was so
+    /// until it was issued.
     pub fn current(&self, now: i64) -> bool {
-        self.next.is_some_and(|next| now < next)
+        self.closed.is_some() || self.next.is_some_and(|next| now < next)
     }
     /// Where `country`'s list is, and who may sign it.
     pub fn country(&self, country: &str) -> Option<(&str, Signers)> {
@@ -240,13 +272,17 @@ impl List {
     }
 }
 
+/// Gives the pivot at an address, as the opener it is given reads it.
+pub(super) type Pivots<'a> = dyn FnMut(&str, &dyn Fn(&[u8]) -> Option<List>) -> Option<List> + 'a;
+
 /// The LOTL in `bytes`, its signer's certificate traced to the Official
-/// Journal's (TS 119 615 §4.1.4), each pivot between read with `fetch`.
+/// Journal's (TS 119 615 §4.1.4), each pivot between had from `pivot`; and
+/// the notice that has come out since, where it names one.
 pub(super) fn open_lotl(
     bytes: &[u8],
-    journal: &Signers,
-    fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
-) -> Result<List, Refused> {
+    journal: &Journal,
+    pivot: &mut Pivots<'_>,
+) -> Result<(List, Option<Journal>), Refused> {
     // Opened by whoever signed it first, to learn which pivots there are:
     // nothing it says counts until they are followed.
     let lotl = self_signed(bytes)?;
@@ -256,30 +292,50 @@ pub(super) fn open_lotl(
     let journal_at = lotl
         .about
         .iter()
-        .position(|u| u == JOURNAL_URL)
+        .position(|u| *u == journal.url)
         .ok_or(Refused::Unsigned)?;
-    let pivots: Vec<&String> = lotl.about[..journal_at]
-        .iter()
-        .filter(|u| u.starts_with("https://") && u.ends_with(".xml"))
-        .collect();
+    let is_pivot = |u: &&String| u.starts_with("https://") && u.ends_with(".xml");
+    let pivots: Vec<&String> = lotl.about[..journal_at].iter().filter(is_pivot).collect();
     if pivots.len() > MAX_PIVOTS {
         return Err(Refused::Unsigned);
     }
     // The oldest is signed by one of the Journal's, each next by one of
     // those the one before it names.
-    let mut signers = journal.clone();
+    let mut signers = journal.signers.clone();
+    let mut named = Vec::new();
     for url in pivots.into_iter().rev() {
-        let bytes = fetch(url).ok_or(Refused::Unsigned)?;
-        let pivot = List::open(&bytes, &signers)?;
+        let pivot =
+            pivot(url, &|bytes| List::open(bytes, &signers).ok()).ok_or(Refused::Unsigned)?;
         signers = own_signers(&pivot)?;
         if !signers.has(&pivot.signer) {
             return Err(Refused::Unsigned);
         }
+        named.push((url, signers.clone()));
     }
-    if !signers.has(&lotl.signer) || !own_signers(&lotl)?.has(&lotl.signer) {
+    let own = own_signers(&lotl)?;
+    if !signers.has(&lotl.signer) || !own.has(&lotl.signer) {
         return Err(Refused::Unsigned);
     }
-    Ok(lotl)
+    // PRO-4.1.4-17: a newer notice stands before the one known. Its
+    // certificates are those of the pivot right after it, or, where nothing
+    // has changed since it came out, the LOTL's own. Where neither is so
+    // they are only in the notice.
+    let next = lotl.about[..journal_at]
+        .iter()
+        .position(|u| u.starts_with("https://") && !u.ends_with(".xml"))
+        .and_then(|at| {
+            let after = named.iter().find(|(url, _)| **url == lotl.about[at + 1]);
+            let signers = match after {
+                Some((_, signers)) => signers.clone(),
+                None if at == 0 => own,
+                None => return None,
+            };
+            Some(Journal {
+                url: lotl.about[at].clone(),
+                signers,
+            })
+        });
+    Ok((lotl, next))
 }
 
 /// Who a LOTL says may sign it.
@@ -293,7 +349,7 @@ fn own_signers(lotl: &List) -> Result<Signers, Refused> {
 fn self_signed(bytes: &[u8]) -> Result<List, Refused> {
     let text = xml::text_of(bytes, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
     let doc = xml::parse(&text, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
-    let signer = xmldsig::signatures(&doc)
+    let signer = xmldsig::signatures(&doc, &xmldsig::NoFiles)
         .into_iter()
         .find_map(|s| s.certificate)
         .ok_or(Refused::Unsigned)?;
@@ -628,6 +684,9 @@ pub(super) enum Finding {
     /// A qualified certificate for signatures, and whether its key is in a
     /// qualified signature creation device.
     Signatures { device: bool },
+    /// The same by the directive before eIDAS, at a time it applied, with
+    /// its secure signature creation devices.
+    Former { device: bool },
     /// The same for seals.
     Seals { device: bool },
     /// The list has no qualified service it was issued under, or says it
@@ -656,8 +715,7 @@ fn country(name: &openssl::x509::X509NameRef) -> Option<String> {
         .to_ascii_uppercase();
     match code.as_str() {
         "GR" => Some("EL".into()),
-        // Its list is closed: the EU's hasn't covered it since 2021.
-        "GB" | "UK" => None,
+        "GB" => Some("UK".into()),
         code if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) => {
             Some(code.into())
         }
@@ -675,7 +733,7 @@ impl List {
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> Option<Vec<(&Service, &State)>> {
+    ) -> Option<Vec<Match<'_>>> {
         // Only services by a name above it in what the signature carries.
         let above: Vec<Vec<u8>> = std::iter::once(certificate)
             .chain(carried)
@@ -684,56 +742,68 @@ impl List {
         let itself = sha256(certificate);
         let mut out = Vec::new();
         for service in self.services.iter().filter(|s| s.kind == kind) {
-            let matches = service.certificates.iter().any(|c| {
-                sha256(c) == itself
-                    || (c.subject_name().to_der().is_ok_and(|n| above.contains(&n))
-                        && document::issued_under(c, certificate, carried, at))
+            let chain = service.certificates.iter().find_map(|c| {
+                if sha256(c) == itself {
+                    return Some(vec![certificate.clone()]);
+                }
+                let above = c.subject_name().to_der().is_ok_and(|n| above.contains(&n));
+                above
+                    .then(|| document::chain_under(c, certificate, carried, at))
+                    .flatten()
             });
-            if !matches {
-                continue;
-            }
+            let Some(chain) = chain else { continue };
             if !service.states.is_sorted_by(|a, b| a.since > b.since) {
                 return None;
             }
             if let Some(state) = service.states.iter().find(|s| s.since <= at) {
-                out.push((service, state));
+                out.push(Match {
+                    service,
+                    state,
+                    chain,
+                });
             }
         }
         Some(out)
     }
     /// TS 119 615 §4.4 and §4.5: what this list, its issuer's country's,
-    /// says of `certificate` at `at`, and the provider's name.
+    /// says of `certificate` at `at`, the provider's name, and the chain
+    /// to its service.
     pub fn qualified(
         &self,
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> (Finding, Option<String>) {
+    ) -> (Finding, Option<String>, Option<Vec<X509>>) {
         let issued = certificate.not_before();
         let Some(issued) = document::unix(issued) else {
-            return (Finding::Unknown, None);
+            return (Finding::Unknown, None, None);
         };
-        let (now, provider) = self.qualified_at(certificate, carried, at);
+        let (now, provider, chain) = self.qualified_at(certificate, carried, at);
         // PRO-4.4.4-34 to -36: it must have been the same when issued.
-        let (then, _) = self.qualified_at(certificate, carried, issued);
+        let (then, ..) = self.qualified_at(certificate, carried, issued);
         let same = match (now, then) {
-            // Whether its key is in a device is asked for `at` alone.
-            (Finding::Signatures { .. }, Finding::Signatures { .. })
+            // Whether its key is in a device is asked for `at` alone, and
+            // both regimes' are for signatures.
+            (
+                Finding::Signatures { .. } | Finding::Former { .. },
+                Finding::Signatures { .. } | Finding::Former { .. },
+            )
             | (Finding::Seals { .. }, Finding::Seals { .. }) => true,
             _ => now == then,
         };
-        (if same { now } else { Finding::Unknown }, provider)
+        let finding = if same { now } else { Finding::Unknown };
+        (finding, provider, chain)
     }
     fn qualified_at(
         &self,
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> (Finding, Option<String>) {
+    ) -> (Finding, Option<String>, Option<Vec<X509>>) {
         let Some(found) = self.matching("CA/QC", certificate, carried, at) else {
-            return (Finding::Unknown, None);
+            return (Finding::Unknown, None, None);
         };
-        let Some((first, _)) = found.first() else {
+        let Some(first) = found.first() else {
             // Told only where what issued it is known, and the list is whole.
             let known = revocation::issuer_in(certificate, carried).is_some();
             let finding = if known && !self.incomplete {
@@ -741,22 +811,29 @@ impl List {
             } else {
                 Finding::Unknown
             };
-            return (finding, None);
+            return (finding, None, None);
         };
-        let names = first.provider.clone();
+        let chain = Some(first.chain.clone());
+        let names = first.service.provider.clone();
         let shown = names.first().cloned();
         // PRO-4.3.4-11, and PRO-4.4.4-06: the issuer is this provider.
-        let unknown = found.iter().any(|(s, _)| s.provider != names)
+        let unknown = found.iter().any(|m| m.service.provider != names)
             || !names_match(certificate.issuer_name(), &names)
-            // §4.4.4-33's rules for certificates from before eIDAS.
-            || at < EIDAS
-            || document::unix(certificate.not_before()).is_none_or(|t| t < EIDAS)
-            || found.iter().any(|(_, state)| state.unknown);
+            // What has been so since the last list isn't known.
+            || self.closed.is_some_and(|closed| at > closed)
+            || found.iter().any(|m| m.state.unknown);
         let claims = QcStatements::of(certificate).filter(|c| !c.elsewhere);
         let (Some(claims), Some(contents), false) = (claims, Contents::of(certificate), unknown)
         else {
-            return (Finding::Unknown, shown);
+            return (Finding::Unknown, shown, chain);
         };
+        // PRO-4.4.4-07.
+        let Some(issued) = document::unix(certificate.not_before()) else {
+            return (Finding::Unknown, shown, chain);
+        };
+        if at < EIDAS || issued < EIDAS {
+            return (former(&found, at, &claims, &contents), shown, chain);
+        }
         let signatures = Check::of(&found, "ForeSignatures", &claims, &contents);
         let seals = Check::of(&found, "ForeSeals", &claims, &contents);
         let finding = match (signatures.verdict, seals.verdict) {
@@ -769,41 +846,38 @@ impl List {
             (Verdict::No, Verdict::No) => Some(Finding::NotQualified),
             _ => None,
         };
-        (finding.unwrap_or(Finding::Unknown), shown)
-    }
-    /// The certificates of listed services that issued `certificate`.
-    pub fn issuers_of(&self, certificate: &X509) -> Vec<X509> {
-        self.services
-            .iter()
-            .filter_map(|s| revocation::issuer_in(certificate, &s.certificates))
-            .cloned()
-            .collect()
+        (finding.unwrap_or(Finding::Unknown), shown, chain)
     }
     /// TS 119 615 §4.6: whether `certificate` was, at `at`, a qualified
-    /// timestamping service's: the provider's name, and whether the list
-    /// has this very certificate rather than one it was issued under.
+    /// timestamping service's: the provider's name, and the chain to the
+    /// certificate the list has, which may be this very one.
     pub fn timestamps(
         &self,
         certificate: &X509,
         carried: &[X509],
         at: i64,
-    ) -> Option<(String, bool)> {
+    ) -> Option<(String, Vec<X509>)> {
         if at < EIDAS {
             return None;
         }
         let found = self.matching("TSA/QTST", certificate, carried, at)?;
-        let (first, _) = found.first()?;
-        let names = first.provider.clone();
-        let granted = found
-            .iter()
-            .all(|(s, state)| state.status == "granted" && !state.unknown && s.provider == names);
-        let itself = sha256(certificate);
-        let listed = found
-            .iter()
-            .any(|(s, _)| s.certificates.iter().any(|c| sha256(c) == itself));
+        let names = found.first()?.service.provider.clone();
+        let granted = found.iter().all(|m| {
+            m.state.status == "granted" && !m.state.unknown && m.service.provider == names
+        });
+        // The list's word on this very certificate is all there is to ask.
+        let chain = found.into_iter().map(|m| m.chain).min_by_key(Vec::len)?;
         (granted && names_match(certificate.subject_name(), &names))
-            .then(|| Some((names.first()?.clone(), listed)))?
+            .then(|| Some((names.first()?.clone(), chain)))?
     }
+}
+
+/// A service a certificate was issued under or is the certificate of, what
+/// it was then, and the chain to its certificate.
+struct Match<'a> {
+    service: &'a Service,
+    state: &'a State,
+    chain: Vec<X509>,
 }
 
 /// Whether a certificate name's organization is one of a provider's names
@@ -821,6 +895,78 @@ fn names_match(name: &openssl::x509::X509NameRef, provider: &[String]) -> bool {
         .any(|o| provider.contains(&plain(&o)))
 }
 
+/// Certificate policies of ETSI TS 101 456, by which certificates said they
+/// were qualified under the directive: in general, and with their key in a
+/// secure signature creation device.
+const QCP: &str = "0.4.0.1456.1.2";
+const QCP_DEVICE: &str = "0.4.0.1456.1.1";
+
+/// PRO-4.4.4-33 and PRO-4.5.4-03, for a certificate issued, or judged at a
+/// time, before eIDAS applied: there were qualified certificates for
+/// signatures alone.
+fn former(found: &[Match<'_>], at: i64, claims: &QcStatements, contents: &Contents) -> Finding {
+    // (d)
+    if found
+        .iter()
+        .any(|m| m.state.status != found[0].state.status)
+    {
+        return Finding::Unknown;
+    }
+    let status = found[0].state.status.as_str();
+    if at < EIDAS {
+        // (f) 1.
+        match status {
+            "supervisionceased"
+            | "supervisionrevoked"
+            | "accreditationceased"
+            | "accreditationrevoked" => return Finding::NotQualified,
+            "undersupervision" | "supervisionincessation" | "accredited" => {}
+            _ => return Finding::Unknown,
+        }
+    } else {
+        // (f) 2.
+        let signs = |m: &Match<'_>| m.state.purposes.iter().any(|p| p == "ForeSignatures");
+        match status {
+            _ if !found.iter().any(signs) => return Finding::NotQualified,
+            "withdrawn" => return Finding::NotQualified,
+            "granted" => {}
+            _ => return Finding::Unknown,
+        }
+    }
+    // (g) and (h).
+    let Some(check) = Check::qualifiers(found.iter().map(|m| m.state), contents) else {
+        return Finding::Unknown;
+    };
+    let (not, stated) = (check.has("NotQualified"), check.has("QCStatement"));
+    if check.has("QCForESeal")
+        || check.has("QCForWSA")
+        // Directive 1999/93/EC had them for people alone.
+        || check.has("QCForLegalPerson")
+        || (not && stated)
+    {
+        return Finding::Unknown;
+    }
+    // Table 5.
+    let policy = |oid: &str| contents.policies.iter().any(|p| p == oid);
+    let (qcp, with_device) = (policy(QCP), policy(QCP_DEVICE));
+    if not || !(stated || claims.qualified || qcp || with_device) {
+        return Finding::NotQualified;
+    }
+    if at >= EIDAS {
+        return check
+            .device(claims)
+            .map_or(Finding::Unknown, |device| Finding::Signatures { device });
+    }
+    // Table 6.
+    let (with, without) = (check.has("QCWithSSCD"), check.has("QCNoSSCD"));
+    if (with && without) || (check.has("QCSSCDStatusAsInCert") && (with || without)) {
+        return Finding::Unknown;
+    }
+    Finding::Former {
+        device: with || (!without && (claims.device || with_device)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
     Yes,
@@ -835,19 +981,14 @@ struct Check {
 }
 
 impl Check {
-    fn of(
-        found: &[(&Service, &State)],
-        purpose: &str,
-        claims: &QcStatements,
-        contents: &Contents,
-    ) -> Self {
+    fn of(found: &[Match<'_>], purpose: &str, claims: &QcStatements, contents: &Contents) -> Self {
         let mut out = Self {
             verdict: Verdict::Unknown,
             qualifiers: Vec::new(),
         };
         let states: Vec<&State> = found
             .iter()
-            .map(|(_, state)| *state)
+            .map(|m| m.state)
             .filter(|s| s.purposes.iter().any(|p| p == purpose))
             .collect();
         // PRO-4.4.4-09 to -10A.
@@ -862,26 +1003,32 @@ impl Check {
             Some("granted") => {}
             Some(_) => return out,
         }
-        // PRO-4.4.4-11: the qualifiers of the criteria it matches.
-        for qualification in states.iter().flat_map(|s| &s.qualifications) {
-            match qualification.criteria.matches(contents) {
-                Some(true) => out
-                    .qualifiers
-                    .extend(qualification.qualifiers.iter().cloned()),
-                Some(false) => {}
-                None => return out,
-            }
-        }
-        if out
-            .qualifiers
-            .iter()
-            .any(|q| !QUALIFIERS.contains(&q.as_str()))
-        {
+        if let Some(found) = Self::qualifiers(states.into_iter(), contents) {
+            out = found;
+        } else {
             return out;
         }
         let seals = purpose == "ForeSeals";
         out.verdict = out.table(seals, claims);
         out
+    }
+    /// PRO-4.4.4-11: the qualifiers of the criteria it matches; `None` where
+    /// some aren't known, or can't be told to match.
+    fn qualifiers<'a>(
+        states: impl Iterator<Item = &'a State>,
+        contents: &Contents,
+    ) -> Option<Self> {
+        let mut qualifiers: Vec<String> = Vec::new();
+        for qualification in states.flat_map(|s| &s.qualifications) {
+            if qualification.criteria.matches(contents)? {
+                qualifiers.extend(qualification.qualifiers.iter().cloned());
+            }
+        }
+        let known = |q: &String| QUALIFIERS.contains(&q.as_str());
+        qualifiers.iter().all(known).then_some(Self {
+            verdict: Verdict::Unknown,
+            qualifiers,
+        })
     }
     fn has(&self, qualifier: &str) -> bool {
         self.qualifiers.iter().any(|q| q == qualifier)

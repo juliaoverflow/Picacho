@@ -24,6 +24,8 @@ compose-rules-key-revoked = { $address } 的 OpenPGP 金鑰已被撤銷
 
 compose-rules-key-unsupported = { $address } 的 OpenPGP 金鑰使用 Picacho 不支援的加密方式
 
+compose-rules-key-not-for-encryption = 無法加密至 { $address } 的 OpenPGP 金鑰
+
 compose-rules-certificate-missing = 這裡沒有 { $address } 的 S/MIME 憑證
 
 compose-rules-certificate-expired-on = { $address } 的 S/MIME 憑證已於 { $date } 過期

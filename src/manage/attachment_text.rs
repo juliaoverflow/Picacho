@@ -114,6 +114,8 @@ struct Reading<'a> {
     /// Inside an archive: its pictures aren't read, nor noted as unread
     /// (OCR is for what was sent to be read).
     in_archive: usize,
+    /// The next message read is what a part held (`mime::inside`).
+    packed: bool,
 }
 
 impl<'a> Reading<'a> {
@@ -125,6 +127,7 @@ impl<'a> Reading<'a> {
             pictures: Pictures::None,
             inflate: MAX_MESSAGE_INFLATED,
             in_archive: 0,
+            packed: false,
         }
     }
     /// Notes a picture to read; whether to read it (OCR on, and within
@@ -360,7 +363,12 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String, reading: &mu
     }
     let mut leaves = Vec::new();
     collect_leaves(&p, &mut leaves);
-    let forks = crate::sync::mime::mac::Forks::of(&p);
+    let forks = if reading.packed {
+        Default::default()
+    } else {
+        crate::sync::mime::mac::Forks::of(&p)
+    };
+    reading.packed = false;
     for part in leaves {
         if out.len() >= MAX_TEXT {
             return;
@@ -369,7 +377,13 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String, reading: &mu
             continue;
         }
         // A Mac file is read as the file it holds, if it isn't too large.
-        let stand_in = (!too_large(part)).then(|| forks.stand_in(part)).flatten();
+        let decodes = forks.decodes(part) as u64;
+        let stand_in = (!too_large(part) && decodes <= reading.inflate)
+            .then(|| forks.stand_in(part))
+            .flatten();
+        if stand_in.is_some() {
+            reading.inflate -= decodes;
+        }
         let stand_in = stand_in
             .as_deref()
             .and_then(|s| mailparse::parse_mail(s).ok());
@@ -387,7 +401,9 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String, reading: &mu
         if depth < MAX_DEPTH
             && let Some(opened) = crate::sync::mime::inside::open(part, whole)
         {
+            reading.packed = true;
             message(&opened.entity, depth + 1, whole, out, reading);
+            reading.packed = false;
             if !opened.keep_part {
                 continue;
             }
@@ -1776,5 +1792,27 @@ pub(crate) mod tests {
         assert!(reading.inflate < MAX_MESSAGE_INFLATED);
         // 64 × 16 MB asked for; 512 MB allowed.
         assert_eq!(reading.inflate, 0);
+    }
+
+    /// BinHex, however little it's written in, is decoded within what a
+    /// message may inflate to.
+    #[test]
+    fn binhex_counts_towards_what_a_message_inflates_to() {
+        let file = crate::sync::mime::mac::tests::hqx_file(b"notes.txt", b"TEXT", &[b'a'; 60_000]);
+        let part = format!(
+            "--b\r\nContent-Type: application/mac-binhex40; name=n.hqx\r\n\r\n{}\r\n",
+            String::from_utf8(file).unwrap()
+        );
+        let raw = format!(
+            "Content-Type: multipart/mixed; boundary=b\r\n\r\n{}--b--\r\n",
+            part.repeat(3)
+        );
+        let mut reading = Reading::new(None);
+        reading.inflate = 130_000;
+        let mut out = String::new();
+        message(raw.as_bytes(), 0, false, &mut out, &mut reading);
+        assert_eq!(reading.inflate, 10_000);
+        assert_eq!(out.matches("notes.txt").count(), 2);
+        assert_eq!(out.matches("n.hqx").count(), 1);
     }
 }

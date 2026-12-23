@@ -479,7 +479,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = 此账号的地址没�
 
 manage-detach-this-message-has-no-attachments = 此邮件没有附件。
 manage-detach-inside-a-language-version = 邮件某一语言版本中的文件无法移除。
-manage-detach-inside-another-part = 打包在邮件其他部分中的文件无法移除。
+
+manage-detach-message-changed = 邮件已更改。请重新打开邮件，再次选择文件。
+
+manage-detach-saved-copy-differs = 保存的副本与附件不一致。
 
 manage-detach-drafts-attachments-are-changed-in-the = 草稿的附件要在撰写窗口中变更。请打开草稿以移除附件。
 
@@ -811,7 +814,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = 找不到 OpenPGP 密钥。密�
 
 manage-openpgp-no-usable-key-for-was-found = 找不到 { $email } 可用的密钥。
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = 请粘贴完整的指纹（40 个字符）；简短的密钥 ID 可能遭到伪造。
+manage-openpgp-paste-the-whole-fingerprint = 请粘贴完整的指纹（{ $count } 个字符）；简短的密钥 ID 可能遭到伪造。
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = 该指纹与此密钥不符。在查明原因之前请勿使用这把密钥：它可能不是对方的。
 
@@ -835,7 +838,13 @@ manage-openpgp-key-version-unsupported = Picacho 无法读取第 { $version } �
 
 manage-openpgp-key-algorithm-unsupported = Picacho 无法使用此密钥：不支持 { $algorithm }。
 
+manage-openpgp-your-key-doesnt-sign = 你的 OpenPGP 密钥 { $key } 不能用于签章。请在“设置 → 加密”中创建或导入另一个，或关闭“签章”。
+
 manage-openpgp-theres-no-openpgp-key-for-import = 没有 { $addresses } 可用的 OpenPGP 密钥。请在“设置 → 加密”中导入对方的密钥，或关闭“加密”。
+
+manage-openpgp-cant-be-encrypted = 无法加密：{ $reasons }。
+
+manage-openpgp-your-key-cant-be-encrypted-to = 无法加密到你自己的 { $email } OpenPGP 密钥，因此你将无法阅读“已发送”中的副本。请在“设置 → 加密”中续期或创建另一个密钥，或关闭“加密”。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = 内嵌 PGP 只能发送纯文字。请关闭格式设置，或改用 PGP/MIME。
 
@@ -1066,6 +1075,8 @@ manage-smime-revocation-list-for-other-certificates = 它适用于其他凭证
 
 manage-smime-revocation-list-only-some-reasons = { $url } 提供的列表只列出因部分原因而撤销的凭证，其中没有此凭证。
 
+manage-smime-revocation-list-after-it-ended = { $url } 提供的列表晚于此凭证的到期时间，可能已不再列出它。
+
 manage-smime-revocation-the-request-couldnt-be-made = 无法发出请求
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = 回应不是 OCSP 回应
@@ -1079,6 +1090,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = 回应并非由该凭证
 manage-smime-revocation-the-answer-isnt-about-this-certificate = 回应与此凭证无关
 
 manage-smime-revocation-the-answer-is-out-of-date = 回应已过期
+
+manage-smime-revocation-answer-after-it-ended = 凭证已到期，回应未涵盖那么早的时间
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = 回应端不认得此凭证
 

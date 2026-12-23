@@ -16,6 +16,19 @@ use crate::sync::caldav::{Journal, Stored};
 use crate::sync::ical::{self, Event, PartStat, imip};
 
 impl Backend {
+    /// Whether `m`'s source, where it's downloaded, has a part an
+    /// invitation may be in that isn't listed as a file: a calendar
+    /// without a name, as Exchange sends, or winmail.dat with a meeting.
+    pub fn holds_invitation(&self, m: &Mail) -> bool {
+        const PARTS: [&[u8]; 3] = [b"text/calendar", b"ms-tnef", b"winmail.dat"];
+        self.store.raw(&m.id).ok().flatten().is_some_and(|raw| {
+            let raw = raw.to_ascii_lowercase();
+            PARTS
+                .iter()
+                .any(|part| memchr::memmem::find(&raw, part).is_some())
+        })
+    }
+
     /// The first task in message `m`.
     fn mailed_task(&self, a: &Account, m: &Mail) -> Result<(String, Event)> {
         let cal = self

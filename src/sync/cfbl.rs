@@ -74,47 +74,97 @@ fn is_child(domain: &str, parent: &str) -> bool {
         .is_some_and(|rest| rest.len() > 1 && rest.ends_with('.'))
 }
 
-/// `value` without its comments (RFC 5322 §3.2.2).
+/// `value` without its comments (RFC 5322 §3.2.2); a parenthesis inside
+/// quotes starts none.
 fn without_comments(value: &str) -> String {
     let mut out = String::new();
-    let (mut depth, mut escaped) = (0usize, false);
+    let (mut depth, mut escaped, mut quoted) = (0usize, false, false);
     for c in value.chars() {
+        let kept = depth == 0;
         match c {
             _ if escaped => escaped = false,
-            '\\' if depth > 0 => escaped = true,
-            '(' => depth += 1,
-            ')' if depth > 0 => depth -= 1,
-            _ if depth > 0 => {}
-            _ => out.push(c),
+            '\\' if quoted || depth > 0 => escaped = true,
+            '"' if depth == 0 => quoted = !quoted,
+            '(' if !quoted => {
+                depth += 1;
+                continue;
+            }
+            ')' if depth > 0 => {
+                depth -= 1;
+                continue;
+            }
+            _ => {}
+        }
+        if kept {
+            out.push(c);
         }
     }
     out
 }
 
-/// One CFBL-Address field's value (§5.1). Quoted local parts, which no
-/// report address needs, aren't taken.
+/// The quoted string `value` starts with (RFC 5322 §3.2.4), as the shortest
+/// local part that means the same (RFC 5321 §4.1.2: quoted only where it
+/// must be), and what follows it. Not one with an angle bracket, which ends
+/// an address wherever quotes aren't minded.
+fn quoted_local(value: &str) -> Option<(String, &str)> {
+    let mut chars = value.strip_prefix('"')?.char_indices();
+    let mut text = String::new();
+    let end = loop {
+        let c = match chars.next()? {
+            (at, '"') => break at + 2,
+            (_, '\\') => chars.next()?.1,
+            (_, c) => c,
+        };
+        if !(c == ' ' || c.is_ascii_graphic()) || "<>".contains(c) {
+            return None;
+        }
+        text.push(c);
+    };
+    let atom = |a: &str| {
+        !a.is_empty()
+            && a.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b))
+    };
+    let local = if text.split('.').all(atom) {
+        text
+    } else {
+        let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{text}\"")
+    };
+    Some((local, &value[end..]))
+}
+
+/// One CFBL-Address field's value (§5.1).
 fn address(value: &str) -> Option<FeedbackAddress> {
     let value = without_comments(value);
-    let (address, format) = match value.split_once(';') {
-        Some((address, format)) => (address, format.trim()),
-        None => (value.as_str(), ""),
+    let value = value.trim();
+    let (quoted, rest) = quoted_local(value).map_or((None, value), |(l, rest)| (Some(l), rest));
+    let (rest, format) = match rest.split_once(';') {
+        Some((rest, format)) => (rest.trim(), format.trim()),
+        None => (rest, ""),
     };
-    let address = address.trim();
-    let sound = address.len() <= MAX_ADDRESS
-        && !address
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "<>\",:;\\[]".contains(c));
-    let (local, domain) = address.rsplit_once('@').filter(|_| sound)?;
+    let sound = !rest
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || "<>\",:;\\[]".contains(c));
+    let (unquoted, domain) = rest.rsplit_once('@').filter(|_| sound)?;
+    let local = match quoted {
+        Some(local) => unquoted.is_empty().then_some(local)?,
+        None => unquoted.to_owned(),
+    };
+    let address = format!("{local}@{domain}");
     let domain = a_labels(domain);
     if local.is_empty()
-        || local.contains('@')
+        || unquoted.contains('@')
+        || address.len() > MAX_ADDRESS
         || !super::mta_sts::is_domain(&domain)
         || psl::domain_str(&domain).is_none()
+        // Whatever a report couldn't be sent to.
+        || (local.starts_with('"') && address.parse::<lettre::Address>().is_err())
     {
         return None;
     }
     Some(FeedbackAddress {
-        address: address.to_owned(),
+        address,
         domain,
         // §3.4: ARF is always taken, whatever else is asked for.
         xarf: format == "report=xarf",
@@ -174,7 +224,7 @@ fn identifiers(headers: &[MailHeader]) -> Vec<u8> {
 /// Where complaints about `raw` go, by the `signatures` on it that
 /// verified. `None` where it asks for none, or nobody vouches for where.
 pub(crate) fn read(raw: &[u8], signatures: &[DkimSignature]) -> Option<Feedback> {
-    let (headers, _) = mailparse::parse_headers(super::arf::compose::header_block(raw)).ok()?;
+    let (headers, _) = mailparse::parse_headers(super::auth::plain_header(raw)?).ok()?;
     let fields = named(&headers, ADDRESS);
     if fields.is_empty() {
         return None;
@@ -188,6 +238,10 @@ pub(crate) fn read(raw: &[u8], signatures: &[DkimSignature]) -> Option<Feedback>
         .ok()?
         .extract_single_info()?;
     let from_domain = a_labels(from.addr.rsplit_once('@')?.1);
+    // The report says it (`Reported-Domain`): nothing but a domain.
+    if !super::mta_sts::is_domain(&from_domain) {
+        return None;
+    }
     // A signature over the start of the text alone vouches for less than
     // what is complained about.
     let signatures: Vec<&DkimSignature> = signatures.iter().filter(|s| !s.partial).collect();

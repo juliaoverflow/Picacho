@@ -103,7 +103,40 @@ impl Backend {
             mark_from_internet(&path);
             return Ok(path);
         }
-        create_private_dir(&dir)?;
+        self.copy_folder(m, &dir)?;
+        // Written whole, then named, so a half-written copy is never opened.
+        let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
+        self.attachment_to(a, m, part, &partial)?;
+        std::fs::rename(&partial, &path)?;
+        mark_from_internet(&path);
+        Ok(path)
+    }
+
+    /// A file holding `content`, taken out of `m`'s attachment `part` and
+    /// named `name` there, beside Picacho's copy of the attachment: kept
+    /// and removed as that is.
+    pub(in crate::manage) fn content_file(
+        &self,
+        m: &Mail,
+        part: usize,
+        name: &str,
+        content: &[u8],
+    ) -> Result<PathBuf> {
+        let dir = self
+            .opened_attachments()
+            .join(&digest(key(&m.id, part).as_bytes())[..24]);
+        self.copy_folder(m, &dir)?;
+        let path = dir.join(safe_file_name(name));
+        let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&partial, content)?;
+        std::fs::rename(&partial, &path)?;
+        mark_from_internet(&path);
+        Ok(path)
+    }
+
+    /// Makes `dir`, where copies of `m`'s attachments go.
+    fn copy_folder(&self, m: &Mail, dir: &Path) -> Result<()> {
+        create_private_dir(dir)?;
         // Of encrypted mail: kept a day, not a month (`tidy_opened_attachments`).
         // So is every copy while the database is encrypted: a month of
         // plain copies beside it would undo what encrypting it keeps safe.
@@ -117,12 +150,7 @@ impl Backend {
         if sealed {
             let _ = std::fs::write(dir.join(SEALED_MARK), b"");
         }
-        // Written whole, then named, so a half-written copy is never opened.
-        let partial = dir.join(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
-        self.attachment_to(a, m, part, &partial)?;
-        std::fs::rename(&partial, &path)?;
-        mark_from_internet(&path);
-        Ok(path)
+        Ok(())
     }
 
     /// Writes `m`'s attachment `part` to the file `path`. One downloading
@@ -143,11 +171,13 @@ impl Backend {
         };
         let mut write = || -> Result<u64> {
             // Proton's come whole from its API, to be decrypted, and are
-            // at most 25 MB: as `attachment` gives them.
+            // at most 25 MB, and files packed in a part come out of it: as
+            // `attachment` gives them.
             if let Some(attachment) = m
                 .attachments()
                 .iter()
                 .find(|x| x.part == part && !x.section.is_empty())
+                && !crate::sync::mime::is_nested(part)
                 && a.provider != Provider::Proton
                 && !a.tuta()
                 && !self.store.has_raw(&m.id)?
@@ -225,6 +255,24 @@ impl Backend {
             .preference(SAVED)
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default()
+    }
+
+    /// Forgets where message `id`'s attachments were saved: once it's
+    /// rewritten, their numbers are other files'.
+    pub(super) fn forget_saved_attachments(&self, id: &str) {
+        let mut saved = self.saved_attachments();
+        let before = saved.len();
+        let own = key(id, 0);
+        let own = own.trim_end_matches('0');
+        saved.retain(|k, _| {
+            !k.strip_prefix(own)
+                .is_some_and(|part| part.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if saved.len() < before
+            && let Ok(json) = serde_json::to_string(&saved)
+        {
+            let _ = self.store.set_preference(SAVED, &json);
+        }
     }
 
     /// The file `id`'s attachment `part` was saved as, while it still holds
@@ -656,7 +704,7 @@ mod tests {
 
     /// Files packed in winmail.dat open, save, forward and are found as
     /// attached ones are, also where the message was listed before they
-    /// were read; only removing them is refused.
+    /// were read.
     #[test]
     fn packed_files_are_attachments() -> Result<()> {
         use crate::sync::mime::tnef::tests::{Tnef, carrying};
@@ -717,8 +765,39 @@ mod tests {
                 .attachment_text_matches(&["aardvark".to_owned()], 10)?
                 .is_empty()
         );
-        let refused = b.delete_attachments(&a, &m, files).unwrap_err();
-        assert_eq!(refused.to_string(), t!("manage-detach-inside-another-part"));
+        // One detached: its file holds it, and the message no longer does.
+        let folder = path.join("detached");
+        std::fs::create_dir_all(&folder)?;
+        let to = detach::DetachTo::Folder(folder.clone());
+        let done = b.detach_attachments(&a, &m, &files[..1], &to)?;
+        assert_eq!(done.names, ["notes.txt"]);
+        assert_eq!(std::fs::read(&done.saved[0])?, b"The aardvark notes");
+        let left = b.read(&a, &m)?;
+        assert_eq!(left.attachments().len(), 1);
+        let part = left.attachments()[0].part;
+        assert_eq!(b.attachment(&a, &left, part)?, b"More notes");
+        // And the other, with all that's left of winmail.dat.
+        b.delete_attachments(&a, &left, &[])?;
+        assert!(b.read(&a, &left)?.attachments().is_empty());
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
+    /// A draft of your own reads back as you typed it, an example of a
+    /// uuencoded file too; mail from others has its files taken out.
+    #[test]
+    fn a_draft_keeps_the_uuencode_typed_in_it() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-typed-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(crate::manage::store::Store::open(&path)?));
+        let a = Account::new(Provider::Pop3);
+        let raw = b"To: bo@example.org\r\nContent-Type: text/plain\r\n\r\nTry:\r\n\r\nbegin 644 cat.txt\r\n#0V%T\r\n`\r\nend\r\n";
+        let own = b.draft_parts(&a, "own", raw, true)?;
+        assert!(own.body.contains("#0V%T"), "{}", own.body);
+        assert!(own.attachments.is_empty());
+        let other = b.draft_parts(&a, "other", raw, false)?;
+        assert!(!other.body.contains("#0V%T"));
+        assert_eq!(other.attachments.len(), 1);
         drop(b);
         std::fs::remove_dir_all(path)?;
         Ok(())

@@ -275,8 +275,9 @@ impl Service {
             // Found by Autodiscover when it signs in; `mail.` the domain
             // until then.
             Self::Exchange => {
-                let domain = crate::sync::discover::domain(email).unwrap_or_default();
-                a.incoming_host = format!("mail.{domain}");
+                a.incoming_host = crate::sync::discover::domain(email)
+                    .map(|domain| format!("mail.{domain}"))
+                    .unwrap_or_default();
                 a.smtp_host = a.incoming_host.clone();
                 a.incoming_port = 443;
                 a.smtp_port = 443;

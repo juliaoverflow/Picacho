@@ -583,7 +583,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = This account's address
 manage-detach-this-message-has-no-attachments = This message has no attachments.
 
 manage-detach-inside-a-language-version = Files inside one language of a message can't be removed.
-manage-detach-inside-another-part = Files packed inside another part of the message can't be removed.
+
+manage-detach-message-changed = The message has changed. Open it again and choose the files once more.
+
+manage-detach-saved-copy-differs = The saved copy doesn't match the attachment.
 
 manage-detach-drafts-attachments-are-changed-in-the = A draft's attachments are changed in the composer. Open the draft to remove them.
 
@@ -927,7 +930,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = No OpenPGP keys were found. Key
 
 manage-openpgp-no-usable-key-for-was-found = No usable key for { $email } was found.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Paste the whole fingerprint (40 characters); a short key id can be faked.
+manage-openpgp-paste-the-whole-fingerprint = Paste the whole fingerprint ({ $count } characters); a short key id can be faked.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = That fingerprint doesn't match this key. Don't use the key until you know why: it may not be theirs.
 
@@ -951,7 +954,13 @@ manage-openpgp-key-version-unsupported = Picacho can't read version { $version }
 
 manage-openpgp-key-algorithm-unsupported = Picacho can't use this key: it doesn't support { $algorithm }.
 
+manage-openpgp-your-key-doesnt-sign = Your OpenPGP key { $key } isn't for signing. Create or import another in Settings → Encryption, or turn off Sign.
+
 manage-openpgp-theres-no-openpgp-key-for-import = There's no OpenPGP key for { $addresses }. Import theirs in Settings → Encryption, or turn off Encrypt.
+
+manage-openpgp-cant-be-encrypted = This can't be encrypted: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = Mail can't be encrypted to your own OpenPGP key for { $email }, so you couldn't read the copy in Sent. Renew it or create another in Settings → Encryption, or turn off Encrypt.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Inline PGP sends plain text only. Turn off formatting, or switch to PGP/MIME.
 
@@ -1183,6 +1192,8 @@ manage-smime-revocation-list-for-other-certificates = it is for other certificat
 
 manage-smime-revocation-list-only-some-reasons = { $url } gave a list of certificates revoked for some reasons only, which doesn't name this one.
 
+manage-smime-revocation-list-after-it-ended = { $url } gave a list from after the certificate ended, which may leave it out.
+
 manage-smime-revocation-the-request-couldnt-be-made = the request couldn't be made
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = the answer isn't an OCSP response
@@ -1196,6 +1207,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = the answer isn't signed 
 manage-smime-revocation-the-answer-isnt-about-this-certificate = the answer isn't about this certificate
 
 manage-smime-revocation-the-answer-is-out-of-date = the answer is out of date
+
+manage-smime-revocation-answer-after-it-ended = the certificate has ended, and the answer doesn't go back that far
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = the responder doesn't know this certificate
 

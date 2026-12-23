@@ -14,7 +14,7 @@ abuse-report-may-be-sender = Si { $domain } pertenece al remitente, la denuncia 
 abuse-report-tells-sender = El remitente sabrá que te has quejado y que tu dirección funciona.
 abuse-report-what = Enviar
 
-abuse-report-identifiers = Solo el ID del mensaje
+abuse-report-identifiers = Solo los identificadores del mensaje
 
 abuse-report-identifiers-caption = Basta para que el remitente encuentre el mensaje.
 abuse-report-whole = Mensaje completo

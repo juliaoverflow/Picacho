@@ -918,6 +918,8 @@ pub enum KeyState {
     Revoked,
     /// Only ones for a kind of encryption Picacho doesn't support.
     Unsupported,
+    /// Only ones that aren't for encryption: they sign, or certify.
+    NotForEncryption,
 }
 
 impl KeyState {
@@ -1150,6 +1152,9 @@ pub fn describe(problem: &Problem, method: Method) -> String {
             }
             (KeyState::Unsupported, _) => {
                 t!("compose-rules-key-unsupported", address = address)
+            }
+            (KeyState::NotForEncryption, _) => {
+                t!("compose-rules-key-not-for-encryption", address = address)
             }
             (KeyState::Usable { .. }, _) => String::new(),
         },

@@ -334,7 +334,7 @@ message's text alone:
   its languages are message parts, not files, and it's read in the
   person's language from its source.
 - Mail with a file a Mac wrapped (application/applefile,
-  application/mac-binhex40 or a name ending in `.hqx`, `mac::wrapped`)
+  application/mac-binhex40, application/x-macbinary or a name ending in `.hqx`, `mac::wrapped`)
   downloads whole on every protocol (`text_only_row`): the file's name is
   inside it.
 - JMAP and Proton read the text alone (`read_jmap_parts`,
@@ -361,9 +361,11 @@ message's text alone:
   message. A message larger than one answer may carry whole (about 48 MB
   through Gmail, 64 MB through Graph, 120 MB through EWS) is read this way
   when opened, and its attachments download when saved.
-- Files packed inside a part (`sync/mime/inside.rs`; winmail.dat, MS-OXTNEF, and uuencoded text) are read from the message's source, never from a part listed apart from it:
-  a `partial` row lists winmail.dat itself, and shows the text as it is, until the message is downloaded whole.
+- Files packed inside a part (`sync/mime/inside.rs`; winmail.dat, MS-OXTNEF, uuencoded text, and Mac files) are read from the message's source.
+  Of a message read in parts because it is too large, opening it downloads the parts that may hold files (up to 100 MB each, 200 MB in all) and lists what is in them (`manage/packed_parts.rs`).
+  A `partial` row of a smaller message lists winmail.dat itself, and shows the text as it is, until the message is downloaded whole.
   A TNEF stream is read up to 100 MB, 256 files, 16,384 attributes and as many properties of each object, and five attached messages deep.
+  A message's packed files are listed up to 500, and its BinHex files decoded up to 100 MB in all.
 - Opening a `partial` message small enough to keep downloads it whole;
   offline, the text read before is shown. `Store::missing` and
   `download_counts` leave out rows already read as far as the account goes.
@@ -969,10 +971,12 @@ That is the flow Picacho takes:
   Its endpoint URLs are not used: the file may have come over a redirect, and the issuer's own metadata is authoritative.
   Gmail and Outlook keep their own sign-in.
 - WebFinger (RFC 7033, OpenID Connect Discovery 1.0 §2; `sync/webfinger.rs`): for an IMAP or POP3 domain found without single sign-on, or not found at all, and not named by the organization's policy.
-  Once the form shows, `https://<domain>/.well-known/webfinger` is asked for `resource=acct:<address>` and `rel=http://openid.net/specs/connect/1.0/issuer`, 5 seconds at most, 64 KiB, three requests with redirects, HTTPS and the internet only, never again over HTTP.
+  Once the form shows, `https://<domain>/.well-known/webfinger` is asked for `resource=acct:<address>` and `rel=http://openid.net/specs/connect/1.0/issuer`, 5 seconds at most, 64 KiB, three requests with redirects (without `Referer`, which would hold the address), HTTPS and the internet only, never again over HTTP.
   The answer counts if its `subject` or one of its `aliases` is the address, as an `acct:` or `mailto:` URI; one without either is refused, though RFC 7033 only recommends `subject`.
-  The first link of that relation whose `href` is sound is taken: https, a public host name, no user name, query or fragment (Discovery §3), 512 bytes at most.
-  It is only offered, with its address shown and the password still asked for. Turned on, it signs in as any issuer does, its metadata checked as above. A late answer never replaces an issuer that's there, nor reaches a form for another address.
+  The first link of that relation whose `href` is sound is taken: https, written as its parser reads it, a public host name, no user name, query or fragment (Discovery §3), 512 bytes at most.
+  The domains of public mailbox providers (`receipts::FREE_MAIL`) aren't asked.
+  Exchange's form has no lookup before it: its domain is asked once the person turns the organization's sign-in on, with no issuer typed and none in the policy, and the answer goes in the issuer's field (`MailApp::find_exchange_issuer`).
+  Elsewhere it is only offered, with its address shown and the password still asked for. Turned on, it signs in as any issuer does, its metadata checked as above. A late answer never replaces an issuer that's there, nor reaches a form for another address.
 
 `sh scripts/keycloak-sso.sh` (with `KEYCLOAK_HOME` set to an unpacked Keycloak 26) sets up a local Keycloak with two realms.
 `mail` is what Picacho signs in to, and it sends everyone to `corp`, a SAML 2.0 identity provider.
@@ -2123,12 +2127,12 @@ More recent additions:
   64 KiB of fields, 500 fields, 20 of each repeated one, 255 characters each, and the reported copy's From, To, Subject, Date and Message-ID) are shown above the message as tables, read once per message from its downloaded source (inflated to 16 MB at most, XML without DTDs and to 1,000,000 nodes, the 50 largest rows kept with totals over all), the DKIM selectors a DMARC report saw signing for one of your domains kept (`dkim_selectors:<domain>`) for its health check;
   Report Abuse (`manage/abuse_reports.rs`, written by `sync/arf/compose.rs`) sends such a report by hand, as RFC 6650 §5 asks of ones nobody arranged: to `abuse@` the registered domain of the account's own address (not at the big free providers, where Spam tells them), of a DKIM signature that verified, or of the envelope sender where SPF passed and the receiving server noted it, each only if the domain takes mail;
   never to an address the message gives, but for a signed CFBL-Address.
-  CFBL-Address (RFC 9477, `sync/cfbl.rs`): offered where the message has one From address and DKIM signatures that verified, without `l=`, vouch for the field's address.
+  CFBL-Address (RFC 9477, `sync/cfbl.rs`): offered where every line of the header is a field or the rest of one (`auth::plain_header`, else what was signed can't be told), and the message has one From address and DKIM signatures that verified, without `l=`, vouch for the field's address.
   A signature matches a domain if its `d=` is that domain or a parent below the public suffix. For an address in the From domain or under it, one matching the From domain must list `CFBL-Address`, and `CFBL-Feedback-ID` if there is one, in `h=`, as often as it takes to cover that field counted from the last (RFC 6376 §5.4.2).
   For any other domain (§3.1.3), its parent's included, one matching the address's domain must cover both, and a second one matching the From domain must cover both or list neither.
   At most 4 addresses are used, each sent its own report once the person confirms: `text/rfc822-headers` with `Message-ID` and `CFBL-Feedback-ID` as they came unless they pick more, `Reported-Domain` the From domain.
   `report=xarf` gets XARF 3 (`Feedback-Type: xarf`, the JSON as `application/json` in the third part, class Activity, type Spam) where the sending server's address and the arrival date are known, which its schema requires; else ARF, as for any other value.
-  A quoted local part isn't taken. The report's own DKIM signature (§3.5) is the account's provider's to make.
+  A quoted local part is taken in printable ASCII without `<` or `>`, and unquoted where it needs no quotes (RFC 5321 §4.1.2). The report's own DKIM signature (§3.5) is the account's provider's to make.
   It says `Feedback-Type: abuse` with `Original-Mail-From`, `Original-Rcpt-To`, `Arrival-Date`, `Source-IP`, `Authentication-Results` (Picacho's own checks) and `Reported-Domain` where known, the same in plain English, and the message whole or its header block alone (RFC 5965 §2 (d) allows either and recommends the first), or the headers where a line is too long to attach;
   it goes from the account's own address, so replies arrive, through its usual way of sending, once per confirmation and never by a rule, command or agent;
   A report of a failed DKIM signature says whether that signature asked for it (RFC 6651's `r=y`, found in the reported copy's `DKIM-Signature` with the report's domain and selector).
@@ -2305,11 +2309,13 @@ The code is described in `docs/architecture/smime-algorithms.md`.
 
 ## Signed documents and the EU's trusted lists
 
-What **Check Online** asks for a signed PDF or XML attachment (`manage/esign.rs`; the code is described in `docs/architecture/document-signatures.md`).
+What **Check Online** asks for a signed attachment (`manage/esign.rs`; the code is described in `docs/architecture/document-signatures.md`).
 Nothing here runs while mail is read or synchronized.
 
 - Revocation: OCSP (RFC 6960), then the certificate's CRL distribution points (RFC 5280 §4.2.1.13), as for S/MIME signers, for the signer, a timestamping authority and the authorities above them.
-- `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, the EU's list of trusted lists (ETSI TS 119 612), any pivot LOTL it names since Official Journal C/2026/1944, and the list of one country: the C of the signer's certificate's issuer, or of a timestamping authority (ETSI TS 119 615 PRO-4.4.4-01, PRO-4.6.4-02; GR is EL).
+  At most three addresses of each kind for a certificate, and nothing is begun after a minute; an address that failed isn't asked again.
+- `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, the EU's list of trusted lists (ETSI TS 119 612), any pivot LOTL it names since Official Journal C/2026/1944 or a later notice it led to, and the list of one country: the C of the signer's certificate's issuer, or of a timestamping authority (ETSI TS 119 615 PRO-4.4.4-01, PRO-4.6.4-02; GR is EL, and GB is UK, whose last list the EU still has).
+  Once downloaded, the LOTL is asked for at the address it gives for itself.
 - A list is at most 32 MB, over HTTP or HTTPS (Slovakia's is on HTTP), with three redirects and 60 seconds.
   Its signature, not the connection, vouches for it.
 - One kept under a day ago isn't downloaded again.

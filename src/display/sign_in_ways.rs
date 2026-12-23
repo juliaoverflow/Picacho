@@ -230,6 +230,23 @@ impl MailApp {
     pub(super) fn stage_doh_custom(&mut self) {
         self.network.stage_doh_custom();
     }
+    /// The dev driver's `issuer <address>`: Exchange's setup with the
+    /// organization's sign-in turned on, which asks the address's domain
+    /// (WebFinger) for its service. A real lookup.
+    pub(super) fn stage_exchange_issuer(
+        &mut self,
+        email: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.onboarding {
+            self.modal = Some(Modal::Connect);
+        }
+        self.begin_setup(Step::Credentials, w, cx);
+        self.choose_service(Service::Exchange, w, cx);
+        Self::set(&self.form[EMAIL], email, w, cx);
+        self.handle(Action::ToggleSetupSso, w, cx);
+    }
     /// The dev driver's `issuer`: account setup once the address's domain
     /// named its sign-in service.
     pub(super) fn stage_found_issuer(&mut self, w: &mut Window, cx: &mut Context<Self>) {

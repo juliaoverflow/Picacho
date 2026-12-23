@@ -23,16 +23,27 @@ const VALUES: [u8; 256] = {
 };
 
 /// CRC-16 with CCITT's polynomial, from zero, as BinHex sums each section.
-fn crc(mut sum: u16, byte: u8) -> u16 {
-    sum ^= u16::from(byte) << 8;
-    for _ in 0..8 {
-        sum = if sum & 0x8000 == 0 {
-            sum << 1
-        } else {
-            (sum << 1) ^ 0x1021
-        };
-    }
-    sum
+pub(super) fn crc(sum: u16, byte: u8) -> u16 {
+    const TABLE: [u16; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut sum = (i as u16) << 8;
+            let mut bit = 0;
+            while bit < 8 {
+                sum = if sum & 0x8000 == 0 {
+                    sum << 1
+                } else {
+                    (sum << 1) ^ 0x1021
+                };
+                bit += 1;
+            }
+            table[i] = sum;
+            i += 1;
+        }
+        table
+    };
+    (sum << 8) ^ TABLE[usize::from((sum >> 8) as u8 ^ byte)]
 }
 
 /// The body between the colons: after the comment line, or, without one,
@@ -51,6 +62,13 @@ fn body(text: &[u8]) -> Option<&[u8]> {
     let text = &text[start + 1..];
     // One cut off before its closing colon may still hold the data fork.
     Some(&text[..memchr::memchr(b':', text).unwrap_or(text.len())])
+}
+
+/// Whether `text` has a BinHex file's comment near its start, or starts
+/// with a body, blank lines aside.
+pub(super) fn starts(text: &[u8]) -> bool {
+    let head = &text[..text.len().min(8 * 1024)];
+    memchr::memmem::find(head, COMMENT).is_some() || head.trim_ascii_start().starts_with(b":")
 }
 
 /// The file's bytes, as they come out of the text: six bits a character,
@@ -134,6 +152,28 @@ impl<'a> Bytes<'a> {
 /// damage there loses nothing kept.
 pub(super) fn decode(text: &[u8]) -> Option<File> {
     let mut bytes = Bytes::new(body(text)?);
+    let (name, kind, data) = header(&mut bytes)?;
+    // The length is the sender's word: room is made as the bytes come.
+    let mut out = Vec::with_capacity(data.min(text.len()));
+    for _ in 0..data {
+        out.push(bytes.summed()?);
+    }
+    bytes.checks()?;
+    Some(File {
+        name: mac_name(&name),
+        kind: Some(kind),
+        data: out,
+    })
+}
+
+/// How long the data fork of the BinHex file in `text` is, as its header
+/// says; `None` where `decode` would give nothing for it.
+pub(super) fn size(text: &[u8]) -> Option<usize> {
+    header(&mut Bytes::new(body(text)?)).map(|(_, _, data)| data)
+}
+
+/// The header: the file's name, type and the length of its data fork.
+fn header(bytes: &mut Bytes<'_>) -> Option<(Vec<u8>, [u8; 4], usize)> {
     let length = bytes.summed()?;
     if length == 0 {
         return None;
@@ -146,20 +186,7 @@ pub(super) fn decode(text: &[u8]) -> Option<File> {
     let data = usize::try_from(bytes.number()?).ok()?;
     let _resources = bytes.number()?;
     bytes.checks()?;
-    if data == 0 || data > MAX_DATA {
-        return None;
-    }
-    // The length is the sender's word: room is made as the bytes come.
-    let mut out = Vec::with_capacity(data.min(text.len()));
-    for _ in 0..data {
-        out.push(bytes.summed()?);
-    }
-    bytes.checks()?;
-    Some(File {
-        name: mac_name(&name),
-        kind: Some(kind),
-        data: out,
-    })
+    (data > 0 && data <= MAX_DATA).then_some((name, kind, data))
 }
 
 /// A BinHex file, for tests: written as RFC 1741 Appendix A says.

@@ -319,7 +319,10 @@ fn run(
         Some("dohcustom") => this.stage_doh_custom(),
         // Account setup where the address's domain named its sign-in
         // service.
-        Some("issuer") => this.stage_found_issuer(w, cx),
+        Some("issuer") => match words.get(1) {
+            Some(email) => this.stage_exchange_issuer(email, w, cx),
+            None => this.stage_found_issuer(w, cx),
+        },
         // `feedback dkim`: a DKIM failure's report rather than spam's.
         Some("feedback") => this.stage_feedback_report(words.get(1) == Some(&"dkim")),
         // The first account's Settings page with server filters, in memory

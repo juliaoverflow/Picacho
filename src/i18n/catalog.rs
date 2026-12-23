@@ -170,6 +170,7 @@ macro_rules! files {
             "receipts.ftl",
             "recovery.ftl",
             "redirect.ftl",
+            "regions.ftl",
             "remote-folders.ftl",
             "retention.ftl",
             "rule-effects.ftl",

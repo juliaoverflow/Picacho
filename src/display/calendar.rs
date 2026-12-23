@@ -273,16 +273,15 @@ impl MailApp {
             || m.body
                 .as_deref()
                 .is_some_and(|b| b.contains("BEGIN:VCALENDAR"));
-        if !likely {
-            self.invitations.insert(m.id.clone(), None);
-            return;
-        }
         let Some(a) = self.account_of(m) else { return };
         self.invitations.insert(m.id.clone(), None);
         let (id, mail) = (m.id.clone(), m.clone());
         self.task(
             cx,
             move |b| {
+                if !likely && !b.holds_invitation(&mail) {
+                    return Ok((None, None, false));
+                }
                 let cal = b.invitation(&a, &mail)?;
                 // Votes sent before in a poll, read here off the window's
                 // thread.

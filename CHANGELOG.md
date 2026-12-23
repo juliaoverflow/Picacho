@@ -16,12 +16,13 @@ same version in `Cargo.toml`.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you
-  turn it on.
+  turn it on. For Exchange it asks once you turn on **Sign in with your
+  organization**, and fills the service in.
 - **Complain to senders that ask for it.** Some senders name an address for
   complaints (CFBL-Address, RFC 9477). Where the message's signatures prove
   it's theirs, Report Abuse offers it. By default the sender gets only the
-  message's ID, enough to find it and stop writing to you, and you're told
-  that they learn you complained.
+  message's ID and their own reference, enough to find it and stop writing to
+  you, and you're told that they learn you complained.
 - **S/MIME certificates that can't be revoked say so.** Some short-lived
   certificates state that their issuer publishes no revocation (RFC 9608).
   Picacho no longer looks for any: Check sender tells you, and a rule that
@@ -31,14 +32,24 @@ same version in `Cargo.toml`.
   locked in a file called winmail.dat. Picacho now shows the files in it as
   the message's own attachments, so they open, preview, save, forward and are
   found by a search. Where the message's text is only in there, that shows
-  too. Mail you already have shows them once you open it.
+  too. Mail you already have shows them once you open it. Deleting or
+  detaching one takes it out of winmail.dat and leaves the rest.
+- **Outlook's meetings are invitations.** Meeting requests, answers and
+  cancellations that Outlook packed in winmail.dat show as an invitation you
+  can answer. Contacts, appointments and tasks attached as Outlook items are
+  `.vcf` and `.ics` files other apps open too.
 - **Files written into old mail's text.** Before mail had attachments, apps
   wrote files into the message (uuencode), which showed as pages of gibberish.
-  They're attachments now, and gone from the text.
-- **Signed PDFs and XML files say who signed them.** An attachment signed
-  electronically (PAdES, XAdES) shows whose signature it is under its row, and
-  **Signature Details** what was checked: whether it was changed since, how much
-  of the file is signed, who vouches for the certificate and when it was signed.
+  They're attachments now, and gone from the text, in HTML mail too.
+- **Signed files say who signed them.** An attachment signed electronically
+  (a PDF, an XML file, a signed container such as `.asice`, or a `.p7m`) shows
+  whose signature it is under its row, and **Signature Details** what was
+  checked: whether it was changed since, which of it is signed, who vouches for
+  the certificate and when it was signed. A signature on its own (`.p7s`) finds
+  the attachment it is of, and **Open Signed File** opens what a `.p7m` holds.
+  For a PDF added to after signing, it says what came after: another signature,
+  filled-in fields, comments or changed pages. Old signatures stay good after
+  their certificate ends, where the file has what shows it.
   **Check Online** also asks whether the certificate was revoked, and the EU's
   trusted lists whether it is a qualified signature or seal under eIDAS. Nothing
   is asked until you do, and what can't be told is said to be unknown.
@@ -3183,9 +3194,39 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Every Ed25519 key from GnuPG can be imported.** About 1 in 256 secret
+  keys exported without a password failed with "That secret key couldn't be
+  read".
+- **Mail goes to a key that can be encrypted to.** When someone had two
+  OpenPGP keys, Picacho could pick one that only signs, or whose encryption
+  part had expired, and sending failed with an obscure error. It now picks the
+  other one, and says what is wrong when there is none. Encryption parts that
+  expire before the key itself are noticed before you send.
+- **Your OpenPGP key signs only if it's meant to.** An expired or revoked key
+  of yours no longer comes before a good one, here or on a security key, and
+  you can create a new key once the old one is revoked.
+- **Find Key says when a key is replaced.** It tells you when the key found is
+  a different one from the key you had, and why a key it found isn't used.
+- **Removing attachments never takes another file.** Deleting or detaching
+  the same file twice, or two at once, could take out another file of the
+  same name, or save the note left behind in its place. Picacho now checks
+  what each file holds, saves a detached file to disk in full, and reads the
+  rewritten message back before it's used. Anything it can't be sure of stays
+  as it was, and it says why.
+- **Files next to one you remove keep their bytes.** In a message with a file
+  sent in binary, removing another attachment could change that file's line
+  endings. It's refused now.
 - **TalkBack finds things where they are on Android 14 and older.** Everything
   was read and outlined a status bar's height too low, so touching a button
   could read the one above it.
+- **Digits show in mail where an emoji font comes first.** On Linux, with the
+  system's fonts set to try an emoji font before any other, mail lost its
+  digits and its spaces grew wide. Text now comes from the first font that has
+  letters and digits, and emoji still from yours.
+- **Exchange setup leaves the server empty** until you type it. Without an
+  address yet, it filled in "mail." and kept that.
+- **Settings' bottom corners are round** in the light theme too, and the phone
+  layout shown on a desktop (Settings → Developer) isn't cut off on the right.
 - **Mail from people who use GnuPG opens.** If your key was made with
   GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
   OCB), which Picacho couldn't open. Now it does.
@@ -3199,8 +3240,8 @@ same version in `Cargo.toml`.
   row in Settings → Encryption names the algorithm.
 - **A signature Picacho can't read isn't called a bad one.** It now says the
   signer's key isn't known.
-- **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle or
-  BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
+- **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle,
+  MacBinary or BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
   preview and forward as any other. The separate resource-fork file some Mac
   mail came with no longer shows. One that is damaged, or holds only a
   resource fork, shows as it was sent.

@@ -160,6 +160,8 @@ encryption-no-key-was-found-for = No key was found for { $email }.
 
 encryption-found-the-key-for-on = Found the key for { $email } on { $label }
 
+encryption-found-another-key-for-on = Found a different key for { $email } on { $label }. It replaces the one you had.
+
 encryption-imported-certificates = { $n ->
         [one] Imported { $n } certificate
        *[other] Imported { $n } certificates
@@ -247,6 +249,10 @@ encryption-no-key-with-that-fingerprint-was = No key with that fingerprint was f
 encryption-the-key-found-couldnt-be-read = The key found couldn't be read.
 
 encryption-you-already-have-a-key-for-2 = You already have a key for { $email } that you imported yourself.
+
+encryption-found-key-isnt-the-checked-one = The key found for { $email } isn't the one you have, which is checked. If theirs changed, remove the old one first.
+
+encryption-found-key-is-no-use = Mail can't be encrypted to the key found for { $email }, so the one you have stays.
 
 encryption-from-autocrypt = From Autocrypt
 

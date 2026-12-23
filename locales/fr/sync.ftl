@@ -1054,6 +1054,14 @@ sync-mime-only-attachments-can-be-removed = Seules les pièces jointes peuvent �
 
 sync-mime-the-message-couldnt-be-rewritten = Le message n'a pas pu être réécrit sans ses pièces jointes ; il a été laissé tel quel.
 
+sync-mime-still-holds-files = { $name } contient aussi { $files }. Supprimez-les également ou gardez-le.
+
+sync-mime-formatted-version-differs = { $name } n'est pas identique dans la version texte et dans la version mise en forme ; il ne peut donc pas être supprimé.
+
+sync-mime-line-endings-cant-be-kept = La suppression modifierait un autre fichier de ce message ; rien n'a donc été supprimé.
+
+sync-mime-saved-file-is-incomplete = Le message contient plus de ce fichier que ce qui a pu être enregistré ; il y a donc été laissé. Enregistrez plutôt winmail.dat.
+
 sync-models-couldnt-reach-the-model-download = Impossible de joindre le téléchargement du modèle
 
 sync-models-the-model-download-answered = Le téléchargement du modèle a répondu { $status }

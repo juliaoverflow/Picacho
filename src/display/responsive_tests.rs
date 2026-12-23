@@ -466,6 +466,22 @@ fn setup_offers_the_issuer_the_domain_names(cx: &mut TestAppContext) {
     let a = view.read_with(cx, |this, cx| this.setup_account(cx));
     assert!(a.oauth);
     assert_eq!(a.sso.as_ref().unwrap().issuer, ISSUER);
+    // The server settings show it too, with what it is.
+    act(&view, Action::ToggleSetupSso, cx);
+    assert!(cx.debug_bounds("setup-issuer-found").is_none());
+    act(&view, Action::Manual, cx);
+    frame(cx);
+    assert!(cx.debug_bounds("setup-issuer-found").is_some());
+    // A mailbox at a public provider has no organization.
+    view.update_in(cx, |this, w, cx| {
+        this.manual = false;
+        this.setup_sso = false;
+        MailApp::set(&this.form[SSO_ISSUER], "", w, cx);
+        MailApp::set(&this.form[EMAIL], "ana@Yahoo.com", w, cx);
+        this.offer_issuer("ana@Yahoo.com".into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), "");
+        MailApp::set(&this.form[EMAIL], ANA, w, cx);
+    });
     // What the domain's mail configuration says stands.
     let theirs = crate::sync::discover::Settings {
         sso: Some(crate::manage::model::Sso {
@@ -569,6 +585,58 @@ fn exchange_setup_offers_the_organizations_sign_in(cx: &mut TestAppContext) {
         "https://mail.corp.example/EWS.AccessAsUser.All"
     );
     assert!(a.validate().is_ok(), "{:?}", a.validate());
+}
+
+/// Exchange's form takes the service the address's domain names once the
+/// person turned the organization's sign-in on, or the policy's before it.
+#[gpui::test]
+fn exchange_setup_fills_in_the_issuer_the_domain_names(cx: &mut TestAppContext) {
+    use crate::manage::policy::{Policy, Sso, testing};
+    const ANA: &str = "ana@corp.example";
+    const ISSUER: &str = "https://login.microsoftonline.com/tenant/v2.0";
+    let issuer = |this: &MailApp, cx: &App| MailApp::value(&this.form[SSO_ISSUER], cx);
+    let (view, cx) = open(store(), cx);
+    act(&view, Action::Start, cx);
+    act(&view, Action::ChooseService(Service::Exchange), cx);
+    view.update_in(cx, |this, w, cx| {
+        // No server made up of no address.
+        assert_eq!(MailApp::value(&this.form[IMAP_HOST], cx), "");
+        MailApp::set(&this.form[EMAIL], ANA, w, cx);
+        // Not asked for.
+        this.offer_issuer(ANA.into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), "");
+    });
+    act(&view, Action::ToggleSetupSso, cx);
+    view.update_in(cx, |this, w, cx| {
+        this.offer_issuer("bo@corp.example".into(), "https://b.example".into(), w, cx);
+        assert_eq!(issuer(this, cx), "");
+        this.offer_issuer(ANA.into(), ISSUER.into(), w, cx);
+        assert_eq!(issuer(this, cx), ISSUER);
+        assert!(this.setup_sso);
+        // One that's there stays.
+        this.offer_issuer(ANA.into(), "https://b.example".into(), w, cx);
+        assert_eq!(issuer(this, cx), ISSUER);
+        MailApp::set(&this.form[IMAP_HOST], "mail.corp.example", w, cx);
+        let a = this.setup_account(cx);
+        assert_eq!(a.sso.as_ref().unwrap().issuer, ISSUER);
+        assert!(a.ews() && a.validate().is_ok(), "{:?}", a.validate());
+        MailApp::set(&this.form[SSO_ISSUER], "", w, cx);
+    });
+    act(&view, Action::ToggleSetupSso, cx);
+    let _policy = testing::set(Policy {
+        sso: Some(Sso {
+            domains: vec!["corp.example".into()],
+            issuer: "https://login.corp.example".into(),
+            client_id: "picacho".into(),
+            scope: String::new(),
+        }),
+        ..Policy::default()
+    });
+    act(&view, Action::ToggleSetupSso, cx);
+    view.read_with(cx, |this, cx| {
+        assert_eq!(issuer(this, cx), "https://login.corp.example");
+        assert_eq!(MailApp::value(&this.form[SSO_CLIENT], cx), "picacho");
+    });
 }
 
 /// An API token or app password chosen instead of the browser: the

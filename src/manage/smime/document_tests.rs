@@ -38,11 +38,11 @@ fn certificates_are_judged_at_the_time_asked_about() {
     }
     // An authority that isn't a root, as trusted lists name them.
     assert!(chain_in(store(&ca), false, &ana, &[], SIGNED).is_none());
-    assert!(issued_under(&ca, &ana, &[], SIGNED));
-    assert!(!issued_under(&root, &ana, &[], SIGNED));
-    assert!(issued_under(&root, &ana, &carried, SIGNED));
-    assert!(!issued_under(&ana, &ana, &[], SIGNED));
-    assert!(!issued_under(&ca, &cert("stranger"), &[], SIGNED));
+    assert!(chain_under(&ca, &ana, &[], SIGNED).is_some());
+    assert!(chain_under(&root, &ana, &[], SIGNED).is_none());
+    assert!(chain_under(&root, &ana, &carried, SIGNED).is_some());
+    assert!(chain_under(&ana, &ana, &[], SIGNED).is_none());
+    assert!(chain_under(&ca, &cert("stranger"), &[], SIGNED).is_none());
     // The system doesn't trust the tests' authority.
     assert!(trusted_chain(&ana, &carried, SIGNED).is_none());
 }
@@ -144,6 +144,39 @@ fn each_way_a_signature_fails_is_told_apart() {
         // Outside what is signed (its version, say) it may still match.
         let _ = check(&bad, b"the file");
     }
+}
+
+/// Attributes signed in the order they are sent, though that isn't DER's:
+/// the document wasn't changed.
+#[test]
+fn attributes_out_of_order_are_signed_all_the_same() {
+    use super::super::testing::{Kind, Party};
+    let ana = Party::new("Ana", None, &Kind::default());
+    for reversed in [false, true] {
+        let mut signature = ana.detached(b"the file", reversed);
+        signature.extend([0; 100]);
+        let signed = check(&signature, b"the file");
+        assert_eq!(signed.outcome, Outcome::Matches, "{reversed}");
+        assert_eq!(check(&signature, b"another").outcome, Outcome::Differs);
+    }
+}
+
+#[test]
+fn pss_goes_by_the_digest_the_signer_names() {
+    const PSS: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 10];
+    let hash = der::encode(der::SEQUENCE, &[&der::oid(oids::SHA256)]);
+    let sha256 = der::encode(der::SEQUENCE, &[&der::encode(der::CONTEXT_0, &[&hash])]);
+    let agrees = |digest, parameters| {
+        pss_agrees(&signatures::Info {
+            digest: (digest, None),
+            attributes: None,
+            signature_algorithm: (&PSS, parameters),
+            signature: &[],
+        })
+    };
+    assert!(agrees(oids::SHA256, Some(&sha256)));
+    assert!(!agrees(signatures::SHA512, Some(&sha256)));
+    assert!(!agrees(oids::SHA256, None));
 }
 
 #[test]

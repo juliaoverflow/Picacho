@@ -157,6 +157,8 @@ pub mod mail_move;
 mod multilingual;
 #[path = "opened.rs"]
 pub mod opened;
+#[path = "packed_parts.rs"]
+pub(crate) mod packed_parts;
 #[path = "pim_sharing.rs"]
 mod pim_sharing;
 #[path = "pim_sources.rs"]
@@ -171,6 +173,8 @@ pub mod proton_contacts;
 pub mod proton_extras;
 #[path = "proton_security.rs"]
 pub mod proton_security;
+#[path = "removal.rs"]
+mod removal;
 #[path = "reply_files.rs"]
 pub mod reply_files;
 #[path = "sender_pictures.rs"]
@@ -593,6 +597,9 @@ pub struct Backend {
     /// The messages of `readable` that keep their decrypted text, the most
     /// recently read last (see `READABLE_BODIES`).
     readable_order: Mutex<std::collections::VecDeque<String>>,
+    /// Files attached to messages of `readable` that may be signed
+    /// documents (`esign/mail.rs`). Memory only.
+    signed_files: Mutex<crate::manage::esign::Decrypted>,
     /// Your OpenPGP keyring (`openpgp.rs`), read from the keychain once.
     keyring: Mutex<Option<Arc<crate::manage::openpgp::Keyring>>>,
     /// What OpenPGP found in messages read with it, by id: decrypted, and
@@ -744,6 +751,7 @@ impl Backend {
             readable: Mutex::new(HashMap::new()),
             renamed_elsewhere: Mutex::new(HashMap::new()),
             readable_order: Mutex::default(),
+            signed_files: Mutex::default(),
             keyring: Mutex::new(None),
             verdicts: Mutex::new(Recent::new()),
             certificates: Mutex::new(None),
@@ -1517,6 +1525,7 @@ impl Backend {
         self.mail_keys.lock().unwrap().remove(id);
         self.za_folders.lock().unwrap().remove(id);
         self.readable.lock().unwrap().retain(|_, m| m.account != id);
+        self.forget_signed_files(id);
         // Message ids begin with their account's.
         let mine = format!("{id}:");
         self.readable_order
@@ -1804,6 +1813,7 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.mail_keys.lock().unwrap().remove(&a.id);
+        self.forget_signed_files(&a.id);
         self.readable
             .lock()
             .unwrap()
@@ -1890,6 +1900,9 @@ impl Backend {
             .unwrap()
             .insert(a.id.clone(), keys.clone());
         Ok(Some(keys))
+    }
+    pub(in crate::manage) fn signed_files(&self) -> &Mutex<crate::manage::esign::Decrypted> {
+        &self.signed_files
     }
     /// Whether this computer can decrypt the message: it is encrypted, and
     /// the account's keys opened it.
@@ -3974,13 +3987,18 @@ impl Backend {
         // done (offline) the text read before is shown.
         let text_only =
             latest.partial && latest.body.is_some() && latest.size as usize <= large::MAX_DOWNLOAD;
-        match self.read_from_server(a, &latest) {
+        let read = match self.read_from_server(a, &latest) {
             Err(e) if text_only => {
                 eprintln!("Picacho: showing the text read ahead of time: {e:#}");
-                Ok(latest)
+                return Ok(latest);
             }
-            read => read,
+            read => read?,
+        };
+        drop(_operation);
+        if read.partial {
+            return self.with_packed_parts(a, read);
         }
+        Ok(read)
     }
     /// `read` for a message whose source isn't saved here: downloaded (or,
     /// too large to keep, its text read from its parts) and cached. Callers
@@ -4218,6 +4236,7 @@ impl Backend {
                 kept.subject = subject;
                 kept.reply_to = reply_to.into();
             }
+            self.note_signed_files(&next, &plain);
             self.keep_readable(next.clone());
             Ok((next, kept))
         } else {
@@ -7866,7 +7885,11 @@ impl Backend {
         use mailparse::MailHeaderMap;
         let parsed = mailparse::parse_mail(raw)?;
         let header = |name: &str| parsed.headers.get_first_value(name).unwrap_or_default();
-        let m = parse_message(raw, a, id, Folder::Drafts, "", 0)?;
+        let typed = crate::sync::mime::ReadAs {
+            typed: own,
+            ..Default::default()
+        };
+        let m = crate::sync::mime::parse_message_as(raw, a, id, Folder::Drafts, "", 0, typed)?;
         let mut d = Draft {
             id: id.into(),
             account: a.id.clone(),
@@ -8023,23 +8046,7 @@ impl Backend {
         {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
-            let attachment = attachment.clone();
-            if a.provider == Provider::Proton {
-                return self.proton_attachment(a, m, &attachment.section);
-            }
-            if a.tuta() {
-                return self.tuta_attachment(a, m, &attachment.section);
-            }
-            if a.provider == Provider::Jmap {
-                return self.jmap_attachment(a, &attachment);
-            }
-            if a.native_api() || a.ews() {
-                return self.api_attachment(a, m, &attachment);
-            }
-            return self.with_imap(a, |c| {
-                let (_, m) = &c.here(m)?;
-                self.fetch_attachment(c, m, &attachment)
-            });
+            return self.attachment_apart(a, m, attachment);
         }
         let raw = self.cached_readable_source(a, m)?;
         crate::sync::mime::part_bytes(&mailparse::parse_mail(&raw)?, part)

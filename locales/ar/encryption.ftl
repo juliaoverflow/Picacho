@@ -98,6 +98,7 @@ encryption-found-the-key-on-keys-openpgp = عُثر على المفتاح على
 encryption-enter-an-email-address-or-a = أدخل عنوان بريد إلكتروني أو بصمة مفتاح للبحث عنه.
 encryption-no-key-was-found-for = لم يُعثر على مفتاح لـ { $email }.
 encryption-found-the-key-for-on = عُثر على مفتاح { $email } على { $label }
+encryption-found-another-key-for-on = عُثر على مفتاح مختلف لـ { $email } على { $label }. يحل محل المفتاح الذي كان لديك.
 encryption-imported-certificates = { $n ->
         [one] استُوردت شهادة واحدة
         [two] استُوردت شهادتان
@@ -158,6 +159,8 @@ encryption-you-already-have-a-key-for = لديك بالفعل مفتاح لـ { 
 encryption-no-key-with-that-fingerprint-was = لم يُعثر على مفتاح بتلك البصمة.
 encryption-the-key-found-couldnt-be-read = تعذّرت قراءة المفتاح الذي عُثر عليه.
 encryption-you-already-have-a-key-for-2 = لديك بالفعل مفتاح لـ { $email } استوردته بنفسك.
+encryption-found-key-isnt-the-checked-one = المفتاح الذي عُثر عليه لـ { $email } ليس المفتاح الذي لديك وقد جرى التحقق منه. إن تغيّر مفتاحهم فأزل القديم أولًا.
+encryption-found-key-is-no-use = لا يمكن التشفير إلى المفتاح الذي عُثر عليه لـ { $email }، لذا يبقى المفتاح الذي لديك.
 encryption-from-autocrypt = من Autocrypt
 encryption-reset-autocrypt = إعادة ضبط Autocrypt
 encryption-reset-autocrypt-for = إعادة ضبط Autocrypt لشخص ما

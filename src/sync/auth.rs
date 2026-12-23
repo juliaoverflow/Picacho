@@ -1290,6 +1290,31 @@ pub fn signed_unsubscribe(raw: &[u8]) -> Option<SignedUnsubscribe> {
     .ok()
     .flatten()
 }
+/// The header of `raw`, where it can be read in one way only: every line a
+/// field or the rest of one. What a signature covers is found by one
+/// reader and used by another, and they disagree on where a header with
+/// any other line ends: a text someone had signed as such would pass for
+/// more of the header, and what it says for signed fields.
+pub(super) fn plain_header(raw: &[u8]) -> Option<&[u8]> {
+    let mut end = 0;
+    for line in raw.split_inclusive(|&b| b == b'\n') {
+        let text = line.strip_suffix(b"\n").unwrap_or(line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if text.is_empty() {
+            break;
+        }
+        let folded = end > 0 && matches!(text[0], b' ' | b'\t');
+        let field = || {
+            let colon = text.iter().position(|&b| b == b':')?;
+            (colon > 0 && text[..colon].iter().all(u8::is_ascii_graphic)).then_some(())
+        };
+        if text.contains(&b'\r') || (!folded && field().is_none()) {
+            return None;
+        }
+        end += line.len();
+    }
+    Some(&raw[..end])
+}
 async fn unsubscribe_signature(
     authenticator: &MessageAuthenticator,
     cache: &Cache,
@@ -1297,7 +1322,7 @@ async fn unsubscribe_signature(
     raw: &[u8],
 ) -> Option<SignedUnsubscribe> {
     use mailparse::MailHeaderMap;
-    let (headers, _) = mailparse::parse_headers(raw).ok()?;
+    let (headers, _) = mailparse::parse_headers(plain_header(raw)?).ok()?;
     // RFC 8058: with more than one, which applies is unclear.
     let [header] = &headers.get_all_values("List-Unsubscribe")[..] else {
         return None;
@@ -1646,6 +1671,35 @@ mod tests {
         assert_eq!(check(&sign(&other, &all)), None);
         // Unsigned.
         assert_eq!(check(message), None);
+        // Signed as absent, and then found in a text made to look like more
+        // of the header.
+        let theirs = "From: Bank News <news@bank.example>\r\nSubject: News\r\n\r\nList-Unsubscribe: <https://evil.example/u>\r\n\r\nHello.\r\n";
+        let replayed = sign(theirs, &all).replacen("\r\n\r\n", "\r\nx\r\n", 1);
+        assert_eq!(check(&replayed), None);
+    }
+
+    #[test]
+    fn headers_are_read_in_one_way_or_not_at_all() {
+        let header = |raw: &'static str| {
+            plain_header(raw.as_bytes()).map(|h| std::str::from_utf8(h).unwrap())
+        };
+        assert_eq!(
+            header("A: 1\r\nB: 2\r\n\t3\r\n \r\nC:\r\n\r\nx\r\n"),
+            Some("A: 1\r\nB: 2\r\n\t3\r\n \r\nC:\r\n")
+        );
+        assert_eq!(header("A: 1\nB: 2\n\nx\n"), Some("A: 1\nB: 2\n"));
+        assert_eq!(header("A: 1"), Some("A: 1"));
+        assert_eq!(header("\r\nx"), Some(""));
+        for bad in [
+            "A: 1\r\nx\r\nB: 2\r\n\r\n",
+            " A: 1\r\n\r\n",
+            "A : 1\r\n\r\n",
+            ": 1\r\n\r\n",
+            "A: 1\rB: 2\r\n\r\n",
+            "A: 1\r\n\rB: 2\r\n\r\n",
+        ] {
+            assert_eq!(header(bad), None, "{bad:?}");
+        }
     }
 
     /// RFC 9477 §3.1.4: a complaint address counts by the signatures that
@@ -1660,12 +1714,26 @@ mod tests {
             crate::sync::cfbl::read(raw.as_bytes(), &v.signatures)
                 .map(|f| f.addresses[0].address.clone())
         };
+        let verified = |raw: &str| {
+            let message = AuthenticatedMessage::parse(raw.as_bytes()).unwrap();
+            let v = runtime.block_on(verify(&authenticator, &cache, &message, None, "", false));
+            !v.signatures.is_empty()
+        };
         let message = "From: Bank <news@bank.example>\r\nCFBL-Address: fbl@bank.example; report=arf\r\nMessage-ID: <1@bank.example>\r\n\r\nHello.\r\n";
         let signed = sign(message, &["From", "CFBL-Address", "Message-ID"]);
         assert_eq!(check(&signed).as_deref(), Some("fbl@bank.example"));
         assert_eq!(check(&sign(message, &["From", "Message-ID"])), None);
         assert_eq!(check(&signed.replace("fbl@", "evil@")), None);
         assert_eq!(check(&signed.replace("Hello", "Pay up")), None);
+        // The start of a text someone wrote themselves, made to look like
+        // more of the header: the signature still verifies, as it ends
+        // there for whoever checks it.
+        let theirs = message.replace("Hello.", "CFBL-Address: victim@bank.example\r\n\r\nHello.");
+        let theirs = sign(&theirs, &["From", "CFBL-Address", "Message-ID"]);
+        assert_eq!(check(&theirs).as_deref(), Some("fbl@bank.example"));
+        let replayed = theirs.replacen("\r\n\r\n", "\r\nx\r\n", 1);
+        assert!(verified(&replayed));
+        assert_eq!(check(&replayed), None);
         // One added above the signed one isn't covered.
         let added = format!("CFBL-Address: evil@bank.example\r\n{signed}");
         assert_eq!(check(&added).as_deref(), Some("fbl@bank.example"));

@@ -1156,7 +1156,11 @@ impl Backend {
         let m = &item.mail;
         let attachment = item.attachment();
         ensure!(
-            a.imap() && m.uid != 0 && !m.remote_folder.is_empty(),
+            a.imap()
+                && m.uid != 0
+                && !m.remote_folder.is_empty()
+                // The server knows the part a file is packed in, not the file.
+                && !crate::sync::mime::is_nested(attachment.part),
             t!("manage-extras-this-server-cant-convert")
         );
         let lock = self.account_lock(&a.id);

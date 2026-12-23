@@ -524,7 +524,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = La dirección de esta 
 
 manage-detach-this-message-has-no-attachments = Este mensaje no tiene adjuntos.
 manage-detach-inside-a-language-version = Los archivos dentro de un idioma de un mensaje no se pueden quitar.
-manage-detach-inside-another-part = Los archivos empaquetados dentro de otra parte del mensaje no se pueden quitar.
+
+manage-detach-message-changed = El mensaje ha cambiado. Ábrelo de nuevo y vuelve a elegir los archivos.
+
+manage-detach-saved-copy-differs = La copia guardada no coincide con el adjunto.
 
 manage-detach-drafts-attachments-are-changed-in-the = Los adjuntos de un borrador se cambian en el editor. Abre el borrador para quitarlos.
 
@@ -857,7 +860,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = No se encontraron claves OpenPG
 
 manage-openpgp-no-usable-key-for-was-found = No se encontró ninguna clave utilizable para { $email }.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Pega la huella completa (40 caracteres); un ID de clave corto se puede falsificar.
+manage-openpgp-paste-the-whole-fingerprint = Pega la huella completa ({ $count } caracteres); un ID de clave corto se puede falsificar.
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Esa huella no coincide con esta clave. No uses la clave hasta saber por qué: puede que no sea suya.
 
@@ -881,7 +884,13 @@ manage-openpgp-key-version-unsupported = Picacho no puede leer claves de versió
 
 manage-openpgp-key-algorithm-unsupported = Picacho no puede usar esta clave: no admite { $algorithm }.
 
+manage-openpgp-your-key-doesnt-sign = Tu clave OpenPGP { $key } no sirve para firmar. Crea o importa otra en Ajustes → Cifrado o desactiva Firmar.
+
 manage-openpgp-theres-no-openpgp-key-for-import = No hay ninguna clave OpenPGP para { $addresses }. Importa la suya en Ajustes → Cifrado o desactiva Cifrar.
+
+manage-openpgp-cant-be-encrypted = Esto no se puede cifrar: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = No se puede cifrar para tu propia clave OpenPGP de { $email }, así que no podrías leer la copia de Enviados. Renuévala o crea otra en Ajustes → Cifrado, o desactiva Cifrar.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = PGP en línea solo envía texto sin formato. Desactiva el formato o cambia a PGP/MIME.
 
@@ -1111,6 +1120,8 @@ manage-smime-revocation-list-for-other-certificates = es para otros certificados
 
 manage-smime-revocation-list-only-some-reasons = { $url } devolvió una lista de certificados revocados solo por algunos motivos, que no incluye este.
 
+manage-smime-revocation-list-after-it-ended = { $url } devolvió una lista posterior al fin del certificado, que puede no incluirlo.
+
 manage-smime-revocation-the-request-couldnt-be-made = no se pudo hacer la solicitud
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = la respuesta no es una respuesta OCSP
@@ -1124,6 +1135,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = la respuesta no está fi
 manage-smime-revocation-the-answer-isnt-about-this-certificate = la respuesta no trata de este certificado
 
 manage-smime-revocation-the-answer-is-out-of-date = la respuesta está desactualizada
+
+manage-smime-revocation-answer-after-it-ended = el certificado ha terminado y la respuesta no llega tan atrás
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = el respondedor no conoce este certificado
 

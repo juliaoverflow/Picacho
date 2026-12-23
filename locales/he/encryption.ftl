@@ -86,6 +86,7 @@ encryption-found-the-key-on-keys-openpgp = המפתח נמצא ב-keys.openpgp.o
 encryption-enter-an-email-address-or-a = הזינו כתובת דואר אלקטרוני או טביעת אצבע של מפתח כדי לחפש אותו.
 encryption-no-key-was-found-for = לא נמצא מפתח עבור { $email }.
 encryption-found-the-key-for-on = המפתח עבור { $email } נמצא ב-{ $label }
+encryption-found-another-key-for-on = נמצא מפתח אחר עבור { $email } ב-{ $label }. הוא מחליף את זה שהיה לכם.
 encryption-imported-certificates =
     { $n ->
         [one] תעודה אחת יובאה
@@ -141,6 +142,8 @@ encryption-you-already-have-a-key-for = כבר יש לכם מפתח עבור { $
 encryption-no-key-with-that-fingerprint-was = לא נמצא מפתח עם טביעת האצבע הזו.
 encryption-the-key-found-couldnt-be-read = לא ניתן היה לקרוא את המפתח שנמצא.
 encryption-you-already-have-a-key-for-2 = כבר יש לכם מפתח עבור { $email } שייבאתם בעצמכם.
+encryption-found-key-isnt-the-checked-one = המפתח שנמצא עבור { $email } אינו המפתח שיש לכם, שכבר נבדק. אם המפתח שלהם השתנה, הסירו קודם את הישן.
+encryption-found-key-is-no-use = אי אפשר להצפין למפתח שנמצא עבור { $email }, ולכן המפתח שיש לכם נשאר.
 encryption-from-autocrypt = מ-Autocrypt
 encryption-reset-autocrypt = איפוס Autocrypt
 encryption-reset-autocrypt-for = איפוס Autocrypt עבור מישהו

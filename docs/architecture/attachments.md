@@ -3,7 +3,8 @@
 Attachments across mail and the reader's contact panel: `manage/attachments.rs` holds what both work from (attachment kinds, filtering and sorting, numbered file names for saving several, the other person of a message, their card and events, and the Backend's downloading, previewing and saving of an attachment that may not be downloaded yet);
 its queries are `Store::attachment_mail` (by the `with_attachments` index), `attachment_text_matches` (the FTS5 index's `attachments` column) and `mail_with` (its `people` column, then checked address by address);
 `attachment_text::part_text` reads one attachment's text for previews as the index reads it.
-Delete and Detach Attachment are `manage/detach.rs` (the Backend's `delete_attachments`, `detach_attachments` and `attachments_removable`): the source is rewritten by `sync/mime/strip.rs` (each removed leaf replaced by Thunderbird's `text/x-moz-deleted` note, everything else copied byte for byte, a `multipart/signed` around a removed part unwrapped to what it signed;
+Delete and Detach Attachment are `manage/detach.rs` (the Backend's `delete_attachments`, `detach_attachments` and `attachments_removable`): the files chosen are found in the source as it is now by `manage/removal.rs`, and `sync/mime/removal.rs` checks each by its hash and the whole rewritten message (see [Files packed inside a part](packed-files.md));
+the source is rewritten by `sync/mime/strip.rs` (each removed leaf replaced by Thunderbird's `text/x-moz-deleted` note, everything else copied byte for byte, a `multipart/signed` around a removed part unwrapped to what it signed;
 `strip::is_removed` keeps such notes out of `parse_message`'s attachments and text) and put in the original's place per provider before the original goes (IMAP REPLACE or APPEND then UID EXPUNGE, Gmail's Trash then expunge, JMAP Email/import with the same mailboxIds, keywords and receivedAt then destroy, the APIs' imports then delete, POP3 in place), the copy's row and source saved under its new id.
 `display/attachments.rs` is the browser (`AppView::Attachments`, opened through `LibAction::Open`);
 `display/contact_panel.rs` the drawer, read off the window's thread for the workspace's accounts, address books and calendars whenever the open message changes.
@@ -19,11 +20,13 @@ Where the panel can't show (`signature_in_banner`: phones, which render `reader_
 
 ## Mac files
 
-Files a Mac wrapped are read as the file they hold: `sync/mime/mac.rs` (which of a message's leaves are such, and what stands in for each), `sync/mime/applefile.rs` (AppleSingle and AppleDouble, RFC 1740) and `sync/mime/binhex.rs` (BinHex 4.0, RFC 1741, its header's and data fork's CRCs checked).
+Files a Mac wrapped are read as the file they hold: `sync/mime/mac.rs` (which of a message's leaves are such, and what stands in for each), `sync/mime/applefile.rs` (AppleSingle and AppleDouble, RFC 1740), `sync/mime/macbinary.rs` (MacBinary) and `sync/mime/binhex.rs` (BinHex 4.0, RFC 1741, its header's and data fork's CRCs checked).
+The resource fork's CRC isn't: that fork isn't kept, so a warning about it would be about nothing the reader has.
+BinHex writes repeated bytes in next to nothing, so a message's files are decoded up to `mac::MAX_DECODED` in all, by the sizes their headers give; the index counts them towards what a message may inflate to.
 Leaves keep their numbers.
 `Forks::of` looks at a message's tree, `hides` says a leaf is an AppleDouble's header (not listed), and `stand_in` gives the source of a MIME part made in a leaf's place, holding the data fork under its own name.
 `mime::with_part` reads parts through it, so everything that reads an attachment by its number gets the file; the listing (`read_content`), `strip` and `attachment_text` ask `Forks` themselves.
 An AppleDouble whose data fork's part has a name is left as it is but for its header; a nameless one takes its name from the multipart, the header's Real Name, or the header's own part.
 What can't be decoded, has no data fork, or is past `mac::MAX_DATA` is listed as it came.
 Mail carrying such files (`mac::wrapped`) is downloaded whole rather than its text apart (`text_only_row`), as their names are inside.
-A message too large to keep, whose attachments download one at a time, lists them as they were sent.
+In a message too large to keep, they are opened as winmail.dat is ([Files packed inside a part](packed-files.md)).

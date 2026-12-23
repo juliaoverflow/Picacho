@@ -835,9 +835,10 @@ pub(super) enum Action {
     /// Asks before detaching a message's attachments: each saved where
     /// chosen next, then deleted from it as `DeleteAttachments` does.
     DetachAttachments(String, Option<usize>),
-    /// Confirmed: removes these attachments (none: all) from a message
-    /// (its id); with `true`, each is saved first where chosen next.
-    RemoveAttachments(String, Vec<Attachment>, bool),
+    /// Confirmed: removes these attachments (none: all) from a message, as
+    /// it was listed when they were chosen; with `true`, each is saved
+    /// first where chosen next.
+    RemoveAttachments(Box<Mail>, Vec<Attachment>, bool),
     /// Shows who an attached message is from, its subject and start.
     PreviewAttachment(usize),
     /// Keeps an attachment of the open message (its index) in the files

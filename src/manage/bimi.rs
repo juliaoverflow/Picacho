@@ -214,11 +214,7 @@ impl Backend {
         }
         let pem = bimi::fetch_certificate(&record.authority).map_err(invalid)?;
         let mark = bimi::verify(&pem, &[domain, at.as_str()], now).map_err(invalid)?;
-        // RFC 9608 §3.
-        if [&mark.leaf, &mark.issuer]
-            .iter()
-            .any(|c| crate::manage::smime::no_rev_avail::invalid(c))
-        {
+        if contradictory(&mark) {
             return Err(Missing::Invalid(
                 t!("bimi-the-certificate-isnt-valid").into(),
             ));
@@ -249,6 +245,14 @@ impl Backend {
             checked: now,
         })
     }
+}
+
+/// RFC 9608 §3: whether a certificate below the root says its revocation
+/// isn't published and is invalid for it.
+pub(in crate::manage) fn contradictory(mark: &bimi::Mark) -> bool {
+    std::iter::once(&mark.leaf)
+        .chain(&mark.intermediates)
+        .any(|c| crate::manage::smime::no_rev_avail::invalid(c))
 }
 
 #[cfg(test)]

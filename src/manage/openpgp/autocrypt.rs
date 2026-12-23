@@ -214,8 +214,8 @@ pub fn key_fingerprint(data: &[u8]) -> Option<String> {
 /// (`add_found`). `None` where no key there would do.
 pub fn usable_key_for(data: &[u8], email: &str) -> Option<String> {
     let (keys, _) = SignedPublicKey::from_reader_many(data).ok()?;
-    let usable = |k: &SignedPublicKey| has_address(k, email) && k.verify_bindings().is_ok();
-    super::v5::best(keys.filter_map(|k| k.ok()).take(16).filter(usable)).map(|k| fingerprint(&k))
+    let named = |k: &SignedPublicKey| has_address(k, email) && k.verify_bindings().is_ok();
+    super::v5::best(keys.filter_map(|k| k.ok()).take(16).filter(named)).map(|k| fingerprint(&k))
 }
 
 impl Keyring {
@@ -234,7 +234,7 @@ impl Keyring {
         data: &[u8],
         source: crate::sync::keys::Source,
     ) -> Result<bool> {
-        let added = self.add_found(email, data)?;
+        let added = self.take_found(email, data, Some(source))?;
         if added && let Some(fp) = self.found_fingerprint(email) {
             self.dnssec.retain(|f| f != &fp);
             // Found by a lookup too: no longer only Autocrypt's.

@@ -175,3 +175,35 @@ fn version_5_signatures_without_their_key_are_unknown() {
 
     assert!(open(&mail("Olga <olga@example.org>", TO_V5), &ring).is_none());
 }
+
+/// A signature that can't be read, put first, doesn't hide that another,
+/// by a key that's here, doesn't match.
+#[test]
+fn an_unread_signature_doesnt_hide_a_bad_one() {
+    let ring = lenas();
+    let sent = protect(
+        b"From: Lena <lena@example.org>\r\nTo: Olga <olga@example.org>\r\nSubject: Plans\r\nContent-Type: text/plain\r\n\r\nMeet at noon.\r\n",
+        "lena@example.org",
+        &["olga@example.org".into()],
+        Protect {
+            sign: true,
+            ..Default::default()
+        },
+        &ring,
+    )
+    .unwrap();
+    let sent = String::from_utf8(sent).unwrap().replace("\r\n", "\n");
+    let start = sent.find("-----BEGIN PGP SIGNATURE-----").unwrap();
+    let end = "-----END PGP SIGNATURE-----";
+    let end = start + sent[start..].find(end).unwrap() + end.len();
+    let known = binary(&sent[start..end]);
+    let unread = binary(V5_SIGNATURE);
+    for both in [[&unread[..], &known], [&known[..], &unread]] {
+        let armored = armor(&both.concat()).replace("PGP MESSAGE", "PGP SIGNATURE");
+        let text = format!(
+            "From: Lena <lena@example.org>\nContent-Type: text/plain\n\n-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nMeet at dusk.\n{armored}"
+        );
+        let (_, verdict) = open(text.as_bytes(), &ring).unwrap();
+        assert_eq!(verdict.signature, Signature::Bad);
+    }
+}

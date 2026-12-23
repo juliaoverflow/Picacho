@@ -1194,6 +1194,7 @@ fn upkeep(shared: &Shared) {
     }
     // What an import kept of an archive, once it's no longer being used.
     super::backend::importers::forget_kept_archives(true);
+    super::backend::packed_parts::forget(true);
     // Local Folders' files follow the database's encryption.
     if let Err(e) = backend.local_upkeep(200, &|| shared.stopped()) {
         eprintln!("Picacho: Local Folders: {e:#}");

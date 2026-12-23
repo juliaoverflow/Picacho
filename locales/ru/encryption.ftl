@@ -170,6 +170,8 @@ encryption-no-key-was-found-for = Для { $email } ключ не найден.
 
 encryption-found-the-key-for-on = Ключ для { $email } найден на { $label }
 
+encryption-found-another-key-for-on = На { $label } найден другой ключ для { $email }. Он заменяет прежний.
+
 encryption-imported-certificates = { $n ->
         [one] Импортирован { $n } сертификат
         [few] Импортировано { $n } сертификата
@@ -261,6 +263,10 @@ encryption-no-key-with-that-fingerprint-was = Ключ с таким отпеч�
 encryption-the-key-found-couldnt-be-read = Найденный ключ не удалось прочитать.
 
 encryption-you-already-have-a-key-for-2 = У вас уже есть ключ для { $email }, который вы импортировали сами.
+
+encryption-found-key-isnt-the-checked-one = Найденный ключ для { $email } не совпадает с вашим, который проверен. Если их ключ сменился, сначала удалите старый.
+
+encryption-found-key-is-no-use = Найденный ключ для { $email } не подходит для шифрования, поэтому остаётся ваш прежний.
 
 encryption-from-autocrypt = Из Autocrypt
 

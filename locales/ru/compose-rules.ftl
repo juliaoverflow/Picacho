@@ -23,6 +23,8 @@ compose-rules-key-revoked = ключ OpenPGP для { $address } отозван
 
 compose-rules-key-unsupported = ключ OpenPGP для { $address } использует шифрование, которое Picacho не поддерживает
 
+compose-rules-key-not-for-encryption = ключ OpenPGP для { $address } не подходит для шифрования
+
 compose-rules-certificate-missing = здесь нет сертификата S/MIME для { $address }
 
 compose-rules-certificate-expired-on = срок действия сертификата S/MIME для { $address } истёк { $date }

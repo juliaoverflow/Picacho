@@ -322,6 +322,21 @@ impl<'a> SignedData<'a> {
         }
         Ok(out)
     }
+    /// Every CertificateChoices (RFC 5652 §10.2.2) and RevocationInfoChoice
+    /// (§10.2.1) it carries, whatever its kind.
+    pub fn choices(&self) -> Result<(Vec<Tlv<'a>>, Vec<Tlv<'a>>), Error> {
+        let each = |set: Option<Tlv<'a>>| {
+            let mut out = Vec::new();
+            if let Some(set) = set {
+                let mut choices = set.children()?;
+                while !choices.is_empty() {
+                    out.push(choices.read()?);
+                }
+            }
+            Ok(out)
+        };
+        Ok((each(self.certificates)?, each(self.crls)?))
+    }
     /// This SignedData with `crls` (each a CertificateList's DER) as the
     /// ones it carries: they are outside what is signed. For tests.
     #[cfg(test)]
@@ -346,6 +361,12 @@ impl<'a> SignedData<'a> {
     pub fn content_type(&self) -> Result<&'a [u8], Error> {
         let mut encap = self.encap_content_info.children()?;
         Ok(encap.read_tag(OID)?.value)
+    }
+    /// eContentType's whole encoding, as it is part of what CAdES' archive
+    /// timestamps are of.
+    pub fn content_type_raw(&self) -> Result<&'a [u8], Error> {
+        let mut encap = self.encap_content_info.children()?;
+        Ok(encap.read_tag(OID)?.raw)
     }
     /// The encapsulated content (RFC 5652 §5.2 eContent), where it isn't
     /// detached.
@@ -433,6 +454,22 @@ pub(super) fn issuer_and_serial(certificate: &[u8]) -> Result<(&[u8], &[u8]), Er
 /// RFC 5280 §4.1: the OID of a certificate's subjectPublicKeyInfo
 /// algorithm, its content octets.
 pub(super) fn subject_key_algorithm(certificate: &[u8]) -> Result<&[u8], Error> {
+    let mut key = subject_key(certificate)?;
+    let mut algorithm = key.read_tag(SEQUENCE)?.children()?;
+    Ok(algorithm.read_tag(OID)?.value)
+}
+
+/// A certificate's subjectPublicKey, its BIT STRING's bits: what RFC 6960
+/// §4.1.1 and §4.2.1 hash to name a key by.
+pub(super) fn subject_key_bits(certificate: &[u8]) -> Result<&[u8], Error> {
+    let mut key = subject_key(certificate)?;
+    key.read_tag(SEQUENCE)?;
+    let bits = key.read_tag(BIT_STRING)?.value;
+    Ok(bits.get(1..).unwrap_or_default())
+}
+
+/// A certificate's subjectPublicKeyInfo.
+fn subject_key(certificate: &[u8]) -> Result<Reader<'_>, Error> {
     let mut certificate = single(certificate)?.children()?;
     let mut tbs = certificate.read_tag(SEQUENCE)?.children()?;
     tbs.optional(CONTEXT_0)?;
@@ -441,9 +478,7 @@ pub(super) fn subject_key_algorithm(certificate: &[u8]) -> Result<&[u8], Error> 
     for _ in 0..4 {
         tbs.read_tag(SEQUENCE)?;
     }
-    let mut key = tbs.read_tag(SEQUENCE)?.children()?;
-    let mut algorithm = key.read_tag(SEQUENCE)?.children()?;
-    Ok(algorithm.read_tag(OID)?.value)
+    tbs.read_tag(SEQUENCE)?.children()
 }
 
 /// RFC 3274 §1.1: the zlib stream a DER CompressedData ContentInfo holds.

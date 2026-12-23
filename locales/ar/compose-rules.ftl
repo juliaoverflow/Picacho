@@ -24,6 +24,8 @@ compose-rules-key-revoked = أُبطل مفتاح OpenPGP الخاص بـ { $add
 
 compose-rules-key-unsupported = يستخدم مفتاح OpenPGP الخاص بـ { $address } تشفيرًا لا يدعمه Picacho
 
+compose-rules-key-not-for-encryption = لا يمكن التشفير إلى مفتاح OpenPGP الخاص بـ { $address }
+
 compose-rules-certificate-missing = لا توجد هنا شهادة S/MIME لـ { $address }
 
 compose-rules-certificate-expired-on = انتهت صلاحية شهادة S/MIME الخاصة بـ { $address } في { $date }

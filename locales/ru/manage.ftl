@@ -457,7 +457,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = В адресе это
 
 manage-detach-this-message-has-no-attachments = В этом сообщении нет вложений.
 manage-detach-inside-a-language-version = Файлы внутри одной из языковых версий письма удалить нельзя.
-manage-detach-inside-another-part = Файлы, упакованные внутри другой части письма, удалить нельзя.
+
+manage-detach-message-changed = Сообщение изменилось. Откройте его снова и выберите файлы ещё раз.
+
+manage-detach-saved-copy-differs = Сохранённая копия не совпадает с вложением.
 
 manage-detach-drafts-attachments-are-changed-in-the = Вложения черновика меняются в редакторе. Откройте черновик, чтобы удалить их.
 
@@ -771,7 +774,11 @@ manage-openpgp-no-openpgp-keys-were-found-keys = Ключи OpenPGP не най�
 
 manage-openpgp-no-usable-key-for-was-found = Подходящий ключ для { $email } не найден.
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = Вставьте отпечаток целиком (40 символов); короткий идентификатор ключа можно подделать.
+manage-openpgp-paste-the-whole-fingerprint = { $count ->
+        [one] Вставьте отпечаток целиком ({ $count } символ); короткий идентификатор ключа можно подделать.
+        [few] Вставьте отпечаток целиком ({ $count } символа); короткий идентификатор ключа можно подделать.
+       *[other] Вставьте отпечаток целиком ({ $count } символов); короткий идентификатор ключа можно подделать.
+    }
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = Этот отпечаток не совпадает с ключом. Не используйте ключ, пока не узнаете почему: возможно, он не принадлежит этому человеку.
 
@@ -795,7 +802,13 @@ manage-openpgp-key-version-unsupported = Picacho не может прочита�
 
 manage-openpgp-key-algorithm-unsupported = Picacho не может использовать этот ключ: { $algorithm } не поддерживается.
 
+manage-openpgp-your-key-doesnt-sign = Ваш ключ OpenPGP { $key } не предназначен для подписи. Создайте или импортируйте другой в «Настройки → Шифрование» или выключите подпись.
+
 manage-openpgp-theres-no-openpgp-key-for-import = Нет ключа OpenPGP для { $addresses }. Импортируйте их ключи в «Настройки → Шифрование» или выключите шифрование.
+
+manage-openpgp-cant-be-encrypted = Это нельзя зашифровать: { $reasons }.
+
+manage-openpgp-your-key-cant-be-encrypted-to = Ваш собственный ключ OpenPGP для { $email } не подходит для шифрования, и вы не смогли бы прочитать копию в «Отправленных». Продлите его или создайте другой в «Настройки → Шифрование» или выключите шифрование.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Встроенный PGP отправляет только простой текст. Выключите форматирование или переключитесь на PGP/MIME.
 
@@ -1009,6 +1022,8 @@ manage-smime-revocation-list-for-other-certificates = он относится к
 
 manage-smime-revocation-list-only-some-reasons = { $url } выдал список сертификатов, отозванных только по некоторым причинам, и этот сертификат в нём не назван.
 
+manage-smime-revocation-list-after-it-ended = { $url } выдал список, составленный после окончания срока сертификата: в нём его может уже не быть.
+
 manage-smime-revocation-the-request-couldnt-be-made = не удалось выполнить запрос
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = ответ не является ответом OCSP
@@ -1022,6 +1037,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = ответ не подп
 manage-smime-revocation-the-answer-isnt-about-this-certificate = ответ не относится к этому сертификату
 
 manage-smime-revocation-the-answer-is-out-of-date = ответ устарел
+
+manage-smime-revocation-answer-after-it-ended = срок сертификата истёк, а ответ не охватывает то время
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = респондер не знает этот сертификат
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::manage::smime::testing::{Kind, Party};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!(
@@ -15,17 +16,19 @@ fn cert(name: &str) -> X509 {
 /// 1 June 2026, when the fixtures say they were signed.
 const SIGNED: i64 = 1_780_315_200;
 
-fn no_pivots(_: &str) -> Option<Vec<u8>> {
+fn no_pivots(_: &str, _: &dyn Fn(&[u8]) -> Option<List>) -> Option<List> {
     None
 }
 
+/// A notice naming this certificate.
+fn by(name: &str) -> Journal {
+    Journal::with(Signers::of([&cert(name)]))
+}
+
 fn lotl() -> List {
-    open_lotl(
-        &fixture("lists/lotl.xml"),
-        &Signers::of([&cert("lotl")]),
-        &mut no_pivots,
-    )
-    .unwrap()
+    open_lotl(&fixture("lists/lotl.xml"), &by("lotl"), &mut no_pivots)
+        .unwrap()
+        .0
 }
 
 /// Estonia's list in the fixtures, with `edit` made to it: read without its
@@ -79,28 +82,28 @@ fn a_list_is_read_only_signed_by_who_may() {
 #[test]
 fn the_list_of_lists_is_traced_to_the_official_journal() {
     let bytes = fixture("lists/lotl.xml");
-    let ours = Signers::of([&cert("lotl")]);
+    let ours = by("lotl");
     assert!(open_lotl(&bytes, &ours, &mut no_pivots).is_ok());
-    let other = Signers::of([&cert("ana")]);
+    let other = by("ana");
     assert_eq!(
         open_lotl(&bytes, &other, &mut no_pivots).err(),
         Some(Refused::Unsigned)
     );
     assert_eq!(
-        open_lotl(&bytes, &Signers::journal(), &mut no_pivots).err(),
+        open_lotl(&bytes, &Journal::known(), &mut no_pivots).err(),
         Some(Refused::Unsigned)
     );
     // A country's list isn't one.
-    let list = Signers::of([&cert("ana")]);
+    let list = by("ana");
     assert!(open_lotl(&fixture("lists/ee-wrong-signer.xml"), &list, &mut no_pivots).is_err());
 
     // One pivot since the Journal, signed by its certificate, names the next.
     let pivoted = fixture("lists/lotl-pivoted.xml");
-    let first = Signers::of([&cert("lotl")]);
+    let first = by("lotl");
     let mut asked = Vec::new();
-    let opened = open_lotl(&pivoted, &first, &mut |url| {
+    let opened = open_lotl(&pivoted, &first, &mut |url, open| {
         asked.push(url.to_owned());
-        Some(fixture("lists/eu-lotl-pivot-2.xml"))
+        open(&fixture("lists/eu-lotl-pivot-2.xml"))
     });
     assert!(opened.is_ok());
     assert_eq!(
@@ -109,10 +112,12 @@ fn the_list_of_lists_is_traced_to_the_official_journal() {
     );
     assert!(open_lotl(&pivoted, &first, &mut no_pivots).is_err());
     // The LOTL's own signer isn't enough, nor a pivot by anyone else.
-    let next = Signers::of([&cert("next-lotl")]);
-    let mut pivot = |_: &str| Some(fixture("lists/eu-lotl-pivot-2.xml"));
+    let next = by("next-lotl");
+    let mut pivot =
+        |_: &str, open: &dyn Fn(&[u8]) -> Option<List>| open(&fixture("lists/eu-lotl-pivot-2.xml"));
     assert!(open_lotl(&pivoted, &next, &mut pivot).is_err());
-    let mut wrong = |_: &str| Some(fixture("lists/lotl.xml"));
+    let mut wrong =
+        |_: &str, open: &dyn Fn(&[u8]) -> Option<List>| open(&fixture("lists/lotl.xml"));
     assert!(open_lotl(&pivoted, &first, &mut wrong).is_err());
 }
 
@@ -120,8 +125,10 @@ fn the_list_of_lists_is_traced_to_the_official_journal() {
 fn a_qualified_certificate_is_one_the_list_and_it_agree_on() {
     let list = edited(&str::to_owned);
     let of = |list: &List, name: &str| list.qualified(&cert(name), &[cert("ca")], SIGNED).0;
-    let (ana, provider) = list.qualified(&cert("ana"), &[], SIGNED);
+    let (ana, provider, chain) = list.qualified(&cert("ana"), &[], SIGNED);
     assert_eq!(ana, Finding::Signatures { device: true });
+    // Itself and the listed authority, which the list supplies.
+    assert_eq!(chain.unwrap(), [cert("ana"), cert("ca")]);
     assert_eq!(provider.as_deref(), Some("Picacho  tests"));
     assert_eq!(of(&list, "seal"), Finding::Seals { device: true });
     assert_eq!(of(&list, "software"), Finding::Signatures { device: false });
@@ -344,7 +351,7 @@ fn countries_are_named_as_the_lists_name_them() {
     assert_eq!(named("EE").as_deref(), Some("EE"));
     assert_eq!(named("ee").as_deref(), Some("EE"));
     assert_eq!(named("GR").as_deref(), Some("EL"));
-    assert_eq!(named("GB"), None);
+    assert_eq!(named("GB").as_deref(), Some("UK"));
     assert_eq!(country_of_issuer(&cert("ana")).as_deref(), Some("EE"));
 }
 
@@ -354,11 +361,256 @@ fn a_qualified_timestamping_service_is_found() {
     let tsa = cert("tsa");
     assert_eq!(
         list.timestamps(&tsa, &[], SIGNED),
-        Some(("Picacho  tests".to_owned(), true))
+        Some(("Picacho  tests".to_owned(), vec![tsa.clone()]))
     );
     assert!(list.timestamps(&cert("ana"), &[], SIGNED).is_none());
     // Before the service was listed.
     assert!(list.timestamps(&tsa, &[], 1_700_000_000).is_none());
+}
+
+/// A list of the shape the EU's have, with one service of `ca`'s and these
+/// states of it, the newest first: a status, since when, whether it is for
+/// signatures, and qualifiers for certificates that sign.
+fn listing(ca: &X509, states: &[(&str, &str, bool, &[&str])], next: &str) -> List {
+    use base64::Engine as _;
+    let state = |(status, since, signs, qualifiers): &(&str, &str, bool, &[&str])| {
+        let purpose = if *signs {
+            format!(
+                "<Extension Critical=\"true\"><AdditionalServiceInformation><URI xml:lang=\"en\">{EXTENSION}ForeSignatures</URI></AdditionalServiceInformation></Extension>"
+            )
+        } else {
+            String::new()
+        };
+        let each: String = qualifiers
+            .iter()
+            .map(|q| format!("<q:Qualifier uri=\"{EXTENSION}{q}\"/>"))
+            .collect();
+        let qualifications = if each.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<Extension Critical=\"true\"><q:Qualifications xmlns:q=\"{QUALIFICATIONS}\"><q:QualificationElement><q:Qualifiers>{each}</q:Qualifiers><q:CriteriaList assert=\"all\"><q:KeyUsage><q:KeyUsageBit name=\"nonRepudiation\">true</q:KeyUsageBit></q:KeyUsage></q:CriteriaList></q:QualificationElement></q:Qualifications></Extension>"
+            )
+        };
+        format!(
+            "<ServiceStatus>{STATUS}{status}</ServiceStatus><StatusStartingTime>{since}T00:00:00Z</StatusStartingTime><ServiceInformationExtensions>{purpose}{qualifications}</ServiceInformationExtensions>"
+        )
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(ca.to_der().unwrap());
+    let history: String = states[1..]
+        .iter()
+        .map(|s| {
+            format!(
+                "<ServiceHistoryInstance><ServiceTypeIdentifier>{SERVICE}CA/QC</ServiceTypeIdentifier>{}</ServiceHistoryInstance>",
+                state(s)
+            )
+        })
+        .collect();
+    let text = format!(
+        "<TrustServiceStatusList xmlns=\"{TSL}\"><SchemeInformation><TSLSequenceNumber>1</TSLSequenceNumber><SchemeTerritory>EE</SchemeTerritory><ListIssueDateTime>2020-12-31T22:59:59Z</ListIssueDateTime>{next}</SchemeInformation><TrustServiceProviderList><TrustServiceProvider><TSPInformation><TSPName><Name xml:lang=\"en\">Picacho Tests</Name></TSPName></TSPInformation><TSPServices><TSPService><ServiceInformation><ServiceTypeIdentifier>{SERVICE}CA/QC</ServiceTypeIdentifier><ServiceDigitalIdentity><DigitalId><X509Certificate>{encoded}</X509Certificate></DigitalId></ServiceDigitalIdentity>{}</ServiceInformation><ServiceHistory>{history}</ServiceHistory></TSPService></TSPServices></TrustServiceProvider></TrustServiceProviderList></TrustServiceStatusList>",
+        state(&states[0])
+    );
+    let doc = xml::parse(&text, TRUSTED_LIST).unwrap();
+    List::read(doc.root_element(), cert("lotl")).unwrap()
+}
+
+/// 1 June 2014 and 1 June 2017.
+const DIRECTIVE: i64 = 1_401_580_800;
+const REGULATION: i64 = 1_496_275_200;
+
+fn dated(ca: &Party, more: Vec<(&'static str, bool, Vec<u8>)>) -> X509 {
+    let kind = Kind {
+        from: DIRECTIVE - 86_400,
+        more,
+        ..Kind::default()
+    };
+    Party::new("Ana", Some(ca), &kind).certificate
+}
+
+/// QCStatements (EN 319 412-5) of these numbers.
+fn statements(numbers: &[u8]) -> (&'static str, bool, Vec<u8>) {
+    let each: Vec<u8> = numbers
+        .iter()
+        .flat_map(|n| [0x30, 8, 6, 6, 0x04, 0x00, 0x8e, 0x46, 0x01, *n])
+        .collect();
+    let whole = [&[0x30, each.len() as u8], &*each].concat();
+    ("1.3.6.1.5.5.7.1.3", false, whole)
+}
+
+/// A certificatePolicies with ETSI TS 101 456's 0.4.0.1456.1.`last`.
+fn policy(last: u8) -> (&'static str, bool, Vec<u8>) {
+    let oid = [6, 6, 0x04, 0x00, 0x8b, 0x30, 1, last];
+    let whole = [&[0x30, 10, 0x30, 8][..], &oid].concat();
+    ("2.5.29.32", false, whole)
+}
+
+fn authority() -> Party {
+    let kind = Kind {
+        from: DIRECTIVE - 400 * 86_400,
+        authority: true,
+        ..Kind::default()
+    };
+    Party::new("CA", None, &kind)
+}
+
+/// TS 119 615's Tables 5 and 6: certificates from before eIDAS.
+#[test]
+fn certificates_from_before_eidas_go_by_the_directives_rules() {
+    let ca = authority();
+    let states = |qualifiers: &'static [&'static str]| {
+        listing(
+            &ca.certificate,
+            &[
+                ("granted", "2016-07-01", true, &[]),
+                ("undersupervision", "2010-01-01", false, qualifiers),
+            ],
+            "",
+        )
+    };
+    let former = |device| Finding::Former { device };
+    let no = Finding::NotQualified;
+    let indeterminate = Finding::Unknown;
+    // What the certificate says, then without a qualifier, with each of
+    // NotQualified and QCStatement.
+    type Says = Vec<(&'static str, bool, Vec<u8>)>;
+    let rows: [(Says, [Finding; 3]); 6] = [
+        (vec![statements(&[1])], [former(false), no, former(false)]),
+        (vec![statements(&[1, 4])], [former(true), no, former(true)]),
+        (vec![policy(2)], [former(false), no, former(false)]),
+        (vec![policy(1)], [former(true), no, former(true)]),
+        (vec![], [no, no, former(false)]),
+        (vec![statements(&[4])], [no, no, former(true)]),
+    ];
+    for (says, expected) in rows {
+        let ana = dated(&ca, says.clone());
+        let columns: [&'static [&'static str]; 3] = [&[], &["NotQualified"], &["QCStatement"]];
+        for (qualifiers, expected) in columns.into_iter().zip(expected) {
+            let (found, _, chain) = states(qualifiers).qualified(&ana, &[], DIRECTIVE);
+            assert_eq!(found, expected, "{says:?} {qualifiers:?}");
+            assert_eq!(chain.unwrap().len(), 2);
+        }
+    }
+    let ana = dated(&ca, vec![statements(&[1, 4])]);
+    let plain = dated(&ca, vec![statements(&[1])]);
+    let of = |c: &X509, qualifiers| states(qualifiers).qualified(c, &[], DIRECTIVE).0;
+    assert_eq!(of(&ana, &["QCNoSSCD"]), former(false));
+    assert_eq!(of(&plain, &["QCWithSSCD"]), former(true));
+    assert_eq!(of(&ana, &["QCSSCDStatusAsInCert"]), former(true));
+    for contradiction in [
+        &["QCWithSSCD", "QCNoSSCD"][..],
+        &["QCSSCDStatusAsInCert", "QCWithSSCD"],
+        &["NotQualified", "QCStatement"],
+        &["QCForESeal"],
+        &["QCForWSA"],
+        &["QCForLegalPerson"],
+        &["QCInTheFuture"],
+    ] {
+        assert_eq!(of(&ana, contradiction), indeterminate, "{contradiction:?}");
+    }
+    // The service's status then, by the directive's words for it.
+    for (status, expected) in [
+        ("accredited", former(true)),
+        ("supervisionincessation", former(true)),
+        ("supervisionceased", no),
+        ("supervisionrevoked", no),
+        ("accreditationceased", no),
+        ("accreditationrevoked", no),
+        ("granted", indeterminate),
+        ("setbynationallaw", indeterminate),
+    ] {
+        let list = listing(&ca.certificate, &[(status, "2010-01-01", false, &[])], "");
+        assert_eq!(list.qualified(&ana, &[], DIRECTIVE).0, expected, "{status}");
+    }
+}
+
+/// One from before eIDAS that signed since: qualified now as it was then,
+/// where its service still is.
+#[test]
+fn certificates_from_before_eidas_are_judged_by_todays_lists_too() {
+    let ca = authority();
+    let ana = dated(&ca, vec![statements(&[1, 4])]);
+    let of = |states: &[(&str, &str, bool, &[&str])]| {
+        listing(&ca.certificate, states, "")
+            .qualified(&ana, &[], REGULATION)
+            .0
+    };
+    let before = ("undersupervision", "2010-01-01", false, &[][..]);
+    let signature = Finding::Signatures { device: true };
+    assert_eq!(
+        of(&[("granted", "2016-07-01", true, &[]), before]),
+        signature
+    );
+    // For websites alone, withdrawn, or no word of it then.
+    assert_ne!(
+        of(&[("granted", "2016-07-01", false, &[]), before]),
+        signature
+    );
+    assert_ne!(
+        of(&[("withdrawn", "2016-07-01", true, &[]), before]),
+        signature
+    );
+    assert_ne!(of(&[("granted", "2016-07-01", true, &[])]), signature);
+}
+
+/// The last list there is (the United Kingdom's) says what was so until it
+/// was issued, and nothing of what came after.
+#[test]
+fn a_closed_list_speaks_of_its_own_time() {
+    let ca = authority();
+    let ana = dated(&ca, vec![statements(&[1, 4])]);
+    let states: [(&str, &str, bool, &[&str]); 2] = [
+        ("granted", "2016-07-01", true, &[]),
+        ("undersupervision", "2010-01-01", false, &[]),
+    ];
+    let closed = listing(&ca.certificate, &states, "<NextUpdate/>");
+    assert!(closed.current(SIGNED));
+    let at = |at| closed.qualified(&ana, &[], at).0;
+    assert_eq!(at(REGULATION), Finding::Signatures { device: true });
+    assert_eq!(at(SIGNED), Finding::Unknown);
+    // One that doesn't say when the next is due isn't the last.
+    assert!(!listing(&ca.certificate, &states, "").current(SIGNED));
+    let due = "<NextUpdate><dateTime>2021-06-01T00:00:00Z</dateTime></NextUpdate>";
+    assert!(!listing(&ca.certificate, &states, due).current(SIGNED));
+}
+
+/// The Journal notice known here is reached from the one before it, of
+/// 2019, over the five pivots between: `PICACHO_EU_LISTS` has the LOTL and
+/// `pivots/`.
+#[test]
+#[ignore = "needs the EU's lists downloaded (PICACHO_EU_LISTS)"]
+fn the_notice_known_follows_from_the_one_before() {
+    let folder = std::path::PathBuf::from(std::env::var("PICACHO_EU_LISTS").unwrap());
+    let before = Journal {
+        url: "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=uriserv:OJ.C_.2019.276.01.0001.01.ENG".into(),
+        // Official Journal C 276, 16 August 2019, pp. 1-7.
+        signers: Signers(
+            [
+                "5400ab712c41aaf0c40b505e264d5494d8af4180f8f62955d16223b3290f97c3",
+                "9c1a3b646eaf132398ef319e41c8e7ed725b64d5772580ae125d59c0f6845630",
+                "59a1bf290b818b177ad61ac4b3e6dcddd46da6d5be9579f8564adea6f2cf073e",
+                "8e508f03b132500c3403db66e9dd39cd78f4657c840958a77d34e7bd621468e7",
+                "c1a37db48cd5e0479b97f4de32e3a7470c52aafb94c1656ef56f97503992c8a7",
+                "d2064fdd70f6982dcc516b86d9d5c56aea939417c624b2e478c0b29de54f8474",
+                "435504bfd802edf4db08cbd7c7729a0d45b227797b727e4e6ea1d31684166342",
+                "ccd879b36bb553685becbd12901c7f41f7bd3e07f898fcbbe1eec456b03d7589",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ),
+    };
+    let bytes = std::fs::read(folder.join("lotl.xml")).unwrap();
+    let mut asked = 0;
+    let (_, next) = open_lotl(&bytes, &before, &mut |url, open| {
+        asked += 1;
+        let name = url.rsplit('/').next().unwrap();
+        open(&std::fs::read(folder.join("pivots").join(name)).unwrap())
+    })
+    .unwrap();
+    assert_eq!(asked, 5);
+    let (mut next, mut known) = (next.unwrap(), Journal::known());
+    next.signers.0.sort();
+    known.signers.0.sort();
+    assert_eq!(next, known);
 }
 
 /// The EU's lists as they are now, from `PICACHO_EU_LISTS`, a folder with
@@ -368,7 +620,7 @@ fn a_qualified_timestamping_service_is_found() {
 fn the_eus_own_lists_are_read() {
     let folder = std::path::PathBuf::from(std::env::var("PICACHO_EU_LISTS").unwrap());
     let bytes = std::fs::read(folder.join("lotl.xml")).unwrap();
-    let lotl = open_lotl(&bytes, &Signers::journal(), &mut no_pivots).unwrap();
+    let (lotl, _) = open_lotl(&bytes, &Journal::known(), &mut no_pivots).unwrap();
     let mut failed = Vec::new();
     for file in std::fs::read_dir(folder.join("lists")).unwrap().flatten() {
         let path = file.path();

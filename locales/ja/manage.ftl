@@ -448,7 +448,10 @@ manage-dav-accounts-this-accounts-address-has-no-domain = このアカウント�
 
 manage-detach-this-message-has-no-attachments = このメッセージには添付ファイルがありません。
 manage-detach-inside-a-language-version = メッセージの言語版の中にあるファイルは削除できません。
-manage-detach-inside-another-part = メッセージの別のパートに格納されているファイルは削除できません。
+
+manage-detach-message-changed = メッセージが変更されました。開き直して、ファイルをもう一度選んでください。
+
+manage-detach-saved-copy-differs = 保存したコピーが添付ファイルと一致しません。
 
 manage-detach-drafts-attachments-are-changed-in-the = 下書きの添付ファイルは作成画面で変更します。削除するには下書きを開いてください。
 
@@ -761,7 +764,7 @@ manage-openpgp-no-openpgp-keys-were-found-keys = OpenPGP 鍵が見つかりま�
 
 manage-openpgp-no-usable-key-for-was-found = { $email } に使用できる鍵が見つかりませんでした。
 
-manage-openpgp-paste-the-whole-fingerprint-40-characters = フィンガープリント全体（40 文字）を貼り付けてください。短い鍵 ID は偽造される可能性があります。
+manage-openpgp-paste-the-whole-fingerprint = フィンガープリント全体（{ $count } 文字）を貼り付けてください。短い鍵 ID は偽造される可能性があります。
 
 manage-openpgp-that-fingerprint-doesnt-match-this-key = そのフィンガープリントはこの鍵と一致しません。理由がわかるまでこの鍵を使わないでください。相手のものではない可能性があります。
 
@@ -785,7 +788,13 @@ manage-openpgp-key-version-unsupported = Picacho はバージョン { $version }
 
 manage-openpgp-key-algorithm-unsupported = この鍵は使えません。Picacho は { $algorithm } に対応していません。
 
+manage-openpgp-your-key-doesnt-sign = 自分の OpenPGP 鍵 { $key } は署名用ではありません。設定 → 暗号化 で別の鍵を作成またはインポートするか、署名をオフにしてください。
+
 manage-openpgp-theres-no-openpgp-key-for-import = { $addresses } の OpenPGP 鍵がありません。設定 → 暗号化 で相手の鍵をインポートするか、暗号化をオフにしてください。
+
+manage-openpgp-cant-be-encrypted = 暗号化できません: { $reasons }。
+
+manage-openpgp-your-key-cant-be-encrypted-to = { $email } 用の自分の OpenPGP 鍵では暗号化できないため、送信済みのコピーを読めなくなります。設定 → 暗号化 で更新するか別の鍵を作成するか、暗号化をオフにしてください。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = インライン PGP ではプレーンテキストしか送信できません。書式をオフにするか、PGP/MIME に切り替えてください。
 
@@ -999,6 +1008,8 @@ manage-smime-revocation-list-for-other-certificates = 別の証明書を対象�
 
 manage-smime-revocation-list-only-some-reasons = { $url } から、特定の理由で失効した証明書のみのリストが返され、この証明書は含まれていませんでした。
 
+manage-smime-revocation-list-after-it-ended = { $url } から返されたリストは証明書の期限後のもので、この証明書が省かれている可能性があります。
+
 manage-smime-revocation-the-request-couldnt-be-made = リクエストを作成できませんでした
 
 manage-smime-revocation-the-answer-isnt-an-ocsp-response = 応答が OCSP レスポンスではありません
@@ -1012,6 +1023,8 @@ manage-smime-revocation-the-answer-isnt-signed-by-the = 応答が証明書の発
 manage-smime-revocation-the-answer-isnt-about-this-certificate = 応答がこの証明書に関するものではありません
 
 manage-smime-revocation-the-answer-is-out-of-date = 応答が古くなっています
+
+manage-smime-revocation-answer-after-it-ended = 証明書は期限切れで、応答はその時点までさかのぼりません
 
 manage-smime-revocation-the-responder-doesnt-know-this-certificate = レスポンダーがこの証明書を認識していません
 

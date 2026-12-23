@@ -1630,6 +1630,10 @@ pub(crate) fn decode_part(raw: &[u8], encoding: &str) -> Result<Vec<u8>> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         t!("sync-imap-ext-the-server-named-an-invalid-transfer")
     );
+    // Not MIME's, but sent by old mail apps.
+    if crate::sync::mime::uuencode::is_encoding(encoding) {
+        return Ok(crate::sync::mime::uuencode::whole_body(raw).unwrap_or_else(|| raw.to_vec()));
+    }
     // Decoded where it is, as a part with that header would be (not
     // copied behind a made-up header first: an attachment of tens of MB).
     use mailparse::body::Body;

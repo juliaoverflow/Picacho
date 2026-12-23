@@ -164,6 +164,8 @@ encryption-no-key-was-found-for = Aucune clé n'a été trouvée pour { $email }
 
 encryption-found-the-key-for-on = Clé de { $email } trouvée sur { $label }
 
+encryption-found-another-key-for-on = Une autre clé de { $email } a été trouvée sur { $label }. Elle remplace celle que vous aviez.
+
 encryption-imported-certificates =
     { $n ->
         [one] { $n } certificat importé
@@ -253,6 +255,10 @@ encryption-no-key-with-that-fingerprint-was = Aucune clé avec cette empreinte n
 encryption-the-key-found-couldnt-be-read = La clé trouvée n'a pas pu être lue.
 
 encryption-you-already-have-a-key-for-2 = Vous avez déjà une clé pour { $email } que vous avez importée vous-même.
+
+encryption-found-key-isnt-the-checked-one = La clé trouvée pour { $email } n'est pas celle que vous avez, qui est vérifiée. Si la sienne a changé, supprimez d'abord l'ancienne.
+
+encryption-found-key-is-no-use = La clé trouvée pour { $email } ne permet pas de chiffrer : celle que vous avez reste.
 
 encryption-from-autocrypt = Via Autocrypt
 

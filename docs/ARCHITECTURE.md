@@ -52,6 +52,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - Encryption: Pinal Mail's zero-access encryption is `manage/crypto.rs`; OpenPGP with the person's own keys (keyring in the keychain, PGP/MIME reading, signature checks, signing and encrypting outgoing mail) is `manage/openpgp.rs`, reached through `Backend::plaintext_of` when reading and `smtp::protected` when sending;
   Mail in LibrePGP's OCB packet, which GnuPG sends to keys it made, is opened in `openpgp/nested.rs`; `openpgp/librepgp.rs` tests it with GnuPG's own output.
   LibrePGP's version 5 keys, their signatures and Kyber are read by our patched `pgp` (patches 0004 to 0008 in Picacho-Patches); `openpgp/v5.rs` decides when mail is encrypted to them (only without another key), and keeps them out of Autocrypt headers and key directories.
+  What a key can be used for (whether mail can be encrypted to it, whether it signs, by its subkeys, algorithm and key flags) and which of several keys is chosen is `openpgp/usable.rs`.
   Post-quantum OpenPGP (RFC 9980: ML-KEM and ML-DSA keys made and read, ML-KEM subkeys preferred, AES-256 for them) is `manage/openpgp/pqc.rs`, on rPGP's `pqc` feature.
   Settings → Encryption is `display/encryption.rs`, with S/MIME certificates and key lookup.
   Plaintext from encrypted mail must stay in memory (`Protection::Pinal` keeps it out of the cache for both).
@@ -80,7 +81,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   Certificates without revocation information (noRevAvail, RFC 9608), and what makes one invalid, are `smime/no_rev_avail.rs`: every revocation check asks `skips_revocation` first.
   Name constraints over SmtpUTF8Mailbox, which OpenSSL misreads, are checked in `smime/constraints.rs` (through a libcrypto verify callback); keeping correspondents' certificates, with SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3), is `smime/learning.rs`.
   What their mail or their certificate (RFC 4262) says they can decrypt, and the cipher chosen from it, is `smime/capabilities.rs`.
-- [Signatures on attached documents (PAdES, XAdES, eIDAS)](architecture/document-signatures.md): `manage/esign.rs`, `manage/esign/`, `smime/document.rs`, `display/esign.rs`
+- [Signatures on attached documents (PAdES, XAdES, CAdES, ASiC, eIDAS)](architecture/document-signatures.md): `manage/esign.rs`, `manage/esign/`, `smime/document.rs`, `smime/cades.rs`, `smime/evidence.rs`, `display/esign.rs`
 - [S/MIME with Ed25519, X25519, ML-DSA and ML-KEM](architecture/smime-algorithms.md): `smime/keys.rs`, `smime/signatures.rs`, `smime/x25519.rs`
 - Reduce motion: `display/motion.rs` reads the system's setting and feeds `App::set_reduce_motion`, which GPUI's animations follow; spinners read `STILL`. The system's contrast setting (`system_prefers_contrast`; on Linux and the BSDs the desktop portal, then KDE's `kdeglobals` in `display/desktop_contrast.rs` or GNOME's gsettings) feeds emails' `prefers-contrast`.
 - [Inbox categories (Primary, Promotions, Social…)](architecture/inbox-categories.md): `manage/categories.rs`, `display/categories.rs`, `manage/gmail.rs`
@@ -111,7 +112,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Widgets](architecture/widgets.md): `manage/widgets.rs`, `widget-snapshot.json`, `customize.json`
 - [macOS's extensions](architecture/macos-extensions.md): `packaging/macos/project.yml`, `scripts/bundle.sh`, `manage/group_container.rs`
 - [Workspaces (sets of accounts, calendars and address books shown together)](architecture/workspaces.md): `manage/workspaces.rs`, `display/tray.rs`, `shell.rs`
-- [Attachments across mail and the reader's contact panel](architecture/attachments.md): `manage/attachments.rs`, `manage/detach.rs`, `sync/mime/strip.rs`
+- [Attachments across mail and the reader's contact panel](architecture/attachments.md): `manage/attachments.rs`, `manage/detach.rs`, `manage/removal.rs`, `sync/mime/removal.rs`, `sync/mime/strip.rs`
 - [Files packed inside a part (winmail.dat, uuencode)](architecture/packed-files.md): `sync/mime/inside.rs`, `sync/mime/tnef.rs`, `sync/mime/uuencode.rs`, `sync/msg.rs`
 - [Companies and Keep in Touch (Contacts' tabs)](architecture/relationships.md): `manage/relationships.rs`, `relationships_tests.rs`, `display/relationships.rs`
 - [Settings → Storage](architecture/storage-report.md): `manage/storage.rs`, `store_storage.rs`, `local_folders.rs`
@@ -157,7 +158,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Favorites and virtual folders](architecture/favorites-and-virtual-folders.md): `manage/organize.rs`, `display/virtual_folders.rs`, `virtual_folders_tests.rs`
 - [Accessibility](architecture/accessibility.md): `display/rich_editor/a11y.rs`
 - HTML renderer: `display/html/` is a reusable component with no mailbox, database, or MailApp dependencies.
-  `document.rs` owns Blitz layout and vector painting, `view.rs` adapts GPUI input and visible-tile painting, and `resources.rs` is the only resource-loading boundary.
+  `document.rs` owns Blitz layout and vector painting, `fonts.rs` the fonts (a default family that would blank digits, as an emoji font set first does, goes after the first that writes text), `view.rs` adapts GPUI input and visible-tile painting, and `resources.rs` is the only resource-loading boundary.
   The reader supplies HTML and a per-email remote-content policy. Reading defaults live in `manage/reading.rs`;
   both defaults and overrides use Store preferences. See [Picacho-Patches](https://github.com/pinaltech/Picacho-Patches/tree/HEAD/stylo_derive) for the scoped upstream compatibility patch.
 - [Translating mail](architecture/translation.md): `system.rs`, `remote.rs`, `keys.rs`

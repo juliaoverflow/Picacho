@@ -1036,6 +1036,14 @@ sync-mime-only-attachments-can-be-removed = Из сообщения можно �
 
 sync-mime-the-message-couldnt-be-rewritten = Сообщение не удалось переписать без вложений; оно оставлено как было.
 
+sync-mime-still-holds-files = { $name } содержит также { $files }. Удалите и их или оставьте этот файл.
+
+sync-mime-formatted-version-differs = { $name } различается в текстовой и форматированной версиях, поэтому удалить его нельзя.
+
+sync-mime-line-endings-cant-be-kept = При удалении изменился бы другой файл этого сообщения, поэтому ничего не удалено.
+
+sync-mime-saved-file-is-incomplete = В сообщении больше данных этого файла, чем удалось сохранить, поэтому он оставлен там. Сохраните вместо него winmail.dat.
+
 sync-models-couldnt-reach-the-model-download = Не удалось связаться с источником загрузки модели
 
 sync-models-the-model-download-answered = Источник загрузки модели ответил { $status }

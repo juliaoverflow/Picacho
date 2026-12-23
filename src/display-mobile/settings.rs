@@ -316,13 +316,13 @@ impl MailApp {
                     .map(|page| super::super::panes::scroll_frame(page, scroll)),
             )
             .when_some(self.presets_for.as_deref(), |d, id| {
-                d.child(self.presets_sheet(id, cx))
+                d.child(self.presets_sheet(id, Corners::default(), cx))
             })
             .when_some(self.model_confirm.as_deref(), |d, id| {
-                d.child(self.delete_model_sheet(id, cx))
+                d.child(self.delete_model_sheet(id, Corners::default(), cx))
             })
             .when(self.theme_editor.is_some(), |d| {
-                d.child(self.theme_editor_sheet(cx))
+                d.child(self.theme_editor_sheet(Corners::default(), cx))
             })
             .into_any_element()
     }

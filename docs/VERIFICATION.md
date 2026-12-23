@@ -559,7 +559,10 @@ one unrelated test failed, `display::ui::patch_view_tests::a_patchs_lines_select
 The ignored `a_public_server_takes_it` run once: `crypto.cloudflare.com` was reached with the configuration of its real HTTPS record and answered `sni=encrypted`.
 The Report Abuse dialog looked at on the headless desktop in light and dark (the `abuse` dev driver command): several recipients, a free provider's account, nobody to report to, and a message too long to attach.
 
-Tests cover, against `openssl s_server` with what the client sent kept and searched for the server's name: ECH taken; a stale configuration replaced by the server's, once; the new ones refused too; ECH turned off by the public name's server, for one connection only; a refusal with an unknown authority's certificate, another name's, or one only an exception accepts; a server that hangs up or speaks TLS 1.2 alone;
+Tests cover, against `openssl s_server` with what the client sent kept and searched for the server's name: ECH taken;
+a stale configuration replaced by the server's, once; the new ones refused too;
+ECH turned off by the public name's server, for one connection only; a refusal with an unknown authority's certificate, another name's, or one only an exception accepts;
+a server that hangs up or speaks TLS 1.2 alone;
 no fallback to the name's own addresses where every endpoint has `ech`, and one where some don't; a dummy extension without a configuration or with none usable; the second handshake while exceptions exist, a server's own exception, a client certificate never given to a refusing server, a WebSocket's connection, the certificate probe, and a CONNECT proxy;
 RFC 9848 §3's example, `mandatory=ech`, malformed lists, other ports' records, and failed lookups told from empty ones;
 SCRAM-SHA-256-PLUS over real TLS 1.3 and 1.2 connections with the server's own export and certificate hash, servers that take only one binding or neither, wrong passwords, `y` after `-PLUS` is hidden, one `tls-exporter` sign-in a connection;
@@ -796,7 +799,8 @@ With `--features sample-data`, `display::` has 1,159 passed and 5 failed, all am
 
 The Report Abuse dialog with a complaint address (`abuse feedback`) and account setup with an offered sign-in service (`issuer`) looked at on the headless desktop in light and dark.
 
-Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a real domain's WebFinger answer and a sign-in through it, the phone layout, and the translations read by native speakers.
+Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a sign-in through a WebFinger answer, and the translations read by native speakers.
+WebFinger with a real domain and both dialogs in the phone layout were checked afterwards (below).
 
 ## Files packed in winmail.dat (December 22, 2026)
 
@@ -877,7 +881,8 @@ changed content, wrapped elements, ids given twice, forged and overflowing ByteR
 Trusted lists: ETSI TS 119 615's Tables 1 and 2 cell by cell, qualifiers and criteria, histories, a list signed by someone else, changed, wrapped in another, expired or older, and a pivot.
 Qualified is shown to be refused for a revoked certificate, no answer about revocation, no list, a withdrawn service and an ended certificate.
 
-The EU's own lists as published on December 22, 2026 (`PICACHO_EU_LISTS=… cargo test the_eus_own_lists_are_read -- --ignored`): the LOTL (number 399, signed by a certificate of Official Journal C/2026/1944, whose six certificates were compared with the notice from the Publications Office), and the 30 country lists that could be downloaded (the United Kingdom's closed one among them), each with its signature checked and every service read. Portugal's server refused the connection.
+The EU's own lists as published on December 22, 2026 (`PICACHO_EU_LISTS=… cargo test the_eus_own_lists_are_read -- --ignored`): the LOTL (number 399, signed by a certificate of Official Journal C/2026/1944, whose six certificates were compared with the notice from the Publications Office), and the 30 country lists that could be downloaded (the United Kingdom's closed one among them), each with its signature checked and every service read.
+Portugal's server refused the connection.
 Real signed PDFs, asked online: the Czech list's (a qualified signature, with a timestamp by a listed service), the Norwegian (issuer not on the list, not qualified), the Spanish and Luxembourg (self-signed, unknown).
 
 On the headless desktop, in light and dark and in the phone's layout: the details open under an attachment, with two signatures, before and after asking (`signedfile` and `signedfile asked` in the dev driver, which shows made-up results).
@@ -893,9 +898,128 @@ Not verified here: mail a real old Mac sent, signed files from other signing sof
 
 fcm_receiver_rs on reqwest 0.13 and p256 0.14 (Picacho-Patches' 0004): its own tests pass, among them the example of draft-ietf-webpush-encryption-04 decrypted with a key saved by the version before,
 and registering, as an Android app and as a web push client, against a loopback HTTPS server that checks what is sent.
-h2 0.3 and rustls-pemfile are no longer linked; crypto-bigint 0.5 still is, through pgp 0.22 and openpgp-card-rpgp.
+h2 0.3 and rustls-pemfile are no longer linked, nor, since pgp 0.23, is crypto-bigint 0.5.
 
 gpui-base's own tests pass with its patches: 2,290, and 3 ignored.
 In a right-to-left window a line of digits now takes the arrow keys as it is drawn, left to right.
 
 TalkBack's positions, on an Android 14 emulator (1080 by 2400, status bar 63 pixels high), as `uiautomator dump` gives them for Get Started, drawn from 1212 to 1338: 1276 to 1402 before, 1213 to 1339 now.
+
+## Default fonts, window frames, and what the first round left of RFC 7033 and RFC 9477 (December 22, 2026)
+
+Fonts, on a computer whose Fontconfig puts an emoji font (Sillymoji: digits without width, a space 1.2 em wide) before sans-serif, serif and monospace: tests with fonts made for them (letters, emoji, Arabic alone, digits without a shape), and digits and spaces measured in an email in the generic families, a family nobody has, and none.
+`a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above as failing on this computer, passes there now.
+On the headless desktop, one email with digits, emoji, keycaps, Cyrillic, Chinese, Arabic and an SVG, with that setup and with the emoji font left out: digits in both, emoji from that font in the first and from Noto Color Emoji in the second.
+
+Settings' corners in light and dark, in the dialog, with the theme editor over it and in a window of its own; the phone layout in a desktop window (list, Settings, account setup with an offered sign-in service, Report Abuse with a complaint address), light and dark.
+
+WebFinger with a real domain: `gitlab.com` answers for any name, so it was asked about one that is nobody's, through Exchange's setup form in the app (`issuer <address>` in the dev driver), and by `cargo test -q a_real_domain_answers -- --ignored`, which has `example.com` without an answer too.
+
+The review's findings were each reproduced by a test that failed first, but the one about logos, whose test needs the change itself:
+a replayed message whose text continues its header, for complaint addresses and for List-Unsubscribe;
+the address in `Referer`; ocsp-nocheck on ordinary and authorities' certificates;
+an authority with noRevAvail past a message's 64th certificate, and two steps above a logo's;
+words in a From domain; an issuer written with a backslash; public mailbox providers;
+the found issuer on the server settings.
+
+Not verified here: a sign-in through a WebFinger answer, an Exchange server taking the sign-in it names, a quoted complaint address at a real server, other desktops' Fontconfig setups, and macOS, Windows and phones.
+
+`sh scripts/check-quick.sh` and `cargo fmt --check` pass, and so does `cargo clippy -q --all-targets --locked -- -D warnings`.
+The full test suite ran with this computer's own fonts: 5,457 passed and one failed.
+`mailbox_warning_opens_its_details_in_tree_and_rail_without_global_errors` failed while other builds ran, and passes alone (40 of 40 runs) and with the other `display::ui` tests.
+
+## Packed files: deleting them, Outlook items, very large mail, and plain text (December 22, 2026)
+
+Tests cover (`sync/mime/repack_tests.rs`, `tnef_items_tests.rs`, `inside_limits_tests.rs`, `packed_parts_tests.rs`, and those of each format):
+a file taken out of winmail.dat with every other byte of it unchanged, its last file with and without a text or meeting left in it, a text only it has kept when winmail.dat itself goes;
+a uuencoded file cut from 8-bit, base64 and signed text; both through a POP3 account's Delete and Detach.
+Meeting requests, answers, proposals and cancellations with the UID and times of MS-OXCICAL §3.3's example, one occurrence, and those that don't say enough; attached contacts with a picture, tasks, appointments and requests; every byte of an item changed.
+Wrong checksums (one, all, the message class's), MS-OXRTFCP §3.1.1's CRC, MacBinary of both versions with any header byte changed, links to the web and to a server, a disk, a script and an address with a user name.
+uuencode in HTML and as a transfer encoding, and HTML that only looks like it.
+A 500 MB message over a loopback IMAP server: winmail.dat, uuencoded text, AppleDouble and BinHex listed as their files, opened, saved and forwarded; a part that can't be opened asked for once.
+
+A review found, and tests now hold, that a message unpacks to 500 files and 100 MB of BinHex at most, also in the index; that a text only winmail.dat has is shown or winmail.dat listed; damage between a stream's attributes; typed drafts; and in OpenPGP, a bad signature after one that can't be read, and names of unsigned files.
+Each failed before its fix.
+
+Read once, not added here: the 27 streams noted above.
+All their files are listed as before, each file was deleted in turn and left the others, and two streams that are appointments give an event.
+
+Plain text in the reader lost its line breaks, runs of spaces and indentation: gpui-base joins and folds them since 0.13 (December 8, after 0.2.0), in 1.0 and 1.1 alike.
+Tests compare what its Markdown parser gives with the text for lists, tables, code, quotes, tabs and headings, draw a message and copy all of it back unchanged, and write and read 40,000 lines.
+
+On the headless desktop, in light and dark: an invitation from winmail.dat with a file beside it, and plain text with columns, code and quotes.
+In one of them only: a contact and a link from winmail.dat, a file from HTML mail, and plain text of 20,000 lines.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran with other builds beside it: 5,484 passed and 2 failed, `the_background_waits_for_the_command_line_to_finish` and `a_disconnected_directory_leaves_no_one_behind`, which wait for time to pass and pass alone.
+
+Not verified here: mail from a current Outlook or Exchange, answers taken by Outlook, and very large mail on JMAP, Proton, Tuta, Gmail, Graph and Exchange accounts, whose parts go through the same code as IMAP's.
+
+## Signed files: old certificates, containers, and what came later (December 22, 2026)
+
+The review of the document signatures: each of its seven findings, and both notes on the lists' cache, has a test that fails without its fix (`src/manage/esign/review_tests.rs`).
+
+Generated files (`tests/fixtures/esign/make_later.py`), signed in 2021 with certificates that ended in 2022 and judged in 2026:
+PAdES, XAdES and CAdES with validation data and archive timestamps are still good, and not without the archive timestamp;
+a certificate revoked before the signature, and after it;
+what an archive timestamp is over, changed; lists and answers by another authority or about another certificate;
+ASiC-S and ASiC-E with XAdES and CAdES, extended, with more files than are signed and with changed ones; zips two programs could read differently, or that unpack without end;
+a `.p7s` and a XAdES file beside what they are of and beside other files; a `.p7m` in a `.p7m`;
+PDFs signed again, timestamped, filled in, commented on, changed, with a script added, at each DocMDP level and under a FieldMDP lock, and with bytes no section accounts for.
+
+Trusted lists: a new Official Journal notice named above the old one, the old one taken off, and one whose certificates can't be told.
+With the EU's own files (`PICACHO_EU_LISTS`, ignored tests): from the 2019 notice's certificates, the pivots lead to the one of C/2026/1944 known here.
+
+The 745 test documents of the European Commission's DSS library, which aren't in the repository: none makes it panic, and the slowest takes about a second (51 signatures).
+What they led to: signed attributes out of DER's order are checked as they were sent (12 signatures had been called changed), and RSASSA-PSS with a digest other than the SignerInfo's is unread, not changed.
+
+On the headless desktop, with real pointer clicks and mail kept in a test account: the Czech trusted list's PDF is "not confirmed" when opened, with nothing downloaded;
+**Check Online** asked the real servers and it became a qualified signature, not revoked, its timestamp proven, by a service on the EU list (Czechia).
+A certified form filled in against the signer's word, a container with a file nobody signed, a `.p7m` with **Open Signed File** and a `.p7s` beside its file, in light mode.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,511 passed, none failed.
+
+Not verified here: **Open Signed File** clicked (a test opens the file through the same backend call), encrypted mail with a real security key (a test takes the keys away once the message is open), old signatures from real life rather than from the test corpora, a new Journal notice, as there has been none, macOS, Windows and phones, and the translations read by native speakers.
+
+## Removing attachments, checked by what they hold (December 22, 2026)
+
+A second review's findings were each reproduced by a test that failed first.
+Four of them were in Picacho before packed files were (`712e13e2`), tried there with ordinary attachments:
+the same file deleted twice from one listing took the other file of its name;
+detached twice, it saved the note as the file and then removed the other;
+a file sent in binary beside the one removed had its line endings changed;
+and text after a `WWW.` address could be a link under another name.
+
+`manage/removal_tests.rs` makes messages at random (text, base64, binary, unnamed and same-named files, uuencoded text, x-uuencode, winmail.dat with several files and damage after them, BinHex, AppleDouble, text beside HTML) and deletes or detaches files one after another, half the time from an older listing.
+After each step every file and word not chosen is there, byte for byte, each file saved holds what was chosen, and a removal refused left the source as it was.
+A file listed now, or told apart in an older listing, is never refused.
+`PICACHO_REMOVALS` sets how many messages it makes: 120 with the suite, and 2,000 once here, where 7,864 removals were done (997 from an older listing) and 2,809 refused.
+
+`sync/mime/removal_tests.rs` changes a rewritten message in eleven or twelve ways (another file, a word, a header field, a picture, a note, a file or the text of winmail.dat), each of which the check refuses.
+Over loopback IMAP: a large message whose part fails to download at first, one over 25 MB opened when asked, and the account free while a part downloads.
+
+Not verified here: a phone (the document written there is now synced; `SaveFile.java` was only compiled for errors of its own), opening a winmail.dat over 25 MB in the window, and services other than POP3 and IMAP.
+What a server stored isn't downloaded again to be compared: the copy is checked before it's sent.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite passed, 5,520 tests.
+In the run before it, `a_patchs_lines_select_and_copy_without_their_numbers` failed with nothing selected; it passed 25 times alone, and in the last run.
+
+## OpenPGP keys that can't be used for what they were picked for (December 22, 2026)
+
+A review found that a key nothing can be encrypted to counted as usable, and came before one that works.
+Each case in `manage/openpgp/usable_tests.rs` failed first with ordinary version 4 keys:
+a key that only signs, or whose encryption subkey ended, chosen before a good one (PGP/MIME and inline);
+an RSA primary key encrypted to against its flags;
+a primary key that only certifies signing mail;
+an expired key of yours signing though a good one, or a card, was there;
+a new key refused though the only one was revoked;
+and a lookup trading a usable key for one that isn't.
+
+Keys without key flags, as old ones are, still encrypt and sign: an RSA key and a key with subkeys, with the flags taken out and signed again, and a DSA and Elgamal key made with GnuPG 2.4.9.
+pgp can't encrypt to Elgamal, so that key is refused in words instead of with pgp's error.
+
+`ed25519_zeros_tests.rs` imports two unlocked keys from GnuPG 2.4.9 whose secret starts with a zero octet, and signs with them.
+
+Not verified here: a real card beside an expired key (a test uses a card's record without the card), and the translations read by native speakers.
