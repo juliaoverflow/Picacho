@@ -796,7 +796,8 @@ With `--features sample-data`, `display::` has 1,159 passed and 5 failed, all am
 
 The Report Abuse dialog with a complaint address (`abuse feedback`) and account setup with an offered sign-in service (`issuer`) looked at on the headless desktop in light and dark.
 
-Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a real domain's WebFinger answer and a sign-in through it, the phone layout, and the translations read by native speakers.
+Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a sign-in through a WebFinger answer, and the translations read by native speakers.
+WebFinger with a real domain and both dialogs in the phone layout were checked afterwards (below).
 
 ## Files packed in winmail.dat (December 22, 2026)
 
@@ -875,3 +876,22 @@ Fourteen are the sign-in code model's (`local_ai`), whose trained file isn't in 
 `a_patchs_lines_select_and_copy_without_their_numbers` failed in the full run and passes alone, with these changes and without.
 
 Not verified here: mail a real old Mac sent, signed files from other signing software than the above, Check Online clicked in the app (its parts were run against the real servers), a signature by a card or in the LT and LTA forms, macOS, Windows and phones, and the translations read by native speakers.
+
+## Default fonts, window frames, and what the first round left of RFC 7033 and RFC 9477 (December 22, 2026)
+
+Fonts, on a computer whose Fontconfig puts an emoji font (Sillymoji: digits without width, a space 1.2 em wide) before sans-serif, serif and monospace: tests with fonts made for them (letters, emoji, Arabic alone, digits without a shape), and digits and spaces measured in an email in the generic families, a family nobody has, and none.
+`a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above as failing on this computer, passes there now.
+On the headless desktop, one email with digits, emoji, keycaps, Cyrillic, Chinese, Arabic and an SVG, with that setup and with the emoji font left out: digits in both, emoji from that font in the first and from Noto Color Emoji in the second.
+
+Settings' corners in light and dark, in the dialog, with the theme editor over it and in a window of its own; the phone layout in a desktop window (list, Settings, account setup with an offered sign-in service, Report Abuse with a complaint address), light and dark.
+
+WebFinger with a real domain: `gitlab.com` answers for any name, so it was asked about one that is nobody's, through Exchange's setup form in the app (`issuer <address>` in the dev driver), and by `cargo test -q a_real_domain_answers -- --ignored`, which has `example.com` without an answer too.
+
+The review's findings were each reproduced by a test that failed first, but the one about logos, whose test needs the change itself:
+a replayed message whose text continues its header, for complaint addresses and for List-Unsubscribe; the address in `Referer`; ocsp-nocheck on ordinary and authorities' certificates; an authority with noRevAvail past a message's 64th certificate, and two steps above a logo's; words in a From domain; an issuer written with a backslash; public mailbox providers; the found issuer on the server settings.
+
+Not verified here: a sign-in through a WebFinger answer, an Exchange server taking the sign-in it names, a quoted complaint address at a real server, other desktops' Fontconfig setups, and macOS, Windows and phones.
+
+`sh scripts/check-quick.sh` and `cargo fmt --check` pass, and so does `cargo clippy -q --all-targets --locked -- -D warnings`.
+The full test suite ran with this computer's own fonts: 5,457 passed and one failed.
+`mailbox_warning_opens_its_details_in_tree_and_rail_without_global_errors` failed while other builds ran, and passes alone (40 of 40 runs) and with the other `display::ui` tests.
