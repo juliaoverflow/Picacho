@@ -14,7 +14,7 @@ abuse-report-may-be-sender = Si { $domain } appartient à l'expéditeur, le sign
 abuse-report-tells-sender = L'expéditeur saura que vous vous êtes plaint et que votre adresse fonctionne.
 abuse-report-what = Envoyer
 
-abuse-report-identifiers = Identifiant du message seulement
+abuse-report-identifiers = Identifiants du message seulement
 
 abuse-report-identifiers-caption = Suffit à l'expéditeur pour retrouver le message.
 abuse-report-whole = Message entier

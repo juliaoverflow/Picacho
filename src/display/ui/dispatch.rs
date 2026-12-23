@@ -637,6 +637,7 @@ impl MailApp {
             Action::ToggleSetupSso => {
                 self.setup_sso = !self.setup_sso;
                 self.setup_kerberos &= !self.setup_sso;
+                self.find_exchange_issuer(w, cx);
             }
             Action::ToggleSetupBasic => self.setup_basic = !self.setup_basic,
             Action::ToggleEwsBasic(id) => {

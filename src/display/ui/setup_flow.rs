@@ -129,18 +129,26 @@ impl MailApp {
         // The organization's policy names the sign-in for its domains, over
         // what the domain's configuration says.
         let email = Self::value(&self.form[EMAIL], cx);
-        if let Some(sso) = crate::manage::policy::current().sso_for(&email) {
-            self.setup_sso = true;
-            Self::set(&self.form[SSO_ISSUER], sso.issuer.clone(), w, cx);
-            Self::set(&self.form[SSO_CLIENT], sso.client_id.clone(), w, cx);
-            self.sso_scope = sso.scope.clone();
-        }
+        self.apply_policy_sso(&email, w, cx);
         // The configuration's user name, unless one was typed already.
         if let Some(username) = &settings.username
             && Self::value(&self.form[LOGIN], cx).trim().is_empty()
         {
             Self::set(&self.form[LOGIN], username.clone(), w, cx);
         }
+    }
+    /// Fills in the sign-in the organization's policy names for `email`'s
+    /// domain, if it does.
+    fn apply_policy_sso(&mut self, email: &str, w: &mut Window, cx: &mut App) -> bool {
+        let policy = crate::manage::policy::current();
+        let Some(sso) = policy.sso_for(email) else {
+            return false;
+        };
+        self.setup_sso = true;
+        Self::set(&self.form[SSO_ISSUER], sso.issuer.clone(), w, cx);
+        Self::set(&self.form[SSO_CLIENT], sso.client_id.clone(), w, cx);
+        self.sso_scope = sso.scope.clone();
+        true
     }
     pub(super) fn discover(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.discovering {
@@ -239,20 +247,49 @@ impl MailApp {
         })
         .detach();
     }
+    /// Exchange's form has the address and the organization's sign-in side
+    /// by side, with no lookup before it: once that is turned on, its
+    /// service is asked for as elsewhere, unless the policy names it.
+    pub(super) fn find_exchange_issuer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let email = Self::value(&self.form[EMAIL], cx).trim().to_owned();
+        if self.provider == Provider::Ews
+            && self.takes_issuer(&email, cx)
+            && !self.apply_policy_sso(&email, w, cx)
+            // Tests stay off the network.
+            && !cfg!(test)
+        {
+            self.find_issuer(email, w, cx);
+        }
+    }
     /// Whether the form for `email` has room for an issuer its domain
     /// names: none from its mail configuration, the organization's policy
-    /// or the person.
+    /// or the person. Exchange's only once the person wants one.
     fn takes_issuer(&self, email: &str, cx: &App) -> bool {
-        self.step == Step::Credentials
-            && self.service == Service::Other
-            && matches!(self.provider, Provider::Imap | Provider::Pop3)
-            && !self.setup_sso
+        let wanted = match self.provider {
+            Provider::Imap | Provider::Pop3 => self.service == Service::Other && !self.setup_sso,
+            Provider::Ews => self.setup_sso,
+            _ => false,
+        };
+        // A public provider's mailbox has no organization to ask about.
+        let organization = discover::domain(email)
+            .is_some_and(|d| !crate::manage::receipts::FREE_MAIL.contains(&d.as_str()));
+        wanted
+            && organization
+            && self.step == Step::Credentials
             && !self.connecting
             && Self::value(&self.form[EMAIL], cx).trim() == email
             && Self::value(&self.form[SSO_ISSUER], cx).trim().is_empty()
     }
-    /// Offers `issuer` for `email`, turned off: many organizations' mail
-    /// servers still want a password.
+    /// The issuer the domain of the address in the form named, if one did.
+    pub(super) fn found_issuer(&self, cx: &App) -> Option<String> {
+        let email = Self::value(&self.form[EMAIL], cx);
+        (self.setup_issuer_for.as_deref()? == email.trim())
+            .then(|| Self::value(&self.form[SSO_ISSUER], cx).trim().to_owned())
+            .filter(|issuer| !issuer.is_empty())
+    }
+    /// Offers `issuer` for `email`: turned off, as many organizations' mail
+    /// servers still want a password, but in Exchange's form, where the
+    /// person turned it on, in the field for it.
     pub(super) fn offer_issuer(
         &mut self,
         email: String,

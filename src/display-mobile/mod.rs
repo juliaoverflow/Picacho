@@ -373,7 +373,7 @@ impl MailApp {
 
     /// Whether the screen is wide enough for the list beside the reader.
     pub(super) fn mobile_split(window: &Window) -> bool {
-        let size = window.viewport_size();
+        let size = window::content_size(window);
         size.width >= px(SPLIT_WIDTH) && size.height >= px(SPLIT_HEIGHT)
     }
 
@@ -386,9 +386,9 @@ impl MailApp {
             window
                 .display(cx)
                 .map(|d| d.bounds().size)
-                .unwrap_or_else(|| window.viewport_size())
+                .unwrap_or_else(|| window::content_size(window))
         } else {
-            window.viewport_size()
+            window::content_size(window)
         };
         screen.width.min(screen.height) >= px(TABLET_SIDE)
     }
@@ -448,7 +448,7 @@ impl MailApp {
         let screen = self.mobile_screen();
         let split = Self::mobile_split(window);
         self.mobile.split = split;
-        let viewport = window.viewport_size();
+        let viewport = window::content_size(window);
         if self.mobile.tablet_at != Some(viewport) {
             self.mobile.tablet_at = Some(viewport);
             self.mobile.tablet = Self::mobile_tablet(window, cx);
@@ -493,7 +493,7 @@ impl MailApp {
         };
         // Pushed screens slide in; an edge swipe drags the screen along,
         // over the screen it goes back to.
-        let size = window.viewport_size();
+        let size = window::content_size(window);
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         self.window_width.set(width);
         self.window_height.set(height);
@@ -956,7 +956,7 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let width = f32::from(w.viewport_size().width);
+        let width = f32::from(window::content_size(w).width);
         match e.phase {
             BackGesturePhase::Started | BackGesturePhase::Progressed
                 if self.mobile_can_go_back(cx) =>
@@ -1018,13 +1018,14 @@ impl MailApp {
             return;
         };
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-        let width = f32::from(w.viewport_size().width);
+        let frame = window::content_bounds(w);
+        let width = f32::from(frame.size.width);
         // Right to left, the leading edge is the right one, and a drag back
         // moves left: worked out below as if mirrored, as the screens are.
         let rtl = w.layout_direction().is_rtl();
         let dx = if rtl { -dx } else { dx };
         // For a touch pan, the position is where it started.
-        let x = f32::from(e.position.x);
+        let x = f32::from(e.position.x - frame.left());
         let at_edge = if rtl { x >= width - EDGE } else { x <= EDGE };
         if self.mobile_split_edge_pan(e.touch_phase, at_edge, dx, dy, w, cx) {
             return;

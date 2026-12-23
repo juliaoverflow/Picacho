@@ -331,3 +331,32 @@ fn every_complaint_address_gets_its_report() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// A quoted local part (RFC 5321 §4.1.2) reaches the server as it is.
+#[test]
+fn a_quoted_complaint_address_gets_its_report() -> Result<()> {
+    let news_to = |own: &str| {
+        String::from_utf8_lossy(NEWS)
+            .replace("a@shop.example", own)
+            .into_bytes()
+    };
+    let own = r#""fbl, \"news\" (x)@y"@shop.example"#;
+    let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let plan = plan(&a, &Mail::default(), &news_to(own), &news(), |_| true);
+    let to = plan
+        .recipients
+        .iter()
+        .find(|r| r.reason == Reason::Feedback)
+        .unwrap()
+        .clone();
+    b.send_abuse_report(&a, &plan, &to, plan.usual(&to))?;
+    let seen = fixture.finish();
+    assert_eq!(seen.transactions.len(), 2);
+    assert_eq!(seen.transactions[0].rcpt, [format!("RCPT TO:<{own}>")]);
+    let header = crate::manage::organize::header_in(&seen.transactions[0].message, "to");
+    assert_eq!(header.as_deref(), Some(own));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

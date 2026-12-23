@@ -796,7 +796,8 @@ With `--features sample-data`, `display::` has 1,159 passed and 5 failed, all am
 
 The Report Abuse dialog with a complaint address (`abuse feedback`) and account setup with an offered sign-in service (`issuer`) looked at on the headless desktop in light and dark.
 
-Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a real domain's WebFinger answer and a sign-in through it, the phone layout, and the translations read by native speakers.
+Not verified here: a sender or mailing service acting on a report, a certificate authority's own noRevAvail certificate, a sign-in through a WebFinger answer, and the translations read by native speakers.
+WebFinger with a real domain and both dialogs in the phone layout were checked afterwards (below).
 
 ## Files packed in winmail.dat (December 22, 2026)
 
@@ -880,9 +881,28 @@ Not verified here: mail a real old Mac sent, signed files from other signing sof
 
 fcm_receiver_rs on reqwest 0.13 and p256 0.14 (Picacho-Patches' 0004): its own tests pass, among them the example of draft-ietf-webpush-encryption-04 decrypted with a key saved by the version before,
 and registering, as an Android app and as a web push client, against a loopback HTTPS server that checks what is sent.
-h2 0.3 and rustls-pemfile are no longer linked; crypto-bigint 0.5 still is, through pgp 0.22 and openpgp-card-rpgp.
+h2 0.3 and rustls-pemfile are no longer linked, nor, since pgp 0.23, is crypto-bigint 0.5.
 
 gpui-base's own tests pass with its patches: 2,290, and 3 ignored.
 In a right-to-left window a line of digits now takes the arrow keys as it is drawn, left to right.
 
 TalkBack's positions, on an Android 14 emulator (1080 by 2400, status bar 63 pixels high), as `uiautomator dump` gives them for Get Started, drawn from 1212 to 1338: 1276 to 1402 before, 1213 to 1339 now.
+
+## Default fonts, window frames, and what the first round left of RFC 7033 and RFC 9477 (December 22, 2026)
+
+Fonts, on a computer whose Fontconfig puts an emoji font (Sillymoji: digits without width, a space 1.2 em wide) before sans-serif, serif and monospace: tests with fonts made for them (letters, emoji, Arabic alone, digits without a shape), and digits and spaces measured in an email in the generic families, a family nobody has, and none.
+`a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it`, noted above as failing on this computer, passes there now.
+On the headless desktop, one email with digits, emoji, keycaps, Cyrillic, Chinese, Arabic and an SVG, with that setup and with the emoji font left out: digits in both, emoji from that font in the first and from Noto Color Emoji in the second.
+
+Settings' corners in light and dark, in the dialog, with the theme editor over it and in a window of its own; the phone layout in a desktop window (list, Settings, account setup with an offered sign-in service, Report Abuse with a complaint address), light and dark.
+
+WebFinger with a real domain: `gitlab.com` answers for any name, so it was asked about one that is nobody's, through Exchange's setup form in the app (`issuer <address>` in the dev driver), and by `cargo test -q a_real_domain_answers -- --ignored`, which has `example.com` without an answer too.
+
+The review's findings were each reproduced by a test that failed first, but the one about logos, whose test needs the change itself:
+a replayed message whose text continues its header, for complaint addresses and for List-Unsubscribe; the address in `Referer`; ocsp-nocheck on ordinary and authorities' certificates; an authority with noRevAvail past a message's 64th certificate, and two steps above a logo's; words in a From domain; an issuer written with a backslash; public mailbox providers; the found issuer on the server settings.
+
+Not verified here: a sign-in through a WebFinger answer, an Exchange server taking the sign-in it names, a quoted complaint address at a real server, other desktops' Fontconfig setups, and macOS, Windows and phones.
+
+`sh scripts/check-quick.sh` and `cargo fmt --check` pass, and so does `cargo clippy -q --all-targets --locked -- -D warnings`.
+The full test suite ran with this computer's own fonts: 5,457 passed and one failed.
+`mailbox_warning_opens_its_details_in_tree_and_rail_without_global_errors` failed while other builds ran, and passes alone (40 of 40 runs) and with the other `display::ui` tests.

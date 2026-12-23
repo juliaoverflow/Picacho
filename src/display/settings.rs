@@ -699,8 +699,28 @@ impl MailApp {
                 this.handle(Action::SettingsPage(page.clone()), w, cx)
             }))
     }
+    /// The corners of its frame that Settings, below the header, reaches:
+    /// GPUI clips children only to rectangles, so what paints a background
+    /// there rounds it itself.
+    fn settings_corners(&self, window: &Window) -> Corners<Pixels> {
+        let corners = if !self.status.is_empty() {
+            // A line of its own is under it.
+            Corners::default()
+        } else if self.settings_place == SettingsPlace::Window {
+            window::window_corners(window)
+        } else {
+            // Inside the dialog's outline.
+            Corners::all(px((radius_xl() - 1.).max(0.)))
+        };
+        Corners {
+            top_left: px(0.),
+            top_right: px(0.),
+            ..corners
+        }
+    }
     pub(super) fn settings_modal(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
+        let corners = self.settings_corners(window);
         let narrow = window::content_size(window).width < px(700.);
         let mut nav = div()
             .id("settings-nav")
@@ -943,10 +963,18 @@ impl MailApp {
             .min_h_0()
             .flex()
             .flex_col()
+            .rounded_bl(corners.bottom_left)
             .bg(rgb(c.bg))
             .border_r_1()
             .border_color(rgb(c.border))
-            .when(narrow, |d| d.w_full().h_auto().border_r_0().border_b_1())
+            // Above the page, away from the corners.
+            .when(narrow, |d| {
+                d.w_full()
+                    .h_auto()
+                    .rounded_bl(px(0.))
+                    .border_r_0()
+                    .border_b_1()
+            })
             .child(
                 div()
                     .px_3()
@@ -977,13 +1005,13 @@ impl MailApp {
                     .map(|page| super::panes::scroll_frame(page, scroll)),
             )
             .when_some(self.presets_for.as_deref(), |d, id| {
-                d.child(self.presets_sheet(id, cx))
+                d.child(self.presets_sheet(id, corners, cx))
             })
             .when_some(self.model_confirm.as_deref(), |d, id| {
-                d.child(self.delete_model_sheet(id, cx))
+                d.child(self.delete_model_sheet(id, corners, cx))
             })
             .when(self.theme_editor.is_some(), |d| {
-                d.child(self.theme_editor_sheet(cx))
+                d.child(self.theme_editor_sheet(corners, cx))
             })
             .into_any_element()
     }
@@ -3497,12 +3525,14 @@ impl MailApp {
     }
     /// A dialog drawn over Settings, which stays open where it was: the
     /// main dialogs' panel, header and close button, its content scrolling
-    /// between them, then `footer` if it has buttons.
+    /// between them, then `footer` if it has buttons. `corners`: Settings'
+    /// (`settings_corners`), which the dimming keeps to.
     pub(super) fn sheet_over_settings(
         &self,
         sheet: Sheet,
         content: impl IntoElement,
         footer: Option<Div>,
+        corners: Corners<Pixels>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = self.colors();
@@ -3516,6 +3546,8 @@ impl MailApp {
             .absolute()
             .inset_0()
             .occlude()
+            .rounded_bl(corners.bottom_left)
+            .rounded_br(corners.bottom_right)
             .bg(rgba(0x101c2c55))
             .flex()
             .items_center()
@@ -3595,7 +3627,12 @@ impl MailApp {
     }
     /// Preset pictures drawn over Settings, so choosing one never closes
     /// Settings or loses its place.
-    pub(super) fn presets_sheet(&self, id: &str, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn presets_sheet(
+        &self,
+        id: &str,
+        corners: Corners<Pixels>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         self.sheet_over_settings(
             Sheet {
                 id: "presets-sheet",
@@ -3605,6 +3642,7 @@ impl MailApp {
             },
             self.presets_modal(id, cx),
             None,
+            corners,
             cx,
         )
     }

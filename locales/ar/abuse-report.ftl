@@ -14,7 +14,7 @@ abuse-report-may-be-sender = إذا كان { $domain } تابعًا للمُرس
 abuse-report-tells-sender = سيعرف المُرسل أنك اشتكيت وأن عنوانك يعمل.
 abuse-report-what = إرسال
 
-abuse-report-identifiers = معرّف الرسالة فقط
+abuse-report-identifiers = معرّفات الرسالة فقط
 
 abuse-report-identifiers-caption = يكفي ليعثر المُرسل على الرسالة.
 abuse-report-whole = الرسالة كاملة

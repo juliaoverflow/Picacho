@@ -623,7 +623,11 @@ impl MailApp {
     }
 
     /// The editor, over Settings.
-    pub(super) fn theme_editor_sheet(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn theme_editor_sheet(
+        &self,
+        corners: Corners<Pixels>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let Some(editor) = &self.theme_editor else {
             return div().into_any_element();
         };
@@ -908,6 +912,7 @@ impl MailApp {
             },
             content,
             Some(footer),
+            corners,
             cx,
         )
     }

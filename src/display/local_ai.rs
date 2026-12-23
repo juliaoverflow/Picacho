@@ -1359,7 +1359,12 @@ impl MailApp {
     }
 
     /// The confirmation over Settings before a model is deleted.
-    pub(super) fn delete_model_sheet(&self, id: &str, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn delete_model_sheet(
+        &self,
+        id: &str,
+        corners: Corners<Pixels>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let Some(model) = local_ai::model(id) else {
             return div().into_any_element();
@@ -1441,6 +1446,7 @@ impl MailApp {
             },
             content,
             Some(footer),
+            corners,
             cx,
         )
     }

@@ -36,11 +36,7 @@ pub(super) fn contradicts_itself(cert: &X509Certificate<'_>) -> bool {
         [NULL] => {}
         _ => return true,
     }
-    let authority = match cert.basic_constraints() {
-        Ok(found) => found.is_some_and(|c| c.value.ca),
-        Err(_) => true,
-    };
-    authority
+    authority(cert)
         || cert.extensions().iter().any(|e| {
             e.oid == CRL_DISTRIBUTION_POINTS
                 || e.oid == FRESHEST_CRL
@@ -60,13 +56,33 @@ pub(crate) fn invalid(cert: &X509Ref) -> bool {
 }
 
 /// §4: whether `cert`'s revocation isn't to be checked: it validly carries
-/// noRevAvail, or ocsp-nocheck.
+/// noRevAvail, or is an OCSP responder's with ocsp-nocheck.
+///
+/// §4 names ocsp-nocheck without saying whose, but §1 has it for responders
+/// only, as RFC 6960 §4.2.2.2.1 defines it. On any other certificate it
+/// says nothing, and checking that one all the same is allowed (RFC 5280
+/// §6.2).
 pub(crate) fn skips_revocation(cert: &X509Ref) -> bool {
     parsed(cert, |c| {
         !contradicts_itself(c)
-            && (!values(c, &NO_REV_AVAIL).is_empty() || values(c, &OCSP_NOCHECK) == [NULL])
+            && (!values(c, &NO_REV_AVAIL).is_empty()
+                || (values(c, &OCSP_NOCHECK) == [NULL] && responder(c)))
     })
     .unwrap_or(false)
+}
+
+/// Whether `cert` is an OCSP responder's (RFC 6960 §4.2.2.2), and not an
+/// authority's.
+fn responder(cert: &X509Certificate<'_>) -> bool {
+    let signs_ocsp = matches!(cert.extended_key_usage(), Ok(Some(u)) if u.value.ocsp_signing);
+    signs_ocsp && !authority(cert)
+}
+
+fn authority(cert: &X509Certificate<'_>) -> bool {
+    match cert.basic_constraints() {
+        Ok(found) => found.is_some_and(|c| c.value.ca),
+        Err(_) => true,
+    }
 }
 
 fn parsed<T>(cert: &X509Ref, then: impl FnOnce(&X509Certificate<'_>) -> T) -> Option<T> {

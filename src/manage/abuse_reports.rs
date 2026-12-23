@@ -347,7 +347,12 @@ impl Backend {
                 id: uuid::Uuid::new_v4().to_string(),
                 account: a.id.clone(),
                 identity: plan.identity.clone(),
-                to: to.clone(),
+                // Bare, a quoted local part is read as a name.
+                to: if to.starts_with('"') {
+                    format!("<{to}>")
+                } else {
+                    to.clone()
+                },
                 subject: subject.clone(),
                 abuse_report: Some(Box::new(AbuseReport {
                     xarf,

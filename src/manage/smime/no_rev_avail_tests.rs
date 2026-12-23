@@ -4,7 +4,7 @@ use super::rfc8550_tests::{authority, carrying_crls, ec, issue, signed_by, store
 use super::*;
 use openssl::asn1::{Asn1Object, Asn1OctetString, Asn1Time};
 use openssl::hash::MessageDigest;
-use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
+use openssl::x509::extension::{BasicConstraints, ExtendedKeyUsage, SubjectAlternativeName};
 use openssl::x509::{X509Crl, X509Extension, X509NameBuilder};
 
 const NO_REV_AVAIL: &str = "2.5.29.56";
@@ -24,6 +24,22 @@ fn extension(oid: &str, value: &[u8]) -> X509Extension {
 
 fn no_rev_avail() -> X509Extension {
     extension(NO_REV_AVAIL, &[5, 0])
+}
+
+fn nocheck() -> X509Extension {
+    extension(OCSP_NOCHECK, &[5, 0])
+}
+
+/// The purpose of an OCSP responder's certificate.
+fn responder() -> X509Extension {
+    ExtendedKeyUsage::new()
+        .other("OCSPSigning")
+        .build()
+        .unwrap()
+}
+
+fn ca_true() -> X509Extension {
+    BasicConstraints::new().critical().ca().build().unwrap()
 }
 
 fn uri(url: &str) -> Vec<u8> {
@@ -91,7 +107,6 @@ fn contradictions_make_a_certificate_invalid() {
     let (ca_key, key) = (ec(), ec());
     let ca = authority(&ca_key);
     let make = |extensions| with(&key, (&ca, &ca_key), extensions);
-    let ca_true = || BasicConstraints::new().critical().ca().build().unwrap();
     let ca_false = BasicConstraints::new().critical().build().unwrap();
 
     for (what, extensions) in [
@@ -133,7 +148,8 @@ fn contradictions_make_a_certificate_invalid() {
 }
 
 /// §4: neither the responder nor a list is asked about a certificate with
-/// noRevAvail or ocsp-nocheck; one without them is checked as before.
+/// noRevAvail, or an OCSP responder's with ocsp-nocheck (RFC 6960
+/// §4.2.2.2.1); one without them is checked as before.
 #[test]
 fn revocation_isnt_looked_up() {
     let (ca_key, key) = (ec(), ec());
@@ -144,7 +160,18 @@ fn revocation_isnt_looked_up() {
     let now = chrono::Utc::now().timestamp();
     for (extensions, asked) in [
         (vec![no_rev_avail()], 0),
-        (vec![extension(OCSP_NOCHECK, &[5, 0]), access(1)], 0),
+        (vec![nocheck(), responder(), access(1)], 0),
+        // Not a responder's, or an authority's too.
+        (vec![nocheck(), access(1)], 1),
+        (
+            vec![
+                nocheck(),
+                ExtendedKeyUsage::new().email_protection().build().unwrap(),
+                access(1),
+            ],
+            1,
+        ),
+        (vec![nocheck(), responder(), ca_true(), access(1)], 1),
         (vec![points("2.5.29.31"), access(1)], 2),
         // Invalid, so nothing is skipped on its word.
         (vec![no_rev_avail(), access(1)], 1),
@@ -192,6 +219,19 @@ fn invalid_certificates_dont_sign_or_vouch() {
         read(&cert, std::slice::from_ref(&invalid)),
         Signature::Untrusted(ANA.into())
     );
+    // Even past the certificates of the message that are read: the signer's
+    // and smaller ones come before it (DER sorts a set).
+    let padded = issue("Middle", &middle_key, Some((&ca, &ca_key)), |_| {
+        let padding = der::encode(0x16, &[&[b'x'; 1000]]);
+        vec![
+            ca_true(),
+            no_rev_avail(),
+            extension("2.16.840.1.113730.1.13", &padding),
+        ]
+    });
+    let fillers = (1..MAX_CERTIFICATES).map(|_| issue("F", &ec(), None, |_| vec![]));
+    let many: Vec<X509> = fillers.chain([padded]).collect();
+    assert_eq!(read(&cert, &many), Signature::Untrusted(ANA.into()));
     // Beside a valid certificate of the same authority, that one vouches.
     assert_eq!(read(&cert, &[invalid, valid]), Signature::Good(ANA.into()));
 }
@@ -244,6 +284,7 @@ fn lists_arent_looked_at() {
     for (extra, expected) in [
         (None, Signature::Revoked(ANA.into())),
         (Some(no_rev_avail()), Signature::Good(ANA.into())),
+        (Some(nocheck()), Signature::Revoked(ANA.into())),
     ] {
         let raw = signed_by(&make(extra), &[], &key, ANA);
         let none = Certificates::default();
@@ -253,4 +294,45 @@ fn lists_arent_looked_at() {
         let (_, carried, _) = open_with(&carrying, &none, &trusted).unwrap();
         assert_eq!(carried.signature, expected);
     }
+}
+
+/// §3: nor does an authority carrying noRevAvail vouch for a brand's logo,
+/// however far up it is.
+#[test]
+fn a_logos_authorities_are_checked_up_to_the_root() {
+    let [root_key, upper_key, issuer_key, key] = std::array::from_fn(|_| ec());
+    let root = authority(&root_key);
+    let mark = |extra: Option<X509Extension>| {
+        let upper = issue("Upper", &upper_key, Some((&root, &root_key)), |_| {
+            std::iter::once(ca_true()).chain(extra).collect()
+        });
+        let issuer = issue("Issuer", &issuer_key, Some((&upper, &upper_key)), |_| {
+            vec![ca_true()]
+        });
+        let leaf = issue("Shop", &key, Some((&issuer, &issuer_key)), |b| {
+            let name = SubjectAlternativeName::new()
+                .dns("shop.example")
+                .build(&b.x509v3_context(Some(&issuer), None))
+                .unwrap();
+            let purpose = ExtendedKeyUsage::new()
+                .other("1.3.6.1.5.5.7.3.31")
+                .build()
+                .unwrap();
+            let logo = der::encode(0x16, &[b"data:image/svg+xml,%3Csvg/%3E"]);
+            let logo = extension("1.3.6.1.5.5.7.1.12", &der::encode(0x30, &[&logo]));
+            vec![name, purpose, logo]
+        });
+        let pem: Vec<u8> = [&leaf, &issuer, &upper]
+            .iter()
+            .flat_map(|c| c.to_pem().unwrap())
+            .collect();
+        let now = chrono::Utc::now().timestamp();
+        let roots = std::slice::from_ref(&root);
+        crate::sync::bimi::verify_with(&pem, &["shop.example"], now, roots).unwrap()
+    };
+    assert!(!crate::manage::bimi::contradictory(&mark(None)));
+    let bad = mark(Some(no_rev_avail()));
+    // Neither the certificate nor its issuer says so.
+    assert!(!no_rev_avail::invalid(&bad.leaf) && !no_rev_avail::invalid(&bad.issuer));
+    assert!(crate::manage::bimi::contradictory(&bad));
 }

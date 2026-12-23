@@ -16,12 +16,13 @@ same version in `Cargo.toml`.
 - **Finds your organization's sign-in service.** When you add an IMAP or POP3
   account, Picacho asks your address's domain which service signs its people
   in (WebFinger, RFC 7033) and offers it in the form. It stays off until you
-  turn it on.
+  turn it on. For Exchange it asks once you turn on **Sign in with your
+  organization**, and fills the service in.
 - **Complain to senders that ask for it.** Some senders name an address for
   complaints (CFBL-Address, RFC 9477). Where the message's signatures prove
   it's theirs, Report Abuse offers it. By default the sender gets only the
-  message's ID, enough to find it and stop writing to you, and you're told
-  that they learn you complained.
+  message's ID and their own reference, enough to find it and stop writing to
+  you, and you're told that they learn you complained.
 - **S/MIME certificates that can't be revoked say so.** Some short-lived
   certificates state that their issuer publishes no revocation (RFC 9608).
   Picacho no longer looks for any: Check sender tells you, and a rule that
@@ -3186,6 +3187,14 @@ same version in `Cargo.toml`.
 - **TalkBack finds things where they are on Android 14 and older.** Everything
   was read and outlined a status bar's height too low, so touching a button
   could read the one above it.
+- **Digits show in mail where an emoji font comes first.** On Linux, with the
+  system's fonts set to try an emoji font before any other, mail lost its
+  digits and its spaces grew wide. Text now comes from the first font that has
+  letters and digits, and emoji still from yours.
+- **Exchange setup leaves the server empty** until you type it. Without an
+  address yet, it filled in "mail." and kept that.
+- **Settings' bottom corners are round** in the light theme too, and the phone
+  layout shown on a desktop (Settings → Developer) isn't cut off on the right.
 - **Mail from people who use GnuPG opens.** If your key was made with
   GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
   OCB), which Picacho couldn't open. Now it does.

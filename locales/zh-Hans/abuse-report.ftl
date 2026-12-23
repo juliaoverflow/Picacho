@@ -14,7 +14,7 @@ abuse-report-may-be-sender = 如果 { $domain } 属于发件人，举报会让�
 abuse-report-tells-sender = 发件人会知道你投诉了，也会知道你的地址有效。
 abuse-report-what = 发送
 
-abuse-report-identifiers = 仅邮件 ID
+abuse-report-identifiers = 仅邮件标识信息
 
 abuse-report-identifiers-caption = 足以让发件人找到这封邮件。
 abuse-report-whole = 整封邮件

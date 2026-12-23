@@ -14,7 +14,7 @@ abuse-report-may-be-sender = Если { $domain } принадлежит отп�
 abuse-report-tells-sender = Отправитель узнает, что вы пожаловались и что ваш адрес действует.
 abuse-report-what = Что отправить
 
-abuse-report-identifiers = Только идентификатор письма
+abuse-report-identifiers = Только идентификаторы письма
 
 abuse-report-identifiers-caption = Этого достаточно, чтобы отправитель нашёл письмо.
 abuse-report-whole = Письмо целиком
