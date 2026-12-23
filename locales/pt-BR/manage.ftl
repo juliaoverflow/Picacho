@@ -1769,6 +1769,7 @@ manage-mail-move-already-running = Esta migração já está em andamento.
 manage-mail-move-account-gone = Uma das contas desta migração foi removida.
 manage-mail-move-source-unsupported = Não dá para mover e-mails deste tipo de conta.
 manage-mail-move-destination-keeps-nothing = Esta conta guarda os e-mails neste dispositivo, não em um servidor.
+manage-mail-move-originals-stay = { $service } pode omitir partes de uma mensagem, então os originais não podem ser removidos. Copie as mensagens em vez disso.
 manage-mail-move-no-folders = Escolha pelo menos uma pasta.
 manage-mail-move-under-way = Uma migração desta conta não terminou. Retome ou esqueça primeiro.
 manage-mail-move-nothing-kept = Não há migração para retomar.

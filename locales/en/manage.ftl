@@ -1980,6 +1980,7 @@ manage-mail-move-already-running = This move is already running.
 manage-mail-move-account-gone = One of this move's accounts was removed.
 manage-mail-move-source-unsupported = Mail can't be moved out of this kind of account.
 manage-mail-move-destination-keeps-nothing = This account keeps mail on this device, not on a server.
+manage-mail-move-originals-stay = { $service } may leave out parts of a message, so the originals can't be removed. Copy the mail instead.
 manage-mail-move-no-folders = Choose at least one folder.
 manage-mail-move-under-way = A move out of this account hasn't finished. Resume or forget it first.
 manage-mail-move-nothing-kept = There's no move to resume.

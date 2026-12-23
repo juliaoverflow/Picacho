@@ -1814,6 +1814,7 @@ manage-mail-move-already-running = 此迁移已在进行中。
 manage-mail-move-account-gone = 此迁移涉及的一个账户已被删除。
 manage-mail-move-source-unsupported = 无法从这种类型的账户迁移邮件。
 manage-mail-move-destination-keeps-nothing = 此账户将邮件保存在本设备上，而不是服务器上。
+manage-mail-move-originals-stay = { $service } 可能会遗漏邮件的部分内容，因此无法移除原邮件。请改为复制邮件。
 manage-mail-move-no-folders = 请至少选择一个文件夹。
 manage-mail-move-under-way = 从此账户的迁移尚未完成。请先继续或忘记它。
 manage-mail-move-nothing-kept = 没有可继续的迁移。

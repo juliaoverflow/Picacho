@@ -1803,6 +1803,7 @@ manage-mail-move-already-running = Ce déplacement est déjà en cours.
 manage-mail-move-account-gone = Un des comptes de ce déplacement a été supprimé.
 manage-mail-move-source-unsupported = Le courrier de ce type de compte ne peut pas être déplacé.
 manage-mail-move-destination-keeps-nothing = Ce compte garde le courrier sur cet appareil, pas sur un serveur.
+manage-mail-move-originals-stay = { $service } peut omettre des parties d'un message ; les originaux ne peuvent donc pas être supprimés. Copiez plutôt les messages.
 manage-mail-move-no-folders = Choisissez au moins un dossier.
 manage-mail-move-under-way = Un déplacement depuis ce compte n’est pas terminé. Reprenez-le ou oubliez-le d’abord.
 manage-mail-move-nothing-kept = Aucun déplacement à reprendre.

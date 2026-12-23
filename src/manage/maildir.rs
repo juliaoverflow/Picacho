@@ -316,6 +316,8 @@ pub fn relocate(from: &Path, to: &Path, keep: bool) -> Result<()> {
     } else if std::fs::rename(from, to).is_err() {
         // Across disks (a tree moved by hand): copied, then removed.
         std::fs::copy(from, to)?;
+        // On the disk before the only other copy goes.
+        std::fs::File::options().write(true).open(to)?.sync_all()?;
         std::fs::remove_file(from)?;
     }
     Ok(())

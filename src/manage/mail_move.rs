@@ -185,6 +185,19 @@ impl std::fmt::Display for Stopped {
 }
 impl std::error::Error for Stopped {}
 
+/// Refuses to take mail out of an account for copies in `to` where that
+/// leaves parts of a message out: nothing here compares them.
+fn may_remove(remove: bool, to: &Account) -> Result<()> {
+    ensure!(
+        !remove || !(to.graph() || to.tuta()),
+        t!(
+            "manage-mail-move-originals-stay",
+            service = to.service_label()
+        )
+    );
+    Ok(())
+}
+
 fn stopped(error: &anyhow::Error) -> bool {
     error.chain().any(|c| c.is::<Stopped>())
 }
@@ -513,6 +526,7 @@ impl Backend {
             Self::can_manage_folders(to),
             t!("manage-mail-move-destination-keeps-nothing")
         );
+        may_remove(remove, to)?;
         ensure!(!folders.is_empty(), t!("manage-mail-move-no-folders"));
         ensure!(
             !filters || Self::can_move_filters(from, to),
@@ -581,6 +595,7 @@ impl Backend {
             Self::can_move_out(&source),
             t!("manage-mail-move-source-unsupported")
         );
+        may_remove(job.remove, &target)?;
         let mut folders = self.destination_folders(&target)?;
         let run = Run {
             from: &source,

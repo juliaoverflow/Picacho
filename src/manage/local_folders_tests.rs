@@ -986,6 +986,38 @@ fn an_old_listing_of_a_local_message_takes_no_other_file() -> Result<()> {
     done(b, p)
 }
 
+/// A message whose copy here lost its attachments isn't there already:
+/// archived again, it's kept whole before the server's goes.
+#[test]
+fn a_copy_without_its_attachments_isnt_the_message() -> Result<()> {
+    let (b, p) = backend()?;
+    let mut a = Account::new(Provider::Pop3);
+    a.id = "pop".into();
+    let raw = b"From: a@example.org\r\nSubject: Files\r\nMessage-ID: <files@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b\r\nContent-Type: text/csv; name=a.csv\r\n\r\n1,2\r\n--b--\r\n";
+    let m = parse_message(raw, &a, "pop:pop:1", Folder::Inbox, "INBOX", 0)?;
+    b.store.save_messages(std::slice::from_ref(&m))?;
+    b.store.save_raw(&m.id, raw)?;
+    let folder = b.create_local_folder(None, "Files")?;
+    let never = AtomicBool::new(false);
+    let mails = std::slice::from_ref(&m);
+    assert_eq!(b.copy_to_local(&a, mails, &folder, false, &never)?.done, 1);
+    assert_eq!(
+        b.copy_to_local(&a, mails, &folder, false, &never)?.already,
+        1
+    );
+    let unique = b.local_messages(&folder)?[0].unique.clone();
+    b.delete_local_attachments(&folder, &unique, &[], &[])?;
+    let outcome = b.copy_to_local(&a, mails, &folder, true, &never)?;
+    assert_eq!((outcome.done, outcome.removed.len()), (1, 1));
+    let kept: Vec<Vec<u8>> = b
+        .local_messages(&folder)?
+        .iter()
+        .map(|l| b.local_source(&folder, &l.unique).unwrap())
+        .collect();
+    assert!(kept.iter().any(|k| k == raw));
+    done(b, p)
+}
+
 /// Encrypted mail keeps its attachments: they're inside the encryption.
 #[test]
 fn encrypted_local_mail_keeps_its_attachments() -> Result<()> {

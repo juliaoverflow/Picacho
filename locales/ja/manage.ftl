@@ -1729,6 +1729,7 @@ manage-mail-move-already-running = この移行はすでに実行中です。
 manage-mail-move-account-gone = この移行のアカウントの一つが削除されました。
 manage-mail-move-source-unsupported = この種類のアカウントからはメールを移行できません。
 manage-mail-move-destination-keeps-nothing = このアカウントはメールをサーバーではなくこのデバイスに保存します。
+manage-mail-move-originals-stay = { $service } ではメッセージの一部が失われることがあるため、元のメッセージは削除できません。代わりにコピーしてください。
 manage-mail-move-no-folders = フォルダーを一つ以上選んでください。
 manage-mail-move-under-way = このアカウントからの移行が完了していません。先に再開するか破棄してください。
 manage-mail-move-nothing-kept = 再開する移行はありません。

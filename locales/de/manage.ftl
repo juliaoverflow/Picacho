@@ -1786,6 +1786,7 @@ manage-mail-move-already-running = Dieser Umzug läuft bereits.
 manage-mail-move-account-gone = Eines der Konten dieses Umzugs wurde entfernt.
 manage-mail-move-source-unsupported = Aus dieser Art von Konto lassen sich keine E-Mails umziehen.
 manage-mail-move-destination-keeps-nothing = Dieses Konto speichert E-Mails auf diesem Gerät, nicht auf einem Server.
+manage-mail-move-originals-stay = { $service } lässt womöglich Teile einer Nachricht weg, daher können die Originale nicht entfernt werden. Kopieren Sie die Nachrichten stattdessen.
 manage-mail-move-no-folders = Wählen Sie mindestens einen Ordner.
 manage-mail-move-under-way = Ein Umzug aus diesem Konto ist nicht abgeschlossen. Setzen Sie ihn zuerst fort oder vergessen Sie ihn.
 manage-mail-move-nothing-kept = Es gibt keinen Umzug zum Fortsetzen.

@@ -1897,7 +1897,21 @@ impl Backend {
         let dir = self.local_dir(to)?;
         let key = dir_key(&dir);
         // What the folder has already, by Message-ID.
-        let mut kept = self.local_message_ids(to)?;
+        let mut kept: HashMap<String, Vec<String>> = HashMap::new();
+        self.walk_local(to, |f, _, summary| {
+            if !summary.message_id.is_empty() {
+                let places = kept.entry(summary.message_id).or_default();
+                places.push(f.unique.clone());
+            }
+        })?;
+        // Where it only looks the same (its attachments were taken out
+        // here, say), it's no copy to remove the server's for.
+        let holds = |places: &[String], raw: &[u8]| -> bool {
+            places.iter().any(|unique| {
+                self.local_source(to, unique)
+                    .is_ok_and(|there| crate::sync::mime::stored::same(raw, &there))
+            })
+        };
         let mut outcome = LocalOutcome::default();
         let mut first_error = None;
         // `portable` opens Pinal Mail's own encryption.
@@ -1919,9 +1933,8 @@ impl Backend {
                     break;
                 }
                 let message_id = m.message_id.trim().to_owned();
-                if !message_id.is_empty() && kept.contains(&message_id) {
+                if !remove && !message_id.is_empty() && kept.contains_key(&message_id) {
                     outcome.already += 1;
-                    copied.push(m.clone());
                     continue;
                 }
                 let flags =
@@ -1939,7 +1952,9 @@ impl Backend {
                 let mut summary = Summary::of(m);
                 let found = header_message_id(&raw);
                 let message_id = if found.is_empty() { message_id } else { found };
-                if !message_id.is_empty() && kept.contains(&message_id) {
+                if let Some(places) = kept.get(&message_id)
+                    && (!remove || holds(places, &raw))
+                {
                     outcome.already += 1;
                     copied.push(m.clone());
                     continue;
@@ -1958,7 +1973,7 @@ impl Backend {
                             rows.push(row);
                         }
                         if !message_id.is_empty() {
-                            kept.insert(message_id);
+                            kept.entry(message_id).or_default().push(unique);
                         }
                         copied.push(m.clone());
                     }
@@ -2176,7 +2191,15 @@ impl Backend {
             match result {
                 Ok(()) => {
                     outcome.done += 1;
-                    if remove {
+                    if remove && super::detach::makes_anew(a) {
+                        // What's there may lack some of it.
+                        match self.delete_local(folder, std::slice::from_ref(&f.unique)) {
+                            Ok(_) => outcome.removed.push(f.unique),
+                            Err(e) => {
+                                first_error.get_or_insert(e);
+                            }
+                        }
+                    } else if remove {
                         let _tree = tree();
                         match std::fs::remove_file(&f.path) {
                             Ok(()) => {

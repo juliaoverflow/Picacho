@@ -790,7 +790,8 @@ impl Backend {
     /// Proton's import, this computer for POP3), keeping its date and its
     /// read, starred and answered marks, and once added is removed from
     /// `from`: deleted for good, or on Gmail (which deletes only from
-    /// Trash) moved to its Trash. Starred adds starred mail to the inbox,
+    /// Trash) moved to its Trash, as is all that goes to a service that
+    /// makes it anew (`detach::makes_anew`). Starred adds starred mail to the inbox,
     /// All Mail to Archive; one that couldn't be added stays where it was.
     pub fn move_to_account(
         &self,
@@ -840,7 +841,14 @@ impl Backend {
         {
             return Err(e);
         }
-        self.remove_copied(from, added)?;
+        if super::detach::makes_anew(to) {
+            added.retain(|m| m.folder != Folder::Trash);
+            if !added.is_empty() {
+                self.change_many(from, &added, Change::Move(Folder::Trash))?;
+            }
+        } else {
+            self.remove_copied(from, added)?;
+        }
         Ok(moved)
     }
 

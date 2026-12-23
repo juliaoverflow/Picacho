@@ -427,6 +427,13 @@ fn to_trash(a: &Account) -> bool {
     a.provider != Provider::Pop3 && (!a.imap() || a.provider == Provider::Gmail)
 }
 
+/// Whether `a`'s service makes a message given to it anew, rather than keep
+/// its source: what's copied there may lack some of it, so an original is
+/// never deleted for good after.
+pub(super) fn makes_anew(a: &Account) -> bool {
+    a.graph() || a.ews() || a.tuta() || a.provider == Provider::Proton
+}
+
 /// The copy `raw` of `m` the server was given without saying where it is:
 /// a message past `floor` that holds what it does.
 fn find_copy(c: &mut Connection, m: &Mail, raw: &[u8], floor: u32) -> Result<Option<u32>> {

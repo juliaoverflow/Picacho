@@ -1779,6 +1779,7 @@ manage-mail-move-already-running = Этот перенос уже идёт.
 manage-mail-move-account-gone = Одна из учётных записей этого переноса удалена.
 manage-mail-move-source-unsupported = Из учётной записи такого типа почту перенести нельзя.
 manage-mail-move-destination-keeps-nothing = Эта учётная запись хранит почту на устройстве, а не на сервере.
+manage-mail-move-originals-stay = { $service } может опустить части сообщения, поэтому удалить оригиналы нельзя. Скопируйте почту вместо этого.
 manage-mail-move-no-folders = Выберите хотя бы одну папку.
 manage-mail-move-under-way = Перенос из этой учётной записи не завершён. Сначала продолжите или забудьте его.
 manage-mail-move-nothing-kept = Нет переноса, который можно продолжить.

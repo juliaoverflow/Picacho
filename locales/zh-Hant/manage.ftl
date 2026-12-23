@@ -1820,6 +1820,7 @@ manage-mail-move-already-running = 此搬移已在進行中。
 manage-mail-move-account-gone = 此搬移涉及的一個帳號已被移除。
 manage-mail-move-source-unsupported = 無法從這種類型的帳號搬移郵件。
 manage-mail-move-destination-keeps-nothing = 此帳號將郵件保存在本裝置上，而非伺服器上。
+manage-mail-move-originals-stay = { $service } 可能會遺漏郵件的部分內容，因此無法移除原郵件。請改為複製郵件。
 manage-mail-move-no-folders = 請至少選擇一個資料夾。
 manage-mail-move-under-way = 從此帳號的搬移尚未完成。請先繼續或忘記它。
 manage-mail-move-nothing-kept = 沒有可繼續的搬移。

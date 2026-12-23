@@ -1073,6 +1073,7 @@ manage-mail-move-already-running = ההעברה הזו כבר פועלת.
 manage-mail-move-account-gone = אחד מהחשבונות של ההעברה הזו הוסר.
 manage-mail-move-source-unsupported = אי אפשר להעביר דואר מחשבון מהסוג הזה.
 manage-mail-move-destination-keeps-nothing = החשבון הזה שומר דואר במכשיר הזה, לא בשרת.
+manage-mail-move-originals-stay = { $service } עלול להשמיט חלקים מהודעה, ולכן אי אפשר להסיר את המקור. העתיקו את הדואר במקום זאת.
 manage-mail-move-no-folders = צריך לבחור לפחות תיקייה אחת.
 manage-mail-move-under-way = העברה מהחשבון הזה לא הסתיימה. קודם צריך להמשיך אותה או לשכוח אותה.
 manage-mail-move-nothing-kept = אין העברה להמשיך.

@@ -1029,6 +1029,7 @@ manage-mail-move-already-running = هذا النقل قيد التشغيل با�
 manage-mail-move-account-gone = حُذف أحد حسابَي هذا النقل.
 manage-mail-move-source-unsupported = لا يمكن نقل البريد من هذا النوع من الحسابات.
 manage-mail-move-destination-keeps-nothing = يحفظ هذا الحساب البريد على هذا الجهاز لا على خادم.
+manage-mail-move-originals-stay = قد يُسقط { $service } أجزاء من الرسالة، لذا لا يمكن إزالة الرسائل الأصلية. انسخ البريد بدلًا من ذلك.
 manage-mail-move-no-folders = اختر مجلدًا واحدًا على الأقل.
 manage-mail-move-under-way = لم ينتهِ نقلٌ من هذا الحساب. استأنفه أو انسَه أولًا.
 manage-mail-move-nothing-kept = لا يوجد نقل لاستئنافه.

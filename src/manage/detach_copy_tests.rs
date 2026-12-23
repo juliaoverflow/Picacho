@@ -236,3 +236,35 @@ fn tuta_is_given_only_what_it_keeps() -> Result<()> {
     assert_eq!(for_service(&a, raw.clone())?, raw);
     Ok(())
 }
+
+/// Mail moved to an account whose service makes it anew leaves its
+/// original in Trash.
+#[test]
+fn mail_moved_to_graph_leaves_its_original_in_trash() -> Result<()> {
+    let o = Outlook::new(&message("", ""), false)?;
+    let mut from = Account::new(Provider::Pop3);
+    from.id = "pop".into();
+    from.email = "bo@example.com".into();
+    let raw = message("References: <first@example.se>\r\n", MEETING);
+    let id = "pop:pop:1";
+    let m = parse_message(&raw, &from, id, Folder::Inbox, "INBOX", 0)?;
+    o.b.store.save_messages(std::slice::from_ref(&m))?;
+    o.b.store.save_raw(id, &raw)?;
+    let moved =
+        o.b.move_to_account(&from, &[m], &o.a, &Folder::Archive.into())?;
+    assert_eq!(moved.done, 1);
+    assert_eq!(o.b.store.message(id)?.unwrap().folder, Folder::Trash);
+    assert_eq!(o.b.store.raw(id)?.as_deref(), Some(&raw[..]));
+    // Nor is a whole account's mail taken out for such copies.
+    let imap = Account::new(Provider::Imap);
+    let folders = vec![super::super::mail_move::SourceFolder {
+        remote: "INBOX".into(),
+        path: vec!["INBOX".into()],
+        standard: Some(Folder::Inbox),
+        catch_all: false,
+        tag: false,
+    }];
+    let refused = o.b.start_mail_move(&imap, &o.a, folders, true, false);
+    assert!(refused.is_err());
+    Ok(())
+}
