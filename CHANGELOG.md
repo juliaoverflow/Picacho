@@ -3194,6 +3194,9 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Every Ed25519 key from GnuPG can be imported.** About 1 in 256 secret
+  keys exported without a password failed with "That secret key couldn't be
+  read".
 - **Removing attachments never takes another file.** Deleting or detaching
   the same file twice, or two at once, could take out another file of the
   same name, or save the note left behind in its place. Picacho now checks
