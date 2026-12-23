@@ -150,7 +150,8 @@ pub(crate) fn file(item: Item, class: &str) -> Option<ItemFile> {
     p.0.insert(0x001A, Value::Text(class.to_owned()));
     let name = p.text(Some(0x0037));
     let calendar = |lines: Lines| {
-        crate::sync::ical::with_timezones(&ical_text::calendar(&lines.into_string()))
+        let text = crate::sync::ical::with_timezones(&ical_text::calendar(&lines.into_string()));
+        with_method(&text, "PUBLISH")
     };
     let (extension, mime, text) = match kind_of(class) {
         Kind::Appointment => {
@@ -236,7 +237,7 @@ pub(crate) fn scheduling(item: Item, class: &str, mail: &Envelope) -> Option<Str
     } else if response("tent") {
         ("REPLY", Some(2))
     } else if matches!(kind_of(class), Kind::Appointment | Kind::Task) {
-        return file(item, class).map(|f| with_method(&f.text, "PUBLISH"));
+        return file(item, class).map(|f| f.text);
     } else {
         return None;
     };
