@@ -49,7 +49,7 @@ In pi, `.pi/extensions/picacho-rules.ts` enforces most of these (`docs/DEVELOPIN
 - Read, print or commit `.env` (real secrets). Document keys in `.env.example`.
 - Touch `target` (a symlink to a shared cache).
 - Push, open PRs, or run `scripts/release/*` unless asked.
-- Implement or propose RSS/Atom feeds, NNTP/Usenet, or public-inbox (public-mailbox) support unless explicitly asked.
+- Implement or propose RSS/Atom feeds, NNTP/Usenet, public-inbox (public-mailbox), AMP for Email, Matrix/XMPP/IRC/MLS support unless explicitly asked.
 
 ## Code Comments, Fluent (.ftl) Copy & Writing Style
 ### Code Comments
