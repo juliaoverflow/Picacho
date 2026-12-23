@@ -167,11 +167,48 @@ fn the_field_is_read_strictly() {
         "a@example.com, b@example.com",
         "a@b@example.com",
         "fbl@example.com report=arf",
-        "\"a b\"@example.com",
+        "\"a b\" @example.com",
+        "\"a b\"c@example.com",
+        "\"a b\"@c@example.com",
+        "\"a b@example.com",
+        "\"\"@example.com",
+        "\"a>b\"@example.com",
+        "\"a\\<b\"@example.com",
+        "\"a\tb\"@example.com",
+        "\"é\"@example.com",
+        "\"a\u{202e}b\"@example.com",
+        "\"a b\"",
     ] {
         assert_eq!(read(bad), None, "{bad}");
     }
     assert_eq!(read(&format!("{}@example.com", "a".repeat(300))), None);
+    assert_eq!(read(&format!("\"{} \"@example.com", "a".repeat(64))), None);
+}
+
+/// §5.1 takes RFC 5322's addr-spec, whose local part may be quoted.
+#[test]
+fn quoted_local_parts_are_kept_quoted_only_where_they_must_be() {
+    let read = |v: &str| address(v).map(|a| (a.address, a.xarf)).unwrap();
+    let kept = |v: &str| {
+        assert_eq!(read(v), (v.to_owned(), false));
+    };
+    kept(r#""a b"@example.com"#);
+    kept(r#""a@b"@example.com"#);
+    kept(r#""a,b;c:(d)"@example.com"#);
+    kept(r#""a\"b\\c"@example.com"#);
+    kept(r#""a..b"@example.com"#);
+    assert_eq!(
+        read(r#"(us) "f\bl;x" (it; "s)@example.com (c) ; report=xarf"#),
+        (r#""fbl;x"@example.com"#.to_owned(), true)
+    );
+    // Quoted for nothing, it's the same address as without.
+    assert_eq!(read(r#""f\bl.x"@example.com"#).0, "fbl.x@example.com");
+    let twice = "CFBL-Address: \"fbl\"@example.com\r\nCFBL-Address: fbl@example.com\r\n";
+    let both = signed("example.com", &format!("{ALL}:CFBL-Address"));
+    assert_eq!(
+        addresses("a@example.com", twice, &[both]),
+        ["fbl@example.com"]
+    );
 }
 
 /// Who the message is from must be told for sure.

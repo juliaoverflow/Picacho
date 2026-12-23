@@ -2128,7 +2128,7 @@ More recent additions:
   For any other domain (§3.1.3), its parent's included, one matching the address's domain must cover both, and a second one matching the From domain must cover both or list neither.
   At most 4 addresses are used, each sent its own report once the person confirms: `text/rfc822-headers` with `Message-ID` and `CFBL-Feedback-ID` as they came unless they pick more, `Reported-Domain` the From domain.
   `report=xarf` gets XARF 3 (`Feedback-Type: xarf`, the JSON as `application/json` in the third part, class Activity, type Spam) where the sending server's address and the arrival date are known, which its schema requires; else ARF, as for any other value.
-  A quoted local part isn't taken. The report's own DKIM signature (§3.5) is the account's provider's to make.
+  A quoted local part is taken in printable ASCII without `<` or `>`, and unquoted where it needs no quotes (RFC 5321 §4.1.2). The report's own DKIM signature (§3.5) is the account's provider's to make.
   It says `Feedback-Type: abuse` with `Original-Mail-From`, `Original-Rcpt-To`, `Arrival-Date`, `Source-IP`, `Authentication-Results` (Picacho's own checks) and `Reported-Domain` where known, the same in plain English, and the message whole or its header block alone (RFC 5965 §2 (d) allows either and recommends the first), or the headers where a line is too long to attach;
   it goes from the account's own address, so replies arrive, through its usual way of sending, once per confirmation and never by a rule, command or agent;
   A report of a failed DKIM signature says whether that signature asked for it (RFC 6651's `r=y`, found in the reported copy's `DKIM-Signature` with the report's domain and selector).
