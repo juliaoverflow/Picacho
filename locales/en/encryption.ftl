@@ -224,6 +224,8 @@ encryption-post-quantum-keys-are-readable-by = Few mail apps can read post-quant
 
 encryption-post-quantum = Post-quantum
 
+encryption-cant-encrypt-to-it = Can’t encrypt to it: { $algorithm }
+
 encryption-key-type = Key type:
 
 encryption-modern-keys-arent-yet-readable-by = Many mail apps can't read Modern keys yet.

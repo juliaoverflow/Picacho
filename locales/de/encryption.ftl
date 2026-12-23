@@ -223,6 +223,8 @@ encryption-post-quantum-keys-are-readable-by = Erst wenige E-Mail-Apps können P
 
 encryption-post-quantum = Post-Quanten
 
+encryption-cant-encrypt-to-it = Verschlüsseln nicht möglich: { $algorithm }
+
 encryption-key-type = Schlüsseltyp:
 
 encryption-modern-keys-arent-yet-readable-by = Viele E-Mail-Apps können moderne Schlüssel noch nicht lesen.

@@ -1211,7 +1211,7 @@ impl MailApp {
                     cx,
                     move |b| {
                         let ring = b.keyring();
-                        let keys = ring.own_public_keys();
+                        let keys = ring.publishable_keys()?;
                         anyhow::ensure!(!keys.is_empty(), t!("tools-you-have-no-openpgp-key-of"));
                         let mut done = crate::sync::keys::Published::default();
                         for key in keys {
@@ -1284,7 +1284,7 @@ impl MailApp {
                         move |b| {
                             use pgp::ser::Serialize as _;
                             let ring = b.keyring();
-                            let keys = ring.own_public_keys();
+                            let keys = ring.publishable_keys()?;
                             anyhow::ensure!(
                                 !keys.is_empty(),
                                 t!("tools-you-have-no-openpgp-key-of-2")
@@ -1393,7 +1393,7 @@ impl MailApp {
             cx,
             move |b| {
                 let ring = b.keyring();
-                let keys = ring.own_public_keys();
+                let keys = ring.publishable_keys()?;
                 anyhow::ensure!(!keys.is_empty(), t!("tools-you-have-no-openpgp-key-of"));
                 let mut host = server.clone();
                 for key in keys {

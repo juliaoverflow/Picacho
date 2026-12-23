@@ -223,6 +223,8 @@ encryption-post-quantum-keys-are-readable-by = Pocas aplicaciones de correo pued
 
 encryption-post-quantum = Poscuántica
 
+encryption-cant-encrypt-to-it = No se puede cifrar para ella: { $algorithm }
+
 encryption-key-type = Tipo de clave:
 
 encryption-modern-keys-arent-yet-readable-by = Muchas aplicaciones de correo aún no pueden leer las claves modernas.

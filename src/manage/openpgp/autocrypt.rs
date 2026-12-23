@@ -214,10 +214,8 @@ pub fn key_fingerprint(data: &[u8]) -> Option<String> {
 /// (`add_found`). `None` where no key there would do.
 pub fn usable_key_for(data: &[u8], email: &str) -> Option<String> {
     let (keys, _) = SignedPublicKey::from_reader_many(data).ok()?;
-    keys.filter_map(|k| k.ok())
-        .take(16)
-        .find(|k| has_address(k, email) && k.verify_bindings().is_ok())
-        .map(|k| fingerprint(&k))
+    let usable = |k: &SignedPublicKey| has_address(k, email) && k.verify_bindings().is_ok();
+    super::v5::best(keys.filter_map(|k| k.ok()).take(16).filter(usable)).map(|k| fingerprint(&k))
 }
 
 impl Keyring {

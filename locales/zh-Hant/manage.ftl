@@ -853,6 +853,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = 無法解鎖子金鑰。
 
 manage-openpgp-theres-no-openpgp-key-of-yours = 沒有你的 { $from } 可用的 OpenPGP 金鑰。請在「設定 → 加密」中匯入，或關閉「簽章」。
 
+manage-openpgp-v5-keys-dont-sign = 只有 GnuPG 能驗證你的第 5 版金鑰所作的簽章。請關閉「簽章」，或使用其他金鑰。
+
+manage-openpgp-v5-keys-arent-changed = Picacho 無法更改第 5 版金鑰。請使用 GnuPG。
+
+manage-openpgp-v5-keys-arent-published = 第 5 版金鑰不會發布：除 GnuPG 外，很少有應用程式能讀取。
+
+manage-openpgp-key-version-unsupported = Picacho 無法讀取第 { $version } 版金鑰。
+
+manage-openpgp-key-algorithm-unsupported = Picacho 無法使用此金鑰：不支援 { $algorithm }。
+
 manage-openpgp-theres-no-openpgp-key-for-import = 沒有 { $addresses } 可用的 OpenPGP 金鑰。請在「設定 → 加密」中匯入對方的金鑰，或關閉「加密」。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = 內嵌 PGP 只能寄送純文字。請關閉格式設定，或改用 PGP/MIME。

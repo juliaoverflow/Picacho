@@ -230,6 +230,8 @@ encryption-post-quantum-keys-are-readable-by = Peu d'apps de messagerie savent d
 
 encryption-post-quantum = Post-quantique
 
+encryption-cant-encrypt-to-it = Chiffrement impossible : { $algorithm }
+
 encryption-key-type = Type de clé :
 
 encryption-modern-keys-arent-yet-readable-by = De nombreuses apps de messagerie ne savent pas encore lire les clés modernes.

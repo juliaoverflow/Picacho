@@ -18,6 +18,8 @@ compose-rules-key-expired = la clave OpenPGP de { $address } caducó
 
 compose-rules-key-revoked = la clave OpenPGP de { $address } fue revocada
 
+compose-rules-key-unsupported = la clave OpenPGP de { $address } usa un cifrado que Picacho no admite
+
 compose-rules-certificate-missing = { $address } no tiene un certificado S/MIME aquí
 
 compose-rules-certificate-expired-on = el certificado S/MIME de { $address } caducó el { $date }

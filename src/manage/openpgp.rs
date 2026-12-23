@@ -30,6 +30,7 @@ mod nested;
 pub mod pqc;
 mod protected;
 mod signers;
+pub mod v5;
 mod v6;
 pub use autocrypt::{Peer, Recommendation, key_fingerprint, peer_preference_key, usable_key_for};
 /// RFC 9788 §4.4.2's From comparison, shared with S/MIME.
@@ -103,6 +104,9 @@ pub struct KeyInfo {
     pub addresses: Vec<String>,
     /// Mail to it is encrypted with ML-KEM (RFC 9980, `pqc`).
     pub post_quantum: bool,
+    /// Why no mail can be encrypted to it: an algorithm Picacho doesn't
+    /// support (`v5::unsupported_encryption`).
+    pub unsupported: Option<String>,
 }
 
 /// What a message's OpenPGP protection turned out to be when read.
@@ -547,6 +551,7 @@ impl Keyring {
                     autocrypt: false,
                     addresses: addresses(&public),
                     post_quantum: pqc::encrypts_post_quantum(&public),
+                    unsupported: v5::unsupported_encryption(&public),
                 }
             })
             .collect();
@@ -566,6 +571,7 @@ impl Keyring {
                 autocrypt: false,
                 addresses: addresses(&public),
                 post_quantum: pqc::encrypts_post_quantum(&public),
+                unsupported: v5::unsupported_encryption(&public),
             });
         }
         for k in self.public.iter().filter_map(|k| read_public(k)) {
@@ -578,6 +584,7 @@ impl Keyring {
                 autocrypt: self.autocrypt.contains(&fp) && !self.checked(&fp),
                 addresses: addresses(&k),
                 post_quantum: pqc::encrypts_post_quantum(&k),
+                unsupported: v5::unsupported_encryption(&k),
                 fingerprint: fp,
                 users: users(&k),
                 secret: false,
@@ -600,10 +607,16 @@ impl Keyring {
             let (keys, _) = SignedSecretKey::from_armor_many(text.as_bytes())
                 .with_context(|| t!("manage-openpgp-that-secret-key-couldnt-be-read"))?;
             for key in keys {
-                let key =
-                    key.with_context(|| t!("manage-openpgp-that-secret-key-couldnt-be-read"))?;
-                key.verify_bindings()
-                    .with_context(|| t!("manage-openpgp-that-keys-signatures-dont-check-out"))?;
+                let key = key.with_context(|| {
+                    v5::unreadable_reason(text).unwrap_or_else(|| {
+                        t!("manage-openpgp-that-secret-key-couldnt-be-read").into()
+                    })
+                })?;
+                key.verify_bindings().with_context(|| {
+                    v5::unsupported_reason(&key.primary_key).unwrap_or_else(|| {
+                        t!("manage-openpgp-that-keys-signatures-dont-check-out").into()
+                    })
+                })?;
                 let key = unprotect(key, passphrase)?;
                 let fp = fingerprint(&SignedPublicKey::from(key.clone()));
                 self.secret.retain(|k| {
@@ -620,10 +633,16 @@ impl Keyring {
             let (keys, _) = SignedPublicKey::from_armor_many(text.as_bytes())
                 .with_context(|| t!("manage-openpgp-that-public-key-couldnt-be-read"))?;
             for key in keys {
-                let key =
-                    key.with_context(|| t!("manage-openpgp-that-public-key-couldnt-be-read"))?;
-                key.verify_bindings()
-                    .with_context(|| t!("manage-openpgp-that-keys-signatures-dont-check-out"))?;
+                let key = key.with_context(|| {
+                    v5::unreadable_reason(text).unwrap_or_else(|| {
+                        t!("manage-openpgp-that-public-key-couldnt-be-read").into()
+                    })
+                })?;
+                key.verify_bindings().with_context(|| {
+                    v5::unsupported_reason(&key.primary_key).unwrap_or_else(|| {
+                        t!("manage-openpgp-that-keys-signatures-dont-check-out").into()
+                    })
+                })?;
                 // A revocation certificate for one of your own keys goes
                 // onto that key, rather than beside it as someone's.
                 if self.revoke_own(&key)? {
@@ -654,7 +673,8 @@ impl Keyring {
         }
         ensure!(
             added > 0,
-            t!("manage-openpgp-no-openpgp-keys-were-found-keys")
+            v5::unreadable_reason(text)
+                .unwrap_or_else(|| t!("manage-openpgp-no-openpgp-keys-were-found-keys").into())
         );
         Ok(added)
     }
@@ -670,16 +690,19 @@ impl Keyring {
             Ok((keys, _)) => keys.filter_map(|k| k.ok()).collect(),
             Err(_) => Vec::new(),
         };
-        let key = keys
-            .into_iter()
-            .find(|k| has_address(k, email) && k.verify_bindings().is_ok())
+        let usable = |k: &SignedPublicKey| has_address(k, email) && k.verify_bindings().is_ok();
+        let key = v5::best(keys.into_iter().filter(usable))
             .with_context(|| t!("manage-openpgp-no-usable-key-for-was-found", email = email))?;
         let fp = fingerprint(&key);
         let kept = self.each_public().any(|k| {
             let f = fingerprint(&*k);
             has_address(&k, email) && (!self.found.contains(&f) || (self.checked(&f) && f != fp))
         });
-        if kept {
+        // Nor one every app reads by one that takes LibrePGP.
+        let worse = self
+            .key_for(email)
+            .is_some_and(|k| fingerprint(&k) != fp && v5::best([&key, &k].into_iter()) == Some(&k));
+        if kept || worse {
             return Ok(false);
         }
         // The same key kept already: merged with this copy, not replaced
@@ -714,7 +737,7 @@ impl Keyring {
     /// Your public key for `email`, binary, as Autocrypt sends it.
     pub fn own_public_bytes(&self, email: &str) -> Option<Vec<u8>> {
         use pgp::ser::Serialize as _;
-        self.own_public(email)?.to_bytes().ok()
+        v5::without_v5(self.own_public(email)?)?.to_bytes().ok()
     }
     /// Checks a key against a fingerprint its owner gave you (read out,
     /// pasted from their mail or chat, or from their QR code): spaces,
@@ -782,11 +805,14 @@ impl Keyring {
             .retain(|k| parsed_public(k).is_none_or(|k| fingerprint(&*k) != fp));
         self.cards.retain(|c| c.fingerprint() != fp);
     }
-    /// Your secret key for `email`, for signing.
+    /// Your secret key for `email`, for signing: a version 5 one, which
+    /// doesn't sign (`v5`), only without another.
     pub fn own_key(&self, email: &str) -> Option<SignedSecretKey> {
-        self.secret_keys()
-            .into_iter()
-            .find(|k| has_address(&SignedPublicKey::from(k.clone()), email))
+        let mut keys = self.secret_keys();
+        keys.retain(|k| has_address(&SignedPublicKey::from(k.clone()), email));
+        let is_v5 = |k: &SignedSecretKey| k.primary_key.version() == pgp::types::KeyVersion::V5;
+        let at = keys.iter().position(|k| !is_v5(k)).unwrap_or(0);
+        (!keys.is_empty()).then(|| keys.swap_remove(at))
     }
     /// The key to encrypt to for `email`: one its owner hasn't revoked
     /// and that hasn't expired. Other people's keys first, then your own.
@@ -796,15 +822,16 @@ impl Keyring {
                 && k.details.revocation_signatures.is_empty()
                 && !primary_expired(k)
         };
-        self.each_public()
-            .find(|k| usable(k))
+        v5::best(self.each_public().filter(|k| usable(k)))
             .map(|k| SignedPublicKey::clone(&k))
             .or_else(|| {
-                self.secret_keys()
-                    .into_iter()
-                    .map(SignedPublicKey::from)
-                    .chain(self.cards.iter().filter_map(card::CardKey::certificate))
-                    .find(|k| usable(k))
+                v5::best(
+                    self.secret_keys()
+                        .into_iter()
+                        .map(SignedPublicKey::from)
+                        .chain(self.cards.iter().filter_map(card::CardKey::certificate))
+                        .filter(|k| usable(k)),
+                )
             })
     }
     /// Whether another person's key for `email` is kept, usable or not.
@@ -862,6 +889,9 @@ impl Keyring {
     pub fn encryption_state(&self, email: &str) -> crate::manage::compose_rules::KeyState {
         use crate::manage::compose_rules::KeyState;
         if let Some(k) = self.key_for(email) {
+            if v5::unsupported_encryption(&k).is_some() {
+                return KeyState::Unsupported;
+            }
             return KeyState::Usable {
                 expires: keys::expires(&k),
             };
@@ -1094,7 +1124,7 @@ impl Signer {
     /// card (its PIN kept, `manage/hardware.rs`; else `PinNeeded`).
     pub fn with<T>(&self, work: impl FnOnce(&dyn SigningKey) -> Result<T>) -> Result<T> {
         match self {
-            Signer::Key(key) => work(signing_key(key)),
+            Signer::Key(key) => work(signing_key(key)?),
             Signer::Card(key) => {
                 let signer = card::CardSigner::open(key)?;
                 work(&signer)
@@ -1917,7 +1947,7 @@ pub fn protect(
             .into_iter()
             .filter_map(|addr| {
                 use pgp::ser::Serialize as _;
-                let key = ring.key_for(addr)?;
+                let key = v5::without_v5(ring.key_for(addr)?)?;
                 let bytes = key.to_bytes().ok()?;
                 let header = crate::sync::keys::autocrypt_header(&addr.to_lowercase(), &bytes);
                 Some(format!("Autocrypt-Gossip: {header}\r\n"))
@@ -1976,16 +2006,18 @@ pub fn protect(
 }
 
 /// The key of yours that signs: a subkey made for signing, as most keys
-/// have; else the primary key.
-fn signing_key(key: &SignedSecretKey) -> &dyn SigningKey {
-    match key
-        .secret_subkeys
-        .iter()
-        .find(|s| s.signatures.iter().any(|sig| sig.key_flags().sign()))
-    {
-        Some(sub) => &sub.key,
-        None => &key.primary_key,
-    }
+/// have; else the primary key. Not LibrePGP's version 5 keys (see `v5`).
+fn signing_key(key: &SignedSecretKey) -> Result<&dyn SigningKey> {
+    v5::ensure_signs(&key.primary_key)?;
+    Ok(
+        match key.secret_subkeys.iter().find(|s| {
+            s.key.version() != pgp::types::KeyVersion::V5
+                && s.signatures.iter().any(|sig| sig.key_flags().sign())
+        }) {
+            Some(sub) => &sub.key,
+            None => &key.primary_key,
+        },
+    )
 }
 
 /// The keys a message is encrypted to: every recipient's (each must have
@@ -1999,7 +2031,13 @@ fn recipient_keys(
     let mut missing = Vec::new();
     for address in to {
         match ring.key_for(address) {
-            Some(k) => keys.push(k),
+            Some(k) => {
+                ensure!(
+                    v5::unsupported_encryption(&k).is_none(),
+                    t!("compose-rules-key-unsupported", address = address)
+                );
+                keys.push(k);
+            }
             None => missing.push(address.clone()),
         }
     }
@@ -2011,6 +2049,12 @@ fn recipient_keys(
         )
     );
     if let Some(own) = own {
+        if let Some(algorithm) = v5::unsupported_encryption(&own) {
+            bail!(t!(
+                "manage-openpgp-key-algorithm-unsupported",
+                algorithm = algorithm
+            ));
+        }
         keys.push(own);
     }
     Ok(keys)
@@ -2151,16 +2195,17 @@ fn preferred_cipher(keys: &[SignedPublicKey]) -> SymmetricKeyAlgorithm {
     SymmetricKeyAlgorithm::AES128
 }
 /// A key's subkey for encryption: bound to it, not revoked or expired;
-/// a post-quantum one where there are both (`pqc::preferred`).
+/// a post-quantum one where there are both, and a version 5 one only without
+/// another (`v5::preferred`).
 fn encryption_subkey(key: &SignedPublicKey) -> Option<&pgp::composed::SignedPublicSubKey> {
     use pgp::packet::SignatureType;
-    pqc::preferred(key.public_subkeys.iter().filter(|s| {
+    v5::preferred(key.public_subkeys.iter().filter(|s| {
         let binding = s
             .signatures
             .iter()
             .filter(|sig| sig.typ() == Some(SignatureType::SubkeyBinding))
             .max_by_key(|sig| sig.created().map(|t| t.as_secs()));
-        s.key.algorithm().can_encrypt()
+        v5::encrypts(&s.key)
             && !s
                 .signatures
                 .iter()

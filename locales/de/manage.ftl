@@ -825,6 +825,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = Ein Unterschlüssel konnte nicht e
 
 manage-openpgp-theres-no-openpgp-key-of-yours = Es gibt keinen eigenen OpenPGP-Schlüssel für { $from }. Importieren Sie einen unter Einstellungen → Verschlüsselung, oder schalten Sie „Signieren“ aus.
 
+manage-openpgp-v5-keys-dont-sign = Nur GnuPG könnte eine Signatur Ihres Schlüssels der Version 5 prüfen. Schalten Sie „Signieren“ aus, oder verwenden Sie einen anderen Schlüssel.
+
+manage-openpgp-v5-keys-arent-changed = Picacho kann Schlüssel der Version 5 nicht ändern. Verwenden Sie GnuPG.
+
+manage-openpgp-v5-keys-arent-published = Schlüssel der Version 5 werden nicht veröffentlicht: Außer GnuPG lesen sie nur wenige Apps.
+
+manage-openpgp-key-version-unsupported = Picacho kann Schlüssel der Version { $version } nicht lesen.
+
+manage-openpgp-key-algorithm-unsupported = Picacho kann diesen Schlüssel nicht verwenden: { $algorithm } wird nicht unterstützt.
+
 manage-openpgp-theres-no-openpgp-key-for-import = Es gibt keinen OpenPGP-Schlüssel für { $addresses }. Importieren Sie ihre unter Einstellungen → Verschlüsselung, oder schalten Sie „Verschlüsseln“ aus.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = Inline-PGP sendet nur reinen Text. Schalten Sie die Formatierung aus oder wechseln Sie zu PGP/MIME.

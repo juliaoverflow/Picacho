@@ -3189,8 +3189,16 @@ same version in `Cargo.toml`.
 - **Mail from people who use GnuPG opens.** If your key was made with
   GnuPG 2.3 or later, GnuPG encrypts mail to you in its own format (LibrePGP's
   OCB), which Picacho couldn't open. Now it does.
-- **A signature Picacho can't read isn't called a bad one.** Mail signed with
-  GnuPG's version 5 keys now says the signer's key isn't known.
+- **GnuPG's own kinds of keys work.** Version 5 keys and Kyber keys, which GnuPG
+  makes and few other apps read, can be imported: signatures by them are
+  checked, mail to them opens, and you can reply encrypted. Someone who also has
+  a key every app reads is still sent mail for that one. With a version 5 key of
+  your own, Picacho opens mail but doesn't sign.
+- **A key that can't be used says why.** Importing one used to say that no
+  OpenPGP keys were found. One that only can't be encrypted to is kept, and its
+  row in Settings → Encryption names the algorithm.
+- **A signature Picacho can't read isn't called a bad one.** It now says the
+  signer's key isn't known.
 - **Attachments from old Macs open.** Files sent as AppleDouble, AppleSingle or
   BinHex (`.hqx`) show as the file itself, under its own name, and open, save,
   preview and forward as any other. The separate resource-fork file some Mac

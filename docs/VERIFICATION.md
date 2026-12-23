@@ -817,23 +817,36 @@ Not verified here: mail from a current Outlook or Exchange server.
 
 ## LibrePGP, GnuPG's OpenPGP (December 22, 2026)
 
-`manage/openpgp/librepgp.rs` tests with keys and messages GnuPG 2.4.9 made for it (`--compliance=gnupg`, in a keyring of their own), against draft-koch-librepgp-04.
+Against draft-koch-librepgp-05, with keys and messages GnuPG 2.4.9 and 2.5.25 made for the tests, each in a keyring of its own.
+2.5.25 was built from gnupg.org's release, its signature checked.
+`manage/openpgp/librepgp.rs` and `v5_tests.rs` test Picacho; `tests/librepgp.rs` in the patched `pgp` crate (Picacho-Patches) tests the formats and the cryptography.
 
 | Feature | Before | Now | Tested with |
 | --- | --- | --- | --- |
-| OCB packet (tag 20) to a version 4 key | Not opened | Opens, signature checked | GnuPG 2.4.9: PGP/MIME and inline, one chunk and many, compressed and not |
-| The same, damaged | Not opened | Not opened | Chunks removed, swapped, the last cut, bytes changed |
-| Signature by a version 5 key | "Bad signature" | Unknown key; the mail opens | GnuPG 2.4.9: inside an OCB message, and detached |
-| Version 5 keys, public and secret | Not imported | Not imported | GnuPG 2.4.9 |
-| Mail encrypted to a version 5 key | Not opened | Not opened | GnuPG 2.4.9 |
-| Version 4 key with a Kyber subkey | Imported without the subkey | The same | GnuPG's own samples 1 and 2, read once, not added here |
-| Mail encrypted to a Kyber subkey | Not opened | Not opened | GnuPG's samples 1 to 5: the algorithm (8) isn't known to pgp |
+| OCB packet (tag 20) to a version 4 key | Opens, signature checked | The same | GnuPG 2.4.9: PGP/MIME and inline, one chunk and many, compressed and not; chunks removed, swapped, cut, bytes changed |
+| Version 5 keys, public and secret | "No OpenPGP keys were found" | Imported, stored, written back octet for octet | GnuPG 2.4.9 and 2.5.25: Ed25519, Ed448, X25519 (both OIDs), X448, RSA, NIST and Brainpool P-384; 750 more with zeros in front; GnuPG reads them again |
+| Locked version 5 keys | Not imported | Open with their passphrase | CFB: GnuPG; OCB: a key locked by a script after the draft, as GnuPG doesn't write or read that |
+| Signatures by version 5 keys | Unknown key | Good, or Bad when changed; unknown without the key | GnuPG: detached (binary and text), cleartext, in messages, with a version 4 signature beside; every octet changed, cut anywhere, moved from one kind to another, checked with other keys |
+| Mail encrypted to a version 5 subkey | Not opened | Opens | GnuPG: X25519, X448, NIST P-521, Brainpool P-384, RSA, hidden recipient, five at once |
+| Kyber subkeys, of version 4 and 5 keys | Dropped on import | Imported, also from GnuPG's own secret key format, locked and not | GnuPG 2.5.25: ML-KEM-768 with X25519 and Brainpool P-256, ML-KEM-1024 with X448 and Brainpool P-384 |
+| Mail encrypted to Kyber | Not opened | Opens | GnuPG 2.5.25, and samples 1 to 4 of its test suite (read once, not added); 900 messages in a row |
+| Encrypting to version 5 and Kyber keys | Not possible | Only where there's no other key; SEIPD version 1 with version 3 PKESKs | GnuPG 2.5.25 opened 1,200 in a row and Picacho's replies, 2.4.9 those without Kyber |
+| Keys with Brainpool P-512 | Kyber subkeys dropped; "signatures don't check out" for a primary key | A key with such a Kyber subkey is kept and says it can't be encrypted to; one that signs with it isn't imported, and says why | GnuPG 2.5.25 |
 | Mail sent to a key asking for OCB | OpenPGP (SEIPD v1) | The same | Its packets read back |
+| Autocrypt headers, gossip, WKD, key servers | No version 5 keys | The same; version 5 subkeys are left out | Tests |
 
-Version 5 keys and signatures and Kyber need support in the `pgp` crate (0.22.1): it refuses version 5 key packets, keeps version 5 signatures unread, and drops a Kyber subkey, which GnuPG writes as version 5.
-OCB with Camellia, which GnuPG uses only when told to, isn't in pgp either.
+Key confusion: a version 5 key packet marked as version 2, 3, 4, 6 or 7, the same key material as version 4, session keys renamed to other keys' IDs (version 4, version 5, Kyber), and signatures marked as other versions all fail.
+Changing any octet of a key, signature, session key packet or message, and cutting them short, never panics.
 
-Not verified here: GnuPG 2.5, which isn't installed; a hardware key opening OCB mail (it goes the same way once the key gives the session key); and GnuPG samples 3 to 5's keys, refused for their Brainpool signatures.
+Where GnuPG differs from the draft, Picacho does as GnuPG:
+over Brainpool curves Kyber's key derivation hashes the whole point;
+384-bit ECDH keys wrap with AES-256;
+Kyber secret keys are exported as S-expressions (S2K usage 255, "GNU" mode 3).
+GnuPG 2.5.25 can't read a Kyber secret key in the draft's own form, and writes unlocked version 5 RSA secret keys that nothing reads, itself included; locked ones are fine.
+
+Settings → Encryption was looked at on the headless desktop, light and dark, with a version 5 key, a Kyber key and one that can't be encrypted to.
+
+Not verified here: a version 5 key on a hardware key; other LibrePGP programs than GnuPG; OCB with Camellia, which GnuPG uses only when told to, and which isn't in pgp.
 
 ## Uuencoded files in text (December 22, 2026)
 

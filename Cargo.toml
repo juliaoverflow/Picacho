@@ -889,7 +889,7 @@ boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "7153
 # they open again: 0.23.0 corrupts them on a password change or export, and
 # can't read them without a password (rpgp#987; its patch 0001). For
 # manage/openpgp.rs and protected_email_bridge.
-pgp = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "715396c2afccef4c40ec5a895e27ffa225995a99" }
+pgp = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "94997b80cb270a6dd5f5ddc0999437508b464096" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only

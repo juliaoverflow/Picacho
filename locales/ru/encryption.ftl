@@ -238,6 +238,8 @@ encryption-post-quantum-keys-are-readable-by = Постквантовые клю
 
 encryption-post-quantum = Постквантовый
 
+encryption-cant-encrypt-to-it = Шифрование невозможно: { $algorithm }
+
 encryption-key-type = Тип ключа:
 
 encryption-modern-keys-arent-yet-readable-by = Многие почтовые приложения пока не умеют читать современные ключи.

@@ -117,6 +117,7 @@ impl Backend {
             if let Some(bytes) = ring
                 .key_for(email)
                 .filter(|k| k.version() != KeyVersion::V6)
+                .and_then(crate::manage::openpgp::v5::without_v5)
                 .and_then(|k| k.to_bytes().ok())
                 && bytes.len() <= contact_pgp::MAX_KEY
             {

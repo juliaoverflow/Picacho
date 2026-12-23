@@ -208,6 +208,8 @@ encryption-post-quantum-keys-are-readable-by = 耐量子鍵を読み取れるメ
 
 encryption-post-quantum = 耐量子
 
+encryption-cant-encrypt-to-it = 暗号化に使えません: { $algorithm }
+
 encryption-key-type = 鍵の種類:
 
 encryption-modern-keys-arent-yet-readable-by = 多くのメールアプリはまだモダンな鍵を読み取れません。

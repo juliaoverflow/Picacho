@@ -775,6 +775,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = 副鍵のロックを解除でき�
 
 manage-openpgp-theres-no-openpgp-key-of-yours = { $from } 用の自分の OpenPGP 鍵がありません。設定 → 暗号化 でインポートするか、署名をオフにしてください。
 
+manage-openpgp-v5-keys-dont-sign = バージョン 5 の鍵による署名を検証できるのは GnuPG だけです。署名をオフにするか、別の鍵を使ってください。
+
+manage-openpgp-v5-keys-arent-changed = Picacho ではバージョン 5 の鍵を変更できません。GnuPG を使ってください。
+
+manage-openpgp-v5-keys-arent-published = バージョン 5 の鍵は公開されません。GnuPG 以外で読み取れるアプリはほとんどありません。
+
+manage-openpgp-key-version-unsupported = Picacho はバージョン { $version } の鍵を読み取れません。
+
+manage-openpgp-key-algorithm-unsupported = この鍵は使えません。Picacho は { $algorithm } に対応していません。
+
 manage-openpgp-theres-no-openpgp-key-for-import = { $addresses } の OpenPGP 鍵がありません。設定 → 暗号化 で相手の鍵をインポートするか、暗号化をオフにしてください。
 
 manage-openpgp-inline-pgp-sends-plain-text-only = インライン PGP ではプレーンテキストしか送信できません。書式をオフにするか、PGP/MIME に切り替えてください。

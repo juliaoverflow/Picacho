@@ -20,6 +20,8 @@ compose-rules-key-expired = תוקף מפתח ה-OpenPGP של { $address } פג
 
 compose-rules-key-revoked = מפתח ה-OpenPGP של { $address } בוטל
 
+compose-rules-key-unsupported = מפתח ה-OpenPGP של { $address } משתמש בהצפנה ש-Picacho לא תומך בה
+
 compose-rules-certificate-missing = אין כאן תעודת S/MIME עבור { $address }
 
 compose-rules-certificate-expired-on = תוקף תעודת ה-S/MIME של { $address } פג ב-{ $date }

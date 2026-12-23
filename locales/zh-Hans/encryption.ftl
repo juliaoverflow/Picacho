@@ -110,6 +110,7 @@ encryption-modern-v6 = 现代（v6）
 encryption-post-quantum-keys-are-readable-by = 目前能读取后量子密钥的邮件应用程序还很少。
 
 encryption-post-quantum = 后量子
+encryption-cant-encrypt-to-it = 无法用于加密：{ $algorithm }
 encryption-key-type = 密钥类型：
 encryption-modern-keys-arent-yet-readable-by = 许多邮件应用程序尚无法读取现代密钥。
 encryption-out-of-date-since-add-a = 自 { $d } 起已过期：请添加较新的

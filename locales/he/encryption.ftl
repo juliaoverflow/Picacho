@@ -129,6 +129,7 @@ encryption-modern-v6 = מודרני (v6)
 encryption-post-quantum-keys-are-readable-by = מעט אפליקציות דואר יכולות לקרוא כבר מפתחות פוסט-קוונטיים.
 
 encryption-post-quantum = פוסט-קוונטי
+encryption-cant-encrypt-to-it = אי אפשר להצפין אליו: { $algorithm }
 encryption-key-type = סוג מפתח:
 encryption-modern-keys-arent-yet-readable-by = אפליקציות דואר רבות עדיין לא יכולות לקרוא מפתחות מודרניים.
 encryption-out-of-date-since-add-a = לא מעודכן מאז { $d }: הוסיפו חדש יותר

@@ -146,6 +146,7 @@ encryption-modern-v6 = حديث (v6)
 encryption-post-quantum-keys-are-readable-by = قليلة هي تطبيقات البريد التي تستطيع قراءة مفاتيح ما بعد الكم حتى الآن.
 
 encryption-post-quantum = ما بعد الكم
+encryption-cant-encrypt-to-it = لا يمكن التشفير إليه: { $algorithm }
 encryption-key-type = نوع المفتاح:
 encryption-modern-keys-arent-yet-readable-by = لا تستطيع تطبيقات بريد كثيرة قراءة المفاتيح الحديثة بعد.
 encryption-out-of-date-since-add-a = قديمة منذ { $d }: أضف أحدث منها

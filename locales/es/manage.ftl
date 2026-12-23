@@ -871,6 +871,16 @@ manage-openpgp-a-subkey-couldnt-be-unlocked = No se pudo desbloquear una subclav
 
 manage-openpgp-theres-no-openpgp-key-of-yours = No tienes ninguna clave OpenPGP para { $from }. Importa una en Ajustes → Cifrado o desactiva Firmar.
 
+manage-openpgp-v5-keys-dont-sign = Solo GnuPG podría comprobar una firma hecha con tu clave de versión 5. Desactiva Firmar o usa otra clave.
+
+manage-openpgp-v5-keys-arent-changed = Picacho no puede cambiar claves de versión 5. Usa GnuPG.
+
+manage-openpgp-v5-keys-arent-published = Las claves de versión 5 no se publican: pocas aplicaciones aparte de GnuPG las leen.
+
+manage-openpgp-key-version-unsupported = Picacho no puede leer claves de versión { $version }.
+
+manage-openpgp-key-algorithm-unsupported = Picacho no puede usar esta clave: no admite { $algorithm }.
+
 manage-openpgp-theres-no-openpgp-key-for-import = No hay ninguna clave OpenPGP para { $addresses }. Importa la suya en Ajustes → Cifrado o desactiva Cifrar.
 
 manage-openpgp-inline-pgp-sends-plain-text-only = PGP en línea solo envía texto sin formato. Desactiva el formato o cambia a PGP/MIME.

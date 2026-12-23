@@ -3,10 +3,9 @@
 //!
 //! A key GnuPG 2.3 or later makes says it reads the OCB Encrypted Data
 //! packet (tag 20, §5.16), so other GnuPG users' mail to it comes in one:
-//! pgp opens it when asked to (`nested::unwrap_message`). Version 5 keys and
-//! signatures (§5.2.3, §5.5.2), and Kyber, whose keys are version 5, need
-//! support in pgp first. None of these are written: §5.2.3.26's features are
-//! never read as asking for more than SEIPD v1.
+//! pgp opens it when asked to (`nested::unwrap_message`). It isn't written:
+//! §5.2.3.26's features are never read as asking for more than SEIPD v1.
+//! Version 5 keys, their signatures and Kyber are in `v5`.
 #![cfg(test)]
 
 use super::{Keyring, Protect, Signature, open, protect, reads_seipd_v2};
@@ -17,25 +16,25 @@ use std::io::Read as _;
 
 const LENA_SECRET: &str = include_str!("librepgp/lena-secret.asc");
 const OLGA_PUBLIC: &str = include_str!("librepgp/olga-public.asc");
-const VERA_V5_PUBLIC: &str = include_str!("librepgp/vera-v5-public.asc");
-const VERA_V5_SECRET: &str = include_str!("librepgp/vera-v5-secret.asc");
+pub(super) const VERA_V5_PUBLIC: &str = include_str!("librepgp/vera-v5-public.asc");
+pub(super) const VERA_V5_SECRET: &str = include_str!("librepgp/vera-v5-secret.asc");
 /// To Lena from Olga, with GnuPG's own defaults: compressed, in one chunk.
 const OCB_SIGNED: &str = include_str!("librepgp/ocb-signed.asc");
 /// Not compressed, in chunks of 64 bytes.
 const OCB_CHUNKS: &str = include_str!("librepgp/ocb-chunks.asc");
-const OCB_SIGNED_BY_V5: &str = include_str!("librepgp/ocb-signed-by-v5.asc");
-const TO_V5: &str = include_str!("librepgp/to-v5.asc");
-const V5_SIGNATURE: &str = include_str!("librepgp/v5-signature.asc");
-const PLAIN: &str = "Content-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.";
+pub(super) const OCB_SIGNED_BY_V5: &str = include_str!("librepgp/ocb-signed-by-v5.asc");
+pub(super) const TO_V5: &str = include_str!("librepgp/to-v5.asc");
+pub(super) const V5_SIGNATURE: &str = include_str!("librepgp/v5-signature.asc");
+pub(super) const PLAIN: &str = "Content-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.";
 
-fn lenas() -> Keyring {
+pub(super) fn lenas() -> Keyring {
     let mut ring = Keyring::default();
     ring.import(LENA_SECRET, "").unwrap();
     ring.import(OLGA_PUBLIC, "").unwrap();
     ring
 }
 
-fn mail(from: &str, armored: &str) -> Vec<u8> {
+pub(super) fn mail(from: &str, armored: &str) -> Vec<u8> {
     let armored = armored.replace('\n', "\r\n");
     format!(
         "From: {from}\r\nTo: Lena <lena@example.org>\r\nSubject: Plans\r\nMIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--b\r\nContent-Type: application/octet-stream\r\n\r\n{armored}\r\n--b--\r\n"
@@ -43,7 +42,7 @@ fn mail(from: &str, armored: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn binary(armored: &str) -> Vec<u8> {
+pub(super) fn binary(armored: &str) -> Vec<u8> {
     let mut out = Vec::new();
     pgp::armor::Dearmor::new(std::io::Cursor::new(armored))
         .read_to_end(&mut out)
@@ -156,15 +155,11 @@ fn mail_to_a_gnupg_key_stays_openpgp() {
     assert!(!tags.contains(&Tag::GnupgAeadData));
 }
 
-/// What pgp can't read yet fails as a key that isn't there does: a
-/// signature is by an unknown key, never bad, and the mail still opens.
+/// Without their key version 5 signatures are by an unknown key, never bad,
+/// and the mail still opens.
 #[test]
-fn version_5_keys_and_signatures_are_unknown() {
-    let mut ring = lenas();
-    assert!(ring.import(VERA_V5_PUBLIC, "").is_err());
-    assert!(ring.import(VERA_V5_SECRET, "").is_err());
-    assert_eq!(ring.list().len(), 2);
-
+fn version_5_signatures_without_their_key_are_unknown() {
+    let ring = lenas();
     let (readable, verdict) =
         open(&mail("Vera <vera@example.org>", OCB_SIGNED_BY_V5), &ring).unwrap();
     assert!(verdict.decrypted);

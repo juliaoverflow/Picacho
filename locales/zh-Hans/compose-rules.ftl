@@ -22,6 +22,8 @@ compose-rules-key-expired = { $address } 的 OpenPGP 密钥已过期
 
 compose-rules-key-revoked = { $address } 的 OpenPGP 密钥已被吊销
 
+compose-rules-key-unsupported = { $address } 的 OpenPGP 密钥使用 Picacho 不支持的加密方式
+
 compose-rules-certificate-missing = 这里没有 { $address } 的 S/MIME 凭证
 
 compose-rules-certificate-expired-on = { $address } 的 S/MIME 凭证已于 { $date } 过期
