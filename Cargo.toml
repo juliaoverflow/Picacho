@@ -508,12 +508,12 @@ libloading = "0.9"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "bed38778bb8a4e50d2911cfedf1dfaac45a3409c", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "28bfbf96fb50f9f224e34568eff8879e7e8473ca", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "bed38778bb8a4e50d2911cfedf1dfaac45a3409c", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "28bfbf96fb50f9f224e34568eff8879e7e8473ca", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
