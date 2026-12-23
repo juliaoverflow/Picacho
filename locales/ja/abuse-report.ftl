@@ -14,7 +14,7 @@ abuse-report-may-be-sender = { $domain } が送信者のものである場合、
 abuse-report-tells-sender = 苦情を送ったことと、あなたのアドレスが有効であることが送信者に伝わります。
 abuse-report-what = 送信する内容
 
-abuse-report-identifiers = メッセージ ID のみ
+abuse-report-identifiers = メッセージの識別情報のみ
 
 abuse-report-identifiers-caption = 送信者がメッセージを特定するのに十分です。
 abuse-report-whole = メッセージ全体

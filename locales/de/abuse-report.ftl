@@ -14,7 +14,7 @@ abuse-report-may-be-sender = Falls { $domain } dem Absender gehört, verrät ihm
 abuse-report-tells-sender = Der Absender erfährt, dass du dich beschwert hast und dass deine Adresse funktioniert.
 abuse-report-what = Senden
 
-abuse-report-identifiers = Nur die Nachrichten-ID
+abuse-report-identifiers = Nur Kennungen der Nachricht
 
 abuse-report-identifiers-caption = Reicht dem Absender, um die Nachricht zu finden.
 abuse-report-whole = Ganze Nachricht

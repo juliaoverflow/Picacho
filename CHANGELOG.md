@@ -21,8 +21,8 @@ same version in `Cargo.toml`.
 - **Complain to senders that ask for it.** Some senders name an address for
   complaints (CFBL-Address, RFC 9477). Where the message's signatures prove
   it's theirs, Report Abuse offers it. By default the sender gets only the
-  message's ID, enough to find it and stop writing to you, and you're told
-  that they learn you complained.
+  message's ID and their own reference, enough to find it and stop writing to
+  you, and you're told that they learn you complained.
 - **S/MIME certificates that can't be revoked say so.** Some short-lived
   certificates state that their issuer publishes no revocation (RFC 9608).
   Picacho no longer looks for any: Check sender tells you, and a rule that

@@ -14,7 +14,7 @@ abuse-report-may-be-sender = 如果 { $domain } 屬於寄件者，檢舉會讓�
 abuse-report-tells-sender = 寄件者會知道你投訴了，也會知道你的地址有效。
 abuse-report-what = 傳送
 
-abuse-report-identifiers = 僅郵件 ID
+abuse-report-identifiers = 僅郵件識別資訊
 
 abuse-report-identifiers-caption = 足以讓寄件者找到這封郵件。
 abuse-report-whole = 整封郵件
