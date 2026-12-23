@@ -593,6 +593,9 @@ pub struct Backend {
     /// The messages of `readable` that keep their decrypted text, the most
     /// recently read last (see `READABLE_BODIES`).
     readable_order: Mutex<std::collections::VecDeque<String>>,
+    /// Files attached to messages of `readable` that may be signed
+    /// documents (`esign/mail.rs`). Memory only.
+    signed_files: Mutex<crate::manage::esign::Decrypted>,
     /// Your OpenPGP keyring (`openpgp.rs`), read from the keychain once.
     keyring: Mutex<Option<Arc<crate::manage::openpgp::Keyring>>>,
     /// What OpenPGP found in messages read with it, by id: decrypted, and
@@ -744,6 +747,7 @@ impl Backend {
             readable: Mutex::new(HashMap::new()),
             renamed_elsewhere: Mutex::new(HashMap::new()),
             readable_order: Mutex::default(),
+            signed_files: Mutex::default(),
             keyring: Mutex::new(None),
             verdicts: Mutex::new(Recent::new()),
             certificates: Mutex::new(None),
@@ -1517,6 +1521,7 @@ impl Backend {
         self.mail_keys.lock().unwrap().remove(id);
         self.za_folders.lock().unwrap().remove(id);
         self.readable.lock().unwrap().retain(|_, m| m.account != id);
+        self.forget_signed_files(id);
         // Message ids begin with their account's.
         let mine = format!("{id}:");
         self.readable_order
@@ -1804,6 +1809,7 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.mail_keys.lock().unwrap().remove(&a.id);
+        self.forget_signed_files(&a.id);
         self.readable
             .lock()
             .unwrap()
@@ -1890,6 +1896,9 @@ impl Backend {
             .unwrap()
             .insert(a.id.clone(), keys.clone());
         Ok(Some(keys))
+    }
+    pub(in crate::manage) fn signed_files(&self) -> &Mutex<crate::manage::esign::Decrypted> {
+        &self.signed_files
     }
     /// Whether this computer can decrypt the message: it is encrypted, and
     /// the account's keys opened it.
@@ -4218,6 +4227,7 @@ impl Backend {
                 kept.subject = subject;
                 kept.reply_to = reply_to.into();
             }
+            self.note_signed_files(&next, &plain);
             self.keep_readable(next.clone());
             Ok((next, kept))
         } else {

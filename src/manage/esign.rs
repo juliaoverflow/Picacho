@@ -42,6 +42,7 @@ mod xades;
 mod xml;
 mod xmldsig;
 
+pub(in crate::manage) use mail::Decrypted;
 pub use mail::worth_checking;
 pub use pdf_changes::Later;
 

@@ -146,7 +146,8 @@ Message reader, HTML, tracking protection, printing, attachments, accessibility,
   **Check Online**, in the details, asks the certificate's issuer whether it was revoked (which tells it the document was opened) and downloads the EU's trusted lists it needs, which are kept in the cache for a day before they are downloaded again.
   **Open Signed File** opens the file a `.p7m` holds.
   "Signed in the name of" means that nobody trusted here confirms who that is.
-  Files without a signature show nothing, and in encrypted mail nothing is checked.
+  Files without a signature show nothing. In encrypted mail they are checked once the message is open, without asking for your security key again.
+  Local Folders doesn't show them.
 - **Voice notes**: an Ogg Opus attachment (`.opus`, or `.ogg`/`.oga` sent as `audio/ogg`) gets a player under its row on Windows, macOS and Linux: **Play** downloads it, draws its waveform and plays it, and a click on the waveform goes there.
   One plays at a time; it stops when another message opens or the app locks. Recordings past 15 minutes play their first 15.
   Phones open them with the system's player, as other attachments.

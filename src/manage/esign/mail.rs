@@ -8,11 +8,17 @@ use crate::manage::model::{Account, Attachment, Mail};
 use crate::manage::smime::revocation::{CrlCache, HttpFetcher};
 use anyhow::{Context, Result};
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The most attachments of one message looked at.
 const MAX_FILES: usize = 20;
+/// The most decrypted messages whose documents are kept, and the most their
+/// files may come to until they are looked at.
+const MAX_DECRYPTED: usize = 32;
+const MAX_WAITING: usize = 64 << 20;
+
 /// Whether an attachment is here and small enough to be looked at.
 fn here(a: &Attachment) -> bool {
     a.section.is_empty() && a.size <= MAX_FILE
@@ -30,6 +36,36 @@ pub fn worth_checking(m: &Mail) -> bool {
 /// What was read of the signed ones among a message's attachments, by their
 /// place.
 type Documents = Vec<(usize, Arc<Vec<Found>>, Option<String>)>;
+
+/// Documents in encrypted mail opened lately. They are taken when the
+/// message is decrypted to be read: decrypting it again to look at them
+/// could ask for a security key. In memory only, as the message is.
+#[derive(Default)]
+pub(in crate::manage) struct Decrypted(VecDeque<(String, Opened)>);
+
+enum Opened {
+    /// The attachments' content, by their place, until they are looked at.
+    Waiting(Vec<Option<Vec<u8>>>),
+    Read(Documents),
+}
+
+impl Decrypted {
+    fn keep(&mut self, id: &str, opened: Opened) {
+        self.0.retain(|(i, _)| i != id);
+        self.0.push_back((id.to_owned(), opened));
+        let waiting = |all: &VecDeque<(String, Opened)>| -> usize {
+            all.iter()
+                .map(|(_, o)| match o {
+                    Opened::Waiting(files) => files.iter().flatten().map(Vec::len).sum(),
+                    Opened::Read(_) => 0,
+                })
+                .sum()
+        };
+        while self.0.len() > MAX_DECRYPTED || (self.0.len() > 1 && waiting(&self.0) > MAX_WAITING) {
+            self.0.pop_front();
+        }
+    }
+}
 
 /// Reads the documents among attachments with this content.
 fn documents(m: &Mail, content: &dyn Fn(usize, &Attachment) -> Option<Vec<u8>>) -> Documents {
@@ -57,21 +93,22 @@ fn documents(m: &Mail, content: &dyn Fn(usize, &Attachment) -> Option<Vec<u8>>) 
 impl Backend {
     /// The signed documents among `m`'s attachments, by their place in
     /// `m.attachments()`, checked with what is on this device. Encrypted
-    /// mail's aren't: decrypting it again could ask for a security key.
+    /// mail's are those `note_signed_files` took when it was decrypted.
     pub fn signed_documents(&self, a: &Account, m: &Mail) -> Vec<(usize, Report)> {
         if !worth_checking(m) {
             return Vec::new();
         }
-        if self
+        let encrypted = self
             .store
             .raw(&m.id)
             .ok()
             .flatten()
-            .is_none_or(|raw| crate::manage::crypto::is_encrypted(&raw))
-        {
-            return Vec::new();
-        }
-        let found = self.plain_documents(a, m).unwrap_or_default();
+            .is_none_or(|raw| crate::manage::crypto::is_encrypted(&raw));
+        let found = if encrypted {
+            self.decrypted_documents(m)
+        } else {
+            self.plain_documents(a, m).unwrap_or_default()
+        };
         if found.is_empty() {
             return Vec::new();
         }
@@ -90,6 +127,60 @@ impl Backend {
         Some(documents(m, &|_, a| {
             crate::sync::mime::part_bytes(&parsed, a.part).ok()
         }))
+    }
+    fn decrypted_documents(&self, m: &Mail) -> Documents {
+        let mut kept = self.signed_files().lock().unwrap();
+        let Some(at) = kept.0.iter().position(|(id, _)| *id == m.id) else {
+            return Vec::new();
+        };
+        let files = match &mut kept.0[at].1 {
+            Opened::Read(documents) => return documents.clone(),
+            Opened::Waiting(files) => std::mem::take(files),
+        };
+        kept.0.remove(at);
+        // Not held while they are read: another message may be opening.
+        drop(kept);
+        let found = documents(m, &|i, _| files.get(i)?.clone());
+        self.signed_files()
+            .lock()
+            .unwrap()
+            .keep(&m.id, Opened::Read(found.clone()));
+        found
+    }
+    /// Takes the files that may be signed from `m`, just decrypted to
+    /// `plain`, for `signed_documents`.
+    pub(in crate::manage) fn note_signed_files(&self, m: &Mail, plain: &[u8]) {
+        if !worth_checking(m) {
+            return;
+        }
+        let Ok(parsed) = mailparse::parse_mail(plain) else {
+            return;
+        };
+        let mut left = MAX_WAITING;
+        let files = m
+            .attachments()
+            .iter()
+            .map(|a| {
+                let bytes = here(a)
+                    .then(|| crate::sync::mime::part_bytes(&parsed, a.part).ok())
+                    .flatten()?;
+                left = left.checked_sub(bytes.len())?;
+                Some(bytes)
+            })
+            .collect();
+        self.signed_files()
+            .lock()
+            .unwrap()
+            .keep(&m.id, Opened::Waiting(files));
+    }
+    /// Forgets those of `account`'s messages: it was locked or removed.
+    pub(in crate::manage) fn forget_signed_files(&self, account: &str) {
+        let mine = format!("{account}:");
+        self.signed_files()
+            .lock()
+            .unwrap()
+            .0
+            .retain(|(id, _)| !id.starts_with(&mine));
     }
     /// The file inside `m`'s attachment `part`, a CMS file (`Report::
     /// holds`), written out to be opened by another app as an attachment

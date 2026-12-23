@@ -875,3 +875,30 @@ Fourteen are the sign-in code model's (`local_ai`), whose trained file isn't in 
 `a_patchs_lines_select_and_copy_without_their_numbers` failed in the full run and passes alone, with these changes and without.
 
 Not verified here: mail a real old Mac sent, signed files from other signing software than the above, Check Online clicked in the app (its parts were run against the real servers), a signature by a card or in the LT and LTA forms, macOS, Windows and phones, and the translations read by native speakers.
+
+## Signed files: old certificates, containers, and what came later (December 22, 2026)
+
+The review of the document signatures: each of its seven findings, and both notes on the lists' cache, has a test that fails without its fix (`src/manage/esign/review_tests.rs`).
+
+Generated files (`tests/fixtures/esign/make_later.py`), signed in 2021 with certificates that ended in 2022 and judged in 2026:
+PAdES, XAdES and CAdES with validation data and archive timestamps are still good, and not without the archive timestamp;
+a certificate revoked before the signature, and after it;
+what an archive timestamp is over, changed; lists and answers by another authority or about another certificate;
+ASiC-S and ASiC-E with XAdES and CAdES, extended, with more files than are signed and with changed ones; zips two programs could read differently, or that unpack without end;
+a `.p7s` and a XAdES file beside what they are of and beside other files; a `.p7m` in a `.p7m`;
+PDFs signed again, timestamped, filled in, commented on, changed, with a script added, at each DocMDP level and under a FieldMDP lock, and with bytes no section accounts for.
+
+Trusted lists: a new Official Journal notice named above the old one, the old one taken off, and one whose certificates can't be told.
+With the EU's own files (`PICACHO_EU_LISTS`, ignored tests): from the 2019 notice's certificates, the pivots lead to the one of C/2026/1944 known here.
+
+The 745 test documents of the European Commission's DSS library, which aren't in the repository: none makes it panic, and the slowest takes about a second (51 signatures).
+What they led to: signed attributes out of DER's order are checked as they were sent (12 signatures had been called changed), and RSASSA-PSS with a digest other than the SignerInfo's is unread, not changed.
+
+On the headless desktop, with real pointer clicks and mail kept in a test account: the Czech trusted list's PDF is "not confirmed" when opened, with nothing downloaded;
+**Check Online** asked the real servers and it became a qualified signature, not revoked, its timestamp proven, by a service on the EU list (Czechia).
+A certified form filled in against the signer's word, a container with a file nobody signed, a `.p7m` with **Open Signed File** and a `.p7s` beside its file, in light mode.
+
+`sh scripts/check-quick.sh`, `cargo fmt --check` and `cargo clippy -q --all-targets --locked -- -D warnings` pass.
+The full test suite ran: 5,511 passed, none failed.
+
+Not verified here: **Open Signed File** clicked (a test opens the file through the same backend call), encrypted mail with a real security key (a test takes the keys away once the message is open), old signatures from real life rather than from the test corpora, a new Journal notice, as there has been none, macOS, Windows and phones, and the translations read by native speakers.

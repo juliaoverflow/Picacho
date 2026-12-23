@@ -122,7 +122,8 @@ The United Kingdom's list is the last one the EU published, which the LOTL still
 ## Network
 
 Reading mail checks with what is on the device (`Backend::signed_documents`), and only attachments already downloaded.
-Encrypted mail's aren't looked at: decrypting it again could ask for a security key.
+Encrypted mail's are taken when the message is decrypted to be read (`note_signed_files`), and kept in memory until they are looked at: decrypting it again could ask for a security key.
+At most 64 MB wait, and what was found is kept for the 32 messages opened last.
 **Check Online** (`Backend::check_signed_document`) asks OCSP responders and CRL distribution points, then downloads the LOTL and the lists of the signer's issuer's and the timestamping authority's countries, unless kept ones are under a day old.
 A certificate's first three addresses of each kind are asked, no address twice, and none after a minute (`esign/online.rs`).
 Requests go the account's way (`sync::proxy::scope`) through `smime::revocation::HttpFetcher`, which refuses local addresses.
@@ -133,4 +134,5 @@ Requests go the account's way (`sync::proxy::scope`) through `smime::revocation:
 - Containers with another name than ASiC's (`.zip`, signed OpenDocument files).
 - What stands behind a certificate issued by several authorities: the one chain OpenSSL verified is asked about.
 - XPath and XSLT transforms, manifests nobody signed, and `#xpointer(…)`.
-- The trusted lists of countries outside the EU and EEA.
+- The trusted lists of countries outside the EU and EEA, the last one of the United Kingdom aside.
+- Files in mail kept in Local Folders, which has a viewer of its own.
