@@ -1,3 +1,4 @@
+use super::read::{Attached, may_be_signed};
 use super::trusted_list::{Journal, Signers};
 use super::*;
 use crate::manage::smime::revocation::FakeFetcher;
@@ -59,8 +60,15 @@ fn ask(folder: &Folder, file: &str, fetcher: Option<&FakeFetcher>, now: i64) -> 
         added: None,
         fetcher: fetcher.map(|f| f as _),
         now,
+        work: Cell::new(MAX_EVIDENCE),
     };
-    examine(&fixture(file), &sources)
+    look(&fixture(file), file, &sources)
+}
+
+/// The report on a file attached alone.
+fn look(bytes: &[u8], name: &str, sources: &Sources<'_>) -> Option<Report> {
+    let files = [Attached::new(name, "", || Some(bytes.to_vec()))];
+    examine(&files, 0, sources)
 }
 
 fn one(folder: &Folder, file: &str, fetcher: Option<&FakeFetcher>, now: i64) -> DocumentSignature {
@@ -83,6 +91,7 @@ fn only_signed_documents_are_reported() {
         added: None,
         fetcher: None,
         now: SIGNED,
+        work: Cell::new(MAX_EVIDENCE),
     };
     let lists = folder.lists();
     for file in [
@@ -92,13 +101,13 @@ fn only_signed_documents_are_reported() {
         b"\xff\xfe\x00",
         b"<a xmlns=\"http://www.w3.org/2000/09/xmldsig#\"/>",
     ] {
-        assert!(examine(file, &sources(&lists)).is_none());
+        assert!(look(file, "a.xml", &sources(&lists)).is_none());
     }
     // It says it is signed, and isn't read: said, not left out.
     let signed = String::from_utf8(fixture("xml/enveloping.xml")).unwrap();
     let hidden = signed.replacen("?>", "?><!DOCTYPE a [<!ENTITY x \"y\">]>", 1);
     assert_ne!(hidden, signed);
-    let report = examine(hidden.as_bytes(), &sources(&lists)).unwrap();
+    let report = look(hidden.as_bytes(), "a.xml", &sources(&lists)).unwrap();
     assert_eq!(
         report.signatures[0].integrity,
         Integrity::Unchecked(Unchecked::Unsupported)
@@ -146,11 +155,12 @@ fn a_changed_document_names_no_signer() {
         added: None,
         fetcher: None,
         now: SIGNED,
+        work: Cell::new(MAX_EVIDENCE),
     };
     let mut file = fixture("pdf/pades.pdf");
     let at = memchr::memmem::find(&file, b"I agree to 100").unwrap();
     file[at + 11] = b'9';
-    let report = examine(&file, &sources).unwrap();
+    let report = look(&file, "a.pdf", &sources).unwrap();
     let s = &report.signatures[0];
     assert_eq!(
         (s.integrity, s.coverage),
@@ -239,7 +249,13 @@ fn a_timestamp_counts_once_it_is_proven() {
     }
     // The document timestamp was added after what was signed.
     let s = one(&folder, "pdf/document-timestamp.pdf", None, SIGNED);
-    assert_eq!(s.coverage, Coverage::AddedTo);
+    assert_eq!(
+        s.coverage,
+        Coverage::AddedTo(Later {
+            validation: true,
+            ..Later::default()
+        })
+    );
 
     // Before it was issued, by a list in force: not told to be unqualified.
     let early = one(&folder, "pdf/pades.pdf", Some(&good), SIGNED - 400 * DAY);
@@ -269,7 +285,13 @@ fn each_signature_of_a_document_has_its_own_answers() {
     };
     assert_eq!(
         (ana.signer.as_str(), ana.coverage),
-        ("Ana", Coverage::AddedTo)
+        (
+            "Ana",
+            Coverage::AddedTo(Later {
+                signatures: true,
+                ..Later::default()
+            })
+        )
     );
     assert_eq!(ana.revocation, Revocation::Revoked);
     assert_eq!(
@@ -317,24 +339,4 @@ fn nothing_beyond_the_root_is_asked() {
     let good = answers("none-revoked", "ee");
     one(&folder, "pdf/pades.pdf", Some(&good), SIGNED);
     assert!(!good.asked.lock().unwrap().contains(&ROOT_CRL.to_owned()));
-}
-
-/// RFC 9608: a certificate without published revocation doesn't hide doubt
-/// about one above it, and isn't said to be good.
-#[test]
-fn unpublished_revocation_leaves_other_doubts() {
-    use Revocation::{Good, NotAsked, NotPublished};
-    let unknown = || Revocation::Unknown("offline".into());
-    for (below, above, both) in [
-        (NotPublished, Good, NotPublished),
-        (Good, NotPublished, NotPublished),
-        (NotPublished, unknown(), unknown()),
-        (NotPublished, NotAsked, NotAsked),
-        (unknown(), NotPublished, unknown()),
-        (Good, Good, Good),
-    ] {
-        assert_eq!(below.and(above), both);
-    }
-    assert!(Good.settled() && NotPublished.settled());
-    assert!(!NotAsked.settled() && !unknown().settled() && !Revocation::Revoked.settled());
 }

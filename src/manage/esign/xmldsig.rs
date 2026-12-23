@@ -1,6 +1,6 @@
 //! Signatures in XML files: XML Signature (XMLDSig) and, on top of it,
-//! XAdES (ETSI EN 319 132-1), enveloped in the document they sign or
-//! enveloping it.
+//! XAdES (ETSI EN 319 132-1), enveloped in the document they sign,
+//! enveloping it, or beside the files they sign (`Files`).
 //!
 //! What a signature covers is worked out from the elements its digests were
 //! taken of, never from where the signature stands: moving a signed element
@@ -9,21 +9,22 @@
 //! An id two elements share names neither.
 use super::c14n::{self, Method};
 use super::xml::{self, DSIG};
-use super::{Coverage, Integrity, Unchecked};
+use super::{Coverage, Integrity, Unchecked, xades};
+use crate::manage::smime::evidence::Evidence;
 use openssl::hash::{Hasher, MessageDigest};
 use openssl::pkey::{Id, PKey, Public};
 use openssl::x509::X509;
 use roxmltree::{Document, Node, NodeId};
 
-const XADES: &str = "http://uri.etsi.org/01903/v1.3.2#";
+pub(super) const XADES: &str = "http://uri.etsi.org/01903/v1.3.2#";
 const FILTER2: &str = "http://www.w3.org/2002/06/xmldsig-filter2";
 const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
-const INCLUSIVE: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+pub(super) const INCLUSIVE: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 
 /// The most signatures of one file checked, each over all of it perhaps;
 /// and the most references, transforms and certificates one may have.
 pub(super) const MAX_SIGNATURES: usize = 16;
-const MAX_REFERENCES: usize = 32;
+const MAX_REFERENCES: usize = 256;
 const MAX_TRANSFORMS: usize = 8;
 const MAX_CERTIFICATES: usize = 32;
 /// The longest SignedInfo: it is written out before anything shows that
@@ -33,15 +34,32 @@ const MAX_SIGNED_INFO: usize = 512 << 10;
 /// over, and what is written of it (`c14n::write`).
 const MAX_WORK: usize = 512 << 20;
 
+/// Files a signature may be of beside the one it is in.
+pub(super) trait Files {
+    /// The file a Reference's URI names, and the number the caller has for
+    /// it; for one without a URI, the only file there is.
+    fn named(&self, uri: Option<&str>) -> Option<(usize, &[u8])>;
+}
+
+/// There are none.
+pub(super) struct NoFiles;
+
+impl Files for NoFiles {
+    fn named(&self, _: Option<&str>) -> Option<(usize, &[u8])> {
+        None
+    }
+}
+
 pub(super) struct XmlSignature {
     pub integrity: Integrity,
     pub coverage: Coverage,
     pub certificate: Option<X509>,
-    pub carried: Vec<X509>,
+    /// The files beside it that it is of, by `Files`' numbers.
+    pub files: Vec<usize>,
     /// XAdES' SigningTime, where it is signed: what the signer said.
     pub claimed: Option<i64>,
-    /// Its signature timestamps (RFC 3161 tokens), each with what it is of.
-    pub timestamps: Vec<(Vec<u8>, Vec<u8>)>,
+    /// What it carries to be checked with later.
+    pub evidence: Evidence,
 }
 
 /// Whether `text` may hold a signature, before it is parsed.
@@ -51,17 +69,21 @@ pub(super) fn may_be_signed(text: &str) -> bool {
 
 /// The signatures of `doc` in its order, `MAX_SIGNATURES` at most. Those
 /// inside another (countersignatures) say nothing of the document.
-pub(super) fn signatures(doc: &Document<'_>) -> Vec<XmlSignature> {
-    signatures_within(doc, &mut { MAX_WORK })
+pub(super) fn signatures(doc: &Document<'_>, files: &dyn Files) -> Vec<XmlSignature> {
+    signatures_within(doc, files, &mut { MAX_WORK })
 }
 
 /// `signatures`, with no more done for them than is left of `work`.
-pub(super) fn signatures_within(doc: &Document<'_>, work: &mut usize) -> Vec<XmlSignature> {
+pub(super) fn signatures_within(
+    doc: &Document<'_>,
+    files: &dyn Files,
+    work: &mut usize,
+) -> Vec<XmlSignature> {
     doc.descendants()
         .filter(|n| n.has_tag_name((DSIG, "Signature")))
         .filter(|n| !within_signature(*n))
         .take(MAX_SIGNATURES)
-        .map(|n| check(doc, n, work))
+        .map(|n| check(doc, n, files, work))
         .collect()
 }
 
@@ -71,21 +93,34 @@ fn within_signature(node: Node<'_, '_>) -> bool {
         .any(|a| a.has_tag_name((DSIG, "Signature")))
 }
 
-fn check(doc: &Document<'_>, signature: Node<'_, '_>, work: &mut usize) -> XmlSignature {
-    let carried = certificates(signature);
+fn check(
+    doc: &Document<'_>,
+    signature: Node<'_, '_>,
+    files: &dyn Files,
+    work: &mut usize,
+) -> XmlSignature {
     let mut out = XmlSignature {
         integrity: Integrity::Unchecked(Unchecked::Damaged),
         coverage: Coverage::Unknown,
         certificate: None,
-        carried,
+        files: Vec::new(),
         claimed: None,
-        timestamps: Vec::new(),
+        evidence: Evidence::default(),
     };
-    out.integrity = match verify(doc, signature, work, &mut out) {
+    out.integrity = match verify(doc, signature, files, work, &mut out) {
         Ok(()) => Integrity::Intact,
         Err(why) => why,
     };
     out
+}
+
+/// A signature being checked, with its parts.
+pub(super) struct Signing<'a, 'i> {
+    pub doc: &'a Document<'i>,
+    pub signature: Node<'a, 'i>,
+    pub info: Node<'a, 'i>,
+    pub value: Node<'a, 'i>,
+    files: &'a dyn Files,
 }
 
 const DAMAGED: Integrity = Integrity::Unchecked(Unchecked::Damaged);
@@ -94,6 +129,7 @@ const UNSUPPORTED: Integrity = Integrity::Unchecked(Unchecked::Unsupported);
 fn verify(
     doc: &Document<'_>,
     signature: Node<'_, '_>,
+    files: &dyn Files,
     work: &mut usize,
     out: &mut XmlSignature,
 ) -> Result<(), Integrity> {
@@ -114,11 +150,11 @@ fn verify(
     }
     let signed = c14n::bytes(info, &method, work).map_err(|_| UNSUPPORTED)?;
     let signature_value = xml::base64(value).ok_or(DAMAGED)?;
-    if out.carried.is_empty() {
+    let carried = certificates(signature);
+    if carried.is_empty() {
         return Err(Integrity::Unchecked(Unchecked::NoCertificate));
     }
-    let certificate = out
-        .carried
+    let certificate = carried
         .iter()
         .find(|c| {
             c.public_key()
@@ -136,43 +172,68 @@ fn verify(
     if references.len() > MAX_REFERENCES {
         return Err(UNSUPPORTED);
     }
+    let signing = Signing {
+        doc,
+        signature,
+        info,
+        value,
+        files,
+    };
     let mut covered = Vec::new();
     for reference in references {
-        *work = work
-            .checked_sub(doc.input_text().len())
-            .ok_or(UNSUPPORTED)?;
-        covered.push(digest_matches(doc, signature, reference, work)?);
+        let checked = signing.digest_matches(reference, work);
+        if checked.is_err() {
+            // Which file it is of, though it doesn't match.
+            out.files = signing.file_of(reference).into_iter().collect();
+        }
+        covered.push(checked?);
+    }
+    // What a signed manifest lists is signed too (EN 319 162-1 §4.4.3.2):
+    // each digest in it must match as well. One nobody signed says nothing.
+    for manifest in signature
+        .descendants()
+        .filter(|n| n.has_tag_name((DSIG, "Manifest")))
+    {
+        if !manifest
+            .ancestors()
+            .any(|a| covered.iter().any(|c| c.node() == Some(a.id())))
+        {
+            return Err(Integrity::Unchecked(Unchecked::OtherFiles));
+        }
+        for reference in xml::children(manifest, DSIG, "Reference") {
+            if covered.len() >= MAX_REFERENCES {
+                return Err(UNSUPPORTED);
+            }
+            covered.push(signing.digest_matches(reference, work)?);
+        }
     }
 
     let properties = signed_properties(doc, signature, &covered)?;
     if let Some(properties) = properties
-        && let Some(signing) = xml::child(properties, XADES, "SignedSignatureProperties")
+        && let Some(signed) = xml::child(properties, XADES, "SignedSignatureProperties")
     {
         // EN 319 132-1 §5.2.2: the certificate is itself signed, so one
         // swapped for another of the same key isn't taken for it.
-        if !names(signing, &certificate) {
+        if !names(signed, &certificate) {
             return Err(DAMAGED);
         }
-        out.claimed = xml::child(signing, XADES, "SigningTime")
+        out.claimed = xml::child(signed, XADES, "SigningTime")
             .and_then(xml::text)
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t.trim()).ok())
             .map(|t| t.timestamp());
-        out.timestamps = timestamps(signature, value, work);
+        out.evidence = xades::evidence(&signing, &carried, work);
+    } else {
+        for certificate in carried {
+            out.evidence.certificate(certificate, 0);
+        }
     }
-    // A manifest's own references aren't followed: what it lists may have
-    // changed.
-    if signature
-        .descendants()
-        .any(|n| n.has_tag_name((DSIG, "Manifest")))
-    {
-        return Err(Integrity::Unchecked(Unchecked::OtherFiles));
-    }
+    out.files = covered.iter().filter_map(Covered::file).collect();
     out.coverage = coverage(doc, signature, properties, &covered).ok_or(DAMAGED)?;
     out.certificate = Some(certificate);
     Ok(())
 }
 
-fn canonicalization(node: Node<'_, '_>) -> Option<Method> {
+pub(super) fn canonicalization(node: Node<'_, '_>) -> Option<Method> {
     let list =
         xml::child(node, EXCLUSIVE, "InclusiveNamespaces").and_then(|n| n.attribute("PrefixList"));
     Method::of(node.attribute("Algorithm")?, list)
@@ -192,7 +253,7 @@ fn certificates(signature: Node<'_, '_>) -> Vec<X509> {
 
 /// The digest an algorithm's URI names. SHA-1 and MD5 are refused as weak:
 /// another document can be made with the same.
-fn digest_of(uri: &str) -> Result<MessageDigest, Integrity> {
+pub(super) fn digest_of(uri: &str) -> Result<MessageDigest, Integrity> {
     Ok(match uri {
         "http://www.w3.org/2001/04/xmlenc#sha256" => MessageDigest::sha256(),
         "http://www.w3.org/2001/04/xmldsig-more#sha384" => MessageDigest::sha384(),
@@ -288,7 +349,7 @@ impl Scheme {
 
 /// Which signatures a digest left out of what it covers.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Without {
+pub(super) enum Without {
     Nothing,
     /// The one being checked (`enveloped-signature`).
     This,
@@ -296,40 +357,122 @@ enum Without {
 }
 
 /// What one matching digest was taken of.
-struct Covered {
-    node: NodeId,
-    without: Without,
-    /// Only the base64 in it was digested, and it has more: elements, or
-    /// attributes that say something.
-    loose: bool,
+#[derive(Clone, Copy)]
+pub(super) enum Covered {
+    Node {
+        node: NodeId,
+        without: Without,
+        /// Only the base64 in it was digested, and it has more: elements,
+        /// or attributes that say something.
+        loose: bool,
+    },
+    File(usize),
 }
 
-/// Checks one Reference's digest: what it was taken of, where it matches.
-fn digest_matches(
-    doc: &Document<'_>,
-    signature: Node<'_, '_>,
-    reference: Node<'_, '_>,
-    work: &mut usize,
-) -> Result<Covered, Integrity> {
-    let node = match reference.attribute("URI") {
-        Some("") => doc.root(),
-        Some(uri) => match uri.strip_prefix('#') {
-            Some(id) if !id.contains('(') => by_id(doc, id).ok_or(DAMAGED)?,
-            Some(_) => return Err(UNSUPPORTED),
-            None => return Err(Integrity::Unchecked(Unchecked::OtherFiles)),
-        },
-        None => return Err(UNSUPPORTED),
-    };
-    let mut without = Without::Nothing;
-    let mut method = None;
-    let mut decoded = None;
-    if let Some(transforms) = xml::children(reference, DSIG, "Transforms").next() {
-        let transforms: Vec<Node> = xml::children(transforms, DSIG, "Transform")
-            .take(MAX_TRANSFORMS + 1)
-            .collect();
+impl Covered {
+    fn node(&self) -> Option<NodeId> {
+        match self {
+            Self::Node { node, .. } => Some(*node),
+            Self::File(_) => None,
+        }
+    }
+    fn file(&self) -> Option<usize> {
+        match self {
+            Self::Node { .. } => None,
+            Self::File(file) => Some(*file),
+        }
+    }
+}
+
+impl Signing<'_, '_> {
+    /// The file beside this one a Reference is to.
+    fn file_of(&self, reference: Node<'_, '_>) -> Option<usize> {
+        let uri = reference.attribute("URI");
+        let within = uri.is_some_and(|u| u.is_empty() || u.starts_with('#'));
+        (!within)
+            .then(|| self.files.named(uri))?
+            .map(|(file, _)| file)
+    }
+
+    /// Checks one Reference's digest: what it was taken of, where it
+    /// matches.
+    fn digest_matches(
+        &self,
+        reference: Node<'_, '_>,
+        work: &mut usize,
+    ) -> Result<Covered, Integrity> {
+        let digest = xml::child(reference, DSIG, "DigestMethod")
+            .and_then(|n| n.attribute("Algorithm"))
+            .ok_or(DAMAGED)?;
+        let expected = xml::child(reference, DSIG, "DigestValue")
+            .and_then(xml::base64)
+            .ok_or(DAMAGED)?;
+        let digest = digest_of(digest)?;
+        let size = match reference.attribute("URI") {
+            Some(uri) if uri.is_empty() || uri.starts_with('#') => self.doc.input_text().len(),
+            uri => self.files.named(uri).map_or(0, |(_, bytes)| bytes.len()),
+        };
+        *work = work.checked_sub(size).ok_or(UNSUPPORTED)?;
+        // §4.4.3.2: nodes digested as they are go through Canonical XML 1.0.
+        let method = Method::of(INCLUSIVE, None).ok_or(UNSUPPORTED)?;
+        let mut hasher = Hasher::new(digest).map_err(|_| UNSUPPORTED)?;
+        let covered = self.write(reference, &method, &mut hasher, work)?;
+        let found = hasher.finish().map_err(|_| UNSUPPORTED)?;
+        if *found != *expected {
+            return Err(Integrity::Altered);
+        }
+        Ok(covered)
+    }
+
+    /// Writes what a Reference is to, through its transforms, to `out`:
+    /// nodes no transform makes bytes of are canonicalized by `method`.
+    pub(super) fn write(
+        &self,
+        reference: Node<'_, '_>,
+        method: &Method,
+        out: &mut dyn std::io::Write,
+        work: &mut usize,
+    ) -> Result<Covered, Integrity> {
+        let transforms: Vec<Node> = match xml::children(reference, DSIG, "Transforms").next() {
+            Some(transforms) => xml::children(transforms, DSIG, "Transform")
+                .take(MAX_TRANSFORMS + 1)
+                .collect(),
+            None => Vec::new(),
+        };
         if transforms.len() > MAX_TRANSFORMS {
             return Err(UNSUPPORTED);
         }
+        let node = match reference.attribute("URI") {
+            Some("") => self.doc.root(),
+            Some(uri) if uri.starts_with('#') => {
+                if uri.contains('(') {
+                    return Err(UNSUPPORTED);
+                }
+                by_id(self.doc, &uri[1..]).ok_or(DAMAGED)?
+            }
+            uri => {
+                let (file, bytes) = self.files.named(uri).ok_or(match uri {
+                    Some(_) => Integrity::Unchecked(Unchecked::OtherFiles),
+                    None => UNSUPPORTED,
+                })?;
+                write_file(bytes, &transforms, out, work)?;
+                return Ok(Covered::File(file));
+            }
+        };
+        self.write_node(node, &transforms, method, out, work)
+    }
+
+    fn write_node(
+        &self,
+        node: Node<'_, '_>,
+        transforms: &[Node<'_, '_>],
+        fallback: &Method,
+        out: &mut dyn std::io::Write,
+        work: &mut usize,
+    ) -> Result<Covered, Integrity> {
+        let mut without = Without::Nothing;
+        let mut method = None;
+        let mut decoded = None;
         for transform in transforms {
             // Bytes already: only XML that is parsed again goes on.
             if method.is_some() || decoded.is_some() {
@@ -341,18 +484,18 @@ fn digest_matches(
                         without = Without::This;
                     }
                 }
-                "http://www.w3.org/2000/09/xmldsig#base64" if node.is_element() => {
+                BASE64 if node.is_element() => {
                     decoded = Some(base64_of(node).ok_or(DAMAGED)?);
                 }
                 "http://www.w3.org/TR/1999/REC-xpath-19991116" => {
-                    let path = xml::child(transform, DSIG, "XPath").ok_or(UNSUPPORTED)?;
+                    let path = xml::child(*transform, DSIG, "XPath").ok_or(UNSUPPORTED)?;
                     if !leaves_out_signatures(path, "not(ancestor-or-self::", ":Signature)") {
                         return Err(UNSUPPORTED);
                     }
                     without = Without::All;
                 }
                 FILTER2 => {
-                    let path = xml::child(transform, FILTER2, "XPath").ok_or(UNSUPPORTED)?;
+                    let path = xml::child(*transform, FILTER2, "XPath").ok_or(UNSUPPORTED)?;
                     if path.attribute("Filter") != Some("subtract")
                         || !leaves_out_signatures(path, "/descendant::", ":Signature")
                     {
@@ -360,51 +503,59 @@ fn digest_matches(
                     }
                     without = Without::All;
                 }
-                _ => method = Some(canonicalization(transform).ok_or(UNSUPPORTED)?),
+                _ => method = Some(canonicalization(*transform).ok_or(UNSUPPORTED)?),
             }
         }
-    }
-    let digest = xml::child(reference, DSIG, "DigestMethod")
-        .and_then(|n| n.attribute("Algorithm"))
-        .ok_or(DAMAGED)?;
-    let expected = xml::child(reference, DSIG, "DigestValue")
-        .and_then(xml::base64)
-        .ok_or(DAMAGED)?;
-    let mut hasher = Hasher::new(digest_of(digest)?).map_err(|_| UNSUPPORTED)?;
-    let loose = decoded.is_some() && beside_base64(node);
-    if let Some(bytes) = decoded {
-        hasher.update(&bytes).map_err(|_| UNSUPPORTED)?;
-    } else {
-        // §4.4.3.2: nodes digested as they are go through Canonical XML 1.0,
-        // and a reference within the document has no comments (§4.4.3.3).
-        let mut method = method
-            .or_else(|| Method::of(INCLUSIVE, None))
-            .ok_or(UNSUPPORTED)?;
-        method.comments = false;
-        let this = signature.id();
-        let skip = |n: Node<'_, '_>| match without {
-            Without::Nothing => false,
-            Without::This => n.id() == this,
-            Without::All => n.has_tag_name((DSIG, "Signature")),
-        };
-        if node.is_element() && skip(node) {
-            return Err(DAMAGED);
+        let loose = decoded.is_some() && beside_base64(node);
+        if let Some(bytes) = decoded {
+            out.write_all(&bytes).map_err(|_| UNSUPPORTED)?;
+        } else {
+            // A reference within the document has no comments (§4.4.3.3).
+            let mut method = method.unwrap_or_else(|| fallback.clone());
+            method.comments = false;
+            let this = self.signature.id();
+            let skip = |n: Node<'_, '_>| match without {
+                Without::Nothing => false,
+                Without::This => n.id() == this,
+                Without::All => n.has_tag_name((DSIG, "Signature")),
+            };
+            if node.is_element() && skip(node) {
+                return Err(DAMAGED);
+            }
+            c14n::write(node, &method, &skip, out, work).map_err(|_| UNSUPPORTED)?;
         }
-        c14n::write(node, &method, &skip, &mut hasher, work).map_err(|_| UNSUPPORTED)?;
+        Ok(Covered::Node {
+            node: node.id(),
+            without,
+            loose,
+        })
     }
-    let found = hasher.finish().map_err(|_| UNSUPPORTED)?;
-    if *found != *expected {
-        return Err(Integrity::Altered);
+}
+
+const BASE64: &str = "http://www.w3.org/2000/09/xmldsig#base64";
+
+/// Writes a file beside the signature as it is, or, where the transforms
+/// say so, as canonical XML.
+fn write_file(
+    bytes: &[u8],
+    transforms: &[Node<'_, '_>],
+    out: &mut dyn std::io::Write,
+    work: &mut usize,
+) -> Result<(), Integrity> {
+    let Some((first, rest)) = transforms.split_first() else {
+        return out.write_all(bytes).map_err(|_| UNSUPPORTED);
+    };
+    let method = canonicalization(*first).ok_or(UNSUPPORTED)?;
+    if !rest.is_empty() {
+        return Err(UNSUPPORTED);
     }
-    Ok(Covered {
-        node: node.id(),
-        without,
-        loose,
-    })
+    let text = xml::text_of(bytes, xml::ATTACHMENT).ok_or(UNSUPPORTED)?;
+    let doc = xml::parse(&text, xml::ATTACHMENT).ok_or(UNSUPPORTED)?;
+    c14n::write(doc.root(), &method, &|_| false, out, work).map_err(|_| UNSUPPORTED)
 }
 
 /// The one element with this id; `None` where there are several.
-fn by_id<'a, 'i>(doc: &'a Document<'i>, id: &str) -> Option<Node<'a, 'i>> {
+pub(super) fn by_id<'a, 'i>(doc: &'a Document<'i>, id: &str) -> Option<Node<'a, 'i>> {
     let mut found = doc.descendants().filter(|n| {
         n.attributes().any(|a| {
             a.value() == id
@@ -468,8 +619,14 @@ fn signed_properties<'a, 'i>(
 ) -> Result<Option<Node<'a, 'i>>, Integrity> {
     let signed: Vec<Node> = covered
         .iter()
-        .filter(|c| c.without == Without::Nothing && !c.loose)
-        .filter_map(|c| doc.get_node(c.node))
+        .filter_map(|c| match c {
+            Covered::Node {
+                node,
+                without: Without::Nothing,
+                loose: false,
+            } => doc.get_node(*node),
+            _ => None,
+        })
         .flat_map(|n| n.descendants())
         .filter(|n| n.has_tag_name((XADES, "SignedProperties")))
         .filter(|n| n.ancestors().any(|a| a == signature))
@@ -477,14 +634,18 @@ fn signed_properties<'a, 'i>(
     let Some(first) = signed.first() else {
         return Ok(None);
     };
-    let mut all = xml::children(signature, DSIG, "Object")
-        .flat_map(|o| xml::children(o, XADES, "QualifyingProperties"));
-    let only = all
-        .next()
-        .filter(|_| all.next().is_none())
+    let only = qualifying(signature)
         .and_then(|q| xml::child(q, XADES, "SignedProperties"))
         .filter(|only| signed.iter().all(|n| n == only));
     (only == Some(*first)).then_some(only).ok_or(DAMAGED)
+}
+
+/// Its QualifyingProperties, which must be there once.
+pub(super) fn qualifying<'a, 'i>(signature: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let mut all = xml::children(signature, DSIG, "Object")
+        .flat_map(|o| xml::children(o, XADES, "QualifyingProperties"));
+    let first = all.next()?;
+    all.next().is_none().then_some(first)
 }
 
 /// Whether SigningCertificateV2 (or its older form) names `certificate`, its
@@ -522,17 +683,33 @@ fn coverage(
     covered: &[Covered],
 ) -> Option<Coverage> {
     let root = doc.root_element();
-    // Its own properties and key say nothing of the file's content.
+    // Its own properties, key and manifests say nothing of the file's
+    // content.
     let content = covered.iter().any(|c| {
-        let node = doc.get_node(c.node);
+        let node = c.node().and_then(|node| doc.get_node(node));
         node.is_some_and(|n| {
             Some(n) != properties
+                && !n.has_tag_name((DSIG, "Manifest"))
+                && !holds_manifest(n)
                 && (!n.ancestors().any(|a| a == signature)
                     || n.ancestors().any(|a| a.has_tag_name((DSIG, "Object"))))
         })
     });
     if !content {
-        return None;
+        // It is of other files: all there is to say of this one is whether
+        // it holds anything but signatures.
+        let only_signatures = signature == root
+            || root
+                .children()
+                .filter(|n| !blank(*n))
+                .all(|n| n.has_tag_name((DSIG, "Signature")));
+        return covered.iter().any(|c| c.file().is_some()).then_some(
+            if only_signatures && carries(signature, covered) != Carries::Loose {
+                Coverage::Whole
+            } else {
+                Coverage::Part
+            },
+        );
     }
     let carried = carries(signature, covered);
     if signature == root {
@@ -546,10 +723,17 @@ fn coverage(
     // One outside the root (a stylesheet) says how what is in it shows.
     let instructed = doc.root().children().any(|n| n.is_pi());
     let whole = covered.iter().any(|c| {
-        (c.node == doc.root().id() || (c.node == root.id() && !instructed))
-            && !c.loose
+        let Covered::Node {
+            node,
+            without,
+            loose: false,
+        } = *c
+        else {
+            return false;
+        };
+        (node == doc.root().id() || (node == root.id() && !instructed))
             // Other signatures left out may carry something of their own.
-            && (c.without != Without::All
+            && (without != Without::All
                 || doc
                     .descendants()
                     .filter(|n| n.has_tag_name((DSIG, "Signature")) && *n != signature)
@@ -574,7 +758,11 @@ enum Carries {
 }
 
 fn carries(signature: Node<'_, '_>, covered: &[Covered]) -> Carries {
-    let covers = |n: Node<'_, '_>| covered.iter().any(|c| c.node == n.id() && !c.loose);
+    let covers = |n: Node<'_, '_>| {
+        covered
+            .iter()
+            .any(|c| matches!(c, Covered::Node { node, loose: false, .. } if *node == n.id()))
+    };
     let mut out = Carries::Nothing;
     for part in signature.children().filter(|n| !blank(*n)) {
         if ["SignedInfo", "SignatureValue"]
@@ -610,12 +798,25 @@ fn carries(signature: Node<'_, '_>, covered: &[Covered]) -> Carries {
             }
             continue;
         }
+        if holds_manifest(part) && (covers(part) || only.is_some_and(covers)) {
+            continue;
+        }
         if !covers(part) && !only.is_some_and(covers) {
             return Carries::Loose;
         }
         out = Carries::Signed;
     }
     out
+}
+
+/// Whether it is an Object with a Manifest in it and nothing else.
+fn holds_manifest(node: Node<'_, '_>) -> bool {
+    let mut content = node.children().filter(|n| !blank(*n));
+    node.has_tag_name((DSIG, "Object"))
+        && content
+            .next()
+            .is_some_and(|n| n.has_tag_name((DSIG, "Manifest")))
+        && content.next().is_none()
 }
 
 /// The namespaces of what a signature says of itself, XML Signature's and
@@ -679,34 +880,6 @@ fn unsigned_strange(unsigned: Node<'_, '_>) -> bool {
 /// Whether a node is nothing a reader sees: a comment, or white space.
 fn blank(node: Node<'_, '_>) -> bool {
     node.is_comment() || (node.is_text() && node.text().is_none_or(|t| t.trim().is_empty()))
-}
-
-/// The signature timestamps (EN 319 132-1 §5.3): each token with the
-/// SignatureValue canonicalized as it says, which it is a timestamp of.
-fn timestamps(
-    signature: Node<'_, '_>,
-    value: Node<'_, '_>,
-    work: &mut usize,
-) -> Vec<(Vec<u8>, Vec<u8>)> {
-    signature
-        .descendants()
-        .filter(|n| n.has_tag_name((XADES, "SignatureTimeStamp")))
-        // Of this signature, not of a countersignature in it.
-        .filter(|n| {
-            n.ancestors()
-                .find(|a| a.has_tag_name((DSIG, "Signature")))
-                .is_some_and(|a| a == signature)
-        })
-        .take(4)
-        .filter_map(|stamp| {
-            let method = match xml::child(stamp, DSIG, "CanonicalizationMethod") {
-                Some(node) => canonicalization(node)?,
-                None => Method::of(INCLUSIVE, None)?,
-            };
-            let token = xml::base64(xml::child(stamp, XADES, "EncapsulatedTimeStamp")?)?;
-            Some((token, c14n::bytes(value, &method, work).ok()?))
-        })
-        .collect()
 }
 
 #[cfg(test)]

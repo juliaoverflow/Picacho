@@ -4,7 +4,8 @@
 //! it adds up to to the caller: a signature that matches says nothing of
 //! its certificate, nor a chain of revocation.
 use super::der::{self, Reader, Tlv};
-use super::{oids, profile, signatures};
+use super::evidence::{Answer, Evidence};
+use super::{cades, oids, profile, signatures};
 use openssl::cms::{CMSOptions, CmsContentInfo};
 use openssl::stack::Stack;
 use openssl::x509::verify::{X509VerifyFlags, X509VerifyParam};
@@ -14,13 +15,11 @@ use openssl::x509::{X509, X509Ref, store::X509StoreBuilder};
 const TST_INFO: &[u8] = &[
     0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x04,
 ];
-/// 1.2.840.113549.1.9.16.2.14: id-aa-signatureTimeStampToken.
-const TIMESTAMP_TOKEN: &[u8] = &[
-    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x02, 0x0e,
-];
-/// The most certificates and timestamps of one signature read.
+/// The most certificates and signers of one signature read.
 const MAX_CERTIFICATES: usize = 64;
-const MAX_TIMESTAMPS: usize = 4;
+const MAX_SIGNERS: usize = 16;
+/// The most a file's signatures go over together: each of all of it.
+const MAX_SIGNED: usize = 1 << 30;
 
 /// What a CMS signature over some bytes comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,35 +43,112 @@ pub(crate) struct Signed {
     pub carried: Vec<X509>,
     /// The signing-time attribute: what the signer's computer said.
     pub claimed: Option<i64>,
-    /// Timestamps (RFC 3161 tokens) of the signature, and what they are of.
-    pub timestamps: Vec<(Vec<u8>, Vec<u8>)>,
+    /// What it carries to be checked with later.
+    pub evidence: Evidence,
+}
+
+impl Signed {
+    fn unread() -> Self {
+        Self {
+            outcome: Outcome::Damaged,
+            certificate: None,
+            carried: Vec::new(),
+            claimed: None,
+            evidence: Evidence::default(),
+        }
+    }
 }
 
 /// Checks `contents`, a CMS SignedData with one signer (EN 319 142-1 §4.1),
 /// as a detached signature of `signed`.
 pub(crate) fn check(contents: &[u8], signed: &[u8]) -> Signed {
-    let mut out = Signed {
-        outcome: Outcome::Damaged,
-        certificate: None,
-        carried: Vec::new(),
-        claimed: None,
-        timestamps: Vec::new(),
+    let mut each = signers(contents, Some(signed)).unwrap_or_default();
+    match (each.pop(), each.is_empty()) {
+        (Some(only), true) => only,
+        _ => Signed::unread(),
+    }
+}
+
+/// Checks each signature of a CMS SignedData (CAdES, EN 319 122-1) over
+/// `detached`, or over the content inside where that is `None`. `None` for
+/// what isn't one, or has its content elsewhere than asked.
+pub(crate) fn signers(contents: &[u8], detached: Option<&[u8]>) -> Option<Vec<Signed>> {
+    let encoded = encoded(contents)?;
+    let cms = der::SignedData::parse(&encoded).ok()?;
+    let inside = cms.content().ok()?;
+    if inside.is_some() == detached.is_some() {
+        return None;
+    }
+    let size = detached.or(inside).map_or(0, <[u8]>::len);
+    if let [_] = cms.signer_infos.as_slice() {
+        return Some(vec![one(&encoded, contents, detached, oids::DATA)]);
+    }
+    Some(
+        cms.signer_infos
+            .iter()
+            .take(MAX_SIGNERS)
+            .enumerate()
+            .map(|(i, signer)| {
+                if size.saturating_mul(i + 1) > MAX_SIGNED {
+                    return Signed {
+                        outcome: Outcome::Unsupported,
+                        ..Signed::unread()
+                    };
+                }
+                let alone = cms.with_signers(&[signer.raw]);
+                one(&alone, &alone, detached, oids::DATA)
+            })
+            .collect(),
+    )
+}
+
+/// The content a CMS SignedData has inside, whoever signed it.
+pub(crate) fn content(contents: &[u8]) -> Option<Vec<u8>> {
+    let encoded = encoded(contents)?;
+    let cms = der::SignedData::parse(&encoded).ok()?;
+    Some(cms.content().ok()??.to_vec())
+}
+
+/// Whether `contents` is a CMS SignedData, and has its content inside.
+pub(crate) fn holds_content(contents: &[u8]) -> Option<bool> {
+    let encoded = encoded(contents)?;
+    let cms = der::SignedData::parse(&encoded).ok()?;
+    Some(cms.content().ok()?.is_some())
+}
+
+/// The CMS in `contents`, the zeros after it (a PDF's) dropped, and BER
+/// made DER. DER stays as it is: some signers don't sort their attributes,
+/// as DER has it, and sign them in the order they send (RFC 5652 §5.4 has
+/// them sorted), which writing them again would change.
+fn encoded(contents: &[u8]) -> Option<Vec<u8>> {
+    let as_it_is = || {
+        let first = Reader::new(contents).read().ok()?.raw;
+        let cms = der::SignedData::parse(first).ok()?;
+        cms.content().ok()?;
+        cms.choices().ok()?;
+        let read = |s: &Tlv<'_>| signatures::info(s).is_some();
+        cms.signer_infos.iter().all(read).then(|| first.to_vec())
     };
-    out.outcome = read(contents, Some(signed), oids::DATA, &mut out).unwrap_or(Outcome::Damaged);
+    as_it_is().or_else(|| CmsContentInfo::from_der(contents).ok()?.to_der().ok())
+}
+
+/// One signature: `encoded`, which came as `original`.
+fn one(encoded: &[u8], original: &[u8], detached: Option<&[u8]>, kind: &[u8]) -> Signed {
+    let mut out = Signed::unread();
+    out.outcome = read(encoded, original, detached, kind, &mut out).unwrap_or(Outcome::Damaged);
     out
 }
 
-/// The signature in `contents`, over `detached` or the content inside,
+/// The signature in `encoded`, over `detached` or the content inside,
 /// which is of the type `kind`. `None` where it can't be read.
 fn read(
-    contents: &[u8],
+    encoded: &[u8],
+    original: &[u8],
     detached: Option<&[u8]>,
     kind: &[u8],
     out: &mut Signed,
 ) -> Option<Outcome> {
-    // BER made DER, and the zeros after it (a PDF's) dropped.
-    let encoded = CmsContentInfo::from_der(contents).ok()?.to_der().ok()?;
-    let cms = der::SignedData::parse(&encoded).ok()?;
+    let cms = der::SignedData::parse(encoded).ok()?;
     let [signer] = cms.signer_infos.as_slice() else {
         return None;
     };
@@ -90,7 +166,10 @@ fn read(
     if super::weak_digest(&cms) {
         return Some(Outcome::Weak);
     }
-    if signatures::digest(info.digest.0, b"").is_none() || !known(info.signature_algorithm.0) {
+    if signatures::digest(info.digest.0, b"").is_none()
+        || !known(info.signature_algorithm.0)
+        || !pss_agrees(&info)
+    {
         return Some(Outcome::Unsupported);
     }
     let candidates: Vec<_> = out.carried.iter().map(|c| (c, c.to_der().ok())).collect();
@@ -105,7 +184,7 @@ fn read(
         }
     }
     let matches = signatures::matches(&cms, detached, &certificate)
-        .unwrap_or_else(|| verified(&encoded, detached, &certificate));
+        .unwrap_or_else(|| verified(original, detached, &certificate));
     if !matches {
         return Some(Outcome::Differs);
     }
@@ -114,13 +193,37 @@ fn read(
         .as_ref()
         .and_then(|a| signatures::value(a, oids::SIGNING_TIME).ok()?)
         .and_then(|t| time(&t));
-    out.timestamps = timestamps(signer)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|token| (token.to_vec(), info.signature.to_vec()))
-        .collect();
+    out.evidence = if kind == TST_INFO {
+        cades::material(&cms, signer)
+    } else {
+        let content = match detached {
+            Some(content) => content,
+            None => cms.content().ok()??,
+        };
+        cades::evidence(&cms, signer, &info, content)
+    };
     out.certificate = Some(certificate);
     Some(Outcome::Matches)
+}
+
+/// RFC 4056 §3: RSASSA-PSS's digest is the SignerInfo's. OpenSSL refuses
+/// others as it does a changed document.
+fn pss_agrees(info: &signatures::Info<'_>) -> bool {
+    const PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 10];
+    if info.signature_algorithm.0 != PSS {
+        return true;
+    }
+    let digest = || {
+        let mut parameters = der::single(info.signature_algorithm.1?)
+            .ok()?
+            .children()
+            .ok()?;
+        let hash = parameters.optional(der::CONTEXT_0).ok()??;
+        let hash = hash.children().ok()?.read_tag(der::SEQUENCE).ok()?;
+        Some(hash.children().ok()?.read_tag(der::OID).ok()?.value)
+    };
+    // Left out, it is SHA-1.
+    digest() == Some(info.digest.0)
 }
 
 /// Whether a SignerInfo's signature algorithm is one OpenSSL is asked about:
@@ -147,9 +250,9 @@ fn known(oid: &[u8]) -> bool {
 
 /// Whether OpenSSL finds the one signature made by `certificate`'s key,
 /// asked nothing about the certificate.
-fn verified(encoded: &[u8], detached: Option<&[u8]>, certificate: &X509) -> bool {
+fn verified(cms: &[u8], detached: Option<&[u8]>, certificate: &X509) -> bool {
     let attempt = || -> Result<(), openssl::error::ErrorStack> {
-        let mut cms = CmsContentInfo::from_der(encoded)?;
+        let mut cms = CmsContentInfo::from_der(cms)?;
         let mut only = Stack::new()?;
         only.push(certificate.clone())?;
         cms.verify(
@@ -161,28 +264,6 @@ fn verified(encoded: &[u8], detached: Option<&[u8]>, certificate: &X509) -> bool
         )
     };
     attempt().is_ok()
-}
-
-/// The unsigned attributes' timestamp tokens (RFC 3161 Appendix A).
-fn timestamps<'a>(signer: &Tlv<'a>) -> Option<Vec<&'a [u8]>> {
-    let mut fields = signer.children().ok()?;
-    while fields.peek_tag().is_some_and(|t| t != der::OCTET_STRING) {
-        fields.read().ok()?;
-    }
-    fields.read_tag(der::OCTET_STRING).ok()?;
-    let mut attributes = fields.optional(der::CONTEXT_1).ok()??.children().ok()?;
-    let mut out = Vec::new();
-    while !attributes.is_empty() {
-        let mut attribute = attributes.read_tag(der::SEQUENCE).ok()?.children().ok()?;
-        if attribute.read_tag(der::OID).ok()?.value != TIMESTAMP_TOKEN {
-            continue;
-        }
-        let mut values = attribute.read_tag(der::SET).ok()?.children().ok()?;
-        while !values.is_empty() && out.len() < MAX_TIMESTAMPS {
-            out.push(values.read().ok()?.raw);
-        }
-    }
-    Some(out)
 }
 
 /// A UTCTime or GeneralizedTime (RFC 5652 §11.3, RFC 3161 §2.4.2).
@@ -218,25 +299,21 @@ pub(crate) struct Timestamp {
     /// Whether anyone vouches for it isn't said here.
     pub certificate: X509,
     pub carried: Vec<X509>,
+    /// Revocation data in the token.
+    pub answers: Vec<Answer>,
 }
 
 /// Reads `token` as a timestamp of `over`; `None` where it isn't one.
 pub(crate) fn timestamp(token: &[u8], over: &[u8]) -> Option<Timestamp> {
-    let mut signed = Signed {
-        outcome: Outcome::Damaged,
-        certificate: None,
-        carried: Vec::new(),
-        claimed: None,
-        timestamps: Vec::new(),
-    };
-    if read(token, None, TST_INFO, &mut signed)? != Outcome::Matches {
+    let encoded = encoded(token)?;
+    let signed = one(&encoded, token, None, TST_INFO);
+    if signed.outcome != Outcome::Matches {
         return None;
     }
     let certificate = signed.certificate?;
     if !makes_timestamps(&certificate) {
         return None;
     }
-    let encoded = CmsContentInfo::from_der(token).ok()?.to_der().ok()?;
     let cms = der::SignedData::parse(&encoded).ok()?;
     // §2.4.2: TSTInfo's version, policy, messageImprint, serial and genTime.
     let mut info = der::single(cms.content().ok()??).ok()?.children().ok()?;
@@ -253,7 +330,13 @@ pub(crate) fn timestamp(token: &[u8], over: &[u8]) -> Option<Timestamp> {
     valid_at(&certificate, at).then_some(Timestamp {
         at,
         certificate,
-        carried: signed.carried,
+        carried: signed.evidence.pool(),
+        answers: signed
+            .evidence
+            .answers
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect(),
     })
 }
 
@@ -293,12 +376,14 @@ pub(crate) fn valid_at(certificate: &X509Ref, at: i64) -> bool {
 }
 
 /// Purposes (RFC 5280 §4.2.1.12) signing documents is one of: email,
-/// documents (RFC 9336, and Microsoft's and Adobe's from before it).
-const SIGNING: [&str; 4] = [
+/// documents (RFC 9336, and Microsoft's and Adobe's from before it), and
+/// trusted lists (ETSI TS 119 612 §5.7.1), which are published as PDFs too.
+const SIGNING: [&str; 5] = [
     "1.3.6.1.5.5.7.3.4",
     "1.3.6.1.5.5.7.3.36",
     "1.3.6.1.4.1.311.10.3.12",
     "1.2.840.113583.1.1.5",
+    "0.4.0.2231.3.0",
 ];
 
 /// Whether a certificate is for signing documents: where it says what its

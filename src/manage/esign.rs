@@ -12,38 +12,42 @@
 //! Reading mail checks what is here, on this device (`Backend::
 //! signed_documents`). Certificates' issuers and the EU's trusted lists are
 //! asked only when the person chooses to (`Backend::check_signed_document`).
-use crate::manage::smime::document::{self, Outcome, Timestamp};
-use crate::manage::smime::revocation::{self, CrlCache, RevocationFetcher, Status};
+use crate::manage::smime::document;
+use crate::manage::smime::evidence::Evidence;
+use crate::manage::smime::revocation::{CrlCache, RevocationFetcher};
 use openssl::x509::X509;
+use std::cell::Cell;
 use std::sync::Arc;
 
+mod asic;
 mod c14n;
+#[cfg(test)]
+mod later_tests;
 mod lists;
 mod mail;
 #[cfg(test)]
 mod notice_tests;
 mod online;
 mod pdf;
+mod pdf_changes;
+mod pdf_file;
+mod proof;
+mod read;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
 mod testing;
 mod trusted_list;
+mod xades;
 mod xml;
 mod xmldsig;
 
 pub use mail::worth_checking;
+pub use pdf_changes::Later;
 
 use lists::Lists;
+use proof::Proof;
 use trusted_list::Finding;
-
-/// The largest PDF looked at.
-const MAX_PDF: usize = 100 << 20;
-/// The most bytes a PDF's signatures are checked over together: each is over
-/// nearly the whole file.
-const MAX_WORK: usize = 1 << 30;
-/// How far up a chain revocation is asked.
-const MAX_CHAIN: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Integrity {
@@ -74,8 +78,8 @@ pub enum Unchecked {
 pub enum Coverage {
     /// All of it, signatures aside.
     Whole,
-    /// All there was; something was added since.
-    AddedTo,
+    /// All there was when it was made; this was added since.
+    AddedTo(Later),
     /// Some of it.
     Part,
     Unknown,
@@ -115,30 +119,25 @@ pub enum Revocation {
     /// A certificate says its issuer publishes none (RFC 9608), and the
     /// others weren't revoked.
     NotPublished,
+    /// It hadn't been when the document was signed, as its issuer said at
+    /// the time or since; what it is now isn't known.
+    GoodThen,
+    /// It was, then, after the document is shown to have been signed.
+    RevokedLater(i64),
     Revoked,
     /// Asked, without an answer that says.
     Unknown(String),
 }
 
 impl Revocation {
-    /// Whether nothing is left to ask: RFC 9608 §4 has a certificate without
-    /// published revocation taken as it is.
+    /// Whether it is known not to have been revoked when it signed: RFC
+    /// 9608 §4 has a certificate without published revocation taken as it
+    /// is.
     fn settled(&self) -> bool {
-        matches!(self, Self::Good | Self::NotPublished)
-    }
-    /// What this and the next certificate up the chain come to together.
-    fn and(self, next: Self) -> Self {
-        let doubt = |r: &Self| match r {
-            Self::Good => 0,
-            Self::NotPublished => 1,
-            Self::NotAsked | Self::Unknown(_) => 2,
-            Self::Revoked => 3,
-        };
-        if doubt(&next) > doubt(&self) {
-            next
-        } else {
-            self
-        }
+        matches!(
+            self,
+            Self::Good | Self::NotPublished | Self::GoodThen | Self::RevokedLater(_)
+        )
     }
 }
 
@@ -206,6 +205,11 @@ pub struct DocumentSignature {
     pub voucher: Voucher,
     pub revocation: Revocation,
     pub qualified: Qualified,
+    /// The files it is of, where they aren't the attachment itself: those
+    /// in a container, or another attachment.
+    pub of: Vec<String>,
+    /// The files in its container it isn't of.
+    pub leaves: Vec<String>,
 }
 
 /// What was read of a document's signatures, before anyone is asked.
@@ -213,10 +217,12 @@ struct Found {
     integrity: Integrity,
     coverage: Coverage,
     certificate: Option<X509>,
-    carried: Vec<X509>,
     claimed: Option<i64>,
-    stamps: Vec<Timestamp>,
-    bad_stamp: bool,
+    evidence: Evidence,
+    /// The files it is of, where they aren't the attachment itself, and
+    /// those with them that it isn't of.
+    of: Vec<String>,
+    leaves: Vec<String>,
 }
 
 /// A signed document: `None` of these is made for one that isn't.
@@ -224,6 +230,9 @@ struct Found {
 pub struct Report {
     found: Arc<Vec<Found>>,
     pub signatures: Vec<DocumentSignature>,
+    /// The name of the file inside, which can be opened
+    /// (`Backend::signed_content`).
+    pub holds: Option<String>,
     /// Issuers and trusted lists were asked.
     pub asked: bool,
 }
@@ -237,146 +246,6 @@ impl std::fmt::Debug for Report {
     }
 }
 
-/// Whether an attachment of this type and name may be a signed document of
-/// a kind read here.
-fn may_be_signed(mime: &str, name: &str) -> bool {
-    let mime = mime.to_ascii_lowercase();
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    matches!(extension.as_str(), "pdf" | "xml" | "xades" | "xsig")
-        || matches!(
-            mime.as_str(),
-            "application/pdf" | "application/x-pdf" | "application/xml" | "text/xml"
-        )
-        || mime.ends_with("+xml")
-}
-
-/// Reads and checks the signatures in `file`; none for one without.
-fn read(file: &[u8]) -> Vec<Found> {
-    if pdf::is_pdf(file) {
-        return if file.len() <= MAX_PDF {
-            read_pdf(file)
-        } else {
-            Vec::new()
-        };
-    }
-    let Some(text) = xml::text_of(file, xml::ATTACHMENT) else {
-        return Vec::new();
-    };
-    if !xmldsig::may_be_signed(&text) {
-        return Vec::new();
-    }
-    let Some(doc) = xml::parse(&text, xml::ATTACHMENT) else {
-        // It says it is signed, and can't be read safely (a DTD, or past the
-        // limits).
-        return vec![Found::unchecked(Unchecked::Unsupported)];
-    };
-    xmldsig::signatures(&doc)
-        .into_iter()
-        .map(|s| {
-            let (stamps, bad_stamp) = stamps(&s.timestamps);
-            Found {
-                integrity: s.integrity,
-                coverage: s.coverage,
-                certificate: s.certificate,
-                carried: s.carried,
-                claimed: s.claimed,
-                stamps,
-                bad_stamp,
-            }
-        })
-        .collect()
-}
-
-fn read_pdf(file: &[u8]) -> Vec<Found> {
-    let signatures = pdf::signatures(file);
-    let mut work = MAX_WORK;
-    let mut afford = || match work.checked_sub(file.len()) {
-        Some(left) => {
-            work = left;
-            true
-        }
-        None => false,
-    };
-    // Document timestamps: over the file as it was, earlier signatures and
-    // all.
-    let whole: Vec<(usize, Option<Timestamp>)> = signatures
-        .iter()
-        .filter(|s| s.kind == pdf::Kind::Timestamp)
-        .filter_map(|s| {
-            let (_, _, end) = s.range.filter(|_| afford())?;
-            Some((end, document::timestamp(&s.contents, &s.signed(file)?)))
-        })
-        .collect();
-    signatures
-        .iter()
-        .filter(|s| s.kind != pdf::Kind::Timestamp)
-        .map(|s| {
-            if s.kind == pdf::Kind::Other || !afford() {
-                return Found::unchecked(Unchecked::Unsupported);
-            }
-            let (Some(signed), Some((_, _, end))) = (s.signed(file), s.range) else {
-                return Found::unchecked(Unchecked::Damaged);
-            };
-            let cms = document::check(&s.contents, &signed);
-            let integrity = match cms.outcome {
-                Outcome::Matches => Integrity::Intact,
-                Outcome::Differs => Integrity::Altered,
-                Outcome::Weak => Integrity::Unchecked(Unchecked::Weak),
-                Outcome::Unsupported => Integrity::Unchecked(Unchecked::Unsupported),
-                Outcome::Damaged => Integrity::Unchecked(Unchecked::Damaged),
-                Outcome::NoCertificate => Integrity::Unchecked(Unchecked::NoCertificate),
-            };
-            let (mut stamps, mut bad_stamp) = stamps(&cms.timestamps);
-            for (_, stamp) in whole.iter().filter(|(e, _)| *e > end) {
-                match stamp {
-                    Some(stamp) => stamps.push(stamp.clone()),
-                    None => bad_stamp = true,
-                }
-            }
-            Found {
-                integrity,
-                coverage: match integrity {
-                    Integrity::Intact if s.to_the_end(file) => Coverage::Whole,
-                    Integrity::Intact => Coverage::AddedTo,
-                    _ => Coverage::Unknown,
-                },
-                certificate: cms.certificate,
-                carried: cms.carried,
-                claimed: cms.claimed.or(s.claimed),
-                stamps,
-                bad_stamp,
-            }
-        })
-        .collect()
-}
-
-/// The timestamps that match what they are of, and whether some don't.
-fn stamps(tokens: &[(Vec<u8>, Vec<u8>)]) -> (Vec<Timestamp>, bool) {
-    let read: Vec<Timestamp> = tokens
-        .iter()
-        .filter_map(|(token, over)| document::timestamp(token, over))
-        .collect();
-    let bad = read.len() < tokens.len();
-    (read, bad)
-}
-
-impl Found {
-    fn unchecked(why: Unchecked) -> Self {
-        Self {
-            integrity: Integrity::Unchecked(why),
-            coverage: Coverage::Unknown,
-            certificate: None,
-            carried: Vec::new(),
-            claimed: None,
-            stamps: Vec::new(),
-            bad_stamp: false,
-        }
-    }
-}
-
 /// Who is asked about certificates, and what is known without asking.
 struct Sources<'a> {
     lists: &'a Lists,
@@ -386,19 +255,27 @@ struct Sources<'a> {
     added: Option<crate::manage::smime::CrlCheck>,
     fetcher: Option<&'a dyn RevocationFetcher>,
     now: i64,
+    /// How many bytes of the lists and answers in the file are still read
+    /// (`Proof::said`).
+    work: Cell<usize>,
 }
 
-/// The report on `file`, `None` where it isn't signed.
-fn examine(file: &[u8], sources: &Sources<'_>) -> Option<Report> {
-    let found = read(file);
-    (!found.is_empty()).then(|| Report::of(Arc::new(found), sources))
+/// `Sources::work` for one document.
+const MAX_EVIDENCE: usize = 512 << 20;
+
+/// The report on the attachment at `at`, `None` where it isn't signed.
+#[cfg(test)]
+fn examine(files: &[read::Attached<'_>], at: usize, sources: &Sources<'_>) -> Option<Report> {
+    let read = read::read(files, at);
+    (!read.found.is_empty()).then(|| Report::of(Arc::new(read.found), read.holds, sources))
 }
 
 impl Report {
-    fn of(found: Arc<Vec<Found>>, sources: &Sources<'_>) -> Self {
+    fn of(found: Arc<Vec<Found>>, holds: Option<String>, sources: &Sources<'_>) -> Self {
         Self {
             signatures: found.iter().map(|f| assess(f, sources)).collect(),
             found,
+            holds,
             asked: sources.fetcher.is_some(),
         }
     }
@@ -418,21 +295,24 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         voucher: Voucher::Nobody,
         revocation: Revocation::NotAsked,
         qualified: Qualified::NotAsked,
+        of: found.of.clone(),
+        leaves: found.leaves.clone(),
     };
     let (Integrity::Intact, Some(certificate)) = (found.integrity, &found.certificate) else {
         return out;
     };
-    let carried = &found.carried;
+    let mut proof = Proof::new(&found.evidence, sources);
+    let pool = found.evidence.pool();
+    let carried = &pool;
     let subject = certificate.subject_name();
     out.organization = first(subject, openssl::nid::Nid::ORGANIZATIONNAME);
     out.signer = named(subject);
     out.issuer = named(certificate.issuer_name());
     out.claimed = found.claimed;
-    out.bad_stamp = found.bad_stamp;
-    out.stamp = found
-        .stamps
-        .iter()
-        .map(|s| stamp(s, sources))
+    out.bad_stamp = found.evidence.stamps.iter().any(|s| s.read.is_none());
+    out.stamp = proof
+        .stamps()
+        .into_iter()
         // The earliest that is proven, else the earliest.
         .min_by_key(|s| (!s.proven, s.at));
 
@@ -472,7 +352,7 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
         Voucher::Device => chain,
         _ => listed,
     };
-    out.revocation = revoked(vouched.as_deref().unwrap_or_default(), sources);
+    out.revocation = proof.revocation(vouched.as_deref().unwrap_or_default(), at);
     let ended = document::unix(certificate.not_after()).unwrap_or(0);
     out.fault = if !document::signs_documents(certificate) {
         Some(Fault::NotForSigning)
@@ -503,36 +383,6 @@ fn assess(found: &Found, sources: &Sources<'_>) -> DocumentSignature {
     out
 }
 
-/// What a timestamp comes to: proven where its authority is vouched for, by
-/// this device or its country's list, and wasn't revoked.
-fn stamp(found: &Timestamp, sources: &Sources<'_>) -> Stamp {
-    let (certificate, carried) = (&found.certificate, &found.carried);
-    let chain = document::trusted_chain(certificate, carried, found.at);
-    let list = trusted_list::country_of_subject(certificate).and_then(|c| {
-        sources
-            .lists
-            .country(&c, sources.lists_fetcher, sources.now)
-            .ok()
-    });
-    let listed = list
-        .as_ref()
-        .and_then(|l| l.timestamps(certificate, carried, found.at));
-    let by = listed
-        .as_ref()
-        .map_or_else(|| named(certificate.subject_name()), |(n, _)| n.clone());
-    let proven = match listed.map(|(_, chain)| chain).or(chain) {
-        Some(chain) if document::weak(certificate, &chain) => false,
-        // The list's word on this very certificate is all there is to ask.
-        Some(chain) => chain.len() == 1 || revoked(&chain, sources).settled(),
-        None => false,
-    };
-    Stamp {
-        at: found.at,
-        by,
-        proven,
-    }
-}
-
 /// A name's part of this kind, made safe to show.
 fn first(name: &openssl::x509::X509NameRef, nid: openssl::nid::Nid) -> String {
     let text = name
@@ -553,44 +403,6 @@ fn named(name: &openssl::x509::X509NameRef) -> String {
         .unwrap_or_default()
 }
 
-/// Whether the certificate `chain` begins with, or an authority above it,
-/// was revoked: `chain` is the one that was verified, and ends with the
-/// authority trusted, which isn't asked about. Good only where the issuer of
-/// each one before it says so. Without a chain nobody is asked: whatever an
-/// authority nobody vouches for says of its certificates is worth nothing.
-fn revoked(chain: &[X509], sources: &Sources<'_>) -> Revocation {
-    let unknown = |why: String| match sources.fetcher {
-        Some(_) => Revocation::Unknown(why),
-        None => Revocation::NotAsked,
-    };
-    let Some(certificate) = chain.first() else {
-        return unknown(String::new());
-    };
-    if sources
-        .added
-        .as_ref()
-        .is_some_and(|crls| document::revoked_by(certificate, chain, crls))
-    {
-        return Revocation::Revoked;
-    }
-    if chain.len() < 2 || chain.len() > MAX_CHAIN {
-        return unknown(String::new());
-    }
-    let mut out = Revocation::Good;
-    for pair in chain.windows(2) {
-        let [subject, issuer] = pair else { break };
-        let status =
-            revocation::status(subject, issuer, &sources.crls, sources.fetcher, sources.now);
-        out = out.and(match status {
-            Status::Revoked => return Revocation::Revoked,
-            Status::Good => Revocation::Good,
-            Status::NotPublished => Revocation::NotPublished,
-            Status::Unknown(why) => unknown(why),
-        });
-    }
-    out
-}
-
 #[cfg(any(
     test,
     all(debug_assertions, any(target_os = "macos", target_os = "linux"))
@@ -600,7 +412,10 @@ impl Report {
     pub fn staged(asked: bool) -> Self {
         let ana = DocumentSignature {
             integrity: Integrity::Intact,
-            coverage: Coverage::AddedTo,
+            coverage: Coverage::AddedTo(Later {
+                signatures: true,
+                ..Later::default()
+            }),
             signer: "Ana Kask".into(),
             organization: "Example OÜ".into(),
             issuer: "Example Qualified CA".into(),
@@ -611,6 +426,8 @@ impl Report {
             voucher: Voucher::Nobody,
             revocation: Revocation::NotAsked,
             qualified: Qualified::NotAsked,
+            of: Vec::new(),
+            leaves: Vec::new(),
         };
         let listed = DocumentSignature {
             voucher: Voucher::List {
@@ -636,6 +453,7 @@ impl Report {
         Self {
             found: Arc::default(),
             signatures: vec![if asked { listed } else { ana }, seal],
+            holds: None,
             asked,
         }
     }

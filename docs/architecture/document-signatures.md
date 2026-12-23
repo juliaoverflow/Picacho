@@ -1,7 +1,7 @@
 # Signatures on attached documents
 
-Signatures on PDFs (PAdES, ETSI EN 319 142-1) and XML files (XAdES, ETSI EN 319 132-1, and plain XMLDSig) attached to mail, and whether they are qualified under eIDAS.
-The code is `manage/esign.rs` and `manage/esign/`, the CMS part `manage/smime/document.rs`, and the view `display/esign.rs`.
+Signatures on files attached to mail, and whether they are qualified under eIDAS: PDFs (PAdES, ETSI EN 319 142-1), XML files (XAdES, ETSI EN 319 132-1, and plain XMLDSig), CMS files (CAdES, ETSI EN 319 122-1) and containers (ASiC, ETSI EN 319 162-1).
+The code is `manage/esign.rs` and `manage/esign/`, the CMS part `manage/smime/document.rs`, `cades.rs` and `evidence.rs`, and the view `display/esign.rs`.
 
 ## What is said, and on what
 
@@ -13,13 +13,16 @@ Nothing is said of the signer, certificate or time of a signature that doesn't m
 | `Integrity::Intact` | The digests match and the signature over them verifies with the key of the certificate it carries, which its signed properties name where they name one. |
 | `Integrity::Altered` | A digest or the signature doesn't match. |
 | `Integrity::Unchecked` | It wasn't checked: SHA-1 or MD5, an algorithm, transform or SubFilter not read here, a damaged or missing part, or files outside this one. |
-| `Coverage` | The bytes (PDF) or elements (XML) the matching digests were taken of. |
+| `Coverage` | The bytes (PDF), elements (XML) or files (containers, detached signatures) the matching digests were taken of. |
+| `of`, `leaves` | The files a signature in a container, or beside the file it is of, covers and doesn't. |
 | `Voucher::Device` | OpenSSL builds a chain to the authorities S/MIME trusts (`smime::trusted_builder`), at the time the certificate is judged at. |
 | `Voucher::List` | A `CA/QC` service on its issuer's country's trusted list issued it, and the list says it is qualified. |
 | `Fault` | The certificate's own dates, key usage, purposes (`document::signs_documents`: a website's certificate signs no documents) and key length. |
 | `Revocation::Good` | An OCSP answer or a current CRL from the issuer of each certificate in the chain that was verified, up to the root or listed service it ends at, asked now or kept and still current. |
-| `Stamp::proven` | An RFC 3161 timestamp of this signature matches, and its authority's certificate is on its country's list as a granted `TSA/QTST` service, or was issued under one or under an authority the device trusts and is known not to be revoked. |
-| `Qualified::Signature`, `Seal` | The list says the certificate is qualified for it and its key is in a qualified device (ETSI TS 119 615 §4.4, §4.5), the certificate has no fault, and revocation is `Good` or `NotPublished` (RFC 9608). |
+| `Revocation::GoodThen` | The same, from what the file carries or from after the fact, for the time the signature is shown to be from. |
+| `Revocation::RevokedLater` | Revoked, but after the signature is shown to have been there. |
+| `Stamp::proven` | An RFC 3161 timestamp of this signature matches, and its authority is on its country's list as a granted `TSA/QTST` service, or was issued under one or under an authority the device trusts, its certificate valid and not revoked at a time the timestamp itself is shown to be from. |
+| `Qualified::Signature`, `Seal` | The list says the certificate is qualified for it and its key is in a qualified device (ETSI TS 119 615 §4.4, §4.5), the certificate has no fault, and it wasn't revoked when it signed (`Revocation::settled`; `NotPublished` counts, RFC 9608). |
 | `Qualified::Former` | The same by Directive 1999/93/EC, for what is shown to be from before eIDAS applied. |
 | `Qualified::Unknown` | Any of those isn't known, with which. |
 
@@ -28,13 +31,51 @@ A certificate that has ended is `Good` only where the CRL says it still names th
 Without a verified chain nobody is asked, as what an authority nobody vouches for says is worth nothing.
 The time the signer's computer gave is shown as that, and nothing is judged by it.
 
+## Long-term validation
+
+`esign/proof.rs` is ETSI EN 319 102-1 §5.5 and §5.6: whether a certificate was good when it was used, though it has ended or been revoked since.
+`smime::evidence::Evidence` is what a signature carries: timestamps, certificates, CRLs and OCSP answers, each with a bit for every timestamp that is over it (`Stamps`).
+
+- Timestamps are judged the ones over others first (§5.6.3.4 step 5).
+  One that is proven gives everything it is over a proof of existence at its time; what no proven timestamp is over is only shown to be from now.
+- A list or answer counts only once its signature by the certificate's issuer, or a responder it delegated to, is checked, for a time while that signer's certificate was valid, and where it is shown to be from before that certificate ended (§5.6.2.4 step 1).
+  One signed with SHA-1 or MD5 doesn't count.
+- `Proof::slid` is the validation time sliding process (§5.6.2.2), over the verified chain from the top: control time goes back to when a certificate was revoked, or to when the newest list was issued where that is no longer fresh.
+- `Proof::stood` is §5.5.4 steps 4 and 6: without archive timestamps, what the file carries was fresh when the signature was timestamped, and the authorities haven't ended.
+
+Freshness is a CRL's nextUpdate, and an OCSP answer's or seven days.
+The evidence comes from:
+
+- PDFs: the DSS, its VRI dictionaries, and Adobe's revocationInfoArchival attribute.
+  A document timestamp is over an object where the object ends inside its ByteRange; the DSS is read as each document timestamp found it, too.
+- XAdES (`esign/xades.rs`): CertificateValues, RevocationValues, TimeStampValidationData and AnyValidationData; SignatureTimeStamp and ArchiveTimeStamp (the 1.4.1 namespace's), with or without Include.
+- CAdES (`smime/cades.rs`): the SignedData's certificates and crls, certificate-values and revocation-values, and archive-time-stamp-v3 with either ats-hash-index.
+- ASiC: an ASiCArchiveManifest's timestamp is over every file whose digest in it matches.
+
+The archive timestamps of XAdES 1.3.2 and CAdES' older ones are said to be timestamps that couldn't be checked.
+An OCSP responder's own certificate isn't asked about (RFC 6960 §4.2.2.2.1 leaves that to policy), and algorithms are judged by today's standards alone, so one that was still fine then doesn't count.
+
 ## PDF
 
 `esign/pdf.rs` reads the file as bytes: each `/ByteRange` key's dictionary is parsed from the object around it, whatever the cross-reference table says.
 The range must start at 0 and leave out its own dictionary's `Contents` and nothing else, so a signature wrapped around other content isn't checked at all.
-What follows the range was added later (`Coverage::AddedTo`); what it is isn't looked into, so a later signature or validation data (DSS) says so too.
+What follows the range was added later (`Coverage::AddedTo`).
 `smime::document::check` checks the CMS: one signer, detached, content type `id-data`, SHA-2 or SHA-3, and the certificate its ESS attribute names.
 Document timestamps (`ETSI.RFC3161`) count for the signatures before them.
+
+`esign/pdf_changes.rs` says what was added (`Later`).
+Each revision is compared with the one before it as `esign/pdf_file.rs` reads both, strictly by their cross-reference sections: every byte after the signature must belong to an object or section listed there, and every new or different object must be explained.
+What can be explained:
+
+- a new signature field, or an empty one signed, whose signature was found in the file and matches; a document timestamp;
+- a DSS and the streams it leads to (always allowed: EN 319 142-1 §5.4.2.3);
+- the value and look of a form field, not its place or kind;
+- markup annotations (comments) without actions;
+- the Info dictionary, XMP metadata, `Extensions`, and default resources that keep the fonts there were.
+
+An object left over is a change to the pages where the pages as signed lead to it, else `other`; new objects nothing leads to are passed over.
+Files that can't be read this way, an encrypted one's object streams among them, and a section old readers would read differently (a new XRefStm), are `other` too.
+`Later::forbidden` is DocMDP's P, FieldMDP's fields and the signature field's own Lock, of this signature.
 
 ## XML
 
@@ -48,6 +89,20 @@ So do a processing instruction outside a signed root (a stylesheet), elements be
 Comments aren't content: a signature with no comments in its canonicalization doesn't cover them, and is still `Whole`.
 XAdES properties count only where a digest covers them, and a second set beside the signed one makes the signature `Damaged`.
 Work is bounded for each file (`MAX_WORK`: bytes gone over, bytes written, namespaces looked through), and before the parser runs for each element's attributes, as nothing here needs a signature that matches.
+
+`Reference`s to other files are followed only where there are some: in a container, or among the message's attachments (`xmldsig::Files`).
+A signed manifest's references must all match too.
+
+## Containers and CMS files
+
+`esign/read.rs` takes each attachment by its kind.
+`esign/asic.rs` opens a container of at most 1,000 files, 100 MB each and 160 MB together, and none whose central directory and local headers disagree, or name a file twice.
+Files are found by the name the zip has; what isn't in META-INF and isn't covered is in `leaves`.
+ASiC-S and ASiC-E are read with XAdES and with CAdES; a container with nothing but a timestamp or an evidence record has no signer, and shows nothing.
+
+A CMS file with its content inside (`.p7m`) is unwrapped up to four times, DER or base64, and `Backend::signed_content` writes the content out to be opened as an attachment is.
+A detached `.p7s` or XAdES file is of the attachment it is named after, or whichever it matches; none is guessed where none does.
+`smime.p7s` and `smime.p7m` are S/MIME's own and left to it.
 
 ## Trusted lists
 
@@ -66,15 +121,16 @@ The United Kingdom's list is the last one the EU published, which the LOTL still
 
 ## Network
 
-Reading mail checks with what is on the device (`Backend::signed_documents`), and only attachments already downloaded, of mail that isn't encrypted (decrypting it again could ask for a security key).
+Reading mail checks with what is on the device (`Backend::signed_documents`), and only attachments already downloaded.
+Encrypted mail's aren't looked at: decrypting it again could ask for a security key.
 **Check Online** (`Backend::check_signed_document`) asks OCSP responders and CRL distribution points, then downloads the LOTL and the lists of the signer's issuer's and the timestamping authority's countries, unless kept ones are under a day old.
 A certificate's first three addresses of each kind are asked, no address twice, and none after a minute (`esign/online.rs`).
 Requests go the account's way (`sync::proxy::scope`) through `smime::revocation::HttpFetcher`, which refuses local addresses.
 
 ## Not read
 
-- Detached XAdES, ASiC containers and CAdES files (`.p7m`).
-- Revocation data and certificates kept in a PDF's DSS or XAdES' unsigned properties (the LT and LTA levels): an ended certificate is `Unknown` even where they would show it was good.
-- What a PDF's later revisions changed, and its DocMDP permissions.
-- XPath and XSLT transforms, manifests, `Reference`s without a URI, and `#xpointer(…)`.
+- Evidence records (RFC 4998, RFC 6283), XAdES' distributed properties outside the signature, and signed files' own signatures inside a container.
+- Containers with another name than ASiC's (`.zip`, signed OpenDocument files).
+- What stands behind a certificate issued by several authorities: the one chain OpenSSL verified is asked about.
+- XPath and XSLT transforms, manifests nobody signed, and `#xpointer(…)`.
 - The trusted lists of countries outside the EU and EEA.

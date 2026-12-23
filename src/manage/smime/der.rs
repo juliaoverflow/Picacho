@@ -322,6 +322,21 @@ impl<'a> SignedData<'a> {
         }
         Ok(out)
     }
+    /// Every CertificateChoices (RFC 5652 §10.2.2) and RevocationInfoChoice
+    /// (§10.2.1) it carries, whatever its kind.
+    pub fn choices(&self) -> Result<(Vec<Tlv<'a>>, Vec<Tlv<'a>>), Error> {
+        let each = |set: Option<Tlv<'a>>| {
+            let mut out = Vec::new();
+            if let Some(set) = set {
+                let mut choices = set.children()?;
+                while !choices.is_empty() {
+                    out.push(choices.read()?);
+                }
+            }
+            Ok(out)
+        };
+        Ok((each(self.certificates)?, each(self.crls)?))
+    }
     /// This SignedData with `crls` (each a CertificateList's DER) as the
     /// ones it carries: they are outside what is signed. For tests.
     #[cfg(test)]
@@ -346,6 +361,12 @@ impl<'a> SignedData<'a> {
     pub fn content_type(&self) -> Result<&'a [u8], Error> {
         let mut encap = self.encap_content_info.children()?;
         Ok(encap.read_tag(OID)?.value)
+    }
+    /// eContentType's whole encoding, as it is part of what CAdES' archive
+    /// timestamps are of.
+    pub fn content_type_raw(&self) -> Result<&'a [u8], Error> {
+        let mut encap = self.encap_content_info.children()?;
+        Ok(encap.read_tag(OID)?.raw)
     }
     /// The encapsulated content (RFC 5652 §5.2 eContent), where it isn't
     /// detached.

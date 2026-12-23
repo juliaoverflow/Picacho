@@ -28,8 +28,11 @@ fn says(s: &DocumentSignature, id: &str) -> bool {
 fn the_headline_claims_only_what_was_checked() {
     assert_eq!(headline(&good()).0, Tone::Good);
     assert_eq!(headline(&good()).1, "Signed by Ana Kask");
-    let doubts: [fn(&mut DocumentSignature); 6] = [
-        |s| s.coverage = Coverage::AddedTo,
+    let doubts: [fn(&mut DocumentSignature); 9] = [
+        |s| s.coverage = Coverage::AddedTo(Later::default()),
+        |s| s.coverage = later(|l| l.filled = true),
+        |s| s.coverage = later(|l| l.pages = true),
+        |s| s.revocation = Revocation::RevokedLater(0),
         |s| s.coverage = Coverage::Part,
         |s| s.revocation = Revocation::NotAsked,
         |s| s.revocation = Revocation::NotPublished,
@@ -55,7 +58,83 @@ fn the_headline_claims_only_what_was_checked() {
     // The file being only partly signed shows closed too.
     let mut s = good();
     s.coverage = Coverage::Part;
-    assert!(shortfall(&s).is_some());
+    assert!(!shortfall(&s).is_empty());
+}
+
+/// A coverage with this added since.
+fn later(set: fn(&mut Later)) -> Coverage {
+    let mut later = Later::default();
+    set(&mut later);
+    Coverage::AddedTo(later)
+}
+
+/// What came after a signature: what leaves the document as signed is only
+/// told in the details, the rest shows closed too.
+#[test]
+fn what_came_after_is_told_by_what_it_does() {
+    let mut s = good();
+    for set in [
+        (|l| l.signatures = true) as fn(&mut Later),
+        |l| l.validation = true,
+        |l| l.properties = true,
+    ] {
+        s.coverage = later(set);
+        assert_eq!(headline(&s).0, Tone::Good);
+        assert!(shortfall(&s).is_empty());
+        assert!(lines(&s).len() > lines(&good()).len() - 1);
+    }
+    s.coverage = later(|l| l.validation = true);
+    assert!(says(
+        &s,
+        "A timestamp or data for checking it was added after this signature."
+    ));
+    for (set, tone) in [
+        ((|l| l.filled = true) as fn(&mut Later), Tone::Plain),
+        (|l| l.comments = true, Tone::Plain),
+        (|l| l.pages = true, Tone::Doubt),
+        (|l| l.other = true, Tone::Doubt),
+    ] {
+        s.coverage = later(set);
+        assert_eq!((headline(&s).0, shortfall(&s).len()), (tone, 1));
+    }
+    s.coverage = later(|l| {
+        l.filled = true;
+        l.forbidden = true;
+    });
+    assert_eq!(headline(&s).0, Tone::Doubt);
+    assert_eq!(
+        shortfall(&s),
+        [
+            "Form fields were filled in after this signature.",
+            "The signer had said not to allow such changes."
+        ]
+    );
+}
+
+/// The files a signature is of, where they aren't the attachment itself.
+#[test]
+fn files_signed_and_not_are_named() {
+    let mut s = good();
+    s.of = vec!["Contract.txt".into(), "Annex.txt".into()];
+    assert!(says(&s, "It covers Contract.txt, Annex.txt."));
+    assert!(!says(&s, "It covers the whole file."));
+    s.leaves = vec!["Note.txt".into()];
+    s.coverage = Coverage::Part;
+    assert_eq!(shortfall(&s), ["It doesn't cover Note.txt."]);
+    assert_ne!(headline(&s).0, Tone::Good);
+    s.integrity = Integrity::Altered;
+    assert!(says(
+        &s,
+        "The signature doesn't match Contract.txt, Annex.txt."
+    ));
+}
+
+#[test]
+fn a_countrys_list_is_named_by_the_country() {
+    assert!(says(
+        &good(),
+        "Certificate from Example Trust Services, on the EU trusted list (Estonia)."
+    ));
 }
 
 #[test]
@@ -137,4 +216,72 @@ fn a_signed_attachment_says_who_signed_it(cx: &mut TestAppContext) {
     frame(cx);
     let open = cx.debug_bounds(selector).unwrap();
     assert!(open.size.height > closed.size.height);
+}
+
+/// A `.p7m` offers the file in it, and a signature on its own names the
+/// attachment it is of.
+#[gpui::test]
+fn a_signed_file_can_be_opened_from_its_signature(cx: &mut TestAppContext) {
+    let (view, cx, _) = seeded_with(
+        cx,
+        &[
+            (
+                "Contract.txt.p7m",
+                "application/pkcs7-mime",
+                fixture("later/Contract.txt.p7m"),
+            ),
+            (
+                "Contract 1.txt",
+                "text/plain",
+                fixture("later/Contract 1.txt"),
+            ),
+            (
+                "Contract 1.txt.p7s",
+                "application/pkcs7-signature",
+                fixture("later/Contract 1.txt.p7s"),
+            ),
+        ],
+    );
+    frame(cx);
+    cx.run_until_parked();
+    frame(cx);
+    let place = |view: &Entity<MailApp>, cx: &mut VisualTestContext, name: &str| {
+        view.read_with(cx, |this, _| {
+            let m = this.selected_ref().unwrap();
+            m.attachments().iter().position(|a| a.name == name).unwrap()
+        })
+    };
+    let holder = place(&view, cx, "Contract.txt.p7m");
+    let signature = place(&view, cx, "Contract 1.txt.p7s");
+    let (holds, of) = view.read_with(cx, |this, _| {
+        let m = this.selected_ref().unwrap();
+        let holds = |i| this.report_on(m, i).unwrap().1.holds.clone();
+        let of = this.report_on(m, signature).unwrap().1.signatures[0]
+            .of
+            .clone();
+        ((holds(holder), holds(signature)), of)
+    });
+    assert_eq!(holds, (Some("Contract.txt".to_owned()), None));
+    assert_eq!(of, ["Contract 1.txt"]);
+    let (account, m, part) = view.read_with(cx, |this, _| {
+        let m = this.selected_ref().unwrap().clone();
+        let part = m.attachments()[holder].part;
+        (this.account_of(&m).unwrap(), m, part)
+    });
+    let backend = view.read_with(cx, |this, _| this.backend.clone());
+    let path = backend.signed_content(&account, &m, part).unwrap();
+    assert_eq!(path.file_name().unwrap(), "Contract.txt");
+    assert_eq!(
+        std::fs::read(path).unwrap(),
+        fixture("later/Contract 1.txt")
+    );
+}
+
+/// A container of a thousand files names a few.
+#[test]
+fn only_a_few_files_are_named() {
+    let files: Vec<String> = (0..1000).map(|i| format!("{i}.txt")).collect();
+    assert_eq!(names(&files[..2]), "0.txt, 1.txt");
+    let many = names(&files);
+    assert!(many.ends_with("9.txt, …"), "{many}");
 }

@@ -2305,7 +2305,7 @@ The code is described in `docs/architecture/smime-algorithms.md`.
 
 ## Signed documents and the EU's trusted lists
 
-What **Check Online** asks for a signed PDF or XML attachment (`manage/esign.rs`; the code is described in `docs/architecture/document-signatures.md`).
+What **Check Online** asks for a signed attachment (`manage/esign.rs`; the code is described in `docs/architecture/document-signatures.md`).
 Nothing here runs while mail is read or synchronized.
 
 - Revocation: OCSP (RFC 6960), then the certificate's CRL distribution points (RFC 5280 §4.2.1.13), as for S/MIME signers, for the signer, a timestamping authority and the authorities above them.

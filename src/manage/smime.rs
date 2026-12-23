@@ -11,6 +11,8 @@
 use crate::manage::store;
 /// RFC 8550 §3 and RFC 9598: a certificate's addresses, and comparing them.
 mod address;
+/// What CAdES signatures and timestamp tokens carry to be checked with.
+mod cades;
 mod capabilities;
 mod constraints;
 mod der;
@@ -18,7 +20,7 @@ mod der;
 pub(crate) mod document;
 mod ess;
 /// What revocation lists and OCSP answers say, and when they said it.
-mod evidence;
+pub(crate) mod evidence;
 /// Which algorithm a key is for, and what it can do.
 mod keys;
 mod learning;

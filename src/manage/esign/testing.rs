@@ -2,13 +2,15 @@
 //! test's own authorities.
 use super::c14n::{self, Method};
 use super::lists::Lists;
+use super::read::Attached;
 use super::trusted_list::{Journal, LOTL_URL, Signers};
 use super::xml::{ATTACHMENT, DSIG, parse};
-use super::{Report, Sources, examine};
+use super::{DocumentSignature, MAX_EVIDENCE, Report, Sources, examine};
 use crate::manage::smime::revocation::{CrlCache, FakeFetcher};
 use crate::manage::smime::testing::{Kind, Party, sha256};
 use base64::Engine as _;
 use openssl::x509::X509;
+use std::cell::Cell;
 
 pub(super) fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -171,39 +173,51 @@ pub(super) fn service(kind: &str, c: &X509) -> String {
     )
 }
 
+fn wrap(operator: &Party, body: String) -> Vec<u8> {
+    signed(
+        &format!(
+            "<TrustServiceStatusList xmlns=\"http://uri.etsi.org/02231/v2#\">{body}{{}}</TrustServiceStatusList>"
+        ),
+        None,
+        operator,
+        &[&operator.certificate],
+    )
+    .into_bytes()
+}
+
+/// The EU's list, by `operator`, with `estonia` for who signs Estonia's.
+fn lotl(operator: &Party, estonia: &Party) -> Vec<u8> {
+    let pointer = |territory: &str, url: &str, by: &Party| {
+        format!(
+            "<OtherTSLPointer><ServiceDigitalIdentities>{}</ServiceDigitalIdentities><TSLLocation>{url}</TSLLocation><AdditionalInformation><OtherInformation><SchemeTerritory>{territory}</SchemeTerritory></OtherInformation><OtherInformation><MimeType>application/vnd.etsi.tsl+xml</MimeType></OtherInformation></AdditionalInformation></OtherTSLPointer>",
+            identity(&by.certificate)
+        )
+    };
+    let journal = "<SchemeInformationURI><URI xml:lang=\"en\">https://eur-lex.europa.eu/eli/C/2026/1944/oj</URI></SchemeInformationURI>";
+    wrap(
+        operator,
+        format!(
+            "{}<PointersToOtherTSL>{}{}</PointersToOtherTSL></SchemeInformation>",
+            scheme("EUlistofthelists", "EU", journal),
+            pointer("EU", LOTL_URL, operator),
+            pointer("EE", LIST, estonia)
+        ),
+    )
+}
+
 impl World {
     /// One whose list has these services; `answers` are what is online.
     pub fn new(services: &[String], answers: &[(&str, Vec<u8>)]) -> Self {
         let operator = Party::new("Lists", None, &Kind::default());
-        let wrap = |body: String| {
-            signed(
-                &format!(
-                    "<TrustServiceStatusList xmlns=\"http://uri.etsi.org/02231/v2#\">{body}{{}}</TrustServiceStatusList>"
-                ),
-                None,
-                &operator,
-                &[&operator.certificate],
-            )
-            .into_bytes()
-        };
-        let pointer = |territory: &str, url: &str| {
+        let lotl = lotl(&operator, &operator);
+        let list = wrap(
+            &operator,
             format!(
-                "<OtherTSLPointer><ServiceDigitalIdentities>{}</ServiceDigitalIdentities><TSLLocation>{url}</TSLLocation><AdditionalInformation><OtherInformation><SchemeTerritory>{territory}</SchemeTerritory></OtherInformation><OtherInformation><MimeType>application/vnd.etsi.tsl+xml</MimeType></OtherInformation></AdditionalInformation></OtherTSLPointer>",
-                identity(&operator.certificate)
-            )
-        };
-        let journal = "<SchemeInformationURI><URI xml:lang=\"en\">https://eur-lex.europa.eu/eli/C/2026/1944/oj</URI></SchemeInformationURI>";
-        let lotl = wrap(format!(
-            "{}<PointersToOtherTSL>{}{}</PointersToOtherTSL></SchemeInformation>",
-            scheme("EUlistofthelists", "EU", journal),
-            pointer("EU", LOTL_URL),
-            pointer("EE", LIST)
-        ));
-        let list = wrap(format!(
-            "{}</SchemeInformation><TrustServiceProviderList><TrustServiceProvider><TSPInformation><TSPName><Name xml:lang=\"en\">Picacho Tests</Name></TSPName></TSPInformation><TSPServices>{}</TSPServices></TrustServiceProvider></TrustServiceProviderList>",
-            scheme("EUgeneric", "EE", ""),
-            services.concat()
-        ));
+                "{}</SchemeInformation><TrustServiceProviderList><TrustServiceProvider><TSPInformation><TSPName><Name xml:lang=\"en\">Picacho Tests</Name></TSPName></TSPInformation><TSPServices>{}</TSPServices></TrustServiceProvider></TrustServiceProviderList>",
+                scheme("EUgeneric", "EE", ""),
+                services.concat()
+            ),
+        );
         let mut all = answers.to_vec();
         all.extend([(LOTL_URL, lotl), (LIST, list)]);
         Self {
@@ -213,7 +227,13 @@ impl World {
         }
     }
 
-    fn lists(&self) -> Lists {
+    /// The EU's list kept here now names `other` for Estonia's.
+    pub fn renames(&self, other: &Party) {
+        let kept = self.folder.join("lists").join("eu-lotl.xml");
+        std::fs::write(kept, lotl(&self.operator, other)).unwrap();
+    }
+
+    pub fn lists(&self) -> Lists {
         Lists::with(
             self.folder.join("lists"),
             Journal::with(Signers::of([&self.operator.certificate])),
@@ -229,8 +249,27 @@ impl World {
 
     /// What Check Online says of `file` at `now`.
     pub fn ask(&self, file: &str, now: i64) -> Report {
+        self.ask_of("a.xml", file.as_bytes(), now)
+    }
+
+    /// The same of a file of any kind.
+    pub fn ask_of(&self, name: &str, file: &[u8], now: i64) -> Report {
+        let files = [Attached::new(name, "", || Some(file.to_vec()))];
+        self.sources(now, |sources| examine(&files, 0, sources).unwrap())
+    }
+
+    /// The first signature of each of several attachments together.
+    pub fn each(&self, files: &[Attached<'_>], now: i64) -> Vec<Option<DocumentSignature>> {
+        self.sources(now, |sources| {
+            (0..files.len())
+                .map(|i| Some(examine(files, i, sources)?.signatures.remove(0)))
+                .collect()
+        })
+    }
+
+    fn sources<T>(&self, now: i64, then: impl FnOnce(&Sources<'_>) -> T) -> T {
         let lists = self.lists();
-        let sources = Sources {
+        then(&Sources {
             lists: &lists,
             lists_fetcher: Some(&self.answers),
             crls: CrlCache {
@@ -239,7 +278,7 @@ impl World {
             added: None,
             fetcher: Some(&self.answers),
             now,
-        };
-        examine(file.as_bytes(), &sources).unwrap()
+            work: Cell::new(MAX_EVIDENCE),
+        })
     }
 }

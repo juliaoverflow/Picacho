@@ -244,7 +244,11 @@ fn canonicalizing_a_made_up_signature_is_bounded() {
     };
     let of = |text: &str| {
         let doc = xml::parse(text, xml::ATTACHMENT)?;
-        Some(xmldsig::signatures(&doc).remove(0).integrity)
+        Some(
+            xmldsig::signatures(&doc, &xmldsig::NoFiles)
+                .remove(0)
+                .integrity,
+        )
     };
     let unsupported = Some(Integrity::Unchecked(Unchecked::Unsupported));
     assert_eq!(of(&file), Some(Integrity::Intact));
@@ -279,7 +283,7 @@ fn what_references_write_out_is_paid_for_once() {
     let mut work = budget;
     let doc = xml::parse(&file, xml::ATTACHMENT).unwrap();
     assert_eq!(
-        xmldsig::signatures_within(&doc, &mut work)[0].integrity,
+        xmldsig::signatures_within(&doc, &xmldsig::NoFiles, &mut work)[0].integrity,
         Integrity::Intact
     );
     // 100 elements of 100 KB each, once.
@@ -288,7 +292,7 @@ fn what_references_write_out_is_paid_for_once() {
     // Twice the budget's worth isn't done.
     let mut work = one / 2;
     assert_eq!(
-        xmldsig::signatures_within(&doc, &mut work)[0].integrity,
+        xmldsig::signatures_within(&doc, &xmldsig::NoFiles, &mut work)[0].integrity,
         Integrity::Unchecked(Unchecked::Unsupported)
     );
 }
@@ -304,7 +308,9 @@ fn the_certificate_signed_is_the_one_judged() {
     .unwrap();
     let of = |text: &str| {
         let doc = xml::parse(text, xml::ATTACHMENT).unwrap();
-        xmldsig::signatures(&doc).remove(0).integrity
+        xmldsig::signatures(&doc, &xmldsig::NoFiles)
+            .remove(0)
+            .integrity
     };
     assert_eq!(of(&file), Integrity::Intact);
     let second = "<ds:Object><xades:QualifyingProperties xmlns:xades=\"http://uri.etsi.org/01903/v1.3.2#\"/></ds:Object></ds:Signature>";
@@ -324,7 +330,7 @@ fn unsigned_content_beside_what_is_signed_shows() {
     };
     let of = |text: &str| {
         let doc = xml::parse(text, xml::ATTACHMENT).unwrap();
-        let s = xmldsig::signatures(&doc).remove(0);
+        let s = xmldsig::signatures(&doc, &xmldsig::NoFiles).remove(0);
         (s.integrity, s.coverage)
     };
     let whole = (Integrity::Intact, Coverage::Whole);
@@ -391,6 +397,7 @@ fn a_websites_certificate_doesnt_sign_documents() {
         "1.3.6.1.5.5.7.3.36",
         "1.3.6.1.4.1.311.10.3.12",
         "1.2.840.113583.1.1.5",
+        "0.4.0.2231.3.0",
         "2.5.29.37.0",
     ] {
         assert_eq!(fault(&[purpose, client]), None, "{purpose}");
@@ -486,10 +493,8 @@ fn lists_are_kept_only_for_as_long_as_they_are_who_they_should_be_by() {
     let _ = std::fs::remove_dir_all(&folder);
 
     let world = World::new(&[], &[]);
-    let list = world.list(NOW);
-    let (ours, others) = (
-        Signers::of([&world.operator.certificate]),
-        Signers::of([&first]),
-    );
-    assert!(list.signed_by(&ours) && !list.signed_by(&others));
+    world.list(NOW);
+    assert!(world.lists().country("EE", None, NOW).is_ok());
+    world.renames(&Party::new("Others", None, &Kind::default()));
+    assert!(world.lists().country("EE", None, NOW).is_err());
 }

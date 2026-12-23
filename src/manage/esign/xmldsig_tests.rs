@@ -1,6 +1,6 @@
 use super::super::xml::{ATTACHMENT, parse};
 use super::super::{Coverage, Integrity, Unchecked};
-use super::{XmlSignature, may_be_signed, signatures};
+use super::{NoFiles, XmlSignature, may_be_signed, signatures};
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -10,7 +10,7 @@ macro_rules! fixture {
 
 fn check(text: &str) -> Vec<XmlSignature> {
     assert!(may_be_signed(text));
-    signatures(&parse(text, ATTACHMENT).unwrap())
+    signatures(&parse(text, ATTACHMENT).unwrap(), &NoFiles)
 }
 
 fn one(text: &str) -> (Integrity, Coverage) {

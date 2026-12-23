@@ -79,7 +79,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
   Certificates without revocation information (noRevAvail, RFC 9608), and what makes one invalid, are `smime/no_rev_avail.rs`: every revocation check asks `skips_revocation` first.
   Name constraints over SmtpUTF8Mailbox, which OpenSSL misreads, are checked in `smime/constraints.rs` (through a libcrypto verify callback); keeping correspondents' certificates, with SMIMEEncryptionKeyPreference (RFC 8551 §2.5.3), is `smime/learning.rs`.
   What their mail or their certificate (RFC 4262) says they can decrypt, and the cipher chosen from it, is `smime/capabilities.rs`.
-- [Signatures on attached documents (PAdES, XAdES, eIDAS)](architecture/document-signatures.md): `manage/esign.rs`, `manage/esign/`, `smime/document.rs`, `display/esign.rs`
+- [Signatures on attached documents (PAdES, XAdES, CAdES, ASiC, eIDAS)](architecture/document-signatures.md): `manage/esign.rs`, `manage/esign/`, `smime/document.rs`, `smime/cades.rs`, `smime/evidence.rs`, `display/esign.rs`
 - [S/MIME with Ed25519, X25519, ML-DSA and ML-KEM](architecture/smime-algorithms.md): `smime/keys.rs`, `smime/signatures.rs`, `smime/x25519.rs`
 - Reduce motion: `display/motion.rs` reads the system's setting and feeds `App::set_reduce_motion`, which GPUI's animations follow; spinners read `STILL`. The system's contrast setting (`system_prefers_contrast`; on Linux and the BSDs the desktop portal, then KDE's `kdeglobals` in `display/desktop_contrast.rs` or GNOME's gsettings) feeds emails' `prefers-contrast`.
 - [Inbox categories (Primary, Promotions, Social…)](architecture/inbox-categories.md): `manage/categories.rs`, `display/categories.rs`, `manage/gmail.rs`

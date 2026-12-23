@@ -35,6 +35,7 @@ pub(crate) struct Kind<'a> {
 }
 
 pub(crate) const TIMESTAMPING: &str = "1.3.6.1.5.5.7.3.8";
+pub(crate) const OCSP_SIGNING: &str = "1.3.6.1.5.5.7.3.9";
 
 impl Default for Kind<'_> {
     fn default() -> Self {
@@ -210,28 +211,88 @@ impl Party {
 }
 
 impl Party {
+    /// An OCSP answer (RFC 6960) about `cert`, `issuer`'s, that was so at
+    /// `at`: good, or revoked when `revoked` says.
+    pub fn answer(&self, cert: &X509, issuer: &X509, at: i64, revoked: Option<i64>) -> Vec<u8> {
+        // As Picacho asks: SHA-1, with NULL parameters.
+        let sha1 = seq(&[&der::oid(&oid("1.3.14.3.2.26")), &[der::NULL, 0]]);
+        let hashed = |b: &[u8]| hash(MessageDigest::sha1(), b).unwrap().to_vec();
+        let encoded = cert.to_der().unwrap();
+        let (_, serial) = der::issuer_and_serial(&encoded).unwrap();
+        let by = issuer.to_der().unwrap();
+        let key = der::subject_key_bits(&by).unwrap();
+        let octets = |b: &[u8]| der::encode(der::OCTET_STRING, &[b]);
+        let id = seq(&[
+            &sha1,
+            &octets(&hashed(&issuer.subject_name().to_der().unwrap())),
+            &octets(&hashed(key)),
+            &der::encode(der::INTEGER, &[serial]),
+        ]);
+        let status = match revoked {
+            Some(when) => der::encode(der::CONTEXT_1, &[&time(when)]),
+            None => vec![0x80, 0],
+        };
+        let single = seq(&[&id, &status, &time(at)]);
+        let name = self.certificate.subject_name().to_der().unwrap();
+        let data = seq(&[
+            &der::encode(der::CONTEXT_1, &[&name]),
+            &time(at),
+            &seq(&[&single]),
+        ]);
+        let certs = der::encode(der::CONTEXT_0, &[&seq(&[&self.der()])]);
+        let basic = self.sealed(&data, &certs);
+        let kind = der::oid(&oid("1.3.6.1.5.5.7.48.1.1"));
+        let bytes = der::encode(der::CONTEXT_0, &[&seq(&[&kind, &octets(&basic)])]);
+        seq(&[&der::encode(0x0a, &[&[0]]), &bytes])
+    }
+
     /// A timestamp (RFC 3161) of `over`, made at `at`, with these
     /// certificates and lists in it.
     pub fn stamp(&self, at: i64, over: &[u8], certificates: &[&X509], lists: &[&[u8]]) -> Vec<u8> {
-        let tst = oid("1.2.840.113549.1.9.16.1.4");
-        let digest = seq(&[&der::oid(oids::SHA256)]);
         let info = seq(&[
             &der::encode(der::INTEGER, &[&[1]]),
             &der::oid(&oid("1.2.3.4")),
-            &seq(&[&digest, &der::encode(der::OCTET_STRING, &[&sha256(over)])]),
+            &seq(&[
+                &seq(&[&der::oid(oids::SHA256)]),
+                &der::encode(der::OCTET_STRING, &[&sha256(over)]),
+            ]),
             &der::encode(der::INTEGER, &[&[1]]),
             &time(at),
         ]);
+        let tst = oid("1.2.840.113549.1.9.16.1.4");
+        self.cms(&tst, &info, true, false, certificates, lists)
+    }
+
+    /// A detached CMS signature of `content`, its attributes sent and
+    /// signed in DER's order or, as some signers do, the other way round.
+    pub fn detached(&self, content: &[u8], reversed: bool) -> Vec<u8> {
+        self.cms(oids::DATA, content, false, reversed, &[], &[])
+    }
+
+    fn cms(
+        &self,
+        kind: &[u8],
+        content: &[u8],
+        inside: bool,
+        reversed: bool,
+        certificates: &[&X509],
+        lists: &[&[u8]],
+    ) -> Vec<u8> {
+        let digest = seq(&[&der::oid(oids::SHA256)]);
         let attribute =
             |kind: &[u8], value: &[u8]| seq(&[&der::oid(kind), &der::encode(der::SET, &[value])]);
-        let attributes = [
-            attribute(oids::CONTENT_TYPE, &der::oid(&tst)),
+        let mut attributes = [
+            attribute(oids::CONTENT_TYPE, &der::oid(kind)),
             attribute(
                 oids::MESSAGE_DIGEST,
-                &der::encode(der::OCTET_STRING, &[&sha256(&info)]),
+                &der::encode(der::OCTET_STRING, &[&sha256(content)]),
             ),
         ];
-        let attributes = der::set_of(&attributes);
+        attributes.sort();
+        if reversed {
+            attributes.reverse();
+        }
+        let attributes = der::encode(der::SET, &attributes.each_ref().map(Vec::as_slice));
         let (algorithm, signature) = self.signs(&attributes);
         let mut implicit = attributes;
         implicit[0] = der::CONTEXT_0;
@@ -248,11 +309,19 @@ impl Party {
         let mut all = vec![encoded.clone()];
         all.extend(certificates.iter().map(|c| c.to_der().unwrap()));
         let all: Vec<&[u8]> = all.iter().map(Vec::as_slice).collect();
-        let content = der::encode(der::CONTEXT_0, &[&der::encode(der::OCTET_STRING, &[&info])]);
+        let held = der::encode(
+            der::CONTEXT_0,
+            &[&der::encode(der::OCTET_STRING, &[content])],
+        );
+        let kind = der::oid(kind);
         let mut fields = vec![
             der::encode(der::INTEGER, &[&[3]]),
             der::encode(der::SET, &[&digest]),
-            seq(&[&der::oid(&tst), &content]),
+            if inside {
+                seq(&[&kind, &held])
+            } else {
+                seq(&[&kind])
+            },
             der::encode(der::CONTEXT_0, &all),
         ];
         if !lists.is_empty() {

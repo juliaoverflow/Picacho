@@ -189,7 +189,7 @@ impl List {
         if !root.has_tag_name((TSL, "TrustServiceStatusList")) {
             return Err(Refused::Unreadable);
         }
-        let mut signatures = xmldsig::signatures(&doc);
+        let mut signatures = xmldsig::signatures(&doc, &xmldsig::NoFiles);
         let signature = signatures
             .pop()
             .filter(|_| signatures.is_empty())
@@ -349,7 +349,7 @@ fn own_signers(lotl: &List) -> Result<Signers, Refused> {
 fn self_signed(bytes: &[u8]) -> Result<List, Refused> {
     let text = xml::text_of(bytes, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
     let doc = xml::parse(&text, TRUSTED_LIST).ok_or(Refused::Unreadable)?;
-    let signer = xmldsig::signatures(&doc)
+    let signer = xmldsig::signatures(&doc, &xmldsig::NoFiles)
         .into_iter()
         .find_map(|s| s.certificate)
         .ok_or(Refused::Unsigned)?;
