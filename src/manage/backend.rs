@@ -1473,7 +1473,7 @@ impl Backend {
             let route = crate::sync::proxy::Route::account(&a.id).pinned();
             crate::sys::thread::spawn(move || {
                 let _route = route.enter();
-                if let Some(at) = crate::sync::oauth::revocation_endpoint(&a) {
+                if let Some(at) = crate::sync::oauth::revocation_endpoint(&a, &secret) {
                     let _ = crate::sync::oauth::revoke(&at, &a.client_id, &secret);
                 }
             });

@@ -18,8 +18,9 @@ use super::*;
 
 /// The most authorization servers a resource's metadata is read for.
 const MAX_ISSUERS: usize = 8;
-/// The most scopes asked for, of those the resource lists.
-const MAX_SCOPES: usize = 16;
+/// The most scopes read of those the resource lists: a JMAP server may
+/// name one for each of its capabilities.
+const MAX_SCOPES: usize = 32;
 /// The longest scope asked for.
 const MAX_SCOPE_LEN: usize = 256;
 /// The longest token kept: access and refresh tokens are a few kilobytes
@@ -220,7 +221,7 @@ fn scope_ok(scope: &str) -> bool {
 }
 
 /// The `resource_metadata` a Bearer challenge names (RFC 9728 §5.1).
-fn challenge_metadata(response: &reqwest::blocking::Response) -> Option<url::Url> {
+pub(super) fn challenge_metadata(response: &reqwest::blocking::Response) -> Option<url::Url> {
     response
         .headers()
         .get_all(reqwest::header::WWW_AUTHENTICATE)
@@ -237,7 +238,7 @@ fn challenge_metadata(response: &reqwest::blocking::Response) -> Option<url::Url
 
 /// RFC 9728 §3.1's well-known address for the resource at `asked`: its
 /// path after the well-known part.
-fn well_known(asked: &url::Url) -> Vec<url::Url> {
+pub(super) fn well_known(asked: &url::Url) -> Vec<url::Url> {
     let origin = asked.origin().ascii_serialization();
     let path = asked.path().trim_end_matches('/');
     let mut out = Vec::new();
@@ -251,6 +252,37 @@ fn well_known(asked: &url::Url) -> Vec<url::Url> {
     }
     out.extend(url::Url::parse(&format!("{origin}/.well-known/oauth-protected-resource")).ok());
     out
+}
+
+/// Where the server at `asked` signs in: at the first authorization server
+/// whose own metadata reads, of those its protected resource metadata names
+/// (looked for at `places`, in order). Else the last thing wrong with them.
+pub(super) fn named_sign_in(
+    http: &reqwest::blocking::Client,
+    places: &[url::Url],
+    asked: &url::Url,
+) -> std::result::Result<DavSignIn, Option<anyhow::Error>> {
+    let mut last = None;
+    for at in places {
+        match resource_metadata(http, at, asked) {
+            Ok((resource, issuers, scopes)) => {
+                for issuer in issuers {
+                    match sso_metadata(&issuer) {
+                        Ok(metadata) => {
+                            return Ok(DavSignIn {
+                                metadata,
+                                scopes,
+                                resource: Some(resource),
+                            });
+                        }
+                        Err(e) => last = Some(e),
+                    }
+                }
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last)
 }
 
 /// Finds where the DAV server `given` (an address as typed, `service`
@@ -281,26 +313,10 @@ pub fn find_sign_in(given: &str, service: &str, tls: crate::sync::trust::Tls) ->
         }
     }
     places.extend(well_known(&asked));
-    let mut last = None;
-    for at in places {
-        match resource_metadata(&http, &at, &asked) {
-            Ok((resource, issuers, scopes)) => {
-                for issuer in issuers {
-                    match sso_metadata(&issuer) {
-                        Ok(metadata) => {
-                            return Ok(DavSignIn {
-                                metadata,
-                                scopes,
-                                resource: Some(resource),
-                            });
-                        }
-                        Err(e) => last = Some(e),
-                    }
-                }
-            }
-            Err(e) => last = Some(e),
-        }
-    }
+    let last = match named_sign_in(&http, &places, &asked) {
+        Ok(found) => return Ok(found),
+        Err(last) => last,
+    };
     // The server as its own authorization server.
     let host = asked.host_str().unwrap_or_default();
     match jmap_metadata(host, asked.port_or_known_default().unwrap_or(443)) {

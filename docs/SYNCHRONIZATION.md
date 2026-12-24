@@ -1358,6 +1358,13 @@ next try signs in again.
   come over EventSource. A token type other than Bearer, or DPoP where no
   proof was sent, is refused. A server whose metadata offers it may also be
   signed in to on another device (RFC 8628, see single sign-on).
+- Browser sign-in at another issuer (`oauth/jmap_sign_in.rs`): that metadata counts only where its `issuer` is the server's own origin (RFC 8414 §3.3).
+  Where the server has none such, its session address is asked without a token, and the protected resource metadata (RFC 9728) read as for CalDAV below: what a 401's Bearer challenge names, then the well-known addresses, on the server's own origin only and with redirects followed only there.
+  Its `resource` must name the server, and the authorization server it names is read from that issuer's own address and must name that issuer (`sso_metadata`).
+  Asked for are the scopes the resource lists (of JMAP's own names those Picacho uses, at most 32) and `openid`, `email` and `offline_access` where the issuer lists them, with RFC 8707's `resource` in the authorization, device, token and renewal requests.
+  The client is the id typed in the form, else the one the issuer registers; the ids built into Picacho aren't used there.
+  A callback without `iss` is refused where the issuer's metadata says it always sends one (RFC 9207 §2.4).
+  The issuer and resource are kept with the tokens (`Secret::oauth_issuer`, `Secret::oauth_resource`): renewals and revocation go to that issuer, and the mail server isn't asked again.
 - Discovery, any protocol: `https://ua-auto-config.<domain>/.well-known/user-agent-configuration.json` (draft-ietf-mailmaint-pacc-05, `sync/pacc.rs`), over TLS 1.3 alone and at most five redirects, asked before autoconfig.
   Its SHA-256 has to be in one of the TXT records at `_ua-auto-config.<domain>`; only where DNS can't be asked is it used without.
   A document that breaks the draft's schema is ignored whole.
@@ -2188,7 +2195,7 @@ More recent additions:
   The copy's ETag is the answer's, else read back. A note not yet written to its server isn't locked, bound or copied.
 - CalDAV and CardDAV with OAuth (`sync/oauth/dav.rs`): **Sign In with Browser** sends an unsigned `PROPFIND` (`Depth: 0`) to the server's start address (`dav::start_url`);
   a 401 whose Bearer challenge names `resource_metadata` (RFC 9728 §5.1) is read first, then `/.well-known/oauth-protected-resource` with the path after it, then without.
-  The metadata (https only, at most 1 MB) must name a `resource` on the same origin whose path is the address answered at or above it (§3.3, §7.3), list `header` among its `bearer_methods_supported` where it lists any, and its first https `authorization_servers` whose metadata reads (`oauth::sso_metadata`, the issuer checked) is used, with its `scopes_supported` (at most 16, RFC 6749 §3.3 characters) and `offline_access` where the authorization server lists it.
+  The metadata (https only, at most 1 MB) must name a `resource` on the same origin whose path is the address answered at or above it (§3.3, §7.3), list `header` among its `bearer_methods_supported` where it lists any, and its first https `authorization_servers` whose metadata reads (`oauth::sso_metadata`, the issuer checked) is used, with its `scopes_supported` (at most 32, RFC 6749 §3.3 characters) and `offline_access` where the authorization server lists it.
   Without resource metadata, the server's origin is its own authorization server (`jmap_metadata`: RFC 8414 or OpenID Connect discovery, the issuer checked).
   Picacho registers as a native public client (RFC 7591, kept per registration endpoint), or uses the client id typed in the form (trimmed) where one is, which a sign-in service without a registration endpoint requires and signs in with PKCE S256, `state`, RFC 9207's `iss` and RFC 8707's `resource` (in the authorization and token requests and renewals) where the server named itself;
   the request is pushed first where the authorization server takes that (RFC 9126).

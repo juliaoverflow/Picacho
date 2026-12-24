@@ -325,6 +325,7 @@ pub fn authorize(account: &Account, more: &[&str]) -> Result<Grant> {
         client_auth: ClientAuth::Post,
         keys: Default::default(),
         scope: scope(account, &extra),
+        resource: String::new(),
         dpop_key: String::new(),
         tokens: Some(Box::new((secret, value))),
         asserted: true,

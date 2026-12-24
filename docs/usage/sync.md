@@ -151,7 +151,8 @@ Sent messages are saved locally after SMTP acceptance.
   Gmail's filters, Outlook's inbox rules and a JMAP server with only an away reply aren't Sieve, so they have no Script.
 - JMAP servers (Fastmail, Stalwart, Cyrus, Apache James…): Fastmail is in the service list, and signs in in the browser (in builds with Picacho's Fastmail registration) or with an API token.
   For others, **Use another provider** finds the JMAP server from the address where the domain publishes an `_jmap._tcp` SRV record or answers at `/.well-known/jmap`.
-  Otherwise, **Server settings** → **JMAP** takes the server by hand. **Sign in with the browser instead** uses the server's own sign-in page where the server allows apps to register.
+  Otherwise, **Server settings** → **JMAP** takes the server by hand. **Sign in with the browser instead** uses the server's own sign-in page, or that of the identity provider it names (Picacho Server with single sign-on, for example), where that lets apps register.
+  Where it doesn't, ask your administrator to register Picacho there (a public client, PKCE, redirect `http://127.0.0.1/callback` on any port) and enter its **Client ID** first.
   Reading, sending, drafts, folders, labels (keywords), server search, snooze, quota, filters and vacation replies (JMAP for Sieve Scripts, where offered) and push all go through that one server.
   Where the server offers JMAP over WebSocket, requests go over a WebSocket kept open instead of one HTTP request each;
   if it fails, they go over HTTP for a while. A JMAP server with calendars, contacts or tasks and no mail for you can be added the same way: it shows no folders or messages, and serves as the source for Settings → Calendar and Settings → Contacts.

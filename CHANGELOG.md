@@ -28,6 +28,10 @@ same version in `Cargo.toml`.
 - **Zero-access Pinal Mail arrives at once.** New mail, and calendars and
   contacts changed on another device, show as they happen instead of at the
   next half-minute check. Instant notifications work for these accounts too.
+- **JMAP servers can sign you in with an identity provider of their own.**
+  **Sign in with the browser instead** now works where the server leaves
+  signing in to another service, as Picacho Server with single sign-on does.
+  If your administrator gave you a client ID for Picacho, enter it there.
 - **Emoji in Sillymoji, or a font of your choice.** Emoji in Picacho and in
   the mail you read are drawn in Sillymoji, Pinal's own set, the same on every
   device (a 5 MB download the first time). Themes can choose another, beside

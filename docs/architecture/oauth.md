@@ -7,6 +7,7 @@ keys in `Secret::dpop_key` and `DavTokens::dpop_key`); `assertion.rs` is RFC 752
 `device.rs` is RFC 8628 (`offered`, `authorize` with a callback for the code). Pushed authorization requests (RFC 9126) are `oauth::authorization_url`, used by JMAP, single sign-on and `oauth/dav.rs`.
 `sync/webfinger.rs` asks an address's domain for its organization's issuer (RFC 7033) while account setup's form is already up; `MailApp::offer_issuer` puts it there as a choice, and `sso_metadata` checks it like any other when signing in.
 `jar.rs` is RFC 9101: where the client secret is a PEM key whose algorithm the metadata lists in `request_object_signing_alg_values_supported` (or `require_signed_request_object` is set), `authorization_url` sends the parameters as one request object the `ClientKey` signs, pushed or in the address beside `client_id`, `response_type` and `scope`.
+`jmap_sign_in.rs` finds where a JMAP server signs in (`find`): the server itself (`jmap_metadata`), else the issuer its protected resource metadata names (RFC 9728, read with `dav::named_sign_in`), which `Secret::oauth_issuer` keeps for renewals and revocation (`kept`).
 `token_exchange.rs` is RFC 8693: `dav::sign_in` asks `subjects` (`Backend::exchange_subjects`, organization accounts signed in with the same issuer) for tokens to exchange before opening the browser, where the metadata lists the grant;
 the tokens name the account (`DavTokens::exchanged_from`), and `Backend::dav_access_token` exchanges again (`dav::renew_exchanged`) when there's no refresh token.
 `mtls.rs` is RFC 8705: `authenticated` runs every request a client authenticates (`ask_token`, `revoke`) by assertion or by certificate, as `KeyMethods` (`Metadata::keys`) has the server take a PEM key; see below.
@@ -15,7 +16,7 @@ the tokens name the account (`DavTokens::exchanged_from`), and `Backend::dav_acc
 A new client that sends an account's token over HTTP calls `step_up::refused` on a 401.
 `manage/oauth_sign_in.rs` (a child of `backend`) picks the way (`Backend::oauth_grant`: a service account, another device, else the browser, or another device on `oauth::NoBrowser`), and has `connect_on_device`, `reconnect_on_device` and `sign_in_device`;
 `display/sign_in_ways.rs` draws the code (`device_note`) and the key file row (`signing_key_row`, `apply_signing_key`).
-Tests: `oauth/rfc_tests.rs`, `oauth/jose_tests.rs`, `oauth/mtls_tests.rs`, `oauth/step_up_tests.rs`, `oauth/jar_exchange_tests.rs`, `oauth/device_tests.rs`, `jmap/dpop_tests.rs`, `dav/dpop_tests.rs`, `dns_tests.rs`, against `oauth/test_server.rs` (`TlsServer` asks for a client certificate and notes what it was shown).
+Tests: `oauth/rfc_tests.rs`, `oauth/jose_tests.rs`, `oauth/mtls_tests.rs`, `oauth/step_up_tests.rs`, `oauth/jar_exchange_tests.rs`, `oauth/device_tests.rs`, `oauth/jmap_sign_in_tests.rs`, `jmap/dpop_tests.rs`, `dav/dpop_tests.rs`, `dns_tests.rs`, against `oauth/test_server.rs` (`TlsServer` asks for a client certificate and notes what it was shown).
 
 ## Assertion, certificate or DPoP
 

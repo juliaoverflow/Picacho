@@ -1186,3 +1186,13 @@ The same paths, a changed key, a server claiming the account's own calendar is s
 The Share panel, the calendar list and **Show when I'm busy** were looked at in light and dark on a virtual desktop.
 
 Not verified here: a push through a real distributor (the server took the subscription as far as looking up the made-up endpoint's host); two real Pinal accounts; a proxy that holds the stream back; macOS, iOS and Android running.
+
+## JMAP sign-in at a server's identity provider (December 23, 2026)
+
+Tested against loopback servers that answer as Picacho Server does (its 401 with a Basic and a Bearer challenge, its protected resource metadata) and as its identity provider: signing in, renewing, giving the tokens up, with a client registered and with one typed in.
+Refused there: metadata for another server or path, a provider's document naming another issuer, a challenge or redirect to another origin, and a callback from another issuer or from none.
+The account form was looked at in light and dark on a virtual desktop.
+
+`cargo test` ran for `oauth`, `jmap`, `sso`, `i18n::`, `backup`, `manage::model` and `display::`, not the whole suite.
+
+Not verified here: a sign-in at a real Picacho Server with a real identity provider, on any system.

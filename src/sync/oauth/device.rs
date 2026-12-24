@@ -60,11 +60,15 @@ fn start(
     endpoint: &str,
     client: &TokenClient<'_>,
     scope: &str,
+    resource: &str,
     step_up: Option<&step_up::Requirements>,
 ) -> Result<Pending> {
     let mut fields = Vec::new();
     if !scope.is_empty() {
         fields.push(("scope", scope));
+    }
+    if !resource.is_empty() {
+        fields.push(("resource", resource));
     }
     fields.extend(step_up.into_iter().flat_map(|wanted| wanted.params()));
     let answer = ask_token(endpoint, &fields, client)?;
@@ -111,6 +115,7 @@ fn start(
 fn wait(
     pending: &Pending,
     token: &str,
+    resource: &str,
     client: &TokenClient<'_>,
     cancel: &AtomicBool,
 ) -> Result<(Secret, serde_json::Value)> {
@@ -128,10 +133,13 @@ fn wait(
             Instant::now() < pending.deadline,
             t!("sync-oauth-device-expired")
         );
-        let fields = [
+        let mut fields = vec![
             ("grant_type", GRANT_TYPE),
             ("device_code", pending.device_code.as_str()),
         ];
+        if !resource.is_empty() {
+            fields.push(("resource", resource));
+        }
         let answer = match ask_token(token, &fields, client) {
             Ok(answer) => answer,
             // §3.5: a request that didn't reach the server is tried again.
@@ -192,6 +200,8 @@ struct Route {
     client_auth: ClientAuth,
     keys: mtls::KeyMethods,
     scope: String,
+    /// The resource the tokens are for (RFC 8707); empty where none is named.
+    resource: String,
     issuer: Option<String>,
     dpop: Option<dpop::DpopKey>,
 }
@@ -221,6 +231,7 @@ fn route(account: &Account, more: &[&str]) -> Result<Route> {
             client_auth: metadata.client_auth,
             keys: metadata.keys.clone(),
             scope,
+            resource: String::new(),
             dpop: dpop_for(account, &metadata)?,
             token: metadata.token,
             issuer: metadata.issuer,
@@ -248,18 +259,22 @@ fn route(account: &Account, more: &[&str]) -> Result<Route> {
                     .chain(more.iter().copied())
                     .collect::<Vec<_>>()
                     .join(" "),
+                resource: String::new(),
                 issuer: None,
                 dpop: None,
             })
         }
         Provider::Jmap => {
-            let metadata = jmap_metadata(&account.incoming_host, account.incoming_port)?;
+            let found = jmap_sign_in::find(account)?;
             let own = match jmap_client(account).id {
                 id if !id.is_empty() => id,
                 _ => account.client_id.clone(),
             };
-            let scope = jmap_scopes(&metadata.scopes);
-            from_metadata(metadata, own, scope)
+            let route = from_metadata(found.metadata, own, found.scope)?;
+            Ok(Route {
+                resource: found.resource,
+                ..route
+            })
         }
         _ => bail!(t!("sync-oauth-device-not-offered")),
     }
@@ -300,9 +315,15 @@ pub fn authorize(
         ..client
     };
     let step_up = step_up::wanted(&step_up::Holder::account(account));
-    let pending = start(&route.device, &asking, &route.scope, step_up.as_ref())?;
+    let pending = start(
+        &route.device,
+        &asking,
+        &route.scope,
+        &route.resource,
+        step_up.as_ref(),
+    )?;
     shown(Some(pending.prompt.clone()));
-    let tokens = wait(&pending, &route.token, &client, &cancel);
+    let tokens = wait(&pending, &route.token, &route.resource, &client, &cancel);
     shown(None);
     let tokens = tokens?;
     Ok(Grant {
@@ -321,6 +342,7 @@ pub fn authorize(
         client_auth: route.client_auth,
         keys: route.keys,
         scope: route.scope,
+        resource: route.resource,
         tokens: Some(Box::new(tokens)),
         asserted: false,
         step_up,

@@ -484,6 +484,9 @@ impl MailApp {
                 if a.provider == Provider::Jmap && self.oauth {
                     a.oauth = true;
                     a.client_id = crate::sync::oauth::jmap_client(&a).id;
+                    if a.client_id.is_empty() {
+                        a.client_id = value(SSO_CLIENT);
+                    }
                 }
                 a
             }

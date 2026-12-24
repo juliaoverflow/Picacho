@@ -25,6 +25,7 @@ fn the_code_is_shown_and_the_tokens_come_once_allowed() {
         if r.path == "/device" {
             assert_eq!(form["client_id"], "app");
             assert_eq!(form["scope"], "mail offline_access");
+            assert_eq!(form["resource"], "https://mail.example.com");
             return json(
                 200,
                 serde_json::json!({
@@ -39,6 +40,7 @@ fn the_code_is_shown_and_the_tokens_come_once_allowed() {
         }
         assert_eq!(form["grant_type"], GRANT_TYPE);
         assert_eq!(form["device_code"], "dc-1");
+        assert_eq!(form["resource"], "https://mail.example.com");
         assert_eq!(form["client_id"], "app");
         if counted.fetch_add(1, Ordering::SeqCst) == 0 {
             json(400, serde_json::json!({ "error": "authorization_pending" }))
@@ -53,6 +55,7 @@ fn the_code_is_shown_and_the_tokens_come_once_allowed() {
         &format!("{origin}/device"),
         &public("app"),
         "mail offline_access",
+        "https://mail.example.com",
         None,
     )
     .unwrap();
@@ -67,6 +70,7 @@ fn the_code_is_shown_and_the_tokens_come_once_allowed() {
     let (secret, _) = wait(
         &pending,
         &format!("{origin}/token"),
+        "https://mail.example.com",
         &public("app"),
         &AtomicBool::new(false),
     )
@@ -100,12 +104,14 @@ fn a_step_up_is_asked_for_on_the_other_device_too() {
         let form = r.form();
         assert_eq!(form["acr_values"], "gold");
         assert_eq!(form["max_age"], "60");
+        assert!(!form.contains_key("resource"));
         json(400, serde_json::json!({ "error": "invalid_request" }))
     });
     let asked = start(
         &format!("{origin}/device"),
         &public("app"),
         "mail",
+        "",
         wanted.as_ref(),
     );
     assert!(asked.is_err());
@@ -131,6 +137,7 @@ fn declining_or_cancelling_ends_the_wait() {
     let declined = wait(
         &pending,
         &format!("{origin}/token"),
+        "",
         &public("app"),
         &AtomicBool::new(false),
     )
@@ -141,6 +148,7 @@ fn declining_or_cancelling_ends_the_wait() {
     let cancelled = wait(
         &pending,
         "http://127.0.0.1:9/token",
+        "",
         &public("app"),
         &AtomicBool::new(true),
     );
@@ -158,7 +166,7 @@ fn answers_without_a_usable_code_are_refused() {
         serde_json::json!({ "device_code": "d", "user_code": "U\u{7}", "verification_uri": "https://id.example/d" }),
     ] {
         let (origin, server) = serve(1, move |_| json(200, answer.clone()));
-        assert!(start(&format!("{origin}/device"), &public("app"), "", None).is_err());
+        assert!(start(&format!("{origin}/device"), &public("app"), "", "", None).is_err());
         server.join().unwrap();
     }
 }

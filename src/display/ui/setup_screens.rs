@@ -348,6 +348,9 @@ impl MailApp {
                 )
                 .when(self.provider == Provider::Jmap, |d| {
                     d.child(notice_box(t!("ui-some-jmap-services-such-as-fastmail"), c))
+                        .child(
+                            self.field(t!("ui-client-id-if-your-administrator-gave"), SSO_CLIENT),
+                        )
                         .child(div().flex().child(self.link(
                             "jmap-browser",
                             t!("ui-sign-in-with-the-browser-instead"),

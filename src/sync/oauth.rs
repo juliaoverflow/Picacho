@@ -82,6 +82,8 @@ pub struct Metadata {
     pub revocation: Option<String>,
     /// The server's issuer identifier, for the callback's `iss` (RFC 9207).
     pub issuer: Option<String>,
+    /// Whether every callback names it (RFC 9207 §3).
+    pub issuer_in_callback: bool,
     /// How the token endpoint wants a client with a secret to say so.
     pub client_auth: ClientAuth,
     /// Where the browser's session with the issuer is ended (OpenID
@@ -192,6 +194,8 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
             https_of,
         ),
         issuer: v["issuer"].as_str().map(str::to_owned),
+        issuer_in_callback: v["authorization_response_iss_parameter_supported"].as_bool()
+            == Some(true),
         scopes: v["scopes_supported"]
             .as_array()
             .into_iter()
@@ -698,7 +702,7 @@ pub fn logout_url(
 /// `revocation_endpoint` (RFC 8414 §2). Microsoft's identity platform has
 /// none (tokens are revoked from the account's own page). Google's and
 /// Pinal's clients sign no assertions, so theirs names no issuer.
-pub fn revocation_endpoint(account: &Account) -> Option<Revocation> {
+pub fn revocation_endpoint(account: &Account, secret: &Secret) -> Option<Revocation> {
     if !account.oauth {
         return None;
     }
@@ -726,7 +730,7 @@ pub fn revocation_endpoint(account: &Account) -> Option<Revocation> {
             endpoint: "https://oauth2.googleapis.com/revoke".into(),
             ..Default::default()
         }),
-        Provider::Jmap => named(jmap_metadata(&account.incoming_host, account.incoming_port).ok()?),
+        Provider::Jmap => named(jmap_sign_in::kept(account, secret).ok()?),
         _ => None,
     }
 }
@@ -902,6 +906,9 @@ struct Browser {
     /// The issuer the callback must name where it names one (RFC 9207
     /// §2.4: a mix-up of servers is refused).
     issuer: Option<String>,
+    /// Refuses a callback that names none too, as §2.4 has it where the
+    /// issuer says it always does.
+    issuer_required: bool,
 }
 impl Browser {
     /// Microsoft registers `http://localhost`; Google and Pinal accept the
@@ -953,6 +960,7 @@ impl Browser {
             verifier,
             state: random_url_token(),
             issuer: None,
+            issuer_required: false,
         }
     }
     /// Opens `url` in the system browser and waits for the authorization code.
@@ -1072,12 +1080,13 @@ impl Browser {
         }
         // RFC 9207: an `iss` other than the server's own is an answer from
         // another server, mixed in.
-        if let (Some(expected), Some(given)) = (&self.issuer, params.get("iss"))
-            && given != expected
+        let given = params.get("iss");
+        if let Some(expected) = &self.issuer
+            && given.map_or(self.issuer_required, |given| given != expected)
         {
             return Some(Err(anyhow::anyhow!(t!(
                 "sync-oauth-the-sign-in-answered-for-another",
-                given = given
+                given = given.map_or(t!("sync-oauth-no-issuer"), String::as_str)
             ))));
         }
         if let Some(error) = params.get("error") {
@@ -1309,6 +1318,9 @@ pub struct Grant {
     keys: mtls::KeyMethods,
     /// The scopes asked for, to compare with those granted.
     scope: String,
+    /// JMAP: the resource the tokens are for, where the server named itself
+    /// and `issuer` (`jmap_sign_in`); else empty.
+    resource: String,
     /// The DPoP key (`DpopKey::to_text`) the code is bound to and the
     /// tokens are asked for with; empty without DPoP.
     dpop_key: String,
@@ -1448,6 +1460,7 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         client_auth: ClientAuth::Post,
         keys: Default::default(),
         scope: scope.to_owned(),
+        resource: String::new(),
         dpop_key: String::new(),
         tokens: None,
         asserted: false,
@@ -1507,21 +1520,46 @@ pub fn authorize_dropbox(
     })
 }
 
-/// Signs in to a JMAP server in the browser, with the endpoints its
-/// metadata names: as the app's own registration where there is one
-/// (Fastmail), else registered for this sign-in.
+/// Signs in to a JMAP server in the browser, where `jmap_sign_in::find`
+/// says.
 fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
-    let metadata = jmap_metadata(&account.incoming_host, account.incoming_port)?;
+    authorize_jmap_at(account, jmap_sign_in::find(account)?, cancel)
+}
+/// `authorize_jmap` with the endpoints found: as the app's own registration
+/// where there is one (Fastmail), else as registered for this sign-in, or
+/// the client id given.
+fn authorize_jmap_at(
+    account: &Account,
+    found: jmap_sign_in::JmapSignIn,
+    cancel: Arc<AtomicBool>,
+) -> Result<Grant> {
+    let jmap_sign_in::JmapSignIn {
+        metadata,
+        scope,
+        resource,
+    } = found;
     let own = jmap_client(account);
     let kept = metadata
         .registration
         .as_deref()
         .filter(|_| own.id.is_empty())
         .and_then(Registration::load);
+    // As for an organization's sign-in: a client id Picacho didn't register
+    // is an administrator's, and comes first. A server that signs in itself
+    // registers Picacho where it can, whatever id the account has.
+    let given = !resource.is_empty()
+        && !account.client_id.is_empty()
+        && kept
+            .as_ref()
+            .is_none_or(|k| k.client_id != account.client_id);
+    let kept = kept.filter(|_| !given);
     let mut browser = Browser::on_port("127.0.0.1", "/callback", kept.and_then(|k| k.port()))?;
     browser.issuer = metadata.issuer.clone();
+    browser.issuer_required = !resource.is_empty() && metadata.issuer_in_callback;
     let client_id = if !own.id.is_empty() {
         own.id
+    } else if given {
+        account.client_id.clone()
     } else if let Some(endpoint) = &metadata.registration {
         registered(endpoint, &browser.redirect)?
     } else if !account.client_id.is_empty() {
@@ -1532,7 +1570,6 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
             host = account.incoming_host
         ));
     };
-    let scope = jmap_scopes(&metadata.scopes);
     let dpop = dpop_for(account, &metadata)?;
     let jkt = dpop.as_ref().map(|k| k.thumbprint()).transpose()?;
     let mut params = vec![
@@ -1544,6 +1581,9 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
     ];
     if !scope.is_empty() {
         params.push(("scope", &scope));
+    }
+    if !resource.is_empty() {
+        params.push(("resource", &resource));
     }
     if !account.email.is_empty() {
         params.push(("login_hint", &account.email));
@@ -1578,6 +1618,7 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
         client_auth: metadata.client_auth,
         keys: metadata.keys,
         scope,
+        resource,
         dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
         tokens: None,
         asserted: false,
@@ -1673,6 +1714,7 @@ fn authorize_sso(
         client_auth: metadata.client_auth,
         keys: metadata.keys,
         scope,
+        resource: String::new(),
         dpop_key: dpop.map(|k| k.to_text()).transpose()?.unwrap_or_default(),
         tokens: None,
         asserted: false,
@@ -1741,12 +1783,15 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
     } else {
         account.client_id.as_str()
     };
-    let fields = [
+    let mut fields = vec![
         ("code", grant.code.as_str()),
         ("redirect_uri", &grant.redirect),
         ("grant_type", "authorization_code"),
         ("code_verifier", &grant.verifier),
     ];
+    if !grant.resource.is_empty() {
+        fields.push(("resource", &grant.resource));
+    }
     let dpop = dpop::DpopKey::from_text(&grant.dpop_key);
     let client = TokenClient {
         id: client_id,
@@ -1772,6 +1817,10 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
     );
     secret.client_secret = account.client_secret.clone();
     secret.dpop_key = grant.dpop_key.clone();
+    if !grant.resource.is_empty() {
+        secret.oauth_issuer = grant.issuer.clone().unwrap_or_default();
+        secret.oauth_resource = grant.resource.clone();
+    }
     if grant.asserted {
         // Renewed by signing again, for the same scopes.
         secret.extra_scopes = extra_asked(&grant.scope);
@@ -2480,7 +2529,7 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
         found_token = pinal_endpoints(&http()?)?.token.to_string();
         (found_token.as_str(), "", ClientAuth::Basic)
     } else if account.provider == Provider::Jmap {
-        let metadata = jmap_metadata(&account.incoming_host, account.incoming_port)?;
+        let metadata = jmap_sign_in::kept(account, secret)?;
         found_token = metadata.token;
         issuer = metadata.issuer;
         keys = metadata.keys;
@@ -2499,6 +2548,9 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
         ("refresh_token", secret.refresh_token.as_str()),
         ("grant_type", "refresh_token"),
     ];
+    if !secret.oauth_resource.is_empty() {
+        fields.push(("resource", secret.oauth_resource.as_str()));
+    }
     let with_extra = renewal_scope(scope, &secret.extra_scopes);
     if account.provider == Provider::Outlook {
         fields.push(("scope", &with_extra));
@@ -2543,6 +2595,7 @@ pub mod dpop;
 mod jar;
 #[cfg(test)]
 mod jar_exchange_tests;
+mod jmap_sign_in;
 pub(crate) mod jose;
 #[cfg(test)]
 mod jose_tests;
@@ -2778,15 +2831,15 @@ mod tests {
         let mut gmail = Account::new(Provider::Gmail);
         gmail.oauth = true;
         assert_eq!(
-            revocation_endpoint(&gmail),
+            revocation_endpoint(&gmail, &Secret::default()),
             Some(at("https://oauth2.googleapis.com", ""))
         );
         let mut outlook = Account::new(Provider::Outlook);
         outlook.oauth = true;
-        assert_eq!(revocation_endpoint(&outlook), None);
+        assert_eq!(revocation_endpoint(&outlook, &Secret::default()), None);
         let mut password = Account::new(Provider::Gmail);
         password.oauth = false;
-        assert_eq!(revocation_endpoint(&password), None);
+        assert_eq!(revocation_endpoint(&password, &Secret::default()), None);
         // An organization's issuer whose metadata names an endpoint, and
         // one whose doesn't.
         // The documents name the server's own origin, known once it listens.
@@ -2817,14 +2870,14 @@ mod tests {
             scope: String::new(),
         });
         assert_eq!(
-            revocation_endpoint(&sso),
+            revocation_endpoint(&sso, &Secret::default()),
             Some(at(&format!("{origin}/with"), &format!("{origin}/with")))
         );
         sso.sso = Some(crate::manage::model::Sso {
             issuer: format!("{origin}/without"),
             scope: String::new(),
         });
-        assert_eq!(revocation_endpoint(&sso), None);
+        assert_eq!(revocation_endpoint(&sso, &Secret::default()), None);
         metadata.join().unwrap();
         // The request (RFC 7009 §2.1): the refresh token, hinted, with the
         // client's id and, for a confidential client, its secret.
@@ -3318,6 +3371,7 @@ mod tests {
                 client_auth: ClientAuth::Basic,
                 keys: Default::default(),
                 scope: String::new(),
+                resource: String::new(),
                 dpop_key: String::new(),
                 tokens: None,
                 asserted: false,

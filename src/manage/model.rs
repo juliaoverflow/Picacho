@@ -2716,6 +2716,14 @@ pub struct Secret {
     /// (RFC 8705 §3), shown to the servers it's sent to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub certificate_bound: bool,
+    /// JMAP: the issuer that gave these tokens, where the server named
+    /// another than itself (RFC 9728), and the resource they are for
+    /// (RFC 8707). Renewals go there without asking the server again: one
+    /// taken over since could name an issuer that collects refresh tokens.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_issuer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_resource: String,
 }
 /// Says which secrets are there, never what they are: one printed for
 /// debugging (`{:?}`, an error's details) would otherwise put passwords
@@ -2740,6 +2748,8 @@ impl std::fmt::Debug for Secret {
             .field("dpop_key", &kept(&self.dpop_key))
             .field("dpop", &self.dpop)
             .field("certificate_bound", &self.certificate_bound)
+            .field("oauth_issuer", &self.oauth_issuer)
+            .field("oauth_resource", &self.oauth_resource)
             .finish()
     }
 }

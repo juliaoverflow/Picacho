@@ -587,6 +587,36 @@ fn exchange_setup_offers_the_organizations_sign_in(cx: &mut TestAppContext) {
     assert!(a.validate().is_ok(), "{:?}", a.validate());
 }
 
+/// A JMAP server's browser sign-in takes the client id an administrator
+/// gave; its password sign-in has none.
+#[gpui::test]
+fn jmap_setup_takes_a_client_id_for_the_browser(cx: &mut TestAppContext) {
+    let (view, cx) = open(store(), cx);
+    act(&view, Action::Start, cx);
+    act(&view, Action::ChooseService(Service::Other), cx);
+    view.update_in(cx, |this, w, cx| {
+        this.step = Step::Credentials;
+        this.manual = true;
+        MailApp::set(&this.form[EMAIL], "ana@corp.example", w, cx);
+    });
+    act(&view, Action::Protocol(Provider::Jmap), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("form-11").is_some());
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.form[IMAP_HOST], "mail.corp.example", w, cx);
+        // Filled in by the search for the address's servers, and not shown.
+        MailApp::set(&this.form[SMTP_PORT], "465", w, cx);
+        MailApp::set(&this.form[SSO_CLIENT], "admin-app", w, cx);
+        let a = this.setup_account(cx);
+        assert!(!a.oauth && a.client_id.is_empty());
+        this.oauth = true;
+        let a = this.setup_account(cx);
+        assert!(a.oauth && a.sso.is_none());
+        assert_eq!(a.client_id, "admin-app");
+        assert!(a.validate().is_ok(), "{:?}", a.validate());
+    });
+}
+
 /// Exchange's form takes the service the address's domain names once the
 /// person turned the organization's sign-in on, or the policy's before it.
 #[gpui::test]
