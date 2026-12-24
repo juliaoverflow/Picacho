@@ -67,6 +67,8 @@ app-config-libretranslate-url = LibreTranslate サーバー
 app-config-models-url = モデルのダウンロード元（公開ファイルとして検証されます）
 app-config-local-models = 未公開モデルのフォルダー
 
+app-config-local-fonts = 未公開の絵文字フォントのフォルダー
+
 ## 各値の出どころ
 
 app-config-source-default = { $variable } · デフォルト

@@ -58,6 +58,8 @@ pub mod verify;
 #[cfg(windows)]
 pub mod windows;
 
+/// Emoji in the chosen font, wherever GPUI draws text.
+pub(crate) mod emoji;
 mod html;
 /// Pictures no longer shown, released from the windows' atlases.
 mod textures;

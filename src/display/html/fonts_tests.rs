@@ -3,7 +3,7 @@ use std::prelude::v1::test;
 
 /// A TrueType font of 1,000 units an em with a glyph for each of `glyphs`:
 /// a character, its width and whether it draws a box.
-fn font(family: &str, glyphs: &[(char, u16, bool)]) -> Vec<u8> {
+pub(in crate::display) fn font(family: &str, glyphs: &[(char, u16, bool)]) -> Vec<u8> {
     let be = |values: &[u16]| -> Vec<u8> { values.iter().flat_map(|v| v.to_be_bytes()).collect() };
     let count = glyphs.len() as u16 + 1;
     let mut boxed = be(&[1, 0, 0, 500, 700, 3, 0]);
@@ -216,4 +216,54 @@ fn mail_shows_digits_in_whatever_font_it_asks_for() {
         assert!(digits > 40., "{style}: {digits}");
         assert!(spaced < digits / 10. * 4., "{style}: {spaced} {digits}");
     }
+}
+
+#[test]
+fn a_chosen_emoji_font_is_found_before_the_systems_and_spoils_no_text() {
+    let (mut fonts, ids) = only(vec![
+        letters("Letters"),
+        font("Signs", &[('©', 500, true), ('😀', 500, true)]),
+        emoji("System Emoji"),
+    ]);
+    let generic = GenericFamily::SansSerif;
+    fonts
+        .collection
+        .set_generic_families(generic, ids.into_iter());
+    let chosen = FontData::new(Blob::new(Arc::new(emoji("Chosen"))), 0);
+    put_emoji(&mut fonts, &chosen);
+    let order: Vec<FamilyId> = fonts.collection.generic_families(generic).collect();
+    let names: Vec<String> = order
+        .into_iter()
+        .map(|id| fonts.collection.family_name(id).unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Picacho Emoji",
+            "Letters",
+            "Picacho Emoji Extras",
+            "Signs",
+            "Picacho Emoji All",
+            "System Emoji"
+        ]
+    );
+    // What comes before the letters has nothing to write them with.
+    let mut covers = |name: &str, c: char| {
+        let mut covered = false;
+        let mut query = fonts.collection.query(&mut fonts.source_cache);
+        query.set_families([name]);
+        query.matches_with(|font| {
+            covered |= font.in_unicode_range(c);
+            fontique::QueryStatus::Continue
+        });
+        covered
+    };
+    assert!(covers("Picacho Emoji", '😀') && covers("Picacho Emoji", '❤'));
+    assert!(!TEXT.chars().any(|c| covers("Picacho Emoji", c)));
+    assert!(!covers("Picacho Emoji", '©') && !covers("Picacho Emoji", '↗'));
+    assert!(covers("Picacho Emoji Extras", '1') && !covers("Picacho Emoji Extras", '↗'));
+    // An email naming a system's emoji font gets the chosen one.
+    let named = fonts.collection.family_by_name("apple color emoji");
+    let data = named.unwrap().default_font().unwrap().load(None).unwrap();
+    assert_eq!(data.as_ref(), chosen.data.as_ref());
 }

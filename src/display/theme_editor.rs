@@ -15,6 +15,18 @@ use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerSta
 use gpui_component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_component::searchable_list::{SearchableListDelegate, SearchableListItem};
 
+/// The theme's emoji font: fetching it, and choosing it in the editor.
+#[path = "theme_emoji.rs"]
+pub(super) mod emoji;
+
+/// Which of a theme's fonts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FontRole {
+    Interface,
+    Mono,
+    Emoji,
+}
+
 /// A font family in the editor's font lists, drawn in itself.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FontChoice {
@@ -22,27 +34,39 @@ pub(super) struct FontChoice {
     /// Typed in the search field rather than found installed: offered as
     /// "Use “…”", for a font the list doesn't have.
     pub typed: bool,
+    /// What the list calls it, in the interface's font: an emoji font may
+    /// have no letters.
+    label: Option<SharedString>,
 }
 impl FontChoice {
+    fn shown(name: &str, label: &str) -> Self {
+        Self {
+            label: Some(label.to_owned().into()),
+            ..Self::named(name.to_owned())
+        }
+    }
     fn named(name: impl Into<SharedString>) -> Self {
         Self {
             name: name.into(),
             typed: false,
+            label: None,
         }
     }
 }
 impl SearchableListItem for FontChoice {
     type Value = SharedString;
     fn title(&self) -> SharedString {
-        self.name.clone()
+        self.label.clone().unwrap_or_else(|| self.name.clone())
     }
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let text: SharedString = if self.typed {
             t!("theme-font-use", font = self.name.as_ref()).into()
         } else {
-            self.name.clone()
+            self.title()
         };
-        div().font_family(self.name.clone()).child(text)
+        div()
+            .when(self.label.is_none(), |d| d.font_family(self.name.clone()))
+            .child(text)
     }
     fn value(&self) -> &SharedString {
         &self.name
@@ -70,13 +94,14 @@ impl FontItems {
         self.shown = self
             .all
             .iter()
-            .filter(|f| f.name.to_lowercase().contains(&lower))
+            .filter(|f| f.title().to_lowercase().contains(&lower))
             .cloned()
             .collect();
         if !query.is_empty() && !self.all.iter().any(|f| f.name.eq_ignore_ascii_case(query)) {
             self.shown.push(FontChoice {
                 name: query.to_owned().into(),
                 typed: true,
+                label: None,
             });
         }
         &self.shown
@@ -155,6 +180,8 @@ pub(super) enum ThemeAction {
     EditPalette(bool),
     /// Gives a color back to Picacho (or to the colors it is worked out from).
     ResetColor(bool, Token),
+    /// Downloads the emoji font again, after it couldn't be.
+    RetryEmoji,
     Save,
     Cancel,
 }
@@ -172,6 +199,7 @@ pub(super) struct ThemeEditor {
     pub radii: Vec<(Radius, Entity<InputState>)>,
     pub ui_font: Entity<FontList>,
     pub mono_font: Entity<FontList>,
+    pub emoji_font: Entity<FontList>,
     /// Why the last Save failed.
     pub error: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -322,6 +350,7 @@ impl MailApp {
             ThemeAction::Reload => {
                 theme::forget_installed_fonts();
                 self.reload_themes(w, cx);
+                self.retry_theme_emoji(cx);
                 self.refresh_font_lists(None, w, cx);
             }
             ThemeAction::EditPalette(dark) => {
@@ -335,6 +364,7 @@ impl MailApp {
                 }
                 self.theme_draft_changed(w, cx);
             }
+            ThemeAction::RetryEmoji => self.retry_theme_emoji(cx),
             ThemeAction::Save => self.save_theme(w, cx),
             ThemeAction::Cancel => {
                 if self.theme_editor.take().is_some() {
@@ -428,12 +458,12 @@ impl MailApp {
         }
         let installed = theme::installed_fonts(|| cx.text_system().all_font_names());
         let font_list = |value: &Option<String>,
-                         mono: bool,
+                         role: FontRole,
+                         choices: Vec<FontChoice>,
                          subscriptions: &mut Vec<Subscription>,
                          w: &mut Window,
                          cx: &mut Context<Self>| {
             let current = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
-            let choices = font_choices(&installed, mono, current);
             let chosen = current
                 .and_then(|c| choices.iter().position(|f| f.name.eq_ignore_ascii_case(c)))
                 .map(|row| gpui_component::IndexPath::default().row(row));
@@ -452,19 +482,41 @@ impl MailApp {
                             .selection()
                             .first()
                             .is_some_and(|(_, f)| f.typed);
-                        this.set_theme_font(mono, value, w, cx);
+                        this.set_theme_font(role, value, w, cx);
                         // A typed name joins the list, so it stays chosen
                         // once the search field clears.
                         if typed {
-                            this.refresh_font_lists(Some(mono), w, cx);
+                            this.refresh_font_lists(Some(role), w, cx);
                         }
                     }
                 },
             ));
             list
         };
-        let ui_font = font_list(&file.font.family, false, &mut subscriptions, w, cx);
-        let mono_font = font_list(&file.font.mono, true, &mut subscriptions, w, cx);
+        let ui_font = font_list(
+            &file.font.family,
+            FontRole::Interface,
+            font_choices(&installed, false, file.font.family.as_deref()),
+            &mut subscriptions,
+            w,
+            cx,
+        );
+        let mono_font = font_list(
+            &file.font.mono,
+            FontRole::Mono,
+            font_choices(&installed, true, file.font.mono.as_deref()),
+            &mut subscriptions,
+            w,
+            cx,
+        );
+        let emoji_font = font_list(
+            &file.font.emoji,
+            FontRole::Emoji,
+            self.emoji_choices(file.font.emoji.as_deref()),
+            &mut subscriptions,
+            w,
+            cx,
+        );
         self.theme_editor = Some(ThemeEditor {
             id,
             draft: file,
@@ -474,19 +526,20 @@ impl MailApp {
             radii,
             ui_font,
             mono_font,
+            emoji_font,
             error: None,
             _subscriptions: subscriptions,
         });
         self.menu_anim += 1;
         self.apply_theme(w, cx);
+        self.find_emoji_fonts(w, cx);
     }
     /// Draws with the editor's theme as it now is, and shows the colors
     /// worked out from the ones given in their pickers.
-    /// Sets the theme's interface font (or, with `mono`, its fixed-width
-    /// font); None for the default.
+    /// Sets one of the theme's fonts; None for the default.
     pub(super) fn set_theme_font(
         &mut self,
-        mono: bool,
+        role: FontRole,
         value: Option<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -494,42 +547,64 @@ impl MailApp {
         let Some(editor) = &mut self.theme_editor else {
             return;
         };
-        if mono {
-            editor.draft.font.mono = value;
-        } else {
-            editor.draft.font.family = value;
+        let font = &mut editor.draft.font;
+        match role {
+            FontRole::Interface => font.family = value,
+            FontRole::Mono => font.mono = value,
+            FontRole::Emoji => font.emoji = value,
         }
         self.theme_draft_changed(w, cx);
     }
-    /// Lists the installed fonts again in the editor's font lists (only
-    /// the fixed-width one, or only the interface's, with `only`), keeping
-    /// what each has chosen: after Reload, which reads them again, and
-    /// after a typed name is chosen.
-    fn refresh_font_lists(&mut self, only: Option<bool>, w: &mut Window, cx: &mut Context<Self>) {
+    /// Lists the installed fonts again in the editor's font lists (or in
+    /// `only` one's), keeping what each has chosen: after Reload, which
+    /// reads them again, and after a typed name is chosen.
+    fn refresh_font_lists(
+        &mut self,
+        only: Option<FontRole>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = &self.theme_editor else {
             return;
         };
         let installed = theme::installed_fonts(|| cx.text_system().all_font_names());
+        let font = editor.draft.font.clone();
         let lists = [
             (
+                FontRole::Interface,
                 editor.ui_font.clone(),
-                false,
-                editor.draft.font.family.clone(),
+                font_choices(&installed, false, font.family.as_deref()),
+                font.family,
             ),
             (
+                FontRole::Mono,
                 editor.mono_font.clone(),
-                true,
-                editor.draft.font.mono.clone(),
+                font_choices(&installed, true, font.mono.as_deref()),
+                font.mono,
+            ),
+            (
+                FontRole::Emoji,
+                editor.emoji_font.clone(),
+                self.emoji_choices(font.emoji.as_deref()),
+                font.emoji,
             ),
         ];
-        for (list, mono, current) in lists {
-            if only.is_some_and(|only| only != mono) {
+        for (role, list, choices, current) in lists {
+            if only.is_some_and(|only| only != role) {
                 continue;
             }
-            let choices = font_choices(&installed, mono, current.as_deref());
+            // As the list has it: a theme's file may write it in another case.
+            let chosen: Vec<SharedString> = choices
+                .iter()
+                .filter(|f| {
+                    current
+                        .as_deref()
+                        .is_some_and(|c| f.name.eq_ignore_ascii_case(c.trim()))
+                })
+                .map(|f| f.name.clone())
+                .collect();
             list.update(cx, |list, cx| {
                 list.set_items(FontItems::new(choices), w, cx);
-                let chosen: Vec<SharedString> = current.into_iter().map(Into::into).collect();
                 list.set_selected_values(&chosen, w, cx);
             });
         }
@@ -802,6 +877,16 @@ impl MailApp {
                 &editor.mono_font,
                 t!("theme-font-default"),
             ))
+            .when(!cfg!(target_family = "wasm"), |d| {
+                d.child(font_row(
+                    t!("theme-font-emoji"),
+                    "theme-font-emoji",
+                    &editor.emoji_font,
+                    crate::manage::emoji_fonts::SILLYMOJI.name,
+                ))
+                .children(self.emoji_sample())
+                .children(self.emoji_note(cx))
+            })
             .children(theme::missing_fonts().into_iter().map(|f| {
                 div()
                     .text_size(c.ts(12.))

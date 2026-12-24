@@ -232,6 +232,10 @@ impl MailApp {
             .when(!problems.is_empty(), |rows| {
                 rows.row(self.theme_problems(problems))
             })
+            .when_some(
+                self.emoji_note(cx).filter(|_| self.theme_editor.is_none()),
+                |rows, note| rows.row(note),
+            )
             .when_some(folder, |rows, f| rows.row(f))
     }
 

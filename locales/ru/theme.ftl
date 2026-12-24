@@ -178,3 +178,17 @@ theme-preview-archived = В архиве
 theme-preview-deleted = Удалено
 
 theme-preview-warning = Синхронизация приостановлена
+
+theme-font-emoji = Эмодзи
+
+emoji-system = Системный
+
+emoji-downloading = Загрузка… { $percent }%
+
+emoji-not-downloaded = Не удалось загрузить { $font }, поэтому используются эмодзи системы.
+
+emoji-not-installed = Шрифт «{ $font }» не установлен, поэтому используются эмодзи системы.
+
+emoji-none-in-font = В шрифте «{ $font }» нет эмодзи, поэтому используются системные.
+
+emoji-try-again = Повторить

@@ -178,3 +178,18 @@ theme-preview-archived = Archived
 theme-preview-deleted = Deleted
 
 theme-preview-warning = Sync paused
+
+# src/display/theme_emoji.rs: a theme’s emoji font, in the theme editor.
+theme-font-emoji = Emoji
+
+emoji-system = System default
+
+emoji-downloading = Downloading… { $percent }%
+
+emoji-not-downloaded = { $font } couldn’t be downloaded, so the system’s emoji are used.
+
+emoji-not-installed = “{ $font }” isn’t installed, so the system’s emoji are used.
+
+emoji-none-in-font = “{ $font }” has no emoji, so the system’s are used.
+
+emoji-try-again = Try Again

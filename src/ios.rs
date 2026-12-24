@@ -188,7 +188,7 @@ pub extern "C" fn picacho_ios_start() -> bool {
         // The platform keeps the launch callback for `gpui_ios_did_finish_launching`.
         ffi::gpui_ios_initialize();
         let platform = Rc::new(gpui_mobile::ios::IosPlatform::new());
-        let app = gpui::Application::with_platform(platform);
+        let app = gpui::Application::with_platform(display::emoji::platform(platform));
         match opened {
             Ok(backend) => display::run_on(app, backend),
             // A window says why (an encrypted database whose key is gone, say)

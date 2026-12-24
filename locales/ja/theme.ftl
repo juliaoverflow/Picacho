@@ -178,3 +178,17 @@ theme-preview-archived = アーカイブしました
 theme-preview-deleted = 削除しました
 
 theme-preview-warning = 同期を一時停止中
+
+theme-font-emoji = 絵文字
+
+emoji-system = システムのデフォルト
+
+emoji-downloading = ダウンロード中… { $percent }%
+
+emoji-not-downloaded = { $font } をダウンロードできなかったため、システムの絵文字を使います。
+
+emoji-not-installed = 「{ $font }」がインストールされていないため、システムの絵文字を使います。
+
+emoji-none-in-font = 「{ $font }」には絵文字がないため、システムの絵文字を使います。
+
+emoji-try-again = 再試行

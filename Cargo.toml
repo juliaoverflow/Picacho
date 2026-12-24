@@ -60,6 +60,11 @@ anyrender = "0.16"
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
 # Fonts' character maps, so text in those PDFs can be copied and searched.
 skrifa = "0.50"
+# Finds the glyph of an emoji sequence in the chosen emoji font
+# (display/emoji). The version parley shapes emails' text with.
+harfrust = "0.16"
+# In the signature of a method of gpui's `Platform` (display/emoji/platform.rs).
+smallvec = "1"
 anyrender_vello_cpu = { version = "0.20", default-features = false }
 peniko = "0.6"
 # The font collection the HTML reader shares across emails (see

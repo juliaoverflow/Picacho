@@ -13,7 +13,7 @@
 //!   "light": { "bg": "#f3f1ec", "text": "#1f2a33", "accent": "#1f6f8b" },
 //!   "dark": { "bg": "#14191d", "text": "#e6edf2", "accent": "#7cc4dc" },
 //!   "radius": { "md": 6, "lg": 8 },
-//!   "font": { "family": "Inter", "mono": "JetBrains Mono" }
+//!   "font": { "family": "Inter", "mono": "JetBrains Mono", "emoji": "system" }
 //! }
 //! ```
 //!
@@ -351,10 +351,13 @@ pub(super) struct Fonts {
     /// Code, fingerprints and other fixed-width text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mono: Option<String>,
+    /// Emoji, here and in mail (`emoji_fonts::Choice::named`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
 }
 impl Fonts {
     fn is_empty(&self) -> bool {
-        self.family.is_none() && self.mono.is_none()
+        self.family.is_none() && self.mono.is_none() && self.emoji.is_none()
     }
 }
 
@@ -391,7 +394,8 @@ impl ThemeFile {
                 .to_owned());
             }
         }
-        for family in [&self.font.family, &self.font.mono].into_iter().flatten() {
+        let fonts = [&self.font.family, &self.font.mono, &self.font.emoji];
+        for family in fonts.into_iter().flatten() {
             if family.trim().is_empty() || family.chars().any(char::is_control) {
                 return Err(t!("theme-error-font").to_owned());
             }

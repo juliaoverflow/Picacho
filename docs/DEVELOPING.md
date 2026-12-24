@@ -41,6 +41,14 @@ PICACHO_HOME=/tmp/picacho-dev cargo run  # isolated profile
 - Local-AI tests download models once into `target/test-models` (pinned in `src/manage/local_ai/mod.rs`), so the first run needs network access.
 - `#[ignore]` tests are live tests. Their file headers say how to run them (for example `manage/pinal_tests.rs`). Dovecot comparisons use `scripts/local-mail-server.py` with `PICACHO_DOVECOT_PREFIX`.
 
+## Emoji fonts
+
+Sillymoji isn't released yet, so both fonts in `src/manage/emoji_fonts.rs` are `local: true`: Picacho reads them from `../Sillymoji/dist/fonts` (`bun run build:fonts colrv1 extended` there), or the folder `PICACHO_LOCAL_FONTS` names.
+A build run where neither exists shows the system's emoji.
+
+Before a Picacho release, once Sillymoji's `v0.1.0` is out: set each font's `sha256` and `size` to the released file's (`sha256sum`, `stat -c %s`) and `local` to `false`.
+The released files are built anew, so the values there now won't match.
+
 ## Cross-target checks
 
 - Windows from Linux: `cargo clippy --target x86_64-pc-windows-gnu`.

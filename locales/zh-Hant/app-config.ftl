@@ -68,6 +68,8 @@ app-config-libretranslate-url = LibreTranslate 伺服器
 app-config-models-url = 模型下載來源（以已發布的檔案檢查）
 app-config-local-models = 未發布模型的資料夾
 
+app-config-local-fonts = 未發布的表情符號字型資料夾
+
 ## 各個值的來源
 
 app-config-source-default = { $variable } · 預設值

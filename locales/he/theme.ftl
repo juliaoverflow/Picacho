@@ -89,3 +89,17 @@ theme-preview-reply = תשובה
 theme-preview-archived = הועבר לארכיון
 theme-preview-deleted = נמחק
 theme-preview-warning = הסנכרון הושהה
+
+theme-font-emoji = אמוג׳י
+
+emoji-system = ברירת המחדל של המערכת
+
+emoji-downloading = מוריד… { $percent }%
+
+emoji-not-downloaded = לא ניתן להוריד את { $font }, ולכן נעשה שימוש באמוג׳י של המערכת.
+
+emoji-not-installed = הגופן “{ $font }” אינו מותקן, ולכן נעשה שימוש באמוג׳י של המערכת.
+
+emoji-none-in-font = אין אמוג׳י בגופן “{ $font }”, ולכן נעשה שימוש באלה של המערכת.
+
+emoji-try-again = ניסיון חוזר

@@ -98,6 +98,7 @@ One line per subsystem. Short ones are here in full; the rest link to a page in 
 - [Archiving by date and folder cleanup](architecture/retention.md): `manage/retention.rs`, `display/retention.rs`
 - [The message list's table view](architecture/list-columns.md): `manage/list_columns.rs`, `display/list_table.rs`
 - [Secondary colors](architecture/hues.md): `display/hues.rs`
+- [Emoji fonts](architecture/emoji.md): `manage/emoji_fonts.rs`, `display/emoji/`, `display/theme_emoji.rs`
 - [Label colors](architecture/label-colors.md): `manage/label_colors.rs`, `display/label_colors.rs`
 - Expires (RFC 10080): `manage/expiry.rs` reads the header's date and offers the composer's choices; `Mail::expires` keeps it, `display/expiry.rs` draws the row's mark and the reader's banner, `display/composer/expiry.rs` sets `Draft::expires_at`, which `smtp::build` writes; `is:expired` is in `manage/search.rs`.
 - What senders say of a message, read by `sync/mime/sender_fields.rs` for a source and for every listing, kept by `Mail::authors`, `security_label` and `context`, and drawn by `display/sender_fields.rs`:

@@ -86,7 +86,8 @@ fn android_main(app: android_activity::AndroidApp) {
         process().ui = false;
         return;
     };
-    let gpui_app = gpui::Application::with_platform(gpui_platform.into_rc());
+    let gpui_app =
+        gpui::Application::with_platform(display::emoji::platform(gpui_platform.into_rc()));
     // Blocks on the activity's event loop; the app's window opens once the
     // system has given the activity its surface. Returns once the activity
     // is destroyed.

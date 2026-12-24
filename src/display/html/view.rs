@@ -93,6 +93,8 @@ pub struct HtmlView {
     /// The reader's dark choice the current tone was chosen for.
     dark: bool,
     tone: Tone,
+    /// The emoji font it was opened with (`fonts::emoji_set`).
+    emoji: u64,
     thumbnail: Option<Thumbnail>,
     /// The thumbnail asked of the worker: (revision, width, max height, scale).
     thumbnail_requested: Option<(u64, u32, u32, u32)>,
@@ -191,6 +193,7 @@ impl HtmlView {
             clean_links: false,
             dark: false,
             tone: Tone::Light,
+            emoji: 0,
             thumbnail: None,
             thumbnail_requested: None,
             worker: None,
@@ -332,8 +335,10 @@ impl HtmlView {
         // again is the same one (its pointer); only HTML made anew is
         // compared, before scanning it for its color scheme.
         // Called on every render: compared without making a route.
+        let emoji = super::fonts::emoji_set();
         if self.worker.is_some()
             && self.dark == dark
+            && self.emoji == emoji
             && self.blocked == blocked
             && self.route.is_account(account)
             && self.clean_links == clean_links
@@ -357,6 +362,7 @@ impl HtmlView {
         self.blocked = blocked;
         self.clean_links = clean_links;
         self.tone = tone;
+        self.emoji = emoji;
         self.page = page_color(tone);
         self.height = 1.;
         // Its links cleaned on the document's thread, not this one.

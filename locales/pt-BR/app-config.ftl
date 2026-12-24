@@ -62,6 +62,8 @@ app-config-libretranslate-url = Servidor LibreTranslate
 app-config-models-url = Baixar modelos de (verificados como os arquivos publicados)
 app-config-local-models = Pasta de modelos não publicados
 
+app-config-local-fonts = Pasta de fontes de emojis não publicadas
+
 app-config-source-default = { $variable } · padrão
 app-config-source-default-none = { $variable } · não definido
 app-config-source-fallback = { $variable } · não definido, então { $fallback }

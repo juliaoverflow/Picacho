@@ -18,9 +18,12 @@ mod view;
 mod worker;
 
 // Called at startup, not in tests.
+pub(super) use document::to_straight_bgra;
 #[cfg_attr(test, allow(unused_imports))]
 pub use document::warm_up;
-pub(super) use fonts::svg_fonts;
+#[cfg(test)]
+pub(super) use fonts::tests::font as test_font;
+pub(super) use fonts::{emoji_families, installed_font, set_emoji_font, svg_fonts};
 pub use resources::BlockedTrackers;
 pub use view::{HtmlContextMenu, HtmlLink, HtmlReveal, HtmlView, scroll_to_reveal, thumbnail};
 

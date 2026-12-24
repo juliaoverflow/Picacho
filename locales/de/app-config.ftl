@@ -113,6 +113,8 @@ app-config-models-url = Modelle herunterladen von (geprüft wie die veröffentli
 
 app-config-local-models = Ordner mit unveröffentlichten Modellen
 
+app-config-local-fonts = Ordner mit unveröffentlichten Emoji-Schriften
+
 app-config-source-default = { $variable } · Standard
 
 app-config-source-default-none = { $variable } · nicht gesetzt

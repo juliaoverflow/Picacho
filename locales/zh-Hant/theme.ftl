@@ -91,3 +91,17 @@ theme-preview-reply = 回覆
 theme-preview-archived = 已封存
 theme-preview-deleted = 已刪除
 theme-preview-warning = 同步已暫停
+
+theme-font-emoji = 表情符號
+
+emoji-system = 系統預設
+
+emoji-downloading = 正在下載… { $percent }%
+
+emoji-not-downloaded = 無法下載 { $font }，因此使用系統的表情符號。
+
+emoji-not-installed = 未安裝「{ $font }」，因此使用系統的表情符號。
+
+emoji-none-in-font = 「{ $font }」沒有表情符號，因此使用系統的。
+
+emoji-try-again = 再試一次

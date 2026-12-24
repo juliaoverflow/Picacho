@@ -91,3 +91,17 @@ theme-preview-reply = رد
 theme-preview-archived = مؤرشفة
 theme-preview-deleted = محذوفة
 theme-preview-warning = المزامنة متوقفة مؤقتًا
+
+theme-font-emoji = الرموز التعبيرية
+
+emoji-system = الافتراضي في النظام
+
+emoji-downloading = جارٍ التنزيل… { $percent }٪
+
+emoji-not-downloaded = تعذّر تنزيل { $font }، لذا تُستخدم رموز النظام التعبيرية.
+
+emoji-not-installed = الخط «{ $font }» غير مثبّت، لذا تُستخدم رموز النظام التعبيرية.
+
+emoji-none-in-font = لا رموز تعبيرية في «{ $font }»، لذا تُستخدم رموز النظام.
+
+emoji-try-again = إعادة المحاولة

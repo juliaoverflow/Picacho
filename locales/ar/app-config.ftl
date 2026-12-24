@@ -58,6 +58,7 @@ app-config-libretranslate-api-key = مفتاح واجهة LibreTranslate الب�
 app-config-libretranslate-url = خادم LibreTranslate
 app-config-models-url = تنزيل النماذج من (يُتحقق منها كملفات منشورة)
 app-config-local-models = مجلد النماذج غير المنشورة
+app-config-local-fonts = مجلد خطوط الرموز التعبيرية غير المنشورة
 app-config-source-default = { $variable } · افتراضي
 app-config-source-default-none = { $variable } · غير مضبوط
 app-config-source-fallback = { $variable } · غير مضبوط، لذا { $fallback }

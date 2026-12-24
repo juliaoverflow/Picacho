@@ -13,6 +13,12 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Emoji in Sillymoji, or a font of your choice.** Emoji in Picacho and in
+  the mail you read are drawn in Sillymoji, Pinal's own set, the same on every
+  device (a 5 MB download the first time). Themes can choose another, beside
+  their text fonts: Sillymoji Extended, with chess pieces, playing cards,
+  runes and other symbols, the system's own emoji, or any emoji font you have
+  installed.
 - **Snoozed mail comes back with Picacho closed, over IMAP too.** Where the
   mail server snoozes mail itself (IMAP's SNOOZE), Picacho hands it over and
   the server brings it back at its time. Snooze until another time works the

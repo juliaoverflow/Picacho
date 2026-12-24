@@ -1140,6 +1140,7 @@ impl MailApp {
             themes,
             custom_theme,
             theme_editor: None,
+            emoji: Default::default(),
             page: Page::General,
             active: true,
             last_check: HashMap::new(),

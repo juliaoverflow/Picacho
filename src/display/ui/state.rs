@@ -179,6 +179,8 @@ pub struct MailApp {
     pub(super) custom_theme: String,
     /// The theme being written in Settings, previewed while it is open.
     pub(super) theme_editor: Option<theme_editor::ThemeEditor>,
+    /// The emoji font of the theme in use.
+    pub(super) emoji: theme_editor::emoji::ThemeEmoji,
     pub(super) page: Page,
     /// Whether the window is frontmost; new mail is announced only when not.
     pub(super) active: bool,

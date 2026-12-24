@@ -178,3 +178,17 @@ theme-preview-archived = Archiviert
 theme-preview-deleted = Gelöscht
 
 theme-preview-warning = Synchronisierung pausiert
+
+theme-font-emoji = Emoji
+
+emoji-system = Systemstandard
+
+emoji-downloading = Wird heruntergeladen … { $percent } %
+
+emoji-not-downloaded = { $font } konnte nicht heruntergeladen werden, daher werden die Emoji des Systems verwendet.
+
+emoji-not-installed = „{ $font }“ ist nicht installiert, daher werden die Emoji des Systems verwendet.
+
+emoji-none-in-font = „{ $font }“ enthält keine Emoji, daher werden die des Systems verwendet.
+
+emoji-try-again = Erneut versuchen

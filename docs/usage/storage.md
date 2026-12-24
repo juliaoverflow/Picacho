@@ -12,7 +12,7 @@ Credentials and OAuth tokens are stored in the system keychain, not SQLite. The 
 see Settings above).
 
 
-On Linux and the BSDs, Picacho follows the XDG base directories: its data (accounts, the mail cache and everything else the app stores, with downloaded Local AI models in `models/`) in `$XDG_DATA_HOME/picacho` (`~/.local/share/picacho`);
+On Linux and the BSDs, Picacho follows the XDG base directories: its data (accounts, the mail cache and everything else the app stores, with downloaded Local AI models in `models/` and emoji fonts in `fonts/`) in `$XDG_DATA_HOME/picacho` (`~/.local/share/picacho`);
 its settings (`shortcuts.txt` and the `themes` folder) in `$XDG_CONFIG_HOME/picacho` (`~/.config/picacho`);
 what can be fetched or made again (opened attachments' copies, senders' logos, fetched revocation lists) in `$XDG_CACHE_HOME/picacho` (`~/.cache/picacho`), safe to delete;
 and its logs in `$XDG_STATE_HOME/picacho` (`~/.local/state/picacho`). The Flatpak uses the same folders inside `~/.var/app/tech.pinal.picacho` (`data/picacho`, `config/picacho`, `cache/picacho`, `.local/state/picacho`).

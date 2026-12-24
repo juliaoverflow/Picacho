@@ -66,6 +66,7 @@ app-config-libretranslate-api-key = LibreTranslate API key (not needed for your 
 app-config-libretranslate-url = LibreTranslate server
 app-config-models-url = Download models from (checked as the published files)
 app-config-local-models = Folder of unpublished models
+app-config-local-fonts = Folder of unreleased emoji fonts
 
 ## Where each value comes from
 

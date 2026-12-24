@@ -56,6 +56,7 @@ app-config-libretranslate-api-key = מפתח API של LibreTranslate (אינו �
 app-config-libretranslate-url = שרת LibreTranslate
 app-config-models-url = הורדת מודלים מ (נבדקים כקבצים שפורסמו)
 app-config-local-models = תיקיית מודלים שלא פורסמו
+app-config-local-fonts = תיקיית גופני אמוג׳י שלא פורסמו
 app-config-source-default = { $variable } · ברירת מחדל
 app-config-source-default-none = { $variable } · לא מוגדר
 app-config-source-fallback = { $variable } · לא מוגדר, ולכן { $fallback }

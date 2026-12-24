@@ -193,7 +193,8 @@ impl MailApp {
             None => self.themes.get(&self.custom_theme).map(|t| t.file.clone()),
         }
     }
-    pub(super) fn apply_theme(&self, w: &mut Window, cx: &mut App) {
+    pub(super) fn apply_theme(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.apply_theme_emoji(cx);
         theme::set_active(self.theme_in_use(), || cx.text_system().all_font_names());
         prompt::set_colors(self.colors());
         Theme::change(

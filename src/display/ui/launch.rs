@@ -179,13 +179,21 @@ pub fn plain_backend(store: Arc<Store>) -> Arc<Backend> {
     Arc::new(Backend::new(store))
 }
 
+/// This system's own GPUI platform, with emoji in the chosen font.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+fn application() -> Application {
+    Application::with_platform(crate::display::emoji::platform(
+        gpui_platform::current_platform(false),
+    ))
+}
+
 /// Runs the app on this system's own GPUI platform. `instance` answers
 /// later launches of Picacho (see `instance`).
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn run(store: Arc<Store>, instance: Option<super::super::instance::Listener>) {
     // Closing the last window may leave Picacho running in the background;
     // the shell decides, and quits when it doesn't.
-    let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    let app = application().with_quit_mode(QuitMode::Explicit);
     app.on_reopen(shell::open);
     start(app, move |cx| shell::launch(store, instance, cx));
 }
@@ -198,7 +206,7 @@ pub fn run_recovery(
     error: anyhow::Error,
     instance: Option<super::super::instance::Listener>,
 ) {
-    let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    let app = application().with_quit_mode(QuitMode::Explicit);
     let dir = path.clone();
     let mut instance = Some(instance);
     let opener: recovery::Opener = Box::new(move || {
@@ -229,7 +237,7 @@ pub fn run_recovery(
 /// Picacho already running it). `requests` go to the profile started.
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub fn run_profile_manager(registry: crate::manage::profiles::Registry, requests: Vec<String>) {
-    let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    let app = application().with_quit_mode(QuitMode::Explicit);
     app.on_reopen(|cx| {
         if cx.has_global::<shell::Shell>() {
             shell::open(cx);

@@ -192,6 +192,7 @@ fn run(
                     Some(id) => Action::ReplyTo(id, super::compose::EDIT_AS_NEW),
                     None => return,
                 },
+                Some("appearance") => Action::SettingsPage(Page::Appearance),
                 Some("composing") => Action::SettingsPage(Page::Composing),
                 Some("forwarding") => Action::SettingsPage(Page::Forwarding),
                 Some("contacts") => Action::SettingsPage(Page::Contacts),
@@ -237,7 +238,17 @@ fn run(
                     None => return,
                 },
                 Some("theme") => Action::Theme,
-                Some("theme-editor") => Action::CustomTheme(super::theme_editor::ThemeAction::New),
+                // On a new theme, or a saved one's id.
+                Some("theme-editor") => Action::CustomTheme(match words.get(2) {
+                    Some(id) => super::theme_editor::ThemeAction::Edit((*id).to_owned()),
+                    None => super::theme_editor::ThemeAction::New,
+                }),
+                // The theme editor's emoji font, once it's open.
+                Some("emoji") => {
+                    let role = super::theme_editor::FontRole::Emoji;
+                    this.set_theme_font(role, Some(words[2..].join(" ")), w, cx);
+                    return;
+                }
                 Some("light") => Action::SetAppearance(Appearance::Light),
                 Some("dark") => Action::SetAppearance(Appearance::Dark),
                 Some("accent") => {

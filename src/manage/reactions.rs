@@ -41,6 +41,7 @@ const MOST_EMOJI_BYTES: usize = 64;
 const MOST_JOINED: usize = 8;
 
 const ZWJ: char = '\u{200D}';
+const VS15: char = '\u{FE0E}';
 const VS16: char = '\u{FE0F}';
 const KEYCAP: char = '\u{20E3}';
 const TAG_END: char = '\u{E007F}';
@@ -68,6 +69,25 @@ pub fn is_emoji(text: &str) -> bool {
         }
     }
     false
+}
+
+/// How `cluster`, a grapheme cluster, is to be shown: as an emoji (true),
+/// or as text (UTS #51 §4: ❤, ™ or ↗ without a selector asking for the
+/// emoji). None when it isn't one.
+pub fn presentation(cluster: &str) -> Option<bool> {
+    let mut chars = cluster.chars();
+    let first = chars.next()?;
+    let alone = chars.next().is_none();
+    if !pictograph(first) {
+        return is_emoji(cluster).then_some(true);
+    }
+    let text_by_default = matches!(
+        first.emoji_status(),
+        EmojiStatus::EmojiOther
+            | EmojiStatus::EmojiModifierBase
+            | EmojiStatus::EmojiOtherAndEmojiComponent
+    );
+    Some(!cluster.contains(VS15) && !(alone && text_by_default))
 }
 
 /// Where the emoji (a ZWJ sequence's element) starting at `at` ends.
@@ -311,6 +331,20 @@ impl Backend {
 mod tests {
     use super::*;
     use crate::manage::model::Provider;
+
+    #[test]
+    fn signs_are_text_until_a_selector_says_otherwise() {
+        for emoji in ["😀", "❤️", "↗️", "☝🏽", "1️⃣", "🇫🇷", "👩‍💻", "❤‍🔥", "\u{1FAEF}"]
+        {
+            assert_eq!(presentation(emoji), Some(true), "{emoji:?}");
+        }
+        for text in ["❤", "↗", "™", "©", "✔", "😀\u{FE0E}", "❤\u{FE0E}"] {
+            assert_eq!(presentation(text), Some(false), "{text:?}");
+        }
+        for neither in ["", "a", "1", "é", "♞", "漢", "🇫", "ᚠ"] {
+            assert_eq!(presentation(neither), None, "{neither:?}");
+        }
+    }
 
     #[test]
     fn emoji_sequences_are_told_from_other_text() {

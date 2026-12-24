@@ -113,6 +113,8 @@ app-config-models-url = Откуда загружать модели (прове
 
 app-config-local-models = Папка неопубликованных моделей
 
+app-config-local-fonts = Папка невыпущенных шрифтов эмодзи
+
 app-config-source-default = { $variable } · по умолчанию
 
 app-config-source-default-none = { $variable } · не задано

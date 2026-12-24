@@ -149,6 +149,7 @@ fn label(name: &str) -> &'static str {
         "PICACHO_LIBRETRANSLATE_URL" => t!("app-config-libretranslate-url"),
         "PICACHO_MODELS_URL" => t!("app-config-models-url"),
         "PICACHO_LOCAL_MODELS" => t!("app-config-local-models"),
+        "PICACHO_LOCAL_FONTS" => t!("app-config-local-fonts"),
         _ => "",
     }
 }

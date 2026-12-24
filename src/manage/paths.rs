@@ -4,7 +4,8 @@
 //! variables to its own folders) it follows the XDG base directories:
 //!
 //! - `$XDG_DATA_HOME/picacho` (`~/.local/share/picacho`): accounts, the mail
-//!   cache and everything else the store keeps, and Local AI's `models/`;
+//!   cache and everything else the store keeps, Local AI's `models/`, and
+//!   `fonts/` (`emoji_fonts`);
 //! - `$XDG_CONFIG_HOME/picacho` (`~/.config/picacho`): keyboard shortcuts
 //!   (`shortcuts.txt`) and `themes/`;
 //! - `$XDG_CACHE_HOME/picacho` (`~/.cache/picacho`): what can be fetched or
@@ -14,7 +15,7 @@
 //!
 //! On macOS and Windows it keeps one folder of its own,
 //! `~/Library/Application Support/Picacho` or `%LOCALAPPDATA%\Picacho`, with
-//! `data/`, `config/` and `models/` in it; logs go to `Picacho` in the
+//! `data/`, `config/`, `models/` and `fonts/` in it; logs go to `Picacho` in the
 //! user's temporary folder.
 //!
 //! `PICACHO_HOME` names such a folder anywhere (development, isolated
@@ -125,19 +126,29 @@ pub fn profiles_dir() -> Option<PathBuf> {
 /// models rather than downloading their own); otherwise inside the data
 /// directory (on Linux, another `--data-dir`, tests and phones alike).
 pub fn models_dir_for(data: &Path) -> PathBuf {
+    shared_dir_for(data, "models")
+}
+
+/// Where the fonts Picacho downloads (`emoji_fonts`) are kept: `fonts/`
+/// beside `models_dir_for`'s folder.
+pub fn fonts_dir_for(data: &Path) -> PathBuf {
+    shared_dir_for(data, "fonts")
+}
+
+fn shared_dir_for(data: &Path, name: &str) -> PathBuf {
     #[cfg(not(test))]
     {
         let in_profiles = profiles_dir()
             .is_some_and(|dir| data.parent().is_some_and(|parent| same_path(parent, &dir)));
         match layout() {
             Some(Layout::Home(root)) if in_profiles || same_path(data, &root.join("data")) => {
-                return root.join("models");
+                return root.join(name);
             }
-            Some(Layout::Xdg(dirs)) if in_profiles => return dirs.data_dir().join("models"),
+            Some(Layout::Xdg(dirs)) if in_profiles => return dirs.data_dir().join(name),
             _ => {}
         }
     }
-    data.join("models")
+    data.join(name)
 }
 
 /// Where the store in `data` keeps what can be fetched or made again

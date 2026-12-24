@@ -444,6 +444,13 @@ pub static KEYS: &[Key] = &[
         false,
         "/path/to/models"
     ),
+    key!(
+        "PICACHO_LOCAL_FONTS",
+        LocalAi,
+        Always,
+        false,
+        "/path/to/Sillymoji/dist/fonts"
+    ),
 ];
 
 /// The key named `name`, if Settings sets it.

@@ -75,6 +75,9 @@ pub mod device_codes;
 /// Settings → Developer → Sync Diagnostics: each account's servers, their capabilities and
 /// TLS, recent syncs, security checks and the redacted diagnostic bundle.
 pub mod diagnostics;
+/// The font emoji are drawn in: Sillymoji (downloaded), the system's or an
+/// installed one.
+pub mod emoji_fonts;
 /// Signed PDFs and XML attached to mail (PAdES, XAdES, eIDAS).
 pub mod esign;
 /// Search Everything: mail, attachments, events, tasks, contacts and

@@ -120,6 +120,8 @@ app-config-models-url = Télécharger les modèles depuis (vérifiés comme les 
 
 app-config-local-models = Dossier de modèles non publiés
 
+app-config-local-fonts = Dossier de polices d'emoji non publiées
+
 ## D'où vient chaque valeur
 
 app-config-source-default = { $variable } · par défaut

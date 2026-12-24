@@ -6,7 +6,7 @@ Themes, toolbars, menus, default email app, iPad windows, command palette, short
   The theme color marks what's selected and what you can act on; other things keep colors of their own in every theme: each inbox category (Transactions amber, Travel sky blue, Finance teal, Security red, Events lime, Developer slate, Jobs brown, Health green, Support fuchsia, Updates blue, Newsletters indigo, Promotions pink, Social violet, Forums orange;
   Primary in the theme color), people's initials (the same color for the same person everywhere), the sidebar's Calendar, Tasks, Notes, Contacts, Attachments, Local Folders and Search Everything, the Summary's widgets, and snoozed (violet) and waiting-for-reply (blue) marks.
 - **Custom themes** (Settings → **Appearance** → Theme, a gallery of themes each drawn in its own colors): a theme overrides any of the interface's design tokens — its fourteen color roles (`bg`, `surface`, `raised`, `text`, `muted`, `border`, `accent`, `accent_hover`, `on_accent`, `soft`, `danger`, `warning`, `success`, `on_status`) and the fourteen colors things are told apart by (`hue_green`, `hue_teal`, `hue_sky`, `hue_blue`, `hue_indigo`, `hue_violet`, `hue_pink`, `hue_red`, `hue_orange`, `hue_amber`, `hue_lime`, `hue_brown`, `hue_slate`, `hue_fuchsia`: inbox categories, initials, the sidebar's views, the Summary's widgets;
-  text in one is darkened or lightened until it reads), separately for light and dark, the five corner radii (`xs` to `xl`, 0–32 points) and the interface and fixed-width fonts.
+  text in one is darkened or lightened until it reads), separately for light and dark, the five corner radii (`xs` to `xl`, 0–32 points) and the interface, fixed-width and emoji fonts.
   Anything left out keeps Picacho's own value, and colors that belong with the ones given are worked out from them (a new `bg` brings its surfaces, border and secondary text;
   a new `accent` its hover, selection tint and the text on it), so `{ "name": "Harbor", "light": { "bg": "#f3f1ec", "text": "#1f2a33", "accent": "#1f6f8b" } }` is a whole theme.
   Themes are JSON files in the `themes` folder of Picacho's settings folder (beside `shortcuts.txt`;
@@ -14,6 +14,12 @@ Themes, toolbars, menus, default email app, iPad windows, command palette, short
   clearing one goes back to the default), previewing every change across the app, with a small window of the other palette.
   Settings points out files that don't parse, fonts that aren't installed (the default is used) and colors that read poorly together (WCAG contrast).
   A theme that sets its own accent outranks the theme color, home-screen widgets included.
+- **Emoji** (a theme's **Emoji** font, beside its interface and fixed-width ones; `"font": { "emoji": "…" }` in its file): what emoji look like in Picacho, in the mail you read and in what you print or save as PDF.
+  **Sillymoji**, used by Picacho's own look and by themes that name none, is Pinal's own set, a 5 MB download from GitHub the first time Picacho starts; the system's emoji are used until it's here.
+  **Sillymoji Extended** (12 MB) also draws characters that have no emoji, such as chess pieces, playing cards and runes, where the text's font lacks them.
+  **System default** (`system` in the file) downloads nothing. The list also has the installed fonts with emoji, and a name typed in its search field can be used too.
+  Settings says when a font isn't installed, has no emoji or couldn't be downloaded (with **Try Again**), and the system's emoji are used.
+  Signs such as ™, ↗ and ✔ stay text unless the sender asked for the emoji. Mail you send isn't changed: people see it in their own emoji.
 - **Toolbars** (Settings → **Appearance** → Toolbars): the buttons above an open message, and their order.
   Each button can be moved earlier or later or removed, and **Add button** lists the rest: Reply, Reply all, Reply to list, Forward, Archive, Move to Trash, Move to Spam, Move to folder, Snooze, Remind me if no reply, Add to tasks, Mark read or unread, Star, Print, Open in new window, Show original and **More** (the message's whole menu), with flexible spaces (which push what follows to the far end) and separators.
   Buttons still show only where they apply (no Archive for archived mail; Move to Trash deletes for good in the Trash and Spam, and Move to Spam is **Not spam** in Spam).

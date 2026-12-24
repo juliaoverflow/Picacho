@@ -179,3 +179,17 @@ theme-token-hue-slate = Ardoise
 theme-token-hue-fuchsia = Fuchsia
 
 theme-group-hues = Autres couleurs
+
+theme-font-emoji = Emoji
+
+emoji-system = Par défaut du système
+
+emoji-downloading = Téléchargement… { $percent } %
+
+emoji-not-downloaded = { $font } n'a pas pu être téléchargée ; les emoji du système sont donc utilisés.
+
+emoji-not-installed = « { $font } » n'est pas installée ; les emoji du système sont donc utilisés.
+
+emoji-none-in-font = « { $font } » n'a pas d'emoji ; ceux du système sont donc utilisés.
+
+emoji-try-again = Réessayer

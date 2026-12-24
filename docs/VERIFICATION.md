@@ -1164,3 +1164,15 @@ Not verified here: a rotation with a real zero-access account; PACC, `issuemail`
 
 `cargo test -q --locked --no-fail-fast` on Linux: 5664 passed, 63 ignored in the main suite; `cargo ndk -t arm64-v8a clippy --lib --locked` is clean.
 `another_seed_samples_again_and_the_same_seed_repeats` had failed once: its model's weights were drawn afresh each run, and 11 of 2000 such models gave one answer whatever the seed. They come from a fixed seed now.
+
+## Emoji fonts (December 23, 2026)
+
+Looked at on a virtual desktop (Linux), with the fonts Sillymoji's checkout had built: Sillymoji, Sillymoji Extended, the system's (Noto Color Emoji) and Noto Color Emoji as an installed font, each switched to with an email open.
+A test email had ZWJ sequences, skin tones, keycaps, flags, signs with and without U+FE0F, right-to-left text, and `font-family` lists naming other systems' emoji fonts; its subject, list row, a plain-text message and a quoted reply had emoji too.
+The choice then moved into themes: the theme editor was looked at in light and dark in the phone layout, and saved themes naming `system` and an installed font were opened.
+The email saved as PDF has the same emoji, and `pdftotext` reads them back.
+
+`cargo test -q --locked --no-fail-fast` on Linux: 5677 passed, 63 ignored in the main suite.
+`cargo ndk -t arm64-v8a clippy --lib --locked` is clean and `cargo check --target x86_64-pc-windows-gnu --locked` passes.
+
+Not verified here: the download, as Sillymoji has no release yet (its checks are tested with a stand-in); Picacho run on Windows, macOS, Android or iOS; a macOS or iOS build.

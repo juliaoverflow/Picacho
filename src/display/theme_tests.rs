@@ -4,7 +4,7 @@
 //! deleting it goes back to Picacho's own look.
 use super::tests::{act, frame, two_accounts};
 use super::theme::{self, Hex, Radius, Token};
-use super::theme_editor::ThemeAction;
+use super::theme_editor::{FontRole, ThemeAction};
 use super::*;
 use std::prelude::v1::test;
 
@@ -127,7 +127,8 @@ fn a_theme_written_in_settings_is_previewed_saved_and_chosen(cx: &mut TestAppCon
         // installed fonts; choosing one sets it.
         let first = editor.mono_font.read(cx).selection().is_empty();
         assert!(first, "nothing chosen yet");
-        this.set_theme_font(true, Some("monospace".into()), w, cx);
+        this.set_theme_font(FontRole::Mono, Some("monospace".into()), w, cx);
+        this.set_theme_font(FontRole::Emoji, Some("system".into()), w, cx);
     });
     cx.run_until_parked();
     assert_eq!(radius_md(), 3.);
@@ -155,6 +156,7 @@ fn a_theme_written_in_settings_is_previewed_saved_and_chosen(cx: &mut TestAppCon
     assert_eq!(saved.light.len(), 1);
     assert_eq!(saved.radius.get(&Radius::Md), Some(&3.));
     assert_eq!(saved.font.mono.as_deref(), Some("monospace"));
+    assert_eq!(saved.font.emoji.as_deref(), Some("system"));
     view.read_with(cx, |this, _| {
         assert!(this.theme_editor.is_none());
         assert_eq!(this.custom_theme, "harbor");
@@ -304,4 +306,53 @@ fn a_reset_color_goes_back_to_being_worked_out(cx: &mut TestAppContext) {
     });
     frame(cx);
     assert!(cx.debug_bounds("theme-color-soft").is_some());
+}
+
+#[gpui::test]
+fn a_themes_emoji_font_is_previewed_and_missed_when_not_installed(cx: &mut TestAppContext) {
+    let (view, cx, _store) = two_accounts(cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Appearance), cx);
+    act(&view, theme_action(ThemeAction::New), cx);
+    cx.run_until_parked();
+    let names = view.read_with(cx, |this, _| {
+        this.emoji_choices(Some("No Such Font"))
+            .into_iter()
+            .map(|c| c.name.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(names[..3], ["Sillymoji", "Sillymoji Extended", "system"]);
+    assert_eq!(names.last().map(String::as_str), Some("No Such Font"));
+
+    let choose = |name: &str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |this, w, cx| {
+            this.set_theme_font(FontRole::Emoji, Some(name.into()), w, cx)
+        });
+        cx.run_until_parked();
+        frame(cx);
+    };
+    choose("No Such Font", cx);
+    assert!(cx.debug_bounds("emoji-problem").is_some());
+    choose("system", cx);
+    assert!(cx.debug_bounds("emoji-problem").is_none());
+    assert!(cx.debug_bounds("emoji-sample").is_some());
+
+    // A name in another case is the one listed.
+    view.update_in(cx, |this, w, cx| {
+        this.set_theme_font(FontRole::Emoji, Some("sillymoji extended".into()), w, cx);
+        this.handle(theme_action(ThemeAction::Reload), w, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, cx| {
+        let list = this.theme_editor.as_ref().unwrap().emoji_font.read(cx);
+        let chosen: Vec<_> = list.selection().iter().map(|(_, f)| &*f.name).collect();
+        assert_eq!(chosen, ["Sillymoji Extended"]);
+    });
+
+    // Left without saving: back to the chosen look's.
+    choose("No Such Font", cx);
+    act(&view, theme_action(ThemeAction::Cancel), cx);
+    cx.run_until_parked();
+    frame(cx);
+    assert!(cx.debug_bounds("emoji-problem").is_none());
 }
