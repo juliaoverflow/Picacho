@@ -2235,29 +2235,17 @@ impl Server {
         }
         for call in request["methodCalls"].as_array().unwrap() {
             let (name, args, id) = (call[0].as_str().unwrap(), &call[1], &call[2]);
-            if name.starts_with("Task/")
-                || name.starts_with("TaskList/")
-                || name.starts_with("TaskNotification/")
-            {
-                assert!(
-                    request["using"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|u| u == "urn:ietf:params:jmap:tasks"),
-                    "{name} is asked using JMAP for Tasks"
-                );
-            }
-            // RFC 9219: the S/MIME verdict is asked using its capability.
-            if self.smime_and_vapid && name.starts_with("Email/") {
-                assert!(
-                    request["using"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|u| u == "urn:ietf:params:jmap:smimeverify"),
-                    "{name} is asked using smimeverify"
-                );
+            let using = |uri: &str| {
+                let list = request["using"].as_array().unwrap();
+                assert!(list.iter().any(|u| u == uri), "{name} is asked using {uri}");
+            };
+            match name.split('/').next().unwrap() {
+                "Task" | "TaskList" | "TaskNotification" => using("urn:ietf:params:jmap:tasks"),
+                // RFC 8620 §3.3: without it, the method isn't known.
+                "CalendarPreferences" => using("urn:ietf:params:jmap:calendars"),
+                // RFC 9219: the S/MIME verdict is asked using its capability.
+                "Email" if self.smime_and_vapid => using("urn:ietf:params:jmap:smimeverify"),
+                _ => {}
             }
             // RFC 8620 §7.2.1: push subscriptions belong to no account.
             if name.starts_with("PushSubscription/") || name == "Core/echo" {

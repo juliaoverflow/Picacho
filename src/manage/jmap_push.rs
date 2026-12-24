@@ -73,6 +73,22 @@ pub(crate) fn distributor() -> Option<&'static dyn Distributor> {
     DISTRIBUTOR.get().map(|d| d.as_ref())
 }
 
+/// Whether `account`'s pushes, once its server verified it, reach this
+/// process while it runs and stand in for following its changes.
+pub(crate) fn replaces_watch(account: &str) -> bool {
+    // Tests say so per account: the distributor is the process's.
+    #[cfg(test)]
+    if TEST_REPLACED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(account)
+    {
+        return true;
+    }
+    let _ = account;
+    DISTRIBUTOR.get().is_some_and(|d| d.replaces_watch())
+}
+
 /// Sets the platform's distributor, once, at start.
 #[cfg_attr(
     not(any(
@@ -426,7 +442,7 @@ impl Backend {
         write_keys(&keys.to_secret()?)?;
         Ok(keys)
     }
-    fn device_client_id(&self) -> Result<String> {
+    pub(crate) fn device_client_id(&self) -> Result<String> {
         let installation = match self.store.preference(INSTALLATION) {
             Some(i) if !i.is_empty() => i,
             _ => {
@@ -690,19 +706,11 @@ impl Backend {
         }
         let kept = self.subscription(&account.id);
         let now = chrono::Utc::now().timestamp();
-        let replaced = DISTRIBUTOR.get().is_some_and(|d| d.replaces_watch());
-        // Tests say so per account: the distributor is the process's.
-        #[cfg(test)]
-        let replaced = replaced
-            || TEST_REPLACED
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(&account.id);
         kept.verified
             && !kept.id.is_empty()
             && !kept.endpoint.is_empty()
             && (kept.expires <= 0 || kept.expires - now > LIVE_MARGIN)
-            && replaced
+            && replaces_watch(&account.id)
     }
 
     /// `account` changed while no push said so, again: its server stopped

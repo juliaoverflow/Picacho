@@ -48,6 +48,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[path = "za_push.rs"]
+pub(super) mod push;
+#[path = "za_share.rs"]
+pub(super) mod sharing;
+
 /// How a row's id names its server message.
 const ROW: &str = ":za:";
 /// The most folder keys made for mailboxes and collections in one check.
@@ -60,6 +65,8 @@ pub(super) const MAKE_PER_CHECK: usize = 4;
 pub(super) struct ZaFolders {
     ring: KeyRing,
     made: BTreeMap<(String, u64), (u64, bool)>,
+    /// Those that others shared with the account (`sharing`).
+    shared: std::collections::BTreeSet<(String, u64)>,
 }
 /// The most messages of one mailbox gone through to empty it or mark it read.
 const MOST: usize = 50_000;
@@ -200,7 +207,12 @@ pub(super) struct ZaSession {
     /// Folder keys whose records are sealed to a newer service key than
     /// this device was granted (as the server says): a fresh grant opens them.
     not_granted: std::cell::RefCell<std::collections::HashSet<(String, u64)>>,
-    /// The account's calendars and address books, as last listed.
+    /// Folder keys others shared with the account, and the collections
+    /// they shared: by id, the owner's number.
+    shared_keys: std::cell::RefCell<std::collections::BTreeSet<(String, u64)>>,
+    shared: std::cell::RefCell<BTreeMap<String, i64>>,
+    /// The account's calendars and address books, as last listed, and
+    /// those shared with it.
     collections: std::cell::RefCell<Option<Vec<api::Collection>>>,
     /// The account's id here (whose `ZaFolders` this session adds to).
     account: String,
@@ -319,9 +331,11 @@ impl Backend {
         // Folder keys opened before, in this process.
         let mut ring = ring;
         let mut made = BTreeMap::new();
+        let mut shared = Default::default();
         if let Some(f) = self.za_folders.lock().unwrap().get(&a.id) {
             ring.merge(&f.ring);
             made = f.made.clone();
+            shared = f.shared.clone();
         }
         let mut session = ZaSession {
             api,
@@ -330,6 +344,8 @@ impl Backend {
             folders_listed: std::cell::Cell::new(false),
             folder_states: std::cell::RefCell::new(Vec::new()),
             not_granted: std::cell::RefCell::new(std::collections::HashSet::new()),
+            shared_keys: std::cell::RefCell::new(shared),
+            shared: Default::default(),
             collections: std::cell::RefCell::new(None),
             account: a.id.clone(),
             server_account: za.server_account,
@@ -351,6 +367,7 @@ impl Backend {
     /// which new mail is sealed to: then the account asks to sign in
     /// again, for a fresh grant, before any of it fails to open.
     fn za_keys_said(&self, a: &Account, s: &ZaSession) -> Result<()> {
+        self.za_note_fingerprint(a, s)?;
         let (mode, version) = s.keys.get();
         if let Some(mode) = mode {
             self.update_za(a, |z| z.mode = mode)?;
@@ -422,7 +439,11 @@ impl Backend {
                     continue;
                 };
                 let key = KeyRef::Folder(folder.to_owned(), version);
-                if s.ring().has(&key) {
+                let shared = s
+                    .shared_keys
+                    .borrow()
+                    .contains(&(folder.to_owned(), version));
+                if s.ring().has(&key) && !shared {
                     continue;
                 }
                 let checked = crypto::check_record(&s.ring(), folder, version, record);
@@ -2059,47 +2080,9 @@ impl Backend {
     /// sealed to now. Whether there were any.
     fn reseal_za_dav(&self, s: &ZaSession) -> Result<bool> {
         let mut resealed = false;
-        let (number, collections) = s.api.collections()?;
-        for c in collections {
-            let extension = if c.kind == "calendar" { ".ics" } else { ".vcf" };
+        for c in s.api.collections()?.own {
             let (to, public) = self.za_target(s, c.seal_to.as_ref())?;
-            let mut after: Option<String> = None;
-            loop {
-                let page = s.api.objects(&c.id, 0, after.as_deref())?;
-                for o in &page.objects {
-                    if !api::valid_object_name(&o.name, extension) {
-                        continue;
-                    }
-                    let data = match o.data.as_deref() {
-                        Some(d) => {
-                            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, d)?
-                        }
-                        None if o.sealed == Some(false) => continue,
-                        None => s.api.object(&c.id, &o.name)?,
-                    };
-                    if s.current(&crypto::dav_key(&data)?) {
-                        continue;
-                    }
-                    let plain = self.za_open_dav(s, &data)?;
-                    let text = String::from_utf8_lossy(&plain);
-                    let uid = dav_uid(&text);
-                    let comp = dav_component(&text, &c.kind);
-                    let sealed = crypto::seal_dav(&public, &to, &plain)?;
-                    s.api.put_object(
-                        &c.id,
-                        &o.name,
-                        &sealed,
-                        &crypto::hash_uid(number, &uid),
-                        &comp,
-                        Some(&o.etag),
-                    )?;
-                    resealed = true;
-                }
-                match page.after {
-                    Some(next) => after = Some(next),
-                    None => break,
-                }
-            }
+            resealed |= self.za_reseal_collection(s, &c, &to, &public, &|key| s.current(key))?;
         }
         Ok(resealed)
     }
@@ -2109,16 +2092,6 @@ impl Backend {
 // server search, rewritten and imported messages, Picacho's notes and
 // snoozed mail.
 impl Backend {
-    /// What changes when the inbox does (its UIDVALIDITY and mod-sequence),
-    /// asked every half minute in place of IDLE (`watch`).
-    pub(super) fn za_signature(&self, a: &Account) -> Result<String> {
-        let s = self.za_session(a)?;
-        let boxes = s.boxes()?;
-        let inbox = mailbox_for(&boxes, &Mailbox::Standard(Folder::Inbox))
-            .with_context(|| t!("zero-access-no-such-mailbox", name = Folder::Inbox.label()))?;
-        Ok(format!("{}:{}", inbox.uid_validity, inbox.modseq))
-    }
-
     /// Server search, as Pinal Mail can't (it can't read the mail): every
     /// message of the mailbox is listed (up to `MOST`) and its index opened
     /// and matched here. Matches not yet listed here are kept like any
@@ -2445,33 +2418,41 @@ impl Backend {
     }
 
     /// The account's sealed calendars (`kind` "calendar") or address books
-    /// ("addressbook"), with the session that reaches them.
+    /// ("addressbook"), and those others share with it, with the session
+    /// that reaches them.
     pub(super) fn za_collections(
         &self,
         a: &Account,
         kind: &str,
     ) -> Result<(ZaSession, i64, Vec<api::Collection>)> {
         let s = self.za_session(a)?;
-        let (number, mut list) = s.api.collections()?;
+        let mut list = s.api.collections()?;
         ensure!(
-            number == s.server_account,
+            list.account == s.server_account,
             t!("zero-access-unexpected-answer")
         );
         // Folder keys for calendars or address books the server seals to
         // the service key (this sign-in may write them: it asked for them).
         let wanting = self.za_wanting(
             &s,
-            list.iter()
+            list.own
+                .iter()
                 .filter(|c| c.kind == kind)
                 .map(|c| (c.id.clone(), c.seal_to.as_ref())),
         );
         if !wanting.is_empty() {
             self.za_make_folder_keys(&s, &wanting);
-            list = s.api.collections()?.1;
+            self.za_note_new_keys(a, &s, &wanting);
+            list = s.api.collections()?;
         }
-        *s.collections.borrow_mut() = Some(list.clone());
-        let list = list.into_iter().filter(|c| c.kind == kind).collect();
-        Ok((s, number, list))
+        let mut all = list.own;
+        for c in &mut all {
+            self.za_open_props(&s, c);
+        }
+        all.extend(self.za_take_shared(&s, list.shared)?);
+        *s.collections.borrow_mut() = Some(all.clone());
+        all.retain(|c| c.kind == kind);
+        Ok((s, list.account, all))
     }
 
     /// What changed in collection `c` since `since` (0: everything), its
@@ -2483,6 +2464,7 @@ impl Backend {
         since: i64,
     ) -> Result<DavDelta> {
         let extension = if c.kind == "calendar" { ".ics" } else { ".vcf" };
+        let shared = s.shared.borrow().contains_key(&c.id);
         let mut since = since.max(0);
         'start: loop {
             let mut delta = DavDelta {
@@ -2521,6 +2503,17 @@ impl Backend {
                         sealed.len() as u64 <= api::MOST_OBJECT,
                         t!("zero-access-answer-too-large")
                     );
+                    // Someone else's opens with the folder keys they shared
+                    // alone. One newer than those is asked for again: it's
+                    // shared once their app syncs. What's sealed to their
+                    // own service key waits for them to seal it again.
+                    if shared {
+                        let key = crypto::dav_key(&sealed)?;
+                        if key.folder() != Some(c.id.as_str()) || !s.ring().has(&key) {
+                            waiting |= key.folder().is_some();
+                            continue;
+                        }
+                    }
                     let text = match self.za_open_dav(s, &sealed) {
                         Ok(plain) => String::from_utf8_lossy(&plain).into_owned(),
                         // Keys this device wasn't granted: sign in again.
@@ -2564,17 +2557,23 @@ impl Backend {
         etag: Option<&str>,
     ) -> Result<String> {
         // To the collection's folder key where there's one to seal to.
-        if s.collections.borrow().is_none() {
-            *s.collections.borrow_mut() = Some(s.api.collections()?.1);
-        }
-        let seal_to = s
+        let found = s
             .collections
             .borrow()
             .iter()
             .flatten()
             .find(|c| c.id == collection)
-            .and_then(|c| c.seal_to.clone());
-        let (key, public) = self.za_target(s, seal_to.as_ref())?;
+            .cloned();
+        ensure!(
+            found.as_ref().is_none_or(api::Collection::writable),
+            t!("zero-access-shared-to-read")
+        );
+        let seal_to = found.and_then(|c| c.seal_to);
+        let owner = s.shared.borrow().get(collection).copied();
+        let (key, public) = match owner {
+            Some(_) => s.shared_target(collection, seal_to.as_ref())?,
+            None => self.za_target(s, seal_to.as_ref())?,
+        };
         let sealed = crypto::seal_dav(&public, &key, text.as_bytes())?;
         ensure!(
             sealed.len() as u64 <= api::MOST_OBJECT,
@@ -2586,7 +2585,7 @@ impl Backend {
             collection,
             name,
             &sealed,
-            &crypto::hash_uid(s.server_account, &uid),
+            &crypto::hash_uid(owner.unwrap_or(s.server_account), &uid),
             &dav_component(text, kind),
             etag,
         )

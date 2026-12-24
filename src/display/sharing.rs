@@ -61,6 +61,12 @@ pub(super) fn access_label(a: Access) -> &'static str {
     }
 }
 
+/// Room for each choice of access to be told from the next: "Read & write"
+/// cut short reads as "Read".
+fn access_width(choices: usize) -> Pixels {
+    px(98. * choices as f32)
+}
+
 /// A time of day as written ("9", "9:30", "17:00", "5pm", "5:30 PM"), as
 /// minutes after midnight.
 pub(super) fn read_clock(text: &str) -> Option<u32> {
@@ -237,7 +243,7 @@ impl MailApp {
             };
             div()
                 .flex_1()
-                .min_w(px(160.))
+                .min_w(px(150.))
                 .flex()
                 .flex_col()
                 .child(div().text_size(c.ts(13.)).truncate().child(first))
@@ -257,6 +263,8 @@ impl MailApp {
                 .text_color(rgb(c.muted))
                 .child(text.to_owned())
         };
+        // Zero-access accounts: the key it would be shared to, to compare.
+        let key = crate::manage::backend::offered_fingerprint;
         let mut panel = div()
             .id("sharing-panel")
             .role(Role::Group)
@@ -326,7 +334,8 @@ impl MailApp {
                                         .collect(),
                                     cx,
                                 )
-                                .w_auto(),
+                                .w(access_width(s.choices.len()))
+                                .max_w_full(),
                             )
                             .child(
                                 self.button(
@@ -338,7 +347,17 @@ impl MailApp {
                                     cx,
                                 )
                                 .text_color(rgb(c.danger)),
-                            ),
+                            )
+                            .children(key(&share.principal).map(|fingerprint| {
+                                muted(&t!(
+                                    "zero-access-their-key-changed",
+                                    fingerprint = fingerprint
+                                ))
+                                .id(SharedString::from(format!("share-key-changed-{i}")))
+                                .debug_selector(move || format!("share-key-changed-{i}"))
+                                .w_full()
+                                .text_color(rgb(c.danger))
+                            })),
                     );
                 }
             }
@@ -388,7 +407,8 @@ impl MailApp {
                                 .collect(),
                             cx,
                         )
-                        .w_auto(),
+                        .w(access_width(s.choices.len()))
+                        .max_w_full(),
                     ),
             );
         for (i, person) in s.found.iter().enumerate() {
@@ -396,7 +416,7 @@ impl MailApp {
                 .shares
                 .iter()
                 .flatten()
-                .any(|x| x.principal == person.href);
+                .any(|x| x.principal == person.href || x.addresses == person.addresses);
             panel = panel.child(
                 div()
                     .id(SharedString::from(format!("share-found-{i}")))
@@ -417,7 +437,13 @@ impl MailApp {
                             cx,
                         )
                         .into_any_element()
-                    }),
+                    })
+                    .children(key(&person.href).map(|fingerprint| {
+                        muted(&t!("zero-access-their-key", fingerprint = fingerprint))
+                            .id(SharedString::from(format!("share-key-{i}")))
+                            .debug_selector(move || format!("share-key-{i}"))
+                            .w_full()
+                    })),
             );
         }
         if let Some(e) = &s.error {
@@ -1006,6 +1032,123 @@ mod tests {
             cx.debug_bounds("address-book-share-graph:contacts")
                 .is_none()
         );
+    }
+
+    #[gpui::test]
+    fn zero_access_sharing_shows_keys_and_whose_calendars_are(cx: &mut gpui::TestAppContext) {
+        let store = store();
+        let mut a = crate::sync::oauth::pinal_account("ana@sonoran.exchange", "Ana");
+        a.zero_access = Some(crate::manage::model::ZeroAccess {
+            version: 1,
+            ..Default::default()
+        });
+        store.save_account(&a).unwrap();
+        for (key, value) in [
+            (
+                "calendar_server".to_owned(),
+                serde_json::to_string(&Server {
+                    url: "http://127.0.0.1:9".into(),
+                    user: a.email.clone(),
+                    pinal_account: a.id.clone(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+            (
+                "calendars".to_owned(),
+                serde_json::to_string(&[
+                    Calendar {
+                        href: "za:c1".into(),
+                        name: "Mine".into(),
+                        writable: true,
+                        ..Default::default()
+                    },
+                    // Bo's, to read only.
+                    Calendar {
+                        href: "za:c2".into(),
+                        name: "Team".into(),
+                        no_sharing: true,
+                        joined: true,
+                        shared_by: "bo@sonoran.exchange".into(),
+                        ..Default::default()
+                    },
+                ])
+                .unwrap(),
+            ),
+            (
+                "contacts_server".to_owned(),
+                serde_json::to_string(&crate::sync::carddav::Server {
+                    url: "http://127.0.0.1:9".into(),
+                    user: a.email.clone(),
+                    pinal_account: a.id.clone(),
+                    books: [(
+                        "za:c4".to_owned(),
+                        crate::sync::carddav::BookLimits {
+                            name: "Suppliers".into(),
+                            writable: true,
+                            shared_by: "bo@sonoran.exchange".into(),
+                            ..Default::default()
+                        },
+                    )]
+                    .into(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+            (format!("za_fingerprint:{}", a.id), "0011 2233".to_owned()),
+        ] {
+            store.set_preference(&key, &value).unwrap();
+        }
+        let (view, cx) = open(store, cx);
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Calendar), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("calendar-pinal-busy-").is_some());
+        assert!(cx.debug_bounds("calendar-share-za:c1").is_some());
+        assert!(cx.debug_bounds("calendar-rename-za:c1").is_some());
+        assert!(cx.debug_bounds("calendar-share-za:c2").is_none());
+        assert!(cx.debug_bounds("calendar-rename-za:c2").is_none());
+        assert!(cx.debug_bounds("calendar-delete-za:c2").is_some(), "left");
+        // Someone new comes with their key, and someone whose key changed
+        // with the new one; one shared with before is known by account.
+        let key = format!("za:a9:1:{}", crate::sync::za::crypto::b64(&[7; 32]));
+        let share = |principal: &str| Share {
+            principal: principal.into(),
+            name: String::new(),
+            addresses: vec![format!("{principal}@sonoran.exchange")],
+            access: Access::Read,
+        };
+        view.update(cx, |this, cx| {
+            this.sharing = Some(Sharing {
+                kind: ShareKind::Calendar,
+                href: "za:c1".into(),
+                name: "Mine".into(),
+                shares: Some(vec![share("za:a8"), share(&key)]),
+                found: vec![FoundPrincipal {
+                    href: key.clone(),
+                    name: String::new(),
+                    addresses: vec!["cy@sonoran.exchange".into()],
+                }],
+                access: Access::Read,
+                choices: vec![Access::Read, Access::ReadWrite],
+                busy: false,
+                error: None,
+            });
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("share-key-0").is_some());
+        assert!(cx.debug_bounds("share-key-changed-0").is_none());
+        assert!(cx.debug_bounds("share-key-changed-1").is_some());
+        act(&view, Action::SettingsPage(Page::Contacts), cx);
+        view.update(cx, |this, cx| {
+            this.address_books = Some(vec![("za:c4".into(), "Suppliers".into(), true)]);
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("address-book-leave-za:c4").is_some());
+        assert!(cx.debug_bounds("address-book-share-za:c4").is_none());
+        assert!(cx.debug_bounds("address-book-delete-za:c4").is_none());
     }
 
     #[test]

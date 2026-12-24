@@ -593,20 +593,62 @@ impl Backend {
         })
     }
 
-    // A Web Push instance is a JMAP account's or a DAV source's: what
-    // comes for one goes to whichever has its token.
+    // A Web Push instance is a JMAP account's, a zero-access Pinal
+    // account's or a DAV source's: what comes for one goes to whichever has
+    // its token.
+
+    /// Registers them all with the distributor, subscriptions renewed.
+    pub fn web_push_register(&self) {
+        self.jmap_push_register();
+        self.za_push_register();
+        self.dav_push_register();
+    }
+    /// Every one's subscription goes.
+    pub(crate) fn web_push_disable_all(&self) {
+        self.jmap_push_disable_all();
+        self.za_push_disable_all();
+        self.dav_push_disable_all();
+    }
+    /// The mail account `token` names.
+    pub(crate) fn web_push_account(&self, token: &str) -> Result<Account> {
+        self.za_push_account(token)
+            .or_else(|_| self.push_account(token))
+    }
+    pub(crate) fn web_push_known(&self, token: &str) -> bool {
+        self.dav_push_known(token) || self.web_push_account(token).is_ok()
+    }
+    /// The distributor dropped `token`'s endpoint.
+    #[cfg_attr(
+        not(any(target_os = "android", target_os = "linux", target_os = "freebsd")),
+        allow(dead_code)
+    )]
+    pub(crate) fn web_push_unregistered(&self, token: &str) -> Result<()> {
+        if self.dav_push_known(token) {
+            return self.dav_push_unregistered(token);
+        }
+        if self.za_push_account(token).is_ok() {
+            return self.za_push_unregistered(token);
+        }
+        self.jmap_push_unregistered(token)
+    }
 
     /// The distributor (or the relay) gave `token` an endpoint.
     pub(crate) fn web_push_endpoint(&self, token: &str, endpoint: &str) -> Result<()> {
         if self.dav_push_known(token) {
             return self.dav_push_endpoint(token, endpoint);
         }
+        if self.za_push_account(token).is_ok() {
+            return self.za_push_endpoint(token, endpoint);
+        }
         self.jmap_push_endpoint(token, endpoint)
     }
-    /// A push for `token`: a JMAP account to check, if any.
+    /// A push for `token`: a mail account to check, if any.
     pub(crate) fn web_push_message(&self, token: &str, body: &[u8]) -> Result<Option<Account>> {
         if self.dav_push_known(token) {
             return self.dav_push_message(token, body);
+        }
+        if self.za_push_account(token).is_ok() {
+            return self.za_push_message(token, body);
         }
         self.jmap_push_message(token, body)
     }
@@ -614,6 +656,9 @@ impl Backend {
     pub(crate) fn web_push_registration_failed(&self, token: &str) -> Result<()> {
         if self.dav_push_known(token) {
             return self.dav_push_registration_failed(token);
+        }
+        if self.za_push_account(token).is_ok() {
+            return self.za_push_registration_failed(token);
         }
         self.jmap_push_registration_failed(token)
     }

@@ -243,8 +243,7 @@ pub fn reconcile(backend: &Arc<Backend>) {
     // decides for itself; it lasts 30 days after the last).
     backend.reconcile_proton_push();
     if enabled(store) && available(store) {
-        backend.jmap_push_register();
-        backend.dav_push_register();
+        backend.web_push_register();
         // Graph's and Gmail's accounts, without a distributor of JMAP
         // push's: queued here (once the token is known).
         if let Some(shared) = SHARED.get()
@@ -282,8 +281,7 @@ pub fn reconcile(backend: &Arc<Backend>) {
             }
         }
     } else {
-        backend.jmap_push_disable_all();
-        backend.dav_push_disable_all();
+        backend.web_push_disable_all();
         backend.graph_push_disable_all();
         backend.gmail_push_disable_all();
         backend.tuta_push_disable_all();
@@ -466,7 +464,7 @@ pub fn receive(
         // Too large to carry (JMAP), or Graph's and Gmail's, which carry
         // none.
         None => backend
-            .push_account(&pushed.instance)
+            .web_push_account(&pushed.instance)
             .or_else(|_| backend.relayed_account(&pushed.instance).map(|(a, _)| a))?,
     };
     let checked = background::check_pushed(backend.clone(), &account, announce, cancel.clone());

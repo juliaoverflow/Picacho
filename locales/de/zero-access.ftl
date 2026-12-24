@@ -111,3 +111,24 @@ zero-access-use-app-password = App-Passwort verwenden
 zero-access-open-here-instead = E-Mails stattdessen auf diesem Gerät öffnen
 
 zero-access-open-here-instead-about = Melden Sie sich erneut bei Pinal an, um dieses Postfach versiegelt zu lesen, mit Ihren Schlüsseln auf diesem Gerät, wie im privaten Modus.
+
+zero-access-sealed-name = (Name lässt sich nicht öffnen)
+zero-access-someone-elses-collection = Jemand anderes teilt dies mit Ihnen. Nur diese Person kann es ändern oder teilen.
+zero-access-shared-to-read = Dies wird zum Lesen mit Ihnen geteilt, nicht zum Ändern.
+zero-access-shares-to-read-or-write = Pinal Mail teilt zum Lesen oder zum Lesen und Schreiben.
+zero-access-their-key = Schlüssel dieser Person: { $fingerprint }. Er sollte mit dem in ihren Einstellungen übereinstimmen.
+zero-access-their-key-changed = Der Schlüssel dieser Person ist jetzt { $fingerprint }. Vergleichen Sie ihn mit ihr und wählen Sie dann ihren Zugriff erneut.
+zero-access-shared-by = Geteilt von { $address }
+zero-access-leave-book-title = Adressbuch verlassen?
+zero-access-leave-book-body = „{ $name }“ wird aus Ihren Adressbüchern entfernt. Es bleibt bei seinem Besitzer, der es erneut mit Ihnen teilen kann.
+zero-access-left-book = Adressbuch verlassen.
+zero-access-key = Ihr Schlüssel
+zero-access-key-about = Wer einen Kalender oder ein Adressbuch mit Ihnen teilt, kann ihn mit dem angezeigten vergleichen.
+zero-access-seal-names = Namen von Kalendern und Adressbüchern verbergen
+zero-access-seal-names-about = Versiegelt Namen und Farben auf diesem Gerät, sodass Pinals Server sie nicht lesen können. Bereits versiegelte Namen bleiben versiegelt, wenn dies aus ist.
+zero-access-names-sealed = Namen sind versiegelt.
+zero-access-names-readable = Neue Namen werden nicht versiegelt.
+zero-access-publish-busy = Zeigen, wann ich beschäftigt bin
+zero-access-publish-busy-about = Wer einen Termin sucht, sieht, wann Sie beschäftigt sind, nie womit. Pinals Server können diese Zeiten lesen.
+zero-access-busy-published = Ihre belegten Zeiten werden gezeigt.
+zero-access-busy-withdrawn = Ihre belegten Zeiten werden nicht gezeigt.

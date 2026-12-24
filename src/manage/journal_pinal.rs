@@ -42,7 +42,7 @@ fn notebook_of(c: &api::Collection) -> caldav::Calendar {
     caldav::Calendar {
         href: format!("za:{}", c.id),
         name: c.name.clone(),
-        writable: true,
+        writable: c.writable(),
         color: c.color.chars().take(7).collect(),
         state: dav::State {
             sync_token: c.sync_token.to_string(),
@@ -116,12 +116,8 @@ impl Backend {
         let collection = api::Collection {
             id: id.clone(),
             kind: "calendar".to_owned(),
-            name: cal.name.clone(),
-            color: cal.color.clone(),
-            description: String::new(),
-            components: cal.components.join(","),
             sync_token: cal.state.sync_token.parse().unwrap_or(0),
-            seal_to: None,
+            ..Default::default()
         };
         let delta = self.za_dav_changes(session, &collection, since)?;
         let href_of = |name: &str| format!("za:{id}/{name}");
@@ -232,9 +228,7 @@ impl Backend {
         let name = name.trim();
         ensure!(!name.is_empty(), t!("sync-caldav-give-the-calendar-a-name"));
         let session = self.pinal_session(a, s)?;
-        let made = session
-            .api
-            .create_collection("calendar", name, "", "VJOURNAL")?;
+        let made = self.za_create_collection(a, session, ("calendar", "VJOURNAL"), name, "")?;
         // Entries are sealed to it from the next sync, which lists it
         // (making its folder key where the server asks for one).
         let mut cal = notebook_of(&made);
@@ -252,14 +246,14 @@ impl Backend {
         name: &str,
     ) -> Result<()> {
         let collection = za::dav_collection(id)?;
-        self.pinal_session(a, s)?
-            .api
-            .update_collection(collection, Some(name), None)
+        let session = self.pinal_session(a, s)?;
+        self.za_rename_collection(a, session, collection, name, None)
     }
-    /// Deletes sealed notebook `id`, with its entries.
+    /// Deletes sealed notebook `id`, with its entries; leaves one someone
+    /// else shares.
     pub(super) fn pinal_delete_notebook(&self, a: &Account, s: &Session, id: &str) -> Result<()> {
         let collection = za::dav_collection(id)?;
-        self.pinal_session(a, s)?.api.delete_collection(collection)
+        self.za_delete_collection(self.pinal_session(a, s)?, collection)
     }
 }
 
@@ -273,10 +267,9 @@ mod tests {
             kind: "calendar".into(),
             name: "Journal".into(),
             color: "#336699ff".into(),
-            description: String::new(),
             components: components.into(),
             sync_token: 12,
-            seal_to: None,
+            ..Default::default()
         }
     }
 

@@ -1008,8 +1008,14 @@ impl MailApp {
                     books.retain(|b| b.0 != href);
                 }
                 self.contacts_run(cx, move |b| {
+                    let joined = b.joined_book(&href);
                     b.delete_address_book(&href)?;
-                    Ok(t!("contacts-deleted-the-address-book").into())
+                    Ok(if joined {
+                        t!("zero-access-left-book")
+                    } else {
+                        t!("contacts-deleted-the-address-book")
+                    }
+                    .into())
                 });
             }
             Action::CreateAddressBook => {
@@ -1285,6 +1291,8 @@ impl MailApp {
         let mut list = div().id("address-books").flex().flex_col().gap_2();
         for (href, name, writable) in books {
             let default = server.book == *href;
+            // Someone else's: left, not renamed, deleted or shared on.
+            let joined = self.backend.joined_book(href);
             let shares = shares && (!tuta || crate::sync::tuta::lists::list_group(href).is_some());
             list = list.child(
                 div()
@@ -1321,7 +1329,7 @@ impl MailApp {
                                     }),
                             ),
                     )
-                    .when(*writable && shares, |d| {
+                    .when(*writable && shares && !joined, |d| {
                         d.child(self.button(
                             format!("address-book-share-{href}"),
                             t!("sharing-share"),
@@ -1335,7 +1343,25 @@ impl MailApp {
                             cx,
                         ))
                     })
-                    .when(*writable, |d| {
+                    .when(joined, |d| {
+                        d.child(
+                            self.button(
+                                format!("address-book-leave-{href}"),
+                                t!("calendar-leave"),
+                                "",
+                                Self::ask(
+                                    t!("zero-access-leave-book-title"),
+                                    t!("zero-access-leave-book-body", name = Self::named(name)),
+                                    t!("calendar-leave"),
+                                    Action::DeleteAddressBook(href.clone()),
+                                ),
+                                false,
+                                cx,
+                            )
+                            .text_color(rgb(c.danger)),
+                        )
+                    })
+                    .when(*writable && !joined, |d| {
                         d.child(self.button(
                             format!("address-book-rename-{href}"),
                             t!("contacts-rename"),

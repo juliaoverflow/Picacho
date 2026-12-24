@@ -270,7 +270,7 @@ pub struct Appended {
 }
 
 /// A calendar or address book.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Collection {
     pub id: String,
     /// `calendar` or `addressbook`.
@@ -288,6 +288,30 @@ pub struct Collection {
     /// The key its objects are sealed to (servers with folder keys say).
     #[serde(rename = "sealTo", default)]
     pub seal_to: Option<SealTo>,
+    /// Its name, colour and the like, where they're kept sealed (each a
+    /// sealed object, base64url); the readable ones are then empty.
+    #[serde(rename = "sealedProps", default)]
+    pub sealed_props: std::collections::BTreeMap<String, String>,
+    /// For one shared with the account: whose it is, what the account may
+    /// do (`read`, `write`) and the folder keys sealed to it.
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(rename = "ownerAddress", default)]
+    pub owner_address: String,
+    #[serde(rename = "myRights", default)]
+    pub my_rights: String,
+    #[serde(default)]
+    pub keys: Vec<crate::sync::za::share::SharedKey>,
+}
+impl Collection {
+    /// The number of the account it's shared by; none for one's own.
+    pub fn owner_number(&self) -> Option<i64> {
+        account_number(self.owner.as_deref()?).ok()
+    }
+    /// Whether the account may change what's in it.
+    pub fn writable(&self) -> bool {
+        self.owner.is_none() || self.my_rights == "write"
+    }
 }
 
 #[derive(Deserialize)]
@@ -295,6 +319,17 @@ struct Collections {
     #[serde(rename = "accountId")]
     account_id: String,
     collections: Vec<Collection>,
+    #[serde(default)]
+    shared: Vec<Collection>,
+}
+
+/// The account's calendars and address books, and those shared with it.
+#[derive(Clone, Debug)]
+pub struct CollectionList {
+    /// The account's number at the server.
+    pub account: i64,
+    pub own: Vec<Collection>,
+    pub shared: Vec<Collection>,
 }
 
 /// A listed calendar object or card.
@@ -417,9 +452,17 @@ impl Api {
         })
     }
 
+    pub(super) fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::blocking::RequestBuilder> {
+        self.rest.request(method, path)
+    }
+
     /// Sends a request; the response when it succeeded, else what the
     /// refusal means.
-    fn send(
+    pub(super) fn send(
         &self,
         builder: reqwest::blocking::RequestBuilder,
     ) -> Result<reqwest::blocking::Response> {
@@ -461,11 +504,16 @@ impl Api {
         }
         Ok(serde_json::from_slice(&bytes)?)
     }
-    fn get(&self, path: &str, most: u64) -> Result<Value> {
+    pub(super) fn get(&self, path: &str, most: u64) -> Result<Value> {
         let r = self.send(self.rest.request(reqwest::Method::GET, path)?)?;
         self.json(r, most)
     }
-    fn with_body(&self, method: reqwest::Method, path: &str, body: &Value) -> Result<Value> {
+    pub(super) fn with_body(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value> {
         let r = self.send(
             self.rest
                 .request(method, path)?
@@ -793,29 +841,44 @@ impl Api {
 
     // Calendars and contacts.
 
-    pub fn collections(&self) -> Result<(i64, Vec<Collection>)> {
+    pub fn collections(&self) -> Result<CollectionList> {
         let answer: Collections =
             serde_json::from_value(self.get("/v1/dav/za/collections", MOST_PAGE)?)?;
-        let mut list = answer.collections;
-        list.retain(|c| {
+        let known = |c: &Collection| {
             valid_id(&c.id, 'c') && matches!(c.kind.as_str(), "calendar" | "addressbook")
-        });
-        Ok((account_number(&answer.account_id)?, list))
+        };
+        let mut own = answer.collections;
+        own.retain(known);
+        // One of the account's own is never taken for another's.
+        let mut shared = answer.shared;
+        shared.retain(|c| known(c) && c.owner.is_some() && !own.iter().any(|o| o.id == c.id));
+        Ok(CollectionList {
+            account: account_number(&answer.account_id)?,
+            own,
+            shared,
+        })
     }
     /// Makes a calendar (`kind` "calendar") or address book
     /// ("addressbook"). `components` lists what a calendar takes
     /// (`VEVENT,VTODO`, `VJOURNAL` for notes alone); empty: the server's
-    /// default, events and tasks.
+    /// default, events and tasks. `sealed`: the name and colour sealed here,
+    /// sent in their place.
     pub fn create_collection(
         &self,
         kind: &str,
         name: &str,
         color: &str,
         components: &str,
+        sealed: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
     ) -> Result<Collection> {
-        let mut body = json!({"kind": kind, "name": name});
-        if !color.is_empty() {
-            body["color"] = json!(color);
+        let mut body = json!({"kind": kind});
+        if let Some(sealed) = sealed {
+            body["sealedProps"] = crate::sync::za::share::sealed_json(sealed);
+        } else {
+            body["name"] = json!(name);
+            if !color.is_empty() {
+                body["color"] = json!(color);
+            }
         }
         if !components.is_empty() {
             body["components"] = json!(components);

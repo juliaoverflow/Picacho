@@ -146,6 +146,13 @@ Calendar, contacts, tasks, sharing, time-blocking, meetings.
   they get an invitation to accept in a Proton app, listed as "(invited)" until they do and "(declined)" if they don't, and choosing an access again asks someone who declined once more.
   Proton checks they're a Proton user as they're invited. **Stop Sharing** takes someone off (Proton may ask for your password first) or takes the invitation back;
   what they already saw stays readable to them. **Search the server** in Contacts also searches a JMAP server's directory: people and groups with an address are added for suggestions until contacts are read again, editing one keeps a copy on this device, and removing one never touches the server.
+  **Zero-access Pinal Mail** calendars and address books are shared with other zero-access accounts on the same server, by address, to **Read** or **Read & write**; Pinal's servers can't read what's shared.
+  The other person's key is shown before you share: compare it with **Your key** in their Settings → Accounts, as it comes from the server.
+  If it changes later, the panel says so, and nothing more is shared with the new key until you choose their access again.
+  **Stop Sharing** gives the calendar a new key and seals everything in it again.
+  One shared with you says who shares it and has **Leave** in place of Delete; only its owner renames it or shares it on.
+- **Show when I'm busy** (Settings → Calendar, on zero-access Pinal calendars; off by default): publishes the times your own calendars make you busy, for the next 180 days, so people finding a time to meet see them, never with what.
+  Pinal's servers can read these times. Turning it off, or disconnecting the calendars, takes them back.
 - **JMAP calendar servers** (Settings → Calendar, for the calendar server and each source under More Calendars that is a JMAP account): **Addresses for invitations** lists the addresses the server knows as yours in events, the default first.
   Type an address in the field below and **Add Address in Field**; **Use Name Below**, **Make Default** and **Remove** change one on the server.
   New events go to the calendar the server keeps as your default until you choose one in **New events go to**, which is then saved on the server too.

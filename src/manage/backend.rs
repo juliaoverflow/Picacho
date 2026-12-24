@@ -217,6 +217,7 @@ pub mod redirect;
 #[path = "zero_access.rs"]
 mod zero_access;
 pub use proton_push::ProtonPushed;
+pub(crate) use zero_access::sharing::offered_fingerprint;
 #[path = "api_filters.rs"]
 mod api_filters;
 #[path = "api_parts.rs"]

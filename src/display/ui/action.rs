@@ -209,6 +209,9 @@ pub(super) enum Action {
     /// Whether a Pinal or Proton calendar source (its id) keeps notes in its
     /// account (sealed calendars, Proton Drive).
     AccountNotes(String, bool),
+    /// Publish when a zero-access Pinal calendar source (its id) makes its
+    /// account busy, or stop.
+    PinalBusy(String, bool),
     /// Whether a Proton calendar source (its id) keeps tasks in the
     /// account's Proton Drive.
     ProtonTasks(String, bool),
@@ -729,6 +732,9 @@ pub(super) enum Action {
     /// Reads this zero-access Pinal account (Open mode) over IMAP with the
     /// app password typed on its page.
     UsePinalAppPassword(String),
+    /// Keep a zero-access Pinal account's calendar and address book names
+    /// sealed, or not (its id).
+    PinalSealNames(String, bool),
     /// The account being set up signs in with its organization's sign-in.
     ToggleSetupSso,
     /// Turns handing scheduled messages to the server on or off.

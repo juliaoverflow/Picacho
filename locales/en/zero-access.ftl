@@ -78,3 +78,31 @@ zero-access-app-password-about = In Open mode, reads this mailbox over IMAP and 
 zero-access-use-app-password = Use app password
 zero-access-open-here-instead = Open mail on this device instead
 zero-access-open-here-instead-about = Sign in to Pinal again to read this mailbox sealed, with your keys on this device, as in Private mode.
+
+## Sharing calendars and address books
+
+# Shown for a calendar or address book whose sealed name can't be opened.
+zero-access-sealed-name = (Name can't be opened)
+zero-access-someone-elses-collection = Someone else shares this with you. Only they can change or share it.
+zero-access-shared-to-read = This is shared with you to read, not to change.
+zero-access-shares-to-read-or-write = Pinal Mail shares to read, or to read and write.
+# In the Share panel: the fingerprint of the key of the person to share with.
+zero-access-their-key = Their key: { $fingerprint }. It should match the one in their settings.
+zero-access-their-key-changed = Their key changed to { $fingerprint }. Check it with them, then choose their access again.
+zero-access-shared-by = Shared by { $address }
+zero-access-leave-book-title = Leave Address Book?
+zero-access-leave-book-body = “{ $name }” is removed from your address books. It stays with its owner, who can share it with you again.
+zero-access-left-book = Left the address book.
+
+## Settings: sharing, names and busy times
+
+zero-access-key = Your key
+zero-access-key-about = Someone sharing a calendar or address book with you can compare it with the one they see.
+zero-access-seal-names = Hide calendar and address book names
+zero-access-seal-names-about = Seals names and colors on this device, so Pinal's servers can't read them. Names already sealed stay sealed when this is off.
+zero-access-names-sealed = Names are sealed.
+zero-access-names-readable = New names aren't sealed.
+zero-access-publish-busy = Show when I'm busy
+zero-access-publish-busy-about = People finding a time to meet see when you're busy, never with what. Pinal's servers can read these times.
+zero-access-busy-published = Your busy times are shown.
+zero-access-busy-withdrawn = Your busy times aren't shown.

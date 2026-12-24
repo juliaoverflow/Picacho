@@ -412,8 +412,7 @@ impl Backend {
                     }
                 }
                 if fcm_jmap {
-                    self.jmap_push_register();
-                    self.dav_push_register();
+                    self.web_push_register();
                 }
             }
             Route::Pending | Route::None => {}
@@ -486,7 +485,7 @@ impl Backend {
             // Too large to carry: a calendar or contacts source is read
             // again; an account checked.
             None if self.dav_push_unread(&instance) => Ok(None),
-            None => self.push_account(&instance).map(Some),
+            None => self.web_push_account(&instance).map(Some),
         }
     }
 
@@ -552,16 +551,14 @@ impl Backend {
         allow(dead_code)
     )]
     pub fn push_register(self: &Arc<Self>) {
-        self.jmap_push_register();
-        self.dav_push_register();
+        self.web_push_register();
         self.relay_push_register();
     }
 
     /// Whether `token` is one Picacho gave the distributor.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn push_known(&self, token: &str) -> bool {
-        self.push_account(token).is_ok()
-            || self.dav_push_known(token)
+        self.web_push_known(token)
             || self.relayed_account(token).is_ok()
             || self.is_proton_relay(token)
     }
@@ -570,6 +567,7 @@ impl Backend {
     #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
     pub fn push_tokens(&self) -> Vec<String> {
         let mut tokens = self.jmap_push_tokens();
+        tokens.extend(self.za_push_tokens());
         tokens.extend(self.dav_push_tokens());
         for (a, kind) in self.relayed() {
             if let Ok(token) = self.relayed_token(&a, kind) {
@@ -587,11 +585,8 @@ impl Backend {
         allow(dead_code)
     )]
     pub fn push_endpoint(self: &Arc<Self>, token: &str, endpoint: &str) -> Result<()> {
-        if self.push_account(token).is_ok() {
-            return self.jmap_push_endpoint(token, endpoint);
-        }
-        if self.dav_push_known(token) {
-            return self.dav_push_endpoint(token, endpoint);
+        if self.web_push_known(token) {
+            return self.web_push_endpoint(token, endpoint);
         }
         if self.is_proton_relay(token) {
             return self.proton_relay_endpoint(endpoint);
@@ -601,11 +596,8 @@ impl Backend {
 
     /// A push for the account `token` names: the account to check, if any.
     pub fn push_message(&self, token: &str, body: &[u8]) -> Result<Option<Account>> {
-        if self.push_account(token).is_ok() {
-            return self.jmap_push_message(token, body);
-        }
-        if self.dav_push_known(token) {
-            return self.dav_push_message(token, body);
+        if self.web_push_known(token) {
+            return self.web_push_message(token, body);
         }
         if self.is_proton_relay(token) {
             return self.proton_relay_message(body);
@@ -619,11 +611,8 @@ impl Backend {
         allow(dead_code)
     )]
     pub fn push_unregistered(self: &Arc<Self>, token: &str) -> Result<()> {
-        if self.push_account(token).is_ok() {
-            return self.jmap_push_unregistered(token);
-        }
-        if self.dav_push_known(token) {
-            return self.dav_push_unregistered(token);
+        if self.web_push_known(token) {
+            return self.web_push_unregistered(token);
         }
         if self.is_proton_relay(token) {
             self.proton_relay_lost();
@@ -640,11 +629,8 @@ impl Backend {
         allow(dead_code)
     )]
     pub fn push_registration_failed(self: &Arc<Self>, token: &str) -> Result<()> {
-        if self.push_account(token).is_ok() {
-            return self.jmap_push_registration_failed(token);
-        }
-        if self.dav_push_known(token) {
-            return self.dav_push_registration_failed(token);
+        if self.web_push_known(token) {
+            return self.web_push_registration_failed(token);
         }
         if self.is_proton_relay(token) {
             self.proton_relay_lost();
@@ -659,6 +645,8 @@ impl Backend {
     pub fn push_keep_alive(&self, account: &Account) {
         if account.provider == Provider::Jmap {
             self.jmap_push_keep_alive(account);
+        } else if account.zero_access() {
+            self.za_push_keep_alive(account);
         } else if account.graph() {
             self.graph_push_keep_alive(account);
         } else if account.gmail_api() {
@@ -669,8 +657,7 @@ impl Backend {
     /// Instant notifications were turned off: every subscription goes.
     #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
     pub fn push_disable_all(&self) {
-        self.jmap_push_disable_all();
-        self.dav_push_disable_all();
+        self.web_push_disable_all();
         self.relay_push_disable_all();
     }
 }
@@ -782,8 +769,7 @@ fn reconcile(backend: &Arc<Backend>) {
     } else if !enabled(store) {
         backend.relay_push_disable_all();
         if jmap_push::distributor().is_some_and(|d| !d.native()) {
-            backend.jmap_push_disable_all();
-            backend.dav_push_disable_all();
+            backend.web_push_disable_all();
         }
     } else {
         // No relay: what the relay pushed for goes.

@@ -176,6 +176,10 @@ pub struct Calendar {
     /// deleting it leaves it, and it stays its owner's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub joined: bool,
+    /// Whose it is, by address, where another zero-access Pinal account
+    /// shares it with this one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shared_by: String,
     /// Left out of free/busy by its owner (RFC 6638 §9.1
     /// `schedule-calendar-transp`): its events don't make the account busy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -417,6 +421,7 @@ fn from_collection(c: dav::Collection) -> Calendar {
         primary: false,
         no_sharing: c.shared_in,
         joined: c.shared_in,
+        shared_by: String::new(),
         transparent: c.transparent,
         default_alarms: c
             .default_alarms

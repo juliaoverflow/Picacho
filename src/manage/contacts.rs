@@ -665,7 +665,8 @@ impl Backend {
                 href,
                 carddav::BookLimits {
                     name: book.name.clone(),
-                    writable: true,
+                    writable: book.writable(),
+                    shared_by: book.owner_address.clone(),
                     ..Default::default()
                 },
             );
@@ -675,13 +676,18 @@ impl Backend {
             !c.href.starts_with("za:") || names.keys().any(|h| c.href.starts_with(&format!("{h}/")))
         });
         if server.book.is_empty() || !names.contains_key(&server.book) {
-            server.book = names.keys().next().cloned().unwrap_or_default();
+            server.book = names
+                .iter()
+                .find(|(_, b)| b.writable && b.shared_by.is_empty())
+                .map(|(href, _)| href.clone())
+                .unwrap_or_default();
         }
         if server.states != states || server.books != names {
             server.states = states;
             server.books = names;
         }
         self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+        self.za_settle_shares(a, &s);
         self.replace_server_cards(cards)
     }
     /// Saves a contact to a sealed address book (its own, or `book` for a
@@ -746,9 +752,7 @@ impl Backend {
         );
         if let Some(a) = self.contacts_pinal(&server)? {
             let (s, _, _) = self.za_collections(&a, "addressbook")?;
-            let made = s
-                .api
-                .create_collection("addressbook", name.trim(), "", "")?;
+            let made = self.za_create_collection(&a, &s, ("addressbook", ""), name.trim(), "")?;
             server.book = format!("za:{}", made.id);
             return self.set_card_pref(SERVER, &serde_json::to_string(&server)?);
         }
@@ -817,7 +821,8 @@ impl Backend {
             let (_, _, books) = self.za_collections(&a, "addressbook")?;
             let books: Vec<(String, String, bool)> = books
                 .into_iter()
-                .map(|b| (format!("za:{}", b.id), b.name, true))
+                .map(|b| (format!("za:{}", b.id), b.writable(), b.name))
+                .map(|(href, writable, name)| (href, name, writable))
                 .collect();
             self.remember_book_names(&books)?;
             return Ok(books);
@@ -1047,7 +1052,7 @@ impl Backend {
         if let Some(a) = self.contacts_pinal(&server)? {
             let id = super::zero_access::dav_collection(href)?;
             let (s, _, _) = self.za_collections(&a, "addressbook")?;
-            return s.api.update_collection(id, Some(name.trim()), None);
+            return self.za_rename_collection(&a, &s, id, name.trim(), None);
         }
         match self.contacts_jmap(&server)? {
             Some(a) => {
@@ -1092,7 +1097,7 @@ impl Backend {
         if let Some(a) = self.contacts_pinal(&server)? {
             let id = super::zero_access::dav_collection(href)?;
             let (s, _, _) = self.za_collections(&a, "addressbook")?;
-            s.api.delete_collection(id)?;
+            self.za_delete_collection(&s, id)?;
             server.states.remove(href);
             if server.book == href {
                 server.book.clear();
@@ -2117,18 +2122,27 @@ impl Backend {
         if let Some(a) = self.contacts_graph(&server)? {
             return Ok(SharedOn::Graph(Box::new(a)));
         }
+        if let Some(a) = self.contacts_pinal(&server)? {
+            return Ok(SharedOn::Pinal(Box::new(a)));
+        }
         ensure!(
-            [
-                &server.proton_account,
-                &server.tuta_account,
-                &server.pinal_account
-            ]
-            .iter()
-            .all(|a| a.is_empty())
+            [&server.proton_account, &server.tuta_account,]
+                .iter()
+                .all(|a| a.is_empty())
                 && server.ldap.is_none(),
             t!("manage-contacts-these-address-books-arent-shared-from-here")
         );
         Ok(SharedOn::Dav(server))
+    }
+    /// Whether address book `href` is someone else's, shared with the
+    /// account by them: it can be left, not renamed, deleted or shared on.
+    pub fn joined_book(&self, href: &str) -> bool {
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.joined_book(href));
+        }
+        self.contacts_server()
+            .and_then(|s| s.books.get(href).map(|b| !b.shared_by.is_empty()))
+            .unwrap_or(false)
     }
     /// Whether address books can be shared here (Settings → Contacts): a
     /// JMAP server is assumed to until it says it has no directory, and a
@@ -2148,7 +2162,7 @@ impl Backend {
         match self.contacts_sharing() {
             Ok(SharedOn::Jmap(a)) => self.jmap_has_directory(&a.id),
             Ok(SharedOn::Google(a)) => self.google_delegates_contacts(&a),
-            Ok(SharedOn::Dav(_) | SharedOn::Ews(_)) => true,
+            Ok(SharedOn::Dav(_) | SharedOn::Ews(_) | SharedOn::Pinal(_)) => true,
             Ok(SharedOn::Graph(_)) | Err(_) => false,
         }
     }
@@ -2192,6 +2206,7 @@ impl Backend {
             }
             SharedOn::Google(a) => self.google_people(&a, text, false),
             SharedOn::Ews(a) => self.ews_people(&a, text),
+            SharedOn::Pinal(a) => self.za_people(&a, text),
             SharedOn::Graph(_) => {
                 bail!(t!(
                     "manage-contacts-microsoft-365-doesnt-share-address-books"
@@ -2226,6 +2241,7 @@ impl Backend {
             SharedOn::Ews(a) => {
                 self.ews_folder_shares(&a, super::pim_sharing::ews_book_folder(href)?)
             }
+            SharedOn::Pinal(a) => self.za_shares(&a, "addressbook", href),
             SharedOn::Graph(_) => {
                 bail!(t!(
                     "manage-contacts-microsoft-365-doesnt-share-address-books"
@@ -2281,6 +2297,7 @@ impl Backend {
                 principal,
                 access,
             ),
+            SharedOn::Pinal(a) => self.za_share(&a, "addressbook", href, principal, access),
             SharedOn::Graph(_) => {
                 bail!(t!(
                     "manage-contacts-microsoft-365-doesnt-share-address-books"

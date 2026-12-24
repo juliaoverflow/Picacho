@@ -380,6 +380,20 @@ stops). On Linux it says whether pushes come through the desktop's
 distributor or the relay's FCM; on Windows and macOS, it's offered once
 the relay and its Firebase project are set.
 
+## Zero-access Pinal Mail
+
+A zero-access account is subscribed at `/v1/mail/za/push` instead of JMAP
+(which refuses it), with the same distributor, keys and relay as JMAP
+accounts (`src/manage/za_push.rs`). Each account has a token of its own
+(`za_push:<account>`), and `web_push_*` in `dav_push.rs` tell it from JMAP's
+and the calendars' and address books'.
+Every push is encrypted and padded by the server, and names only ids. While
+pushes reach the process, the watcher waits for them rather than following
+the event stream, as JMAP's does.
+The server signs its pushes with a VAPID key it tells only JMAP clients, so
+the endpoint is registered without one: a distributor that insists on one
+won't give an endpoint, and the event stream is followed instead.
+
 ## Proton Mail through the relay
 
 Proton pushes only to FCM tokens of its own Firebase project, each push an

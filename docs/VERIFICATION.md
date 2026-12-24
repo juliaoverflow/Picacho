@@ -1176,3 +1176,13 @@ The email saved as PDF has the same emoji, and `pdftotext` reads them back.
 `cargo ndk -t arm64-v8a clippy --lib --locked` is clean and `cargo check --target x86_64-pc-windows-gnu --locked` passes.
 
 Not verified here: the download, as Sillymoji has no release yet (its checks are tested with a stand-in); Picacho run on Windows, macOS, Android or iOS; a macOS or iOS build.
+
+## Zero-access sharing, busy times and events (December 23, 2026)
+
+Picacho's own code against a real Picacho Server (043a0a2, two zero-access accounts, a loopback test server): a calendar with a sealed name shared to read and write, changed by the other account and read back, made read-only (the change refused), then no longer shared, its events still opening for the owner under the new key.
+Busy times were published with no titles and withdrawn.
+Following `/v1/mail/za/events`, new mail was heard 0.4 s after it was delivered and an event saved by another device 0.2 s after.
+The same paths, a changed key, a server claiming the account's own calendar is someone else's, a server without the stream, and pushes (subscribed, verified, read, dropped) are tested against a fake server.
+The Share panel, the calendar list and **Show when I'm busy** were looked at in light and dark on a virtual desktop.
+
+Not verified here: a push through a real distributor (the server took the subscription as far as looking up the made-up endpoint's host); two real Pinal accounts; a proxy that holds the stream back; macOS, iOS and Android running.

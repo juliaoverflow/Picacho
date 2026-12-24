@@ -88,6 +88,7 @@ const NOT_BACKED_UP: &[&str] = &[
     // Each account's push subscription (its endpoint, server id, token) and
     // iOS's APNs token and relay endpoints: this device's.
     "jmap_push:",
+    "za_push:",
     "graph_push:",
     "tuta_push:",
     "apns_",

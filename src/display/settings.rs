@@ -428,7 +428,44 @@ impl MailApp {
                 )
                 .into_any_element(),
             );
+            rows.extend(self.pinal_sharing_rows(a, cx));
         }
+        rows
+    }
+    /// Where a zero-access account's calendars or contacts are used here:
+    /// its key, for people sharing with it to compare, and whether names
+    /// are kept from the server.
+    fn pinal_sharing_rows(&self, a: &Account, cx: &Context<Self>) -> Vec<AnyElement> {
+        if self.backend.pinal_pim_sources(&a.id) == (false, false) {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        if let Some(fingerprint) = self.backend.pinal_fingerprint(&a.id) {
+            rows.push(
+                self.setting_row(
+                    t!("zero-access-key"),
+                    t!("zero-access-key-about"),
+                    div()
+                        .id(SharedString::from(format!("za-key-{}", a.id)))
+                        .debug_selector(|| "account-za-key".into())
+                        .text_size(self.ts(12.))
+                        .child(fingerprint),
+                )
+                .into_any_element(),
+            );
+        }
+        let on = self.backend.pinal_seals_names(&a.id);
+        rows.push(
+            self.switch_setting(
+                t!("zero-access-seal-names"),
+                t!("zero-access-seal-names-about"),
+                format!("za-seal-names-{}", a.id),
+                on,
+                Action::PinalSealNames(a.id.clone(), !on),
+                cx,
+            )
+            .into_any_element(),
+        );
         rows
     }
     /// A setting's name, with a short caption under it when there is one.

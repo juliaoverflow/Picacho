@@ -92,3 +92,5 @@ Keys, certificates, signing, encrypting, reading protected mail.
   The "Message sent" notice names the recipients encrypted to with unchecked keys.
   Protected headers cover the subject, In-Reply-To, References, Reply-To and Keywords;
   From, To, Cc and Date stay outside, since delivery needs them.
+- **Hide calendar and address book names** (Settings → Accounts, on a zero-access Pinal Mail account whose calendars or contacts are used here): seals their names and colors on this device, so Pinal's servers can't read them.
+  Names already sealed stay sealed when it's turned off.

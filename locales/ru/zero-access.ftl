@@ -111,3 +111,24 @@ zero-access-use-app-password = Использовать пароль прило�
 zero-access-open-here-instead = Открывать почту на этом устройстве
 
 zero-access-open-here-instead-about = Войдите в Pinal снова, чтобы читать этот почтовый ящик запечатанным, с вашими ключами на этом устройстве, как в закрытом режиме.
+
+zero-access-sealed-name = (Имя не удаётся открыть)
+zero-access-someone-elses-collection = Этим с вами делится другой человек. Изменить это или поделиться этим может только владелец.
+zero-access-shared-to-read = Вам открыт доступ только для чтения.
+zero-access-shares-to-read-or-write = Pinal Mail открывает доступ для чтения либо для чтения и записи.
+zero-access-their-key = Ключ этого человека: { $fingerprint }. Он должен совпадать с ключом в его настройках.
+zero-access-their-key-changed = Ключ этого человека изменился на { $fingerprint }. Сверьте его с ним, затем снова выберите доступ.
+zero-access-shared-by = Доступ открыл(а) { $address }
+zero-access-leave-book-title = Выйти из адресной книги?
+zero-access-leave-book-body = Адресная книга «{ $name }» будет убрана из ваших. Она останется у владельца, который сможет снова открыть вам доступ.
+zero-access-left-book = Вы вышли из адресной книги.
+zero-access-key = Ваш ключ
+zero-access-key-about = Тот, кто открывает вам доступ к календарю или адресной книге, может сверить его с тем, что видит.
+zero-access-seal-names = Скрывать названия календарей и адресных книг
+zero-access-seal-names-about = Запечатывает названия и цвета на этом устройстве, чтобы серверы Pinal не могли их прочитать. Уже запечатанные названия остаются такими и после выключения.
+zero-access-names-sealed = Названия запечатаны.
+zero-access-names-readable = Новые названия не запечатываются.
+zero-access-publish-busy = Показывать, когда я занят(а)
+zero-access-publish-busy-about = Тот, кто подбирает время встречи, видит, когда вы заняты, но не чем. Серверы Pinal могут прочитать это время.
+zero-access-busy-published = Ваше занятое время показывается.
+zero-access-busy-withdrawn = Ваше занятое время не показывается.

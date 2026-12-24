@@ -126,3 +126,24 @@ zero-access-use-app-password = Utiliser le mot de passe d'application
 zero-access-open-here-instead = Ouvrir plutôt le courrier sur cet appareil
 
 zero-access-open-here-instead-about = Reconnectez-vous à Pinal pour lire cette boîte aux lettres scellée, avec vos clés sur cet appareil, comme en mode privé.
+
+zero-access-sealed-name = (Impossible d’ouvrir le nom)
+zero-access-someone-elses-collection = Quelqu’un d’autre partage ceci avec vous. Seule cette personne peut le modifier ou le partager.
+zero-access-shared-to-read = Ceci est partagé avec vous en lecture, sans modification possible.
+zero-access-shares-to-read-or-write = Pinal Mail partage en lecture, ou en lecture et écriture.
+zero-access-their-key = Sa clé : { $fingerprint }. Elle doit correspondre à celle affichée dans ses réglages.
+zero-access-their-key-changed = Sa clé est maintenant { $fingerprint }. Vérifiez-la avec cette personne, puis choisissez à nouveau son accès.
+zero-access-shared-by = Partagé par { $address }
+zero-access-leave-book-title = Quitter le carnet d’adresses ?
+zero-access-leave-book-body = « { $name } » est retiré de vos carnets d’adresses. Il reste chez son propriétaire, qui peut le partager à nouveau avec vous.
+zero-access-left-book = Vous avez quitté le carnet d’adresses.
+zero-access-key = Votre clé
+zero-access-key-about = La personne qui partage un calendrier ou un carnet d’adresses avec vous peut la comparer à celle qu’elle voit.
+zero-access-seal-names = Masquer les noms des calendriers et carnets d’adresses
+zero-access-seal-names-about = Scelle les noms et les couleurs sur cet appareil pour que les serveurs de Pinal ne puissent pas les lire. Les noms déjà scellés le restent une fois l’option désactivée.
+zero-access-names-sealed = Les noms sont scellés.
+zero-access-names-readable = Les nouveaux noms ne sont pas scellés.
+zero-access-publish-busy = Montrer quand je suis occupé
+zero-access-publish-busy-about = Qui cherche une heure de réunion voit quand vous êtes occupé, jamais par quoi. Les serveurs de Pinal peuvent lire ces horaires.
+zero-access-busy-published = Vos horaires occupés sont affichés.
+zero-access-busy-withdrawn = Vos horaires occupés ne sont plus affichés.

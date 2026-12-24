@@ -430,14 +430,14 @@ impl Shared {
             return;
         }
         let chosen = self.choose(store);
-        // Accounts whose pushes come through the distributor: JMAP's, and
+        // Accounts whose pushes come through the distributor: JMAP's,
+        // zero-access Pinal Mail's, and
         // where a push relay is set, Graph's and Gmail's.
         let relay = crate::sync::push_relay::configured().is_some();
-        let jmap = store
-            .accounts()
-            .unwrap_or_default()
-            .iter()
-            .any(|a| a.provider == Provider::Jmap || (relay && a.native_api()));
+        let jmap =
+            store.accounts().unwrap_or_default().iter().any(|a| {
+                a.provider == Provider::Jmap || a.zero_access() || (relay && a.native_api())
+            });
         let starts = chosen.is_some() && jmap && super::background::enabled(store);
         (self.activation)(&self.dir, &self.name, starts);
         if chosen.is_some() {

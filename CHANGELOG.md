@@ -13,6 +13,21 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Zero-access calendars and address books can be shared.** Share one with
+  someone else on Pinal Mail whose account is zero-access too, to read or to
+  change. Pinal's servers still can't read it. Their key is shown so you can
+  check it with them, and you're told if it changes. When you stop sharing,
+  the calendar gets a new key. Calendars shared with you show whose they are,
+  and can be left.
+- **Show when you're busy from a zero-access calendar.** Turn it on in
+  Settings → Calendar, and people finding a time to meet see when you're
+  busy, never with what. Pinal's servers can read those times, so it's off
+  until you turn it on.
+- **Hidden calendar and address book names.** A zero-access account can keep
+  their names and colors from Pinal's servers too (Settings, the account).
+- **Zero-access Pinal Mail arrives at once.** New mail, and calendars and
+  contacts changed on another device, show as they happen instead of at the
+  next half-minute check. Instant notifications work for these accounts too.
 - **Emoji in Sillymoji, or a font of your choice.** Emoji in Picacho and in
   the mail you read are drawn in Sillymoji, Pinal's own set, the same on every
   device (a 5 MB download the first time). Themes can choose another, beside
@@ -3221,6 +3236,9 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Calendar defaults kept by the server are used.** On servers with JMAP's
+  calendar preferences, Picacho asked for them without naming the capability,
+  so the server refused and Picacho fell back to each calendar's own mark.
 - **Pinal Mail's old keys are retired after a rotation.** Picacho asked Pinal
   Accounts in a way it didn't accept, so old keys stayed for good. Now they
   go once everything is sealed to the new ones, which Picacho looks through

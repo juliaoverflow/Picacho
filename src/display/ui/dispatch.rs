@@ -337,6 +337,7 @@ impl MailApp {
             | Action::NewFeedInterval(_)
             | Action::FeedInterval(..)
             | Action::AccountNotes(..)
+            | Action::PinalBusy(..)
             | Action::ProtonTasks(..)
             | Action::SyncCalendarSource(_)
             | Action::RemoveCalendarSource(_)
@@ -713,6 +714,26 @@ impl MailApp {
                             this.messages.retain(|m| m.account() != id);
                             this.notice(t!("ui-switched-reading-its-mail-again"), false, cx);
                             this.refresh(cx);
+                        }
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            }
+            Action::PinalSealNames(id, on) => {
+                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+                    return;
+                };
+                self.task(
+                    cx,
+                    move |b| b.set_pinal_seals_names(&a, on),
+                    move |this, result, cx| match result {
+                        Ok(()) => {
+                            let said = if on {
+                                t!("zero-access-names-sealed")
+                            } else {
+                                t!("zero-access-names-readable")
+                            };
+                            this.notice(said, false, cx)
                         }
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
                     },

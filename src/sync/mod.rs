@@ -141,6 +141,7 @@ pub mod dns;
 pub(crate) mod dnsbl;
 pub(crate) mod domain_audit;
 pub(crate) mod dsn;
+pub(crate) mod event_stream;
 pub(crate) mod ews;
 pub(crate) mod feed;
 #[cfg_attr(target_family = "wasm", path = "../web/stubs/fido.rs")]

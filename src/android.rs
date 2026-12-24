@@ -212,8 +212,7 @@ impl Process {
             .name("picacho-push-register".into())
             .spawn(move || {
                 loop {
-                    pushing.jmap_push_register();
-                    pushing.dav_push_register();
+                    pushing.web_push_register();
                     crate::sys::thread::sleep(std::time::Duration::from_secs(6 * 3600));
                 }
             });

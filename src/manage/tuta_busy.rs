@@ -47,6 +47,38 @@ impl Backend {
         from: i64,
         to: i64,
     ) -> Result<Vec<ical::FreeBusy>> {
+        let own: HashSet<String> = self
+            .calendars()
+            .into_iter()
+            .filter(|c| !c.transparent)
+            .map(|c| c.href)
+            .collect();
+        self.free_busy_here(a, organizer, attendees, (from, to), &own, || {
+            // Not knowing whose calendars are shared with the account
+            // leaves those people unknown, not the account's own time.
+            self.with_tuta_locked(a, |s| s.calendar_owners())
+                .unwrap_or_else(|e| {
+                    eprintln!("Picacho: Tuta's shared calendars' owners weren't read: {e:#}");
+                    Vec::new()
+                })
+                .into_iter()
+                .map(|(group, addresses)| (format!("tuta:{group}"), addresses))
+                .collect()
+        })
+    }
+
+    /// When people are busy, as the calendars read here say: the account
+    /// (any of its addresses) by `own` calendars, others by the calendars
+    /// `owners` says are theirs (href, addresses). Anyone else is left out.
+    pub(super) fn free_busy_here(
+        &self,
+        a: &Account,
+        organizer: &str,
+        attendees: &[String],
+        (from, to): (i64, i64),
+        own: &HashSet<String>,
+        owners: impl FnOnce() -> Vec<(String, Vec<String>)>,
+    ) -> Result<Vec<ical::FreeBusy>> {
         ensure!(
             to > from,
             t!("sync-caldav-the-time-asked-about-ends-before")
@@ -59,13 +91,7 @@ impl Backend {
             .partition(|p| mine.iter().any(|m| same_address(m, p)));
         let mut out = Vec::new();
         if !me.is_empty() {
-            let calendars: HashSet<String> = self
-                .calendars()
-                .into_iter()
-                .filter(|c| !c.transparent)
-                .map(|c| c.href)
-                .collect();
-            let occurrences = self.agenda_in(from, to, |href| calendars.contains(href));
+            let occurrences = self.agenda_in(from, to, |href| own.contains(href));
             let own: Vec<String> = mine.iter().map(|m| m.trim().to_lowercase()).collect();
             let mut busy: Vec<(i64, i64)> = occurrences
                 .iter()
@@ -97,19 +123,12 @@ impl Backend {
             }
         }
         if !others.is_empty() {
-            // Not knowing whose calendars are shared with the account
-            // leaves those people unknown, not the account's own time.
-            let owners = self
-                .with_tuta_locked(a, |s| s.calendar_owners())
-                .unwrap_or_else(|e| {
-                    eprintln!("Picacho: Tuta's shared calendars' owners weren't read: {e:#}");
-                    Vec::new()
-                });
+            let owners = owners();
             for person in others {
                 let theirs: HashSet<String> = owners
                     .iter()
                     .filter(|(_, addresses)| addresses.iter().any(|o| same_address(o, person)))
-                    .map(|(group, _)| format!("tuta:{group}"))
+                    .map(|(href, _)| href.clone())
                     .collect();
                 if theirs.is_empty() {
                     continue;

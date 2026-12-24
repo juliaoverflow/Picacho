@@ -16,6 +16,8 @@ mod calendar_delegation;
 pub(crate) use calendar_delegation::sent_by;
 #[path = "calendar_order.rs"]
 mod calendar_order;
+#[path = "calendar_pinal.rs"]
+mod calendar_pinal;
 #[path = "calendar_series.rs"]
 mod calendar_series;
 #[path = "dav_invitations.rs"]
@@ -144,6 +146,8 @@ const SOURCE_KEYS: &[&str] = &[
     FEED_STATE,
     FEED_TRIED,
     PINAL_TASKS,
+    calendar_pinal::BUSY,
+    calendar_pinal::BUSY_SENT,
     NOTES,
     tuta_calendars::INVITATIONS,
     calendar_delegation::DELEGATORS,
@@ -1106,6 +1110,8 @@ impl Backend {
             TASK_STATE,
             JMAP_STATE,
             FEED_STATE,
+            calendar_pinal::BUSY,
+            calendar_pinal::BUSY_SENT,
             NOTES,
             proton_pim::DRIVE_TASKS,
         ] {
@@ -1659,253 +1665,6 @@ impl Backend {
             let cal = Self::proton_calendar(s, &stored.calendar)?;
             s.delete_events(&cal, &ids)
         })
-    }
-
-    /// Uses the calendars of a zero-access Pinal account: kept sealed at
-    /// Pinal Mail, opened and sealed here with the account's keys.
-    pub fn connect_pinal_calendar(&self, a: &Account) -> Result<usize> {
-        if let Some(id) = self.route_first() {
-            return self.in_calendar_source(&id, || self.connect_pinal_calendar(a));
-        }
-        ensure!(a.zero_access(), t!("zero-access-only-zero-access-accounts"));
-        self.start_source(&caldav::Server {
-            url: crate::sync::za::api::base(),
-            user: a.email.clone(),
-            pinal_account: a.id.clone(),
-            ..Default::default()
-        })?;
-        self.sync_calendar()
-    }
-    /// The events (the series and its changed occurrences) of a sealed
-    /// calendar object, opened; tasks aren't kept here.
-    fn pinal_stored(
-        calendar: &str,
-        collection: &str,
-        name: &str,
-        etag: &str,
-        text: &str,
-    ) -> Option<Stored> {
-        let mut events = crate::sync::ical::parse(text).events;
-        events.retain(|e| !e.task);
-        if events.is_empty() {
-            return None;
-        }
-        let series = events
-            .iter()
-            .position(|e| e.recurrence_id.is_none())
-            .unwrap_or(0);
-        let event = events.remove(series);
-        Some(Stored {
-            event,
-            overrides: events,
-            calendar: calendar.to_owned(),
-            href: format!("za:{collection}/{name}"),
-            etag: etag.to_owned(),
-            schedule_tag: String::new(),
-        })
-    }
-    /// The task (VTODO) of a sealed calendar object, opened.
-    fn pinal_task(
-        calendar: &str,
-        collection: &str,
-        name: &str,
-        etag: &str,
-        text: &str,
-    ) -> Option<Stored> {
-        // A repeating one is its occurrence to do, as over CalDAV.
-        let (event, overrides) = caldav::task_of(text)?;
-        Some(Stored {
-            event,
-            overrides,
-            calendar: calendar.to_owned(),
-            href: format!("za:{collection}/{name}"),
-            etag: etag.to_owned(),
-            schedule_tag: String::new(),
-        })
-    }
-    /// Whether this source's account keeps notes too: a Pinal or Proton
-    /// source with notes turned on (`journal.rs`).
-    pub(super) fn account_notes_on(&self) -> bool {
-        self.cal_pref(NOTES).as_deref() == Some("1")
-    }
-    pub(super) fn set_account_notes_on(&self, on: bool) -> Result<()> {
-        self.set_cal_pref(NOTES, if on { "1" } else { "" })
-    }
-    /// A zero-access account's tasks done since `since`, as last read.
-    pub(super) fn pinal_done_tasks(&self, since: i64) -> Vec<Stored> {
-        self.pinal_tasks()
-            .into_iter()
-            .filter(|t| t.event.completed && t.event.completed_at >= since)
-            .collect()
-    }
-    /// A zero-access account's tasks as last read, open and done.
-    fn pinal_tasks(&self) -> Vec<Stored> {
-        self.cal_pref(PINAL_TASKS)
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default()
-    }
-    /// Reads the sealed calendars: for each, only what changed since its
-    /// last sync token, opened here; their events, and their tasks.
-    fn sync_pinal_calendar(&self, a: &Account) -> Result<usize> {
-        let now = chrono::Utc::now().timestamp();
-        let previous = self.calendars();
-        let mut events = self.calendar_events();
-        let mut tasks = self.pinal_tasks();
-        let (s, _, collections) = self.za_collections(a, "calendar")?;
-        let mut calendars = Vec::new();
-        for c in &collections {
-            let href = format!("za:{}", c.id);
-            let known = previous.iter().find(|p| p.href == href);
-            let since: i64 = known
-                .and_then(|k| k.state.sync_token.parse().ok())
-                .unwrap_or(0);
-            let mut token = since;
-            let components: Vec<String> = c
-                .components
-                .split(',')
-                .map(|x| x.trim().to_owned())
-                .filter(|x| !x.is_empty())
-                .collect();
-            // A calendar for notes alone (`journal.rs` reads it) holds no
-            // events or tasks: listed, not read.
-            let notes_only =
-                !components.is_empty() && !components.iter().any(|k| k == "VEVENT" || k == "VTODO");
-            if !notes_only && (since == 0 || since != c.sync_token) {
-                let delta = self.za_dav_changes(&s, c, since)?;
-                token = delta.token;
-                let replaced: HashSet<String> = delta
-                    .changed
-                    .iter()
-                    .map(|(name, _, _)| format!("za:{}/{name}", c.id))
-                    .chain(
-                        delta
-                            .deleted
-                            .iter()
-                            .map(|name| format!("za:{}/{name}", c.id)),
-                    )
-                    .collect();
-                let kept = |e: &Stored| {
-                    e.calendar != href || (!delta.whole && !replaced.contains(&e.href))
-                };
-                events.retain(kept);
-                tasks.retain(kept);
-                events.extend(delta.changed.iter().filter_map(|(name, etag, text)| {
-                    Self::pinal_stored(&href, &c.id, name, etag, text)
-                }));
-                tasks.extend(delta.changed.iter().filter_map(|(name, etag, text)| {
-                    Self::pinal_task(&href, &c.id, name, etag, text)
-                }));
-            }
-            calendars.push(caldav::Calendar {
-                href,
-                name: c.name.clone(),
-                writable: true,
-                color: c.color.clone(),
-                state: crate::sync::dav::State {
-                    sync_token: token.to_string(),
-                    ctag: String::new(),
-                },
-                components,
-                ..Default::default()
-            });
-        }
-        // Calendars gone at the server take their events and tasks along.
-        let hrefs: HashSet<&str> = calendars.iter().map(|c| c.href.as_str()).collect();
-        events.retain(|e| hrefs.contains(e.calendar.as_str()));
-        tasks.retain(|t| hrefs.contains(t.calendar.as_str()));
-        // Series (draft-ietf-calext-icalendar-series) kept going, as over
-        // CalDAV.
-        if let Some(server) = self.calendar_server() {
-            self.extend_series(&server, &calendars, &mut events);
-            self.extend_series(&server, &calendars, &mut tasks);
-        }
-        let mut open: Vec<Stored> = tasks
-            .iter()
-            .filter(|t| !t.event.completed)
-            .cloned()
-            .collect();
-        caldav::sort_tasks(&mut open);
-        self.set_cal_pref(PINAL_TASKS, &serde_json::to_string(&tasks)?)?;
-        self.set_cal_pref(TASKS, &serde_json::to_string(&open)?)?;
-        let takes_events = |c: &caldav::Calendar| {
-            c.writable && (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
-        };
-        if let Some(first) = calendars.iter().find(|c| takes_events(c))
-            && self.cal_pref(DEFAULT).is_none_or(|d| {
-                d.is_empty() || !calendars.iter().any(|c| c.href == d && takes_events(c))
-            })
-        {
-            self.set_cal_pref(DEFAULT, &first.href)?;
-        }
-        let count = events.len();
-        self.save_events(events)?;
-        self.set_cal_pref(CALENDARS, &serde_json::to_string(&calendars)?)?;
-        self.set_cal_pref(SYNCED, &now.to_string())?;
-        Ok(count)
-    }
-    /// Saves an event to a sealed calendar: sealed here, in place of what
-    /// it was (moved from another calendar: removed there once saved).
-    fn pinal_save_event(&self, a: &Account, calendar: &str, stored: &Stored) -> Result<Stored> {
-        ensure!(
-            !stored.event.uid.is_empty(),
-            t!("sync-caldav-the-event-has-no-identifier")
-        );
-        let collection = super::zero_access::dav_collection(calendar)?.to_owned();
-        let existing = super::zero_access::dav_object(&stored.href, ".ics");
-        let same = existing.as_ref().filter(|(c, _)| *c == collection);
-        let name = same
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| super::zero_access::new_object_name(".ics"));
-        let text = if stored.event.task {
-            crate::sync::ical::tasks_to_store(&stored.event, &stored.overrides)
-        } else if stored.overrides.is_empty() {
-            crate::sync::ical::to_store(&stored.event)
-        } else {
-            crate::sync::ical::to_store_all(&stored.event, &stored.overrides)
-        };
-        // Picacho emails invitations itself (iMIP): the server can't read
-        // sealed events to schedule them.
-        let text = crate::sync::ical::without_schedule_status(
-            &crate::sync::ical::scheduled_by_client(&text),
-        );
-        let (s, _, _) = self.za_collections(a, "calendar")?;
-        let etag = self.za_dav_put(
-            &s,
-            &collection,
-            "calendar",
-            &name,
-            &text,
-            same.map(|_| stored.etag.as_str()).filter(|e| !e.is_empty()),
-        )?;
-        if let Some((old, old_name)) = existing.filter(|(c, _)| *c != collection) {
-            s.api.delete_object(&old, &old_name, Some(&stored.etag))?;
-        }
-        let mut saved = stored.clone();
-        saved.calendar = calendar.to_owned();
-        saved.href = format!("za:{collection}/{name}");
-        saved.etag = etag;
-        // A task as written: a repeating one's occurrence to do may be
-        // another now.
-        if stored.event.task
-            && let Some((event, overrides)) = caldav::task_of(&text)
-        {
-            saved.event = event;
-            saved.overrides = overrides;
-        }
-        Ok(saved)
-    }
-    fn pinal_delete_event(&self, a: &Account, stored: &Stored) -> Result<()> {
-        let Some((collection, name)) = super::zero_access::dav_object(&stored.href, ".ics") else {
-            return Ok(());
-        };
-        let (s, _, _) = self.za_collections(a, "calendar")?;
-        s.api.delete_object(
-            &collection,
-            &name,
-            Some(&stored.etag)
-                .filter(|e| !e.is_empty())
-                .map(String::as_str),
-        )
     }
 
     /// Subscribes to a calendar feed (`webcal://`, or an `.ics` address),
@@ -2556,9 +2315,8 @@ impl Backend {
             }
         } else if let Some(a) = self.calendar_pinal(&server)? {
             let (s, _, _) = self.za_collections(&a, "calendar")?;
-            let c = s
-                .api
-                .create_collection("calendar", name.trim(), color, "VEVENT,VTODO")?;
+            let kind = ("calendar", "VEVENT,VTODO");
+            let c = self.za_create_collection(&a, &s, kind, name.trim(), color)?;
             caldav::Calendar {
                 href: format!("za:{}", c.id),
                 name: c.name,
@@ -3294,6 +3052,9 @@ impl Backend {
         {
             return self.tuta_free_busy(&a, organizer, attendees, from, to);
         }
+        if let Some(a) = self.calendar_pinal(&server)? {
+            return self.pinal_free_busy(&a, organizer, attendees, from, to);
+        }
         ensure!(
             !server.feed && server.proton_account.is_empty() && server.tuta_account.is_empty(),
             t!("manage-calendar-this-calendar-cant-say-when-people")
@@ -3424,6 +3185,7 @@ impl Backend {
                         c.jmap_account == account
                             || c.tuta_account == account
                             || c.proton_account == account
+                            || c.pinal_account == account
                     })
                 }) {
                     continue;
@@ -3448,6 +3210,8 @@ impl Backend {
                             c.jmap_account == account
                                 || c.tuta_account == account
                                 || c.proton_account == account
+                                || c.pinal_account == account
+                                || c.pinal_account == account
                         })
                     }) {
                         continue;
@@ -3688,11 +3452,8 @@ impl Backend {
         } else if let Some(a) = self.calendar_pinal(&server)? {
             let id = super::zero_access::dav_collection(href)?;
             let (s, _, _) = self.za_collections(&a, "calendar")?;
-            s.api.update_collection(
-                id,
-                Some(name.trim()),
-                Some(color).filter(|c| !c.is_empty()),
-            )?;
+            let color = Some(color).filter(|c| !c.is_empty());
+            self.za_rename_collection(&a, &s, id, name.trim(), color)?;
         } else if let Some(a) = self.calendar_google(&server)? {
             let id = href
                 .strip_prefix("google:")
@@ -3781,7 +3542,7 @@ impl Backend {
         } else if let Some(a) = self.calendar_pinal(&server)? {
             let id = super::zero_access::dav_collection(href)?;
             let (s, _, _) = self.za_collections(&a, "calendar")?;
-            s.api.delete_collection(id)?;
+            self.za_delete_collection(&s, id)?;
         } else if let Some(a) = self.calendar_google(&server)? {
             let id = href
                 .strip_prefix("google:")
@@ -3943,6 +3704,7 @@ impl Backend {
             return self.in_calendar_source(&id, || self.disconnect_calendar());
         }
         let id = pim_sources::current(Pim::Calendar).unwrap_or_default();
+        self.withdraw_pinal_busy();
         #[cfg(not(test))]
         let server_signed_in_with_browser = self
             .calendar_server()
@@ -5994,6 +5756,9 @@ impl Backend {
         if let Some(a) = self.calendar_ews(&server)? {
             return Ok(SharedOn::Ews(Box::new(a)));
         }
+        if let Some(a) = self.calendar_pinal(&server)? {
+            return Ok(SharedOn::Pinal(Box::new(a)));
+        }
         ensure!(
             server.dav(),
             t!("manage-calendar-this-calendar-isnt-shared-from-here")
@@ -6017,7 +5782,8 @@ impl Backend {
                         || (!s.graph_account.is_empty() && href.starts_with("graph:"))
                         || (!s.ews_account.is_empty() && href.starts_with("ews:"))
                         || (!s.tuta_account.is_empty() && href.starts_with("tuta:"))
-                        || (!s.proton_account.is_empty() && href.starts_with("proton:")))
+                        || (!s.proton_account.is_empty() && href.starts_with("proton:"))
+                        || (!s.pinal_account.is_empty() && href.starts_with("za:")))
             });
             on_server
                 && !self
@@ -6045,6 +5811,7 @@ impl Backend {
             } else if server.is_some_and(|s| {
                 !s.tuta_account.is_empty()
                     || (!s.proton_account.is_empty() && href.starts_with("proton:"))
+                    || (!s.pinal_account.is_empty() && href.starts_with("za:"))
             }) {
                 vec![Access::Read, Access::ReadWrite]
             } else {
@@ -6081,6 +5848,7 @@ impl Backend {
             }
             SharedOn::Graph(a) => self.graph_calendar_shares(&a, api_calendar_id(href, "graph:")?),
             SharedOn::Ews(a) => self.ews_folder_shares(&a, api_calendar_id(href, "ews:")?),
+            SharedOn::Pinal(a) => self.za_shares(&a, "calendar", href),
             SharedOn::Dav(server) => caldav::shares(
                 &server,
                 &self.calendar_password()?,
@@ -6135,6 +5903,7 @@ impl Backend {
             SharedOn::Google(a) => self.google_people(&a, text, true),
             SharedOn::Graph(a) => self.graph_people(&a, text),
             SharedOn::Ews(a) => self.ews_people(&a, text),
+            SharedOn::Pinal(a) => self.za_people(&a, text),
             SharedOn::Dav(server) => caldav::find_people(
                 &server,
                 &self.calendar_password()?,
@@ -6219,6 +5988,7 @@ impl Backend {
             SharedOn::Ews(a) => {
                 self.ews_share_folder(&a, api_calendar_id(href, "ews:")?, principal, access)
             }
+            SharedOn::Pinal(a) => self.za_share(&a, "calendar", href, principal, access),
             SharedOn::Dav(server) => caldav::share(
                 &server,
                 &self.calendar_password()?,
@@ -6550,14 +6320,15 @@ impl Backend {
 pub(crate) const MOST_PRINCIPAL: usize = 2048;
 
 /// Where a calendar or address book is shared from: a WebDAV server (its
-/// ACLs), a JMAP account (`shareWith`), or a Google, Microsoft 365
-/// (Graph) or Exchange (EWS) account's own API.
+/// ACLs), a JMAP account (`shareWith`), a Google, Microsoft 365 (Graph)
+/// or Exchange (EWS) account's own API, or a zero-access Pinal account.
 pub(crate) enum SharedOn<S> {
     Dav(S),
     Jmap(Box<Account>),
     Google(Box<Account>),
     Graph(Box<Account>),
     Ews(Box<Account>),
+    Pinal(Box<Account>),
 }
 
 /// The id at Google, Microsoft 365 or Exchange of calendar `href`

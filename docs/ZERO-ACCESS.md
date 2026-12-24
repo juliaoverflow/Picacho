@@ -301,6 +301,43 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
   (`POST …/messages/{id}/key` with `{fv, folder, ek}`); a reseal that fails
   leaves the message sealed to the key it had, which still opens here.
   Searching the server lists the mailbox and matches opened indexes here.
+- **Hearing of changes** (`src/sync/za/events.rs`, `src/manage/za_watch.rs`):
+  `GET /v1/mail/za/events` is followed while Picacho runs, resumed with
+  `Last-Event-ID`, for mail and for the calendars and contacts used here.
+  An event names ids alone: the mailboxes are listed and those past what was
+  read here are checked (`za_news`), and collections are read with the next
+  tick (`za_note_pim`).
+  Without the route (404), or where three streams in a row bring nothing (a
+  proxy holding them back), the mailboxes are asked about every half minute
+  instead, and the stream is tried again later. In the browser, always.
+- **Web Push** (`src/manage/za_push.rs`): `/v1/mail/za/push`, through the
+  platform's distributor as for JMAP (`docs/PUSH.md`).
+- **Sharing** (`src/sync/za/share.rs`, `src/manage/za_share.rs`): the folder
+  key's every version is sealed to the other account's service key
+  (`GET /v1/dav/za/keys/{address}`), after what was sealed to the owner's
+  service key (objects and sealed names) is sealed again to the folder key.
+  - The key comes from the server, which could name its own: its fingerprint
+    (SHA-256, 16 bytes) is shown before sharing, and the key shared with is
+    pinned. Nothing more is sealed to another key the server names later
+    until the owner chooses that person's access again. A person already
+    shared with from another device is pinned as first seen here.
+  - Taking someone off deletes the share, then makes a new folder key, seals
+    it to those left and seals everything to it again. What's left to do is
+    kept (`za_share_due`) and carried on with the next sync. A folder key made
+    after a rotation is shared the same way.
+  - Collections shared with the account are listed beside its own (`joined`,
+    `shared_by`), opened with the shared folder keys alone and written sealed
+    to them, the UID hashed with the owner's number. One the account has a
+    folder key record of its own for is never taken as shared.
+- **Names** (`sealedProps`): opened wherever they're sealed. With **Hide
+  calendar and address book names** on (`PATCH /v1/dav/za/settings`), names
+  and colours are sealed here before they're sent.
+- **Free/busy** (`src/manage/calendar_pinal.rs`): off by default. On, the
+  account's own calendars' busy times for 180 days are published after each
+  sync that changed them (`PUT /v1/dav/za/freebusy`), and withdrawn when it's
+  turned off or the calendars are disconnected. No route looks up other
+  people's for a zero-access account, so Find a Time knows only the
+  account's own and those of people sharing a calendar with it.
 - **Folder keys** (`src/manage/zero_access.rs`): where the server says each
   mailbox's and collection's `sealTo` (one with folder keys) and it's the
   service key, each check makes up to four folder keys: a fresh X25519 key,

@@ -18,6 +18,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "za_watch.rs"]
+mod za_watch;
+
 /// Servers may end an IDLE that lasts too long (RFC 2177 allows 30
 /// minutes; some drop it sooner). Renewing it is one short exchange.
 const RENEW_IDLE: Duration = Duration::from_secs(9 * 60);
@@ -154,8 +157,14 @@ impl Backend {
             }
             return;
         }
-        // So for zero-access Pinal Mail: its inbox's mod-sequence.
-        if a.native_api() || a.zero_access() {
+        if a.zero_access() {
+            self.stop_watching(&a.id);
+            if let Some(w) = self.spawn_za_watch(a, Arc::new(changed)) {
+                self.keep_watcher(&self.watchers, &a.id, w);
+            }
+            return;
+        }
+        if a.native_api() {
             self.stop_watching(&a.id);
             if let Some(w) = self.spawn_api_watch(a, Arc::new(changed)) {
                 self.keep_watcher(&self.watchers, &a.id, w);
@@ -715,9 +724,7 @@ impl Backend {
     }
     /// Something that changes whenever an API account's mail does.
     fn mailbox_signature(&self, a: &Account) -> Result<String> {
-        if a.zero_access() {
-            self.za_signature(a)
-        } else if a.gmail_api() {
+        if a.gmail_api() {
             self.with_gmail(a, |s| Ok(s.profile()?.history_id))
         } else if a.activesync() {
             self.eas_signature(a)

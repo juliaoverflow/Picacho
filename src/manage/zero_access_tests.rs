@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Mutex as M;
 
+#[path = "za_share_tests.rs"]
+mod sharing;
+
 const ACCOUNT: i64 = 42;
 
 #[derive(Clone)]
@@ -62,6 +65,13 @@ struct FakeCollection {
     objects: BTreeMap<String, (String, Vec<u8>)>,
     /// (token, name, deleted)
     changes: Vec<(i64, String, bool)>,
+    /// Properties kept sealed, as sent.
+    sealed: serde_json::Map<String, Value>,
+    /// Who it's shared with: their number, rights and keys, as sent.
+    shares: Vec<(i64, String, Vec<Value>)>,
+    /// Someone else's, shared with the account: their number, address, the
+    /// account's rights and its keys.
+    from: Option<(i64, String, String, Value)>,
 }
 
 #[derive(Default)]
@@ -89,6 +99,17 @@ pub(super) struct Fake {
     records: Vec<FakeRecord>,
     /// Challenges given: (folder, version, nonce).
     challenges: Vec<(String, u64, Vec<u8>)>,
+    /// Other zero-access accounts here: number, address, key version, key.
+    people: Vec<(i64, String, u64, [u8; 32])>,
+    /// Names written in the clear are sealed (`sealProps`).
+    seal_props: bool,
+    /// Busy times as published, and how often they were.
+    busy: Option<Value>,
+    busy_puts: usize,
+    /// Has the event stream and push routes; the push subscription.
+    events: bool,
+    push: Option<Value>,
+    push_verified: bool,
 }
 
 impl Fake {
@@ -506,23 +527,54 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
             ));
             answer(202, json!({"submissionId": "s1"}))
         }
-        ("GET", ["v1", "dav", "za", "collections"]) => answer(
-            200,
-            json!({"accountId": account, "collections": f.collections.iter().map(|c| {
-            let mut o = json!({
-            "id": format!("c{}", c.id), "kind": c.kind, "name": c.name, "color": "", "components": if c.kind != "calendar" { "" } else if c.components.is_empty() { "VEVENT,VTODO" } else { c.components.as_str() },
-            "syncToken": c.changes.last().map(|x| x.0).unwrap_or(0)});
-            if f.folder_keys {
-                o["sealTo"] = f.seal_to_json(&format!("c{}", c.id));
-            }
-            o}).collect::<Vec<_>>()}),
-        ),
+        ("GET", ["v1", "dav", "za", "collections"]) => {
+            let listed = |c: &FakeCollection| {
+                let plain = |k: &str, v: &str| {
+                    if c.sealed.contains_key(k) {
+                        String::new()
+                    } else {
+                        v.to_owned()
+                    }
+                };
+                let mut o = json!({
+                    "id": format!("c{}", c.id), "kind": c.kind, "name": plain("name", &c.name), "color": "",
+                    "components": if c.kind != "calendar" { "" } else if c.components.is_empty() { "VEVENT,VTODO" } else { c.components.as_str() },
+                    "syncToken": c.changes.last().map(|x| x.0).unwrap_or(0)});
+                if !c.sealed.is_empty() {
+                    o["sealedProps"] = Value::Object(c.sealed.clone());
+                }
+                if let Some((owner, address, rights, keys)) = &c.from {
+                    o["owner"] = json!(format!("a{owner}"));
+                    o["ownerAddress"] = json!(address);
+                    o["myRights"] = json!(rights);
+                    o["keys"] = keys.clone();
+                } else if f.folder_keys {
+                    o["sealTo"] = f.seal_to_json(&format!("c{}", c.id));
+                }
+                o
+            };
+            let of = |shared: bool| -> Vec<Value> {
+                f.collections
+                    .iter()
+                    .filter(|c| c.from.is_some() == shared)
+                    .map(listed)
+                    .collect()
+            };
+            answer(
+                200,
+                json!({"accountId": account, "collections": of(false), "shared": of(true)}),
+            )
+        }
         ("POST", ["v1", "dav", "za", "collections"]) => {
             let b = r.json();
-            let id = f.add_collection(b["kind"].as_str().unwrap(), b["name"].as_str().unwrap());
+            let id = f.add_collection(
+                b["kind"].as_str().unwrap(),
+                b["name"].as_str().unwrap_or_default(),
+            );
             let components = b["components"].as_str().unwrap_or_default().to_owned();
             let c = f.collections.iter_mut().find(|c| c.id == id).unwrap();
             c.components = components;
+            c.sealed = b["sealedProps"].as_object().cloned().unwrap_or_default();
             answer(
                 201,
                 json!({"id": format!("c{id}"), "kind": c.kind, "name": c.name, "color": "",
@@ -530,12 +582,144 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
             )
         }
         ("PATCH", ["v1", "dav", "za", "collections", id]) => {
-            let name = r.json()["name"].as_str().map(str::to_owned);
+            let b = r.json();
             let c = f.collections.iter_mut().find(|c| c.id == num(id)).unwrap();
-            if let Some(name) = name {
-                c.name = name;
+            if let Some(name) = b["name"].as_str() {
+                c.name = name.to_owned();
+            }
+            c.sealed
+                .extend(b["sealedProps"].as_object().cloned().unwrap_or_default());
+            answer(200, json!({}))
+        }
+        ("GET", ["v1", "dav", "za", "keys", address]) => {
+            let address = percent_encoding::percent_decode_str(address).decode_utf8_lossy();
+            match f.people.iter().find(|p| p.1 == address) {
+                Some((id, address, fv, key)) => answer(
+                    200,
+                    json!({"accountId": format!("a{id}"), "address": address, "fv": fv, "publicKey": crypto::b64(key)}),
+                ),
+                None => answer(404, json!({"error": "not_found"})),
+            }
+        }
+        ("GET", ["v1", "dav", "za", "collections", id, "shares"]) => {
+            let c = f
+                .collections
+                .iter()
+                .find(|c| c.id == num(id) && c.from.is_none())
+                .unwrap();
+            let list: Vec<Value> = c
+                .shares
+                .iter()
+                .map(|(who, rights, keys)| {
+                    let address = f.people.iter().find(|p| p.0 == *who).map(|p| p.1.clone()).unwrap_or_default();
+                    json!({"sharee": format!("a{who}"), "address": address, "rights": rights, "keys": keys})
+                })
+                .collect();
+            answer(200, json!({"collection": id, "shares": list}))
+        }
+        ("PUT", ["v1", "dav", "za", "collections", id, "shares", who]) => {
+            let (b, who) = (r.json(), num(who));
+            let folder = (*id).to_owned();
+            let fv = f.people.iter().find(|p| p.0 == who).unwrap().2;
+            let keys = b["keys"].as_array().cloned().unwrap_or_default();
+            for k in &keys {
+                if k["fv"].as_u64() != Some(fv) {
+                    return answer(409, json!({"error": "stale_key"}));
+                }
+                if !f.records.iter().any(|r| {
+                    r.folder == folder
+                        && Some(r.version) == k["version"].as_u64()
+                        && r.proven.is_some()
+                }) {
+                    return answer(400, json!({"error": "unknown_folder_key"}));
+                }
+            }
+            let c = f.collections.iter_mut().find(|c| c.id == num(id)).unwrap();
+            let rights = b["rights"].as_str().unwrap().to_owned();
+            match c.shares.iter_mut().find(|s| s.0 == who) {
+                Some(s) => {
+                    s.1 = rights;
+                    s.2.retain(|old| !keys.iter().any(|k| k["version"] == old["version"]));
+                    s.2.extend(keys);
+                }
+                None => {
+                    assert!(!keys.is_empty(), "a new share has a key");
+                    c.shares.push((who, rights, keys));
+                }
             }
             answer(200, json!({}))
+        }
+        ("DELETE", ["v1", "dav", "za", "collections", id, "shares", who]) => {
+            let who = num(who);
+            if who == ACCOUNT {
+                f.collections
+                    .retain(|c| c.id != num(id) || c.from.is_none());
+            } else {
+                let c = f.collections.iter_mut().find(|c| c.id == num(id)).unwrap();
+                c.shares.retain(|s| s.0 != who);
+            }
+            (204, "application/json".into(), vec![])
+        }
+        ("GET", ["v1", "dav", "za", "settings"]) => answer(200, json!({"sealProps": f.seal_props})),
+        ("PATCH", ["v1", "dav", "za", "settings"]) => {
+            f.seal_props = r.json()["sealProps"].as_bool().unwrap();
+            answer(200, json!({"sealProps": f.seal_props}))
+        }
+        ("PUT", ["v1", "dav", "za", "freebusy"]) => {
+            f.busy = Some(r.json());
+            f.busy_puts += 1;
+            answer(200, json!({"published": true}))
+        }
+        ("DELETE", ["v1", "dav", "za", "freebusy"]) => {
+            f.busy = None;
+            (204, "application/json".into(), vec![])
+        }
+        // The stream says where things stand and ends: each reconnect
+        // hears what changed since the state it saw.
+        ("GET", ["v1", "mail", "za", "events"]) if f.events => {
+            let mut changed: BTreeMap<String, i64> = f
+                .boxes
+                .iter()
+                .map(|b| (format!("m{}", b.id), b.modseq))
+                .collect();
+            if q["types"].contains("calendars") {
+                changed.extend(
+                    f.collections
+                        .iter()
+                        .map(|c| (format!("c{}", c.id), c.changes.last().map_or(0, |x| x.0))),
+                );
+            }
+            let state = crypto::hash_uid(1, &format!("{changed:?}")).replace(':', "");
+            let mut body = "retry: 5000\n: picacho\n\n".to_owned();
+            if r.header("last-event-id") != state {
+                let first = r.header("last-event-id").is_empty();
+                let data = json!({"@type": "ZaStateChange", "accountId": account, "state": state, "changed": changed,
+                    "destroyed": [], "mailboxesChanged": first, "collectionsChanged": false});
+                body.push_str(&format!("id: {state}\nevent: state\ndata: {data}\n\n"));
+            }
+            (200, "text/event-stream".into(), body.into_bytes())
+        }
+        ("POST", ["v1", "mail", "za", "push"]) if f.events => {
+            f.push = Some(r.json());
+            f.push_verified = false;
+            answer(
+                201,
+                json!({"id": "zp4", "deviceClientId": f.push.as_ref().unwrap()["deviceClientId"],
+                "expires": f.push.as_ref().unwrap()["expires"], "verified": false}),
+            )
+        }
+        ("GET", ["v1", "mail", "za", "push"]) if f.events => {
+            let kept: Vec<Value> = f.push.iter().map(|_| json!({"id": "zp4"})).collect();
+            answer(200, json!({"subscriptions": kept}))
+        }
+        ("PATCH", ["v1", "mail", "za", "push", "zp4"]) if f.events => {
+            assert_eq!(r.json()["verificationCode"], "code-1");
+            f.push_verified = true;
+            answer(200, json!({"id": "zp4", "verified": true}))
+        }
+        ("DELETE", ["v1", "mail", "za", "push", "zp4"]) if f.events => {
+            f.push = None;
+            (204, "application/json".into(), vec![])
         }
         ("DELETE", ["v1", "dav", "za", "collections", id]) => {
             let id = num(id);
@@ -598,6 +782,19 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
                 return answer(412, json!({"error": "exists"}));
             }
             assert!(b["uidHash"].as_str().unwrap().starts_with("z:"));
+            if let Some((owner, _, rights, _)) = f
+                .collections
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.from.clone())
+            {
+                assert_eq!(rights, "write");
+                assert_eq!(
+                    b["uidHash"],
+                    crypto::hash_uid(owner, "ev-shared"),
+                    "by its owner's number"
+                );
+            }
             let data = base64::engine::general_purpose::STANDARD
                 .decode(b["data"].as_str().unwrap())
                 .unwrap();

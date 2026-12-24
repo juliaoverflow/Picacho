@@ -1727,6 +1727,16 @@ impl MailApp {
                     Ok(t!("calendar-account-notes-on", n = n))
                 });
             }
+            Action::PinalBusy(id, on) => {
+                self.calendar_run(cx, move |b| {
+                    b.set_pinal_busy(&id, on)?;
+                    Ok(if on {
+                        t!("zero-access-busy-published").into()
+                    } else {
+                        t!("zero-access-busy-withdrawn").into()
+                    })
+                });
+            }
             Action::ProtonTasks(id, on) => {
                 self.calendar_run(cx, move |b| {
                     b.set_drive_tasks(&id, on)?;
@@ -2205,6 +2215,15 @@ impl MailApp {
     ) -> Vec<Div> {
         let mut rows = Vec::new();
         let notes_caption = if !server.pinal_account.is_empty() {
+            let on = self.backend.pinal_busy_on(id);
+            rows.push(self.switch_setting(
+                t!("zero-access-publish-busy"),
+                t!("zero-access-publish-busy-about"),
+                format!("calendar-pinal-busy-{id}"),
+                on,
+                Action::PinalBusy(id.to_owned(), !on),
+                cx,
+            ));
             t!("calendar-pinal-notes-caption")
         } else if !server.tuta_account.is_empty() && !server.feed {
             // Tasks alone: notebooks aren't kept in Tuta Drive.
@@ -3853,13 +3872,16 @@ impl MailApp {
         let all = self.backend.calendars();
         if !all.is_empty() {
             let mut list = div().id("calendar-list").flex().flex_col().gap_2();
-            let writable: Vec<&crate::sync::caldav::Calendar> =
-                all.iter().filter(|c| c.writable).collect();
-            for (place, cal) in writable.iter().enumerate() {
+            // One shared to read is there to be left.
+            let listed: Vec<&crate::sync::caldav::Calendar> = all
+                .iter()
+                .filter(|c| c.writable || !c.shared_by.is_empty())
+                .collect();
+            for (place, cal) in listed.iter().enumerate() {
                 // Up and down where the server keeps an order (CalDAV).
                 let ordered = self.backend.orders_calendar(&cal.href);
                 let first = place == 0;
-                let last = place + 1 == writable.len();
+                let last = place + 1 == listed.len();
                 list = list.child(
                     div()
                         .flex()
@@ -3878,6 +3900,22 @@ impl MailApp {
                                         .text_size(c.ts(13.))
                                         .child(cal.name.clone()),
                                 )
+                                .when(!cal.shared_by.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "calendar-shared-by-{}",
+                                                cal.href
+                                            )))
+                                            .truncate()
+                                            .text_size(c.ts(11.5))
+                                            .text_color(rgb(c.muted))
+                                            .child(t!(
+                                                "zero-access-shared-by",
+                                                address = cal.shared_by.clone()
+                                            )),
+                                    )
+                                })
                                 // What its owner says it's for, where the
                                 // server keeps that (RFC 4791 §5.2.1).
                                 .when(!cal.description.is_empty(), |d| {
@@ -3957,14 +3995,17 @@ impl MailApp {
                                 cx,
                             ))
                         })
-                        .child(self.button(
-                            format!("calendar-rename-{}", cal.href),
-                            t!("calendar-rename"),
-                            "",
-                            Action::RenameCalendar(cal.href.clone()),
-                            false,
-                            cx,
-                        ))
+                        // Its owner names one shared with the account.
+                        .when(cal.shared_by.is_empty(), |d| {
+                            d.child(self.button(
+                                format!("calendar-rename-{}", cal.href),
+                                t!("calendar-rename"),
+                                "",
+                                Action::RenameCalendar(cal.href.clone()),
+                                false,
+                                cx,
+                            ))
+                        })
                         .child({
                             // Someone else's shared with the account is left,
                             // not deleted.

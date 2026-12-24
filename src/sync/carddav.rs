@@ -2001,6 +2001,10 @@ pub struct BookLimits {
     /// order people chose (RFC 3648).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<usize>,
+    /// Whose it is, by address, where another zero-access Pinal account
+    /// shares it with this one: left rather than deleted, never shared on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shared_by: String,
 }
 impl Server {
     /// The books in the order the server keeps them, those it keeps in
@@ -2067,6 +2071,7 @@ fn book_limits(b: &dav::Collection) -> BookLimits {
         writable: b.writable,
         description: b.description.clone(),
         place: None,
+        shared_by: String::new(),
     }
 }
 

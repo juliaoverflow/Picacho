@@ -20,6 +20,7 @@
 //! These helpers only talk to the server; Manage keeps the result
 //! (`manage/jmap.rs`).
 use crate::manage::status::AccessFailure;
+use crate::sync::event_stream::{self, Watched};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -61,6 +62,8 @@ pub const BLOB: &str = "urn:ietf:params:jmap:blob";
 pub const CONTACTS: &str = "urn:ietf:params:jmap:contacts";
 /// Calendars and events (JMAP for Calendars), as JSCalendar (RFC 8984).
 pub const CALENDARS: &str = "urn:ietf:params:jmap:calendars";
+/// The calendar defaults as one object (draft-ietf-jmap-calendars-09 §1.6.2).
+const CALENDAR_PREFERENCES: &str = "urn:ietf:params:jmap:calendars:preferences";
 /// Task lists and tasks (JMAP for Task Lists, draft-ietf-jmap-tasks), as
 /// JSCalendar Tasks.
 pub const TASKS: &str = "urn:ietf:params:jmap:tasks";
@@ -1763,6 +1766,16 @@ impl Session {
             .any(|(n, _)| n.starts_with("CalendarEventNotification/"))
         {
             using.push(CALENDARS);
+        }
+        // A capability of its own in the last draft that has it (-09).
+        if calls
+            .iter()
+            .any(|(n, _)| n.starts_with("CalendarPreferences/"))
+        {
+            using.push(CALENDARS);
+            if self.has(CALENDAR_PREFERENCES) {
+                using.push(CALENDAR_PREFERENCES);
+            }
         }
         if calls.iter().any(|(n, _)| {
             n.starts_with("TaskList/")
@@ -5032,78 +5045,6 @@ impl Push {
     }
 }
 
-/// A response body read on a thread of its own, so that a stream which
-/// goes silent (a dead connection, which a blocking read waits on for
-/// good) ends after `silence`, and `stop` is noticed within a second.
-///
-/// The reading thread can't be interrupted: given up on, it ends when the
-/// connection does, at the request's own timeout at the latest.
-struct Watched<'a> {
-    chunks: std::sync::mpsc::Receiver<Vec<u8>>,
-    pending: Vec<u8>,
-    at: usize,
-    stop: &'a std::sync::atomic::AtomicBool,
-    silence: Duration,
-}
-impl<'a> Watched<'a> {
-    fn new(
-        mut body: impl std::io::Read + Send + 'static,
-        stop: &'a std::sync::atomic::AtomicBool,
-        silence: Duration,
-    ) -> Self {
-        let (tx, chunks) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
-        crate::sys::thread::spawn(move || {
-            let mut buf = vec![0; 8192];
-            // Ends with the body, or once nobody reads (the receiver gone);
-            // a dead connection's read ends at the request's own timeout.
-            while let Ok(n) = body.read(&mut buf) {
-                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            chunks,
-            pending: Vec::new(),
-            at: 0,
-            stop,
-            silence,
-        }
-    }
-}
-impl std::io::Read for Watched<'_> {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        use std::sync::mpsc::RecvTimeoutError;
-        if self.at >= self.pending.len() {
-            let since = web_time::Instant::now();
-            loop {
-                if self.stop.load(std::sync::atomic::Ordering::Acquire) {
-                    return Ok(0);
-                }
-                match self.chunks.recv_timeout(Duration::from_secs(1)) {
-                    Ok(chunk) => {
-                        self.pending = chunk;
-                        self.at = 0;
-                        break;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => return Ok(0),
-                    Err(RecvTimeoutError::Timeout) if since.elapsed() >= self.silence => {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            t!("sync-jmap-the-jmap-event-stream-went-silent"),
-                        ));
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                }
-            }
-        }
-        let n = out.len().min(self.pending.len() - self.at);
-        out[..n].copy_from_slice(&self.pending[self.at..self.at + n]);
-        self.at += n;
-        Ok(n)
-    }
-}
-
 /// Expands a URI template (RFC 6570) with string values, as RFC 8620 §2
 /// asks of `downloadUrl`, `uploadUrl` and `eventSourceUrl`: every operator
 /// (`{+x}`, `{#x}`, `{?x,y}`, `{&x}`, `{/x}`, `{.x}`, `{;x}`) and the
@@ -5192,67 +5133,24 @@ fn template_encode(value: &str, reserved: bool) -> String {
     out
 }
 
-/// Reads an event stream (`text/event-stream`) until `stop` or its end,
+/// Reads an event stream (`event_stream::read`) until `stop` or its end,
 /// calling `heard` for each state change `classify` says is to something
 /// followed; `heard` answering false ends it.
 fn read_events(
-    mut reader: impl BufRead,
+    reader: impl BufRead,
     stop: &std::sync::atomic::AtomicBool,
     classify: &dyn Fn(&str) -> Heard,
     last_id: &std::sync::Mutex<String>,
     heard: &mut dyn FnMut(Heard) -> Result<bool>,
 ) -> Result<()> {
-    use std::io::Read as _;
-    use std::sync::atomic::Ordering;
-    let mut event = String::new();
-    let mut data = String::new();
-    // A state change is a few hundred bytes: a stream that sends more
-    // than this without ending an event (or a line) is cut off rather
-    // than held in memory as it grows.
-    const MOST: u64 = 1 << 20;
-    let mut line = String::new();
-    loop {
-        if stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        line.clear();
-        match (&mut reader).take(MOST).read_line(&mut line) {
-            // The stream ended (a timeout, or the server closed it).
-            Ok(0) | Err(_) => return Ok(()),
-            Ok(_) => {}
-        }
-        if !line.ends_with('\n') || data.len() as u64 > MOST {
-            bail!(t!("sync-jmap-the-jmap-event-stream-sent-more"));
-        }
-        let line = line.trim_end_matches(['\r', '\n']);
-        if line.is_empty() {
-            let h = if event.is_empty() || event == "state" {
-                classify(&data)
-            } else {
-                Heard::default()
-            };
-            if h.any() && !heard(h)? {
-                return Ok(());
-            }
-            event.clear();
-            data.clear();
-        } else if let Some(v) = line.strip_prefix("event:") {
-            event = v.trim().to_owned();
-        } else if let Some(v) = line.strip_prefix("id:") {
-            // Kept for the next stream's Last-Event-ID.
-            let v = v.strip_prefix(' ').unwrap_or(v);
-            if !v.contains('\0') && v.len() < 1024 {
-                *last_id.lock().unwrap_or_else(|e| e.into_inner()) = v.to_owned();
-            }
-        } else if let Some(v) = line.strip_prefix("data:") {
-            // A field's lines are one value, joined by line feeds.
-            if !data.is_empty() {
-                data.push('\n');
-            }
-            // One space after the colon is the field's, not the value's.
-            data.push_str(v.strip_prefix(' ').unwrap_or(v));
-        }
-    }
+    event_stream::read(reader, stop, last_id, &mut |event, data| {
+        let h = if event.is_empty() || event == "state" {
+            classify(data)
+        } else {
+            Heard::default()
+        };
+        Ok(!h.any() || heard(h)?)
+    })
 }
 
 impl Session {
