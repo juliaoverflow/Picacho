@@ -3245,6 +3245,9 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Filters that file mail also mark it.** Mail a filter on the server moved
+  to a folder arrived unread, without its star or labels, because the folder
+  was written first. Saving your filters again puts it right.
 - **Calendar defaults kept by the server are used.** On servers with JMAP's
   calendar preferences, Picacho asked for them without naming the capability,
   so the server refused and Picacho fell back to each calendar's own mark.

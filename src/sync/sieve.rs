@@ -213,6 +213,12 @@ pub enum Act {
     /// the folder the same rule names (`snooze`).
     Snooze(Snooze),
 }
+impl Act {
+    /// Whether it only marks the message (imap4flags), wherever it goes.
+    pub(super) fn sets_flags(&self) -> bool {
+        matches!(self, Self::MarkRead | Self::Star | Self::Label(_))
+    }
+}
 /// How `Act::Calendar` treats what it reads (RFC 9671 §4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarOptions {
@@ -674,7 +680,11 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
             t!("sync-sieve-a-filter-cant-refuse-and-snooze")
         );
         let mut actions = Vec::new();
-        for act in rule.acts() {
+        // RFC 5232 §3: mail is filed with the flags set by then, so they
+        // come before the folder.
+        let mut acts: Vec<&Act> = rule.acts().collect();
+        acts.sort_by_key(|a| !a.sets_flags());
+        for act in acts {
             // Where snoozed mail comes back to, in the `snooze` itself.
             if snoozed && matches!(act, Act::Folder(_) | Act::Inbox) {
                 continue;
@@ -1993,16 +2003,23 @@ mod tests {
             text.contains("if allof (address :contains \"from\" \"shop@example.com\", header :mime :anychild :contains \"content-disposition\" \"attachment\", not size :under 900K) {"),
             "{text}"
         );
-        assert!(text.contains("fileinto :create \"Receipts\";\r\n  addflag \"\\\\Seen\";\r\n  addflag \"Bills\";\r\n  stop;"), "{text}");
+        assert!(text.contains("addflag \"\\\\Seen\";\r\n  addflag \"Bills\";\r\n  fileinto :create \"Receipts\";\r\n  stop;"), "{text}");
         assert!(text.contains("\"mime\""));
         assert_eq!(read_script(&text).unwrap(), filters);
-        // Read as another app's script would be: the same rule.
+        // Read as another app's script would be: the same rule, its marks
+        // first.
+        let mut read = rule.clone();
+        read.set_acts(vec![
+            Act::MarkRead,
+            Act::Label("Bills".into()),
+            Act::Folder("Receipts".into()),
+        ]);
         assert_eq!(
             super::super::sieve_parse::read(&text)
                 .unwrap()
                 .filters
                 .rules,
-            vec![rule.clone()]
+            vec![read]
         );
         rule.any = true;
         let text = script(
