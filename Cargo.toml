@@ -4,10 +4,10 @@ version = "0.2.0"
 edition = "2024"
 description = "Picacho: a fast, native email client for macOS, Windows, and Linux"
 license = "MIT"
-# mail-auth 0.14 and later need mail-parser 1.0, which needs Rust 1.98. The
-# Flatpak builds with the Rust the GNOME SDK's extension ships (1.98 as of
-# this writing): raise this only once it ships the newer one.
-rust-version = "1.98"
+# gpui 0.3.0 needs Rust 1.100 (`str::trim_prefix`), though it doesn't say so.
+# The Flatpak builds with the Rust the GNOME SDK's extension ships (1.100.1 as
+# of this writing): raise this only once it ships the newer one.
+rust-version = "1.100.1"
 
 # Android loads the app as a shared library from its activity (src/android.rs);
 # iOS links it as a static library into its app (src/ios.rs, built by

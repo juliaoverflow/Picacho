@@ -45,7 +45,7 @@ cargo test -q --locked       # slow: run a subset first, e.g. `cargo test -q --l
 In pi, `.pi/extensions/picacho-rules.ts` enforces most of these (`docs/DEVELOPING.md` → Checks and hooks).
 
 - Edit `[patch]` or switch path/git deps in `Cargo.toml` unless asked
-- Raise `rust-version` (1.98), or edit `Cargo.lock` by hand.
+- Raise `rust-version` (1.100.1), or edit `Cargo.lock` by hand.
 - Read, print or commit `.env` (real secrets). Document keys in `.env.example`.
 - Touch `target` (a symlink to a shared cache).
 - Push, open PRs, or run `scripts/release/*` unless asked.

@@ -79,7 +79,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUST_VERSION: "1.100.0"
+  RUST_VERSION: "1.100.1"
   # beta, stable, or check (a pull request: build only).
   CHANNEL: ${{ inputs.channel || (github.event_name == 'push' && github.ref_name) || 'check' }}
 

@@ -39,8 +39,8 @@ if [ -n "$outside" ]; then
     status=1
 fi
 # The Flatpak builds with the GNOME SDK's Rust, so rust-version stays at it.
-if ! grep -qx 'rust-version = "1.98"' Cargo.toml; then
-    echo 'Cargo.toml: rust-version must stay "1.98" (the Flatpak builds with the GNOME SDK'"'"'s Rust).' >&2
+if ! grep -qx 'rust-version = "1.100.1"' Cargo.toml; then
+    echo 'Cargo.toml: rust-version must stay "1.100.1" (the Flatpak builds with the GNOME SDK'"'"'s Rust).' >&2
     status=1
 fi
 # Our own bridge crates are changed upstream and pinned, never patched

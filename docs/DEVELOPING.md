@@ -4,7 +4,7 @@ Reference for building, checking and releasing. For the code map, see `ARCHITECT
 
 ## Toolchain
 
-- Rust 1.98+ (edition 2024). Don't raise it: the Flatpak builds with the GNOME SDK's Rust.
+- Rust 1.100.1+ (edition 2024). Don't raise it: the Flatpak builds with the GNOME SDK's Rust.
 - Linux: dev libraries for ALSA, X11/XCB, XKB, Wayland, fontconfig, FreeType, Vulkan, EGL, OpenSSL, D-Bus, Secret Service, and WebKitGTK 4.1 + GTK 3 (Proton's verification window, `--proton-verify`).
 - AWS-LC (rustls' crypto) always builds from source: `.cargo/config.toml` sets `AWS_LC_SYS_USE_SYSTEM=0`. Without it, `aws-lc-sys` adopts a system AWS-LC (Arch's `libcrypto-awslc`), links `-lcrypto`, gets OpenSSL's, and fails with undefined `EVP_aead_*`/`CBS_*` symbols.
 - macOS: Xcode (`xcodebuild -downloadComponent MetalToolchain` if Metal is missing), XcodeGen.
@@ -19,7 +19,7 @@ Each entry's comment says why it is patched. `scripts/check-patches.sh` (CI and 
 To change a patch: get it merged into Picacho-Patches' `vendor-split-dev` (with a merge commit, so the commit pinned stays on the branch), set every `rev` to it, then run `cargo update -p <crate>`.
 To try a patch before then, point a `[patch]` entry at a local checkout for the build only;
 `check-patches.sh` refuses it.
-It also holds `rust-version` at 1.98 and refuses a `[patch]` for `safe_email_bridge`/`protected_email_bridge`, whose two `rev`s must match.
+It also holds `rust-version` at 1.100.1 and refuses a `[patch]` for `safe_email_bridge`/`protected_email_bridge`, whose two `rev`s must match.
 
 ## Features
 
