@@ -39,6 +39,7 @@ PICACHO_HOME=/tmp/picacho-dev cargo run  # isolated profile
 - Protocol tests run production code over loopback TLS with test-only trust roots: they need OpenSSL and local sockets, no real accounts. Headless view tests use GPUI's test platform.
 - About 2,600 tests. CI runs `cargo test --locked` on macOS, `scripts/l10n/coverage.py --check` on Ubuntu, and Windows MSI builds with widget tests.
 - Local-AI tests download models once into `target/test-models` (pinned in `src/manage/local_ai/mod.rs`), so the first run needs network access.
+- Tests make their files under `crate::sys::temp_dir()`, never `std::env::temp_dir()`: in tests it's one folder for the run (`/tmp/pt-<pid>`), removed when the run ends, or by the next run if it was killed.
 - `#[ignore]` tests are live tests. Their file headers say how to run them (for example `manage/pinal_tests.rs`). Dovecot comparisons use `scripts/local-mail-server.py` with `PICACHO_DOVECOT_PREFIX`.
 
 ## Emoji fonts

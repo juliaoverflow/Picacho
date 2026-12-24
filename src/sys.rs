@@ -17,10 +17,15 @@ pub mod thread {
     #[cfg(target_family = "wasm")]
     pub use wasm_thread::*;
 }
+#[cfg(all(test, not(target_family = "wasm")))]
+mod test_dir;
 /// The folder for files that don't outlive their use: the system's, or in
-/// the browser (where std's panics) one in memory.
+/// the browser (where std's panics) one in memory. In tests, one that's
+/// removed when they end.
 pub fn temp_dir() -> std::path::PathBuf {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(test, not(target_family = "wasm")))]
+    return test_dir::dir();
+    #[cfg(all(not(test), not(target_family = "wasm")))]
     return std::env::temp_dir();
     #[cfg(target_family = "wasm")]
     {
