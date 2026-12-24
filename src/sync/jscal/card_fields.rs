@@ -178,10 +178,39 @@ pub(super) fn read(v: &Value, card: &mut Card, address: impl Fn(&Value) -> Optio
         .filter(|(_, on)| on.as_bool() == Some(true))
         .map(|(k, _)| k.clone())
         .collect();
-    card.role = entries(&v["titles"])
-        .find(|(_, t)| t["kind"].as_str() == Some("role"))
-        .map(|(_, t)| string(&t["name"]))
+    let title = |role: bool| {
+        entries(&v["titles"])
+            .find(|(_, t)| (t["kind"].as_str() == Some("role")) == role)
+            .map(|(_, t)| string(&t["name"]))
+            .unwrap_or_default()
+    };
+    card.title = title(false);
+    card.role = title(true);
+    let by_pref = |key: &str, field: &str, mine: &dyn Fn(&Value) -> bool| {
+        let mut list: Vec<(u64, String)> = entries(&v[key])
+            .filter(|(_, e)| mine(e))
+            .map(|(_, e)| (e["pref"].as_u64().unwrap_or(101), string(&e[field])))
+            .filter(|(_, value)| !value.is_empty())
+            .collect();
+        list.sort_by_key(|(pref, _)| *pref);
+        list.into_iter().map(|(_, value)| value).collect::<Vec<_>>()
+    };
+    card.nicknames = by_pref("nicknames", "name", &|_| true);
+    card.urls = by_pref("links", "uri", &is_page);
+    card.impps = by_pref("onlineServices", "uri", &is_chat);
+    card.anniversary = entries(&v["anniversaries"])
+        .find(|(_, a)| a["kind"].as_str() == Some("wedding"))
+        .and_then(|(_, a)| date_text(&a["date"]))
         .unwrap_or_default();
+    card.related = entries(&v["relatedTo"])
+        .map(|(who, r)| {
+            let how = entries(&r["relation"])
+                .find(|(_, on)| on.as_bool() == Some(true))
+                .map(|(how, _)| how.clone())
+                .unwrap_or_default();
+            (how, who.clone())
+        })
+        .collect();
     for (_, a) in entries(&v["addresses"]) {
         if card.geo.is_empty()
             && let Some(geo) = a["coordinates"].as_str().and_then(fields::geo_uri)
@@ -264,6 +293,57 @@ pub(super) fn read(v: &Value, card: &mut Card, address: impl Fn(&Value) -> Optio
     card.model = fields::MODEL;
 }
 
+/// A web page (vCard's URL) among a card's `links`: those of a kind
+/// (`contact`) are others.
+fn is_page(l: &Value) -> bool {
+    l["kind"].is_null()
+}
+
+/// Where to write to someone (vCard's CONTACT-URI) among a card's `links`.
+fn is_contact(l: &Value) -> bool {
+    l["kind"].as_str() == Some("contact")
+}
+
+/// A chat address (vCard's IMPP) among a card's `onlineServices`, as RFC
+/// 9555 §2.3.18 marks them; the others are social profiles.
+pub(super) fn is_chat(o: &Value) -> bool {
+    o["vCardName"]
+        .as_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case("impp"))
+}
+
+/// An anniversary's date as `Card` writes them (`2015-06-07`, `--06-07`).
+fn date_text(d: &Value) -> Option<String> {
+    if let Some(utc) = d["utc"].as_str() {
+        return Some(utc.split('T').next().unwrap_or(utc).to_owned());
+    }
+    let (month, day) = (d["month"].as_u64()?, d["day"].as_u64()?);
+    Some(match d["year"].as_u64() {
+        Some(year) => format!("{year:04}-{month:02}-{day:02}"),
+        None => format!("--{month:02}-{day:02}"),
+    })
+}
+
+/// `date_text` back; `None` where it isn't such a date.
+fn date_of(text: &str) -> Option<Value> {
+    let (year, rest) = match text.strip_prefix("--") {
+        Some(rest) => (None, rest),
+        None => {
+            let (year, rest) = text.split_once('-')?;
+            (Some(year.parse::<u64>().ok()?), rest)
+        }
+    };
+    let (month, day) = rest.split_once('-')?;
+    let within =
+        |text: &str, most: u64| text.parse::<u64>().ok().filter(|n| (1..=most).contains(n));
+    let mut date =
+        json!({ "@type": "PartialDate", "month": within(month, 12)?, "day": within(day, 31)? });
+    if let Some(year) = year {
+        date["year"] = json!(year);
+    }
+    Some(date)
+}
+
 /// `list` as a JSContact map (`prefix` and a number as each id), else
 /// null to take it off.
 fn map_of(prefix: &str, list: impl IntoIterator<Item = Value>) -> Value {
@@ -297,6 +377,95 @@ fn replaced(
     } else {
         Value::Object(all)
     }
+}
+
+/// The map `key` as `p` has it by now, else as it was `before`.
+fn written(p: &Map<String, Value>, before: Option<&Value>, key: &str) -> Map<String, Value> {
+    match p.get(key) {
+        Some(now) => now.as_object().cloned().unwrap_or_default(),
+        None => before
+            .and_then(|b| b[key].as_object().cloned())
+            .unwrap_or_default(),
+    }
+}
+
+fn or_null(map: Map<String, Value>) -> Value {
+    if map.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(map)
+    }
+}
+
+/// An id with `prefix` that no entry of `all` has.
+fn free_id(all: &Map<String, Value>, prefix: &str) -> String {
+    (1..=all.len() + 1)
+        .map(|n| format!("{prefix}{n}"))
+        .find(|id| !all.contains_key(id))
+        .unwrap_or_default()
+}
+
+/// Puts `list` in the place of the entries of `all` that are `mine`. One
+/// that was there (`same`) keeps its id, and what else it says: its label,
+/// its contexts. Ids are the server's, so a new entry takes none in use.
+fn put_list(
+    all: &mut Map<String, Value>,
+    prefix: &str,
+    mine: impl Fn(&Value) -> bool,
+    same: impl Fn(&Value, &Value) -> bool,
+    list: impl IntoIterator<Item = Value>,
+) {
+    let mut was: Vec<(String, Value)> = all
+        .iter()
+        .filter(|(_, e)| mine(e))
+        .map(|(k, e)| (k.clone(), e.clone()))
+        .collect();
+    let mut kept = Vec::new();
+    for new in list {
+        let (id, mut entry) = match was.iter().position(|(_, e)| same(e, &new)) {
+            Some(at) => was.remove(at),
+            None => {
+                let id = free_id(all, prefix);
+                all.insert(id.clone(), Value::Null);
+                (id, json!({}))
+            }
+        };
+        for (k, v) in entries(&new) {
+            entry[k.as_str()] = v.clone();
+        }
+        kept.push((id, entry));
+    }
+    for (id, _) in was {
+        all.remove(&id);
+    }
+    all.extend(kept);
+}
+
+/// Social profiles; chat addresses are `write`'s.
+pub(super) fn write_social(card: &Card, before: Option<&Value>, p: &mut Map<String, Value>) {
+    let value = |o: &Value| {
+        o["uri"]
+            .as_str()
+            .or(o["user"].as_str())
+            .map(|v| v.trim().to_owned())
+    };
+    let made = card.social.iter().map(|(service, value)| {
+        let mut o = json!({ "@type": "OnlineService" });
+        if !service.is_empty() {
+            o["service"] = json!(service);
+        }
+        o[if value.contains(':') { "uri" } else { "user" }] = json!(value);
+        o
+    });
+    let mut all = written(p, before, "onlineServices");
+    put_list(
+        &mut all,
+        "s",
+        |o| !is_chat(o),
+        |a, b| a["service"] == b["service"] && value(a) == value(b),
+        made,
+    );
+    p.insert("onlineServices".into(), or_null(all));
 }
 
 /// Writes what changed of `card`'s further properties, from `old` (the
@@ -398,6 +567,132 @@ pub(super) fn write(card: &Card, old: &Card, before: Option<&Value>, p: &mut Map
                 add,
             ),
         );
+    }
+    if old.title != card.title {
+        // The first one, which is the one shown; others stay.
+        let mut all = written(p, before, "titles");
+        let key = all
+            .iter()
+            .find(|(_, t)| t["kind"].as_str() != Some("role"))
+            .map(|(k, _)| k.clone());
+        if card.title.is_empty() {
+            all.retain(|k, _| Some(k) != key.as_ref());
+        } else {
+            let key = key.unwrap_or_else(|| free_id(&all, "t"));
+            let entry = all
+                .entry(key)
+                .or_insert_with(|| json!({ "@type": "Title", "kind": "title" }));
+            entry["name"] = json!(card.title);
+        }
+        p.insert("titles".into(), or_null(all));
+    }
+    if old.nicknames != card.nicknames {
+        let mut all = written(p, before, "nicknames");
+        let made = card
+            .nicknames
+            .iter()
+            .enumerate()
+            .map(|(i, n)| json!({ "@type": "Nickname", "name": n, "pref": i + 1 }));
+        put_list(
+            &mut all,
+            "n",
+            |_| true,
+            |a, b| string(&a["name"]) == string(&b["name"]),
+            made,
+        );
+        p.insert("nicknames".into(), or_null(all));
+    }
+    for (key, prefix, was, is, mine, made) in [
+        (
+            "links",
+            "u",
+            &old.urls,
+            &card.urls,
+            is_page as fn(&Value) -> bool,
+            json!({ "@type": "Link" }),
+        ),
+        (
+            "links",
+            "c",
+            &old.contact_uris,
+            &card.contact_uris,
+            is_contact,
+            json!({ "@type": "Link", "kind": "contact" }),
+        ),
+        (
+            "onlineServices",
+            "i",
+            &old.impps,
+            &card.impps,
+            is_chat,
+            json!({ "@type": "OnlineService", "vCardName": "impp" }),
+        ),
+    ] {
+        if was == is {
+            continue;
+        }
+        let mut all = written(p, before, key);
+        let list = is.iter().enumerate().map(|(i, uri)| {
+            let mut entry = made.clone();
+            entry["uri"] = json!(uri);
+            entry["pref"] = json!(i + 1);
+            entry
+        });
+        put_list(
+            &mut all,
+            prefix,
+            mine,
+            |a, b| string(&a["uri"]) == string(&b["uri"]),
+            list,
+        );
+        p.insert(key.into(), or_null(all));
+    }
+    if old.anniversary != card.anniversary {
+        let mut all = written(p, before, "anniversaries");
+        let key = all
+            .iter()
+            .find(|(_, a)| a["kind"].as_str() == Some("wedding"))
+            .map(|(k, _)| k.clone());
+        match date_of(&card.anniversary) {
+            Some(date) => {
+                let key = key.unwrap_or_else(|| free_id(&all, "w"));
+                let entry = all
+                    .entry(key)
+                    .or_insert_with(|| json!({ "@type": "Anniversary", "kind": "wedding" }));
+                entry["date"] = date;
+            }
+            None if card.anniversary.trim().is_empty() => {
+                all.retain(|k, _| Some(k) != key.as_ref());
+            }
+            // Not a date: what the server has is better than nothing.
+            None => {}
+        }
+        p.insert("anniversaries".into(), or_null(all));
+    }
+    if old.related != card.related {
+        let was = written(p, before, "relatedTo");
+        let related: Map<String, Value> = card
+            .related
+            .iter()
+            .map(|(how, who)| {
+                // `read` takes one relation of each; the others stay.
+                if old.related.contains(&(how.clone(), who.clone()))
+                    && let Some(kept) = was.get(who)
+                {
+                    return (who.clone(), kept.clone());
+                }
+                let relation = if how.is_empty() {
+                    json!({})
+                } else {
+                    json!({ how.to_ascii_lowercase(): true })
+                };
+                (
+                    who.clone(),
+                    json!({ "@type": "Relation", "relation": relation }),
+                )
+            })
+            .collect();
+        p.insert("relatedTo".into(), or_null(related));
     }
     if old.geo != card.geo || old.tz != card.tz {
         // On the address that has them, else one of their own.

@@ -277,3 +277,152 @@ fn jscontact_cards_keep_their_labels() {
     let patch = to_jscontact(&phoned, Some(&v));
     assert_eq!(patch["phones"]["m"]["features"]["mobile"], true);
 }
+
+#[test]
+fn what_the_editor_takes_goes_both_ways() {
+    let card = Card {
+        name: "Zoë Quill".into(),
+        title: "Editor".into(),
+        role: "Chair".into(),
+        nicknames: vec!["Zo".into(), "Quilly".into()],
+        urls: vec!["https://quill.example/".into()],
+        impps: vec!["xmpp:zoe@example.com".into()],
+        social: vec![("Mastodon".into(), "https://example.com/@zoe".into())],
+        contact_uris: vec!["mailto:office@quill.example".into()],
+        birthday: "1990-04-05".into(),
+        anniversary: "2015-06-07".into(),
+        related: vec![("friend".into(), "Sam".into())],
+        ..Card::default()
+    };
+    let same = |a: &Card, b: &Card| {
+        assert_eq!(
+            (&a.title, &a.role, &a.nicknames),
+            (&b.title, &b.role, &b.nicknames)
+        );
+        assert_eq!(
+            (&a.urls, &a.impps, &a.social, &a.contact_uris),
+            (&b.urls, &b.impps, &b.social, &b.contact_uris)
+        );
+        assert_eq!(
+            (&a.birthday, &a.anniversary, &a.related),
+            (&b.birthday, &b.anniversary, &b.related)
+        );
+    };
+    let made = Value::Object(to_jscontact(&card, None));
+    let read = from_jscontact(&made);
+    same(&read, &card);
+    // Unchanged: none of them are sent.
+    let sent = to_jscontact(&read, Some(&made));
+    for key in [
+        "titles",
+        "nicknames",
+        "links",
+        "onlineServices",
+        "anniversaries",
+        "relatedTo",
+    ] {
+        assert!(!sent.contains_key(key), "{key}: {sent:?}");
+    }
+    // One of two kept in a map changed: the other stays.
+    let mut edited = read.clone();
+    edited.title = "Chief editor".into();
+    edited.role = "Member".into();
+    edited.urls.clear();
+    edited.impps.push("sip:zoe@example.com".into());
+    edited.anniversary = "--06-08".into();
+    edited.related.clear();
+    let mut now = made.clone();
+    for (key, value) in to_jscontact(&edited, Some(&made)) {
+        now[&key] = value;
+    }
+    same(&from_jscontact(&now), &edited);
+}
+
+/// Another server's ids, and what it says of an entry besides, outlast an
+/// edit of the entries next to it.
+#[test]
+fn edits_leave_what_they_dont_touch() {
+    let v = json!({
+        "@type": "Card", "version": "2.0", "uid": "u", "name": { "full": "Zoë" },
+        "titles": { "t1": { "kind": "role", "name": "Chair" } },
+        "nicknames": { "n1": { "name": "Zo", "contexts": { "private": true } } },
+        "links": {
+            "u1": { "kind": "contact", "uri": "mailto:office@quill.example" },
+            "u2": { "uri": "https://quill.example/", "label": "Shop" },
+        },
+        "onlineServices": {
+            "s1": { "vCardName": "impp", "uri": "xmpp:zoe@example.com", "label": "Home" },
+            "i1": { "service": "Mastodon", "uri": "https://example.com/@zoe", "contexts": { "work": true } },
+        },
+        "anniversaries": {
+            "w1": { "kind": "birth", "date": { "year": 1990, "month": 4, "day": 5 } },
+            "x": { "kind": "wedding", "date": { "year": 2015, "month": 6, "day": 7 }, "place": { "full": "Lund" } },
+        },
+        "relatedTo": { "Sam": { "relation": { "friend": true, "colleague": true } } },
+    });
+    let read = from_jscontact(&v);
+    let mut edited = read.clone();
+    edited.title = "Editor".into();
+    edited.nicknames.push("Quilly".into());
+    edited.urls.push("https://two.example/".into());
+    edited
+        .contact_uris
+        .push("https://quill.example/write".into());
+    edited.impps.push("sip:zoe@example.com".into());
+    edited.social.push(("Pix".into(), "zoe".into()));
+    edited.anniversary = "2015-06-08".into();
+    edited.related.push(("friend".into(), "Bo".into()));
+    let mut now = v.clone();
+    for (key, value) in to_jscontact(&edited, Some(&v)) {
+        now[&key] = value;
+    }
+    for at in [
+        "/titles/t1/name",
+        "/nicknames/n1/contexts",
+        "/links/u1/uri",
+        "/links/u2/label",
+        "/onlineServices/s1/label",
+        "/onlineServices/s1/uri",
+        "/onlineServices/i1/contexts",
+        "/onlineServices/i1/uri",
+        "/anniversaries/w1",
+        "/anniversaries/x/place",
+        "/relatedTo/Sam",
+    ] {
+        assert_eq!(now.pointer(at), v.pointer(at), "{at}: {now}");
+    }
+    let back = from_jscontact(&now);
+    assert_eq!(
+        (&back.title, &back.role, &back.nicknames, &back.anniversary),
+        (
+            &edited.title,
+            &read.role,
+            &edited.nicknames,
+            &edited.anniversary
+        )
+    );
+    assert_eq!(
+        (&back.urls, &back.impps, &back.contact_uris, &back.birthday),
+        (
+            &edited.urls,
+            &edited.impps,
+            &edited.contact_uris,
+            &read.birthday
+        )
+    );
+    assert!(back.social.len() == 2 && edited.social.iter().all(|s| back.social.contains(s)));
+    assert!(
+        edited.related.iter().all(|r| back.related.contains(r)),
+        "{:?}",
+        back.related
+    );
+    // Text that isn't a date takes nothing away.
+    let mut odd = read.clone();
+    odd.anniversary = "2015-13-40".into();
+    let sent = to_jscontact(&odd, Some(&v));
+    assert!(
+        sent.get("anniversaries")
+            .is_none_or(|a| *a == v["anniversaries"]),
+        "{sent:?}"
+    );
+}

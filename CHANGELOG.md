@@ -3248,6 +3248,9 @@ same version in `Cargo.toml`.
 - **Filters that file mail also mark it.** Mail a filter on the server moved
   to a folder arrived unread, without its star or labels, because the folder
   was written first. Saving your filters again puts it right.
+- **Contacts on JMAP servers keep all their details.** Job title, nicknames,
+  web pages, chat addresses, anniversary and related people were lost at the
+  next sync. Labels other apps gave these stay when you edit a contact.
 - **Calendar defaults kept by the server are used.** On servers with JMAP's
   calendar preferences, Picacho asked for them without naming the capability,
   so the server refused and Picacho fell back to each calendar's own mark.

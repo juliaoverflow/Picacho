@@ -2588,6 +2588,7 @@ fn card_core(v: &Value) -> Card {
         .as_object()
         .into_iter()
         .flatten()
+        .filter(|(_, o)| !card_fields::is_chat(o))
         .filter_map(|(_, o)| {
             let value = o["uri"].as_str().or(o["user"].as_str())?.trim().to_owned();
             Some((o["service"].as_str().unwrap_or_default().to_owned(), value))
@@ -2972,55 +2973,10 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
         );
     }
     if old.social != card.social {
-        // Chat addresses Picacho doesn't model as social profiles stay.
-        let list: Map<String, Value> = card
-            .social
-            .iter()
-            .enumerate()
-            .map(|(i, (service, value))| {
-                let mut o = json!({ "@type": "OnlineService" });
-                if !service.is_empty() {
-                    o["service"] = json!(service);
-                }
-                if value.contains(':') {
-                    o["uri"] = json!(value);
-                } else {
-                    o["user"] = json!(value);
-                }
-                (format!("s{}", i + 1), o)
-            })
-            .collect();
-        p.insert(
-            "onlineServices".into(),
-            if list.is_empty() {
-                Value::Null
-            } else {
-                Value::Object(list)
-            },
-        );
+        card_fields::write_social(card, before, &mut p);
     }
     if before.is_none() && !card.created.is_empty() {
         p.insert("created".into(), json!(card.created));
-    }
-    if old.contact_uris != card.contact_uris {
-        let mut links: Map<String, Value> = before
-            .and_then(|b| b["links"].as_object().cloned())
-            .unwrap_or_default();
-        links.retain(|_, l| l["kind"].as_str() != Some("contact"));
-        for (i, u) in card.contact_uris.iter().enumerate() {
-            links.insert(
-                format!("c{}", i + 1),
-                json!({ "@type": "Link", "kind": "contact", "uri": u, "pref": i + 1 }),
-            );
-        }
-        p.insert(
-            "links".into(),
-            if links.is_empty() {
-                Value::Null
-            } else {
-                Value::Object(links)
-            },
-        );
     }
     if old.death_date != card.death_date
         || old.death_place != card.death_place
