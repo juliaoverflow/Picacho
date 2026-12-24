@@ -2013,6 +2013,14 @@ moves to those paths (`Store::rename_remotes`, `follow_renames`).
   the defaults are `CalendarPreferences/get`'s singleton (`defaultCalendarId`, `defaultParticipantIdentityId`), else the calendars' and identities' `isDefault`, and are set with `CalendarPreferences/set`, else each object's /set `onSuccessSetIsDefault`;
   the server's default calendar is where new events go until one is chosen here, and a choice is told to the server (not for a calendar another shares);
   `CalendarEventNotification` (the newest 100 by `/query` sorted on `created`, else `/get` of all, at most 100) and `ShareNotification` are shown once and destroyed.
+  Share invitations (`sync/jmap/invitations.rs`), where the session's `primaryAccounts` and that account's capabilities name `https://pinal.tech/jmap/share-invitations` (Picacho Server's docs/JMAP-INVITATIONS.md), and nowhere else:
+  `ShareInvitation` and `ShareInvitationAnswer` are read by `/query` (newest first) and `/get`, at most 100 of each, then by `/changes` from the state kept, whole again after `cannotCalculateChanges`, `hasMoreChanges`, over 100 changes, or where there were more than are kept.
+  They're read every 15 minutes while the window runs and when a push names either type, which are added to the types asked for (event source, WebSocket, PushSubscription) only at such a server.
+  Names (256 bytes) and comments (4 KiB) are kept as one line each without control and direction characters; one with an unusable id or an `objectType` unknown here is left out.
+  Answering is `ShareInvitation/respond`, the comment refused here past `maxCommentLength` (1,000 where it isn't said); `notFound` takes the invitation off the list, any other refusal leaves it.
+  A yes has the session read again, for the account it adds, and destroys the `ShareNotification` it made for that object, which would tell of it twice.
+  An answer is destroyed when dismissed.
+  A CalDAV or CardDAV invitation is left out where a JMAP one is of the same kind, name and owner, on the same site, for a source with the same sign-in, and dropped once the JMAP one goes.
   Recurrence rules carry `rscale`, `skip` and `firstDayOfWeek` both ways as RRULE's RSCALE, SKIP and WKST (`5L` leap months kept;
   a calendar name only of letters, digits and dashes). Sharing (Settings → Calendar and Contacts, and Tasks for a task list) reads a calendar's, address book's or task list's `shareWith` (`Calendar/get`, `AddressBook/get`, `TaskList/get` with `properties`;
   a task list's rights as a calendar's without free-busy: Read gives `mayReadItems` and `mayUpdatePrivate`, Read & write also `mayWriteAll`, `mayWriteOwn` and `mayRSVP`) and changes one person at a time with a `shareWith/<principal id>` patch (RFC 8620 §5.3, the id JSON-Pointer-escaped), or the whole map where it was null, merging over the rights they had (`jscal::share_one`, `share_rights`);

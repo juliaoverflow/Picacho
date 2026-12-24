@@ -1196,3 +1196,17 @@ The account form was looked at in light and dark on a virtual desktop.
 `cargo test` ran for `oauth`, `jmap`, `sso`, `i18n::`, `backup`, `manage::model` and `display::`, not the whole suite.
 
 Not verified here: a sign-in at a real Picacho Server with a real identity provider, on any system.
+
+## JMAP share invitations (December 23, 2026)
+
+Picacho's own code against a real Picacho Server (a local debug build of the same day, two accounts, `dav.ask_before_sharing` on):
+one account shared a calendar and an address book from Picacho, and the other heard of both through the event source;
+the calendar was accepted with a comment and listed with the owner's name, the address book declined with one, and no "shared with you" notice came for the calendar;
+the owner read both answers and dismissed one.
+With the same sign-in set up over CalDAV as well, the invitation was listed once.
+The refusals, a state too old, more invitations than are kept, and a server without the capability are tested against a fake server.
+Settings → Calendar and Contacts were looked at in light and dark, in Arabic, and Calendar in the phone layout, on a virtual desktop, with made-up invitations.
+
+Seen there, in how Picacho draws text and not in this feature: a text starting with a number in a right-to-left language is drawn without the number (the day in "22 ديسمبر، 21:26").
+
+Not verified here: a push through a real distributor; macOS, iOS and Android running.

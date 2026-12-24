@@ -14,6 +14,40 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// Which kinds of data a pushed change (RFC 8620 §7.1) is to, among what
+/// this session reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    /// Followed in the mail account (as `Push` says).
+    pub mail: bool,
+    pub calendars: bool,
+    pub tasks: bool,
+    pub contacts: bool,
+    /// Invitations to others' calendars and address books, and answers
+    /// to this sign-in's (`invitations.rs`).
+    pub invitations: bool,
+}
+impl Heard {
+    /// Anything heard of.
+    pub fn any(self) -> bool {
+        self.mail || self.pim()
+    }
+    /// Calendars, tasks or contacts, or invitations to them.
+    pub fn pim(self) -> bool {
+        self.calendars || self.tasks || self.contacts || self.invitations
+    }
+    /// Both together.
+    pub fn and(self, other: Heard) -> Heard {
+        Heard {
+            mail: self.mail || other.mail,
+            calendars: self.calendars || other.calendars,
+            tasks: self.tasks || other.tasks,
+            contacts: self.contacts || other.contacts,
+            invitations: self.invitations || other.invitations,
+        }
+    }
+}
+
 /// A push subscription on the server (RFC 8620 §7.2): its URL and keys
 /// aren't given back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]

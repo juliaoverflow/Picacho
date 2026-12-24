@@ -691,6 +691,21 @@ dav-calendars-unnamed = Unnamed
 dav-calendars-book-invitations = Invitations
 dav-calendars-check-now = Check now
 dav-calendars-invitations-caption = Calendars others on your server shared with you. Accepting adds one to your calendars.
+share-invitations-add-comment = Add a comment
+share-invitations-no-comment = No comment
+share-invitations-comment-placeholder = Comment for the owner
+# $length is how many characters it has, $most how many it may have.
+share-invitations-comment-too-long = Shorten the comment ({ $length } of { $most }).
+share-invitations-accepted = Invitation accepted.
+share-invitations-task-list = Task list
+# An invitation, or an answer to one, answered or removed elsewhere.
+share-invitations-gone = It's no longer on the server.
+share-invitations-refused = The server refused: { $error }
+share-invitations-answers = Answers to your invitations
+# $who was invited to the calendar, task list or address book $name.
+share-invitations-answer-accepted = { $who } accepted “{ $name }”
+share-invitations-answer-declined = { $who } declined “{ $name }”
+share-invitations-answer-removed = Answer removed.
 dav-calendars-push = Instant updates
 dav-calendars-push-on = Your server tells Picacho when calendars change.
 dav-calendars-push-off = Calendars are read when Picacho starts and when you ask.

@@ -140,11 +140,15 @@ pub struct Invitation {
 /// `text` without control or direction characters, at most `MOST_TEXT`
 /// bytes.
 fn clean(text: &str) -> String {
+    clean_within(text, MOST_TEXT)
+}
+/// `clean`, of at most `most` bytes.
+pub(crate) fn clean_within(text: &str, most: usize) -> String {
     let mut out = String::new();
     for c in text.trim().chars().filter(|c| {
         !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     }) {
-        if out.len() + c.len_utf8() > MOST_TEXT {
+        if out.len() + c.len_utf8() > most {
             break;
         }
         out.push(c);

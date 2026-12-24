@@ -522,6 +522,18 @@ dav-calendars-book-invitations = 邀請
 dav-calendars-check-now = 立即檢查
 
 dav-calendars-invitations-caption = 伺服器上的其他人與你共用的行事曆。接受後會新增到你的行事曆。
+share-invitations-add-comment = 新增留言
+share-invitations-no-comment = 不留言
+share-invitations-comment-placeholder = 給擁有者的留言
+share-invitations-comment-too-long = 請縮短留言（{ $length }/{ $most }）。
+share-invitations-accepted = 已接受邀請。
+share-invitations-task-list = 工作清單
+share-invitations-gone = 伺服器上已沒有此項目。
+share-invitations-refused = 伺服器拒絕了：{ $error }
+share-invitations-answers = 對你的邀請的回覆
+share-invitations-answer-accepted = { $who } 接受了「{ $name }」
+share-invitations-answer-declined = { $who } 拒絕了「{ $name }」
+share-invitations-answer-removed = 已移除回覆。
 
 dav-calendars-push = 即時更新
 

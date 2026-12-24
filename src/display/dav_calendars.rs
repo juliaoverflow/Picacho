@@ -4,12 +4,16 @@
 //! and address books, accepted or declined; the account's delegates, who
 //! may read or change its calendars; the people who made the account
 //! theirs, whose calendars are shown when chosen; and whether changes
-//! arrive by WebDAV Push.
+//! arrive by WebDAV Push. Invitations a JMAP server offers are listed with
+//! them (`share_invitations`).
 use super::*;
 use crate::manage::backend::calendar::dav_invitations::Waiting;
 use crate::manage::backend::pim_sources::Pim;
 use crate::sync::caldav::proxy::Delegate;
 use crate::sync::dav::FoundPrincipal;
+
+#[path = "share_invitations.rs"]
+mod share_invitations;
 
 /// What's open of delegation.
 pub(super) struct DavCalendarsUi {
@@ -27,6 +31,10 @@ pub(super) struct DavCalendarsUi {
     pub writes: bool,
     pub busy: bool,
     pub error: Option<String>,
+    /// The comment to answer a JMAP invitation with, and whose field is
+    /// open: its account and id.
+    pub comment: LazyInput,
+    pub commenting: Option<(String, String)>,
 }
 
 impl Default for DavCalendarsUi {
@@ -40,13 +48,18 @@ impl Default for DavCalendarsUi {
             writes: false,
             busy: false,
             error: None,
+            comment: LazyInput::new(
+                || t!("share-invitations-comment-placeholder").to_string(),
+                false,
+            ),
+            commenting: None,
         }
     }
 }
 
 impl DavCalendarsUi {
-    pub(super) fn inputs(&self) -> [&LazyInput; 1] {
-        [&self.search]
+    pub(super) fn inputs(&self) -> [&LazyInput; 2] {
+        [&self.search, &self.comment]
     }
 }
 
@@ -54,6 +67,13 @@ impl DavCalendarsUi {
 pub(super) enum DavCalendarAction {
     /// Accepts (`true`) or declines an invitation: its kind, source and id.
     Answer(Pim, String, String, bool),
+    /// The same for a JMAP account's invitation: its kind, account and id.
+    AnswerJmap(Pim, String, String, bool),
+    /// Opens or closes the comment field of a JMAP account's invitation.
+    CommentJmap(String, String),
+    /// Removes an answer to a JMAP account's own invitation: its kind,
+    /// account and id.
+    DismissAnswer(Pim, String, String),
     /// Reads the invitations from the servers now.
     CheckInvitations,
     /// Opens (or closes) a calendar source's delegates panel (its id),
@@ -74,7 +94,7 @@ impl MailApp {
     pub(super) fn dav_calendar_action(
         &mut self,
         action: DavCalendarAction,
-        _w: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match action {
@@ -97,8 +117,17 @@ impl MailApp {
                     }
                 }
             }
+            DavCalendarAction::AnswerJmap(kind, account, id, accept) => {
+                self.answer_jmap_invitation(kind, account, id, accept, cx);
+            }
+            DavCalendarAction::CommentJmap(account, id) => {
+                self.toggle_share_comment(account, id, w, cx);
+            }
+            DavCalendarAction::DismissAnswer(kind, account, id) => {
+                self.dismiss_share_answer(kind, account, id, cx);
+            }
             DavCalendarAction::CheckInvitations => self.calendar_run(cx, |b| {
-                let new = b.read_dav_invitations(true);
+                let new = b.read_share_invitations(true);
                 Ok(t!("dav-calendars-invitations-read", n = new))
             }),
             DavCalendarAction::Delegates(source) => {
@@ -218,7 +247,8 @@ impl MailApp {
         Ok((changed, b.calendar_delegates(), b.calendar_delegators()))
     }
 
-    /// Reads invitations from CalDAV and CardDAV servers where it's time.
+    /// Reads invitations from CalDAV, CardDAV and JMAP servers where it's
+    /// time.
     /// Called with the mail checks' timer.
     pub(super) fn dav_invitations_tick(&mut self, cx: &mut Context<Self>) {
         let now = web_time::Instant::now();
@@ -231,7 +261,7 @@ impl MailApp {
         self.dav_invitations_asked = Some(now);
         self.task(
             cx,
-            |b| Ok(b.read_dav_invitations(false)),
+            |b| Ok(b.read_share_invitations(false)),
             |_, new: anyhow::Result<usize>, cx| {
                 if new.is_ok_and(|n| n > 0) {
                     cx.notify();
@@ -317,11 +347,14 @@ impl MailApp {
     }
 
     /// Settings → Contacts' invitations to others' address books on
-    /// CardDAV servers, where there are any.
+    /// CardDAV and JMAP servers, and answers to one's own, where there are
+    /// any.
     pub(super) fn dav_book_invitations_view(&self, cx: &Context<Self>) -> Option<Div> {
         let waiting = self.backend.dav_book_invitations();
-        if waiting.is_empty() {
-            return None;
+        let jmap = self.backend.jmap_shares(Pim::Contacts);
+        let answers = self.share_answers_list(&jmap, Pim::Contacts, cx);
+        if waiting.is_empty() && jmap.invitations.is_empty() {
+            return answers.map(|list| self.titled_share_answers(list));
         }
         let c = self.colors();
         let mut out = div().flex().flex_col().gap_2().child(
@@ -333,18 +366,21 @@ impl MailApp {
         for (i, w) in waiting.iter().enumerate() {
             out = out.child(self.dav_invitation_row(i, w, Pim::Contacts, cx));
         }
-        Some(out)
+        out = out.children(self.jmap_invitation_rows(&jmap, Pim::Contacts, cx));
+        Some(out.children(answers.map(|list| self.titled_share_answers(list))))
     }
 
     /// The rows of Settings → Calendar for a CalDAV server: invitations to
-    /// others' calendars, delegates, and whether changes are pushed.
+    /// others' calendars (a JMAP server's too), delegates, and whether
+    /// changes are pushed.
     pub(super) fn dav_calendar_rows(
         &self,
         mut rows: Rows,
         server: &crate::sync::caldav::Server,
         cx: &Context<Self>,
     ) -> Rows {
-        if !server.dav() {
+        let jmap = self.backend.jmap_shares(Pim::Calendar);
+        if !server.dav() && !jmap.offered {
             return rows;
         }
         let c = self.colors();
@@ -358,12 +394,13 @@ impl MailApp {
         // Invitations.
         let waiting = self.backend.dav_calendar_invitations();
         let mut list = div().flex().flex_col().gap_3();
-        if waiting.is_empty() {
+        if waiting.is_empty() && jmap.invitations.is_empty() {
             list = list.child(muted(t!("tuta-calendars-no-invitations").to_owned()));
         }
         for (i, w) in waiting.iter().enumerate() {
             list = list.child(self.dav_invitation_row(i, w, Pim::Calendar, cx));
         }
+        list = list.children(self.jmap_invitation_rows(&jmap, Pim::Calendar, cx));
         list = list.child(div().flex().child(self.button(
             "dav-check-invitations",
             t!("dav-calendars-check-now"),
@@ -377,6 +414,12 @@ impl MailApp {
             t!("dav-calendars-invitations-caption"),
             list,
         ));
+        if let Some(answers) = self.share_answers_list(&jmap, Pim::Calendar, cx) {
+            rows = rows.row(self.setting(t!("share-invitations-answers"), "", answers));
+        }
+        if !server.dav() {
+            return rows;
+        }
         self.dav_source_rows(rows, "", cx)
     }
 

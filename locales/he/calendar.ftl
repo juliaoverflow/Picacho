@@ -567,6 +567,18 @@ dav-calendars-book-invitations = הזמנות
 dav-calendars-check-now = בדיקה עכשיו
 
 dav-calendars-invitations-caption = יומנים שאחרים בשרת שלכם שיתפו איתכם. אישור מוסיף אחד מהם ליומנים שלכם.
+share-invitations-add-comment = הוספת הערה
+share-invitations-no-comment = ללא הערה
+share-invitations-comment-placeholder = הערה לבעלים
+share-invitations-comment-too-long = קצרו את ההערה ({ $length } מתוך { $most }).
+share-invitations-accepted = ההזמנה אושרה.
+share-invitations-task-list = רשימת משימות
+share-invitations-gone = זה כבר לא בשרת.
+share-invitations-refused = השרת סירב: { $error }
+share-invitations-answers = תשובות להזמנות שלכם
+share-invitations-answer-accepted = { $who } אישר/ה את „{ $name }”
+share-invitations-answer-declined = { $who } דחה/תה את „{ $name }”
+share-invitations-answer-removed = התשובה הוסרה.
 
 dav-calendars-push = עדכונים מיידיים
 

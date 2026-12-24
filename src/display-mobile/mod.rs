@@ -1504,6 +1504,7 @@ impl MailApp {
             self.contact_death_place.made(),
             self.contact_death_date.made(),
             self.share_search.made(),
+            self.dav_calendars.comment.made(),
             Some(&self.mailbox_acl.input),
             self.working_from.made(),
             self.working_until.made(),

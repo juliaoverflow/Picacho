@@ -1274,14 +1274,20 @@ impl MailApp {
                 .setting(
                     t!("contacts-address-books"),
                     t!("contacts-rename-or-delete-the-servers-address"),
-                    self.button(
-                        "address-books-list",
-                        t!("contacts-show"),
-                        "list",
-                        Action::ListAddressBooks,
-                        false,
-                        cx,
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(div().flex().child(self.button(
+                            "address-books-list",
+                            t!("contacts-show"),
+                            "list",
+                            Action::ListAddressBooks,
+                            false,
+                            cx,
+                        )))
+                        // Waiting for an answer, so not behind Show.
+                        .children(self.dav_book_invitations_view(cx)),
                 )
                 .into_any_element();
         };

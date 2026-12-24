@@ -355,7 +355,7 @@ const LONGEST_REFUSAL: usize = 300;
 
 /// What a server said when it refused a change (`notUpdated`'s
 /// SetError, RFC 8620 §5.3): its description, else its type, kept short.
-fn refusal(e: &Value) -> String {
+pub(crate) fn refusal(e: &Value) -> String {
     let text = e["description"]
         .as_str()
         .filter(|d| !d.trim().is_empty())

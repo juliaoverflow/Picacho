@@ -3211,7 +3211,6 @@ impl Backend {
                                 || c.tuta_account == account
                                 || c.proton_account == account
                                 || c.pinal_account == account
-                                || c.pinal_account == account
                         })
                     }) {
                         continue;
@@ -3222,6 +3221,7 @@ impl Backend {
                     }
                 }
             }
+            self.read_pushed_invitations(&account, heard, &mut read, &mut failed);
             super::jmap_push::note_pim(&account, failed);
         }
         read

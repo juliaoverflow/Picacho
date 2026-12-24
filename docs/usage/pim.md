@@ -114,6 +114,12 @@ Calendar, contacts, tasks, sharing, time-blocking, meetings.
   Picacho looks for them every 15 minutes while it runs, and **Check now** looks at once.
   Each shows its name, who shared it and the access it gives; **Accept** adds it to your calendars or address books, **Decline** turns it down.
   A new calendar invitation is also noted under **Shared calendars**. A calendar shared with you has **Leave** in place of Delete, and isn't shared on.
+- **Invitations to shared calendars, task lists and address books on JMAP** (the same places, for servers that ask first, as Picacho Server can):
+  each shows what its owner wrote, and **Add a comment** opens a field for a few words they see with your answer.
+  They come at once where the server pushes changes, else within 15 minutes.
+  Invitations to calendars show where the account's calendars are connected, and those to address books where its contacts are.
+  One the same server also gives over CalDAV or CardDAV, for the same sign-in, is listed once.
+  **Answers to your invitations** lists who accepted or declined what you shared, with their comment, until you **Dismiss** each.
 - **Delegates on CalDAV** (Settings → Calendar → **Delegates**, **Manage delegates**, for servers with calendar delegation: Apple's Calendar Server, SabreDAV, Nextcloud, Baïkal, DAViCal): lists who may **Read** or **Read & write** your calendars, to change their access or **Remove** them;
   **Find** looks for someone new among the server's people, added with the access chosen under **New delegates may**.
   **Calendars you manage for others** lists people who made you their delegate; turning one on shows their calendars beside yours, named "Calendar (Owner)", which you may change only as a Read & write delegate.

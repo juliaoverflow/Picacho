@@ -594,6 +594,18 @@ dav-calendars-book-invitations = الدعوات
 dav-calendars-check-now = تحقق الآن
 
 dav-calendars-invitations-caption = تقاويم شاركها معك آخرون على خادمك. القبول يضيف أحدها إلى تقاويمك.
+share-invitations-add-comment = إضافة تعليق
+share-invitations-no-comment = بلا تعليق
+share-invitations-comment-placeholder = تعليق للمالك
+share-invitations-comment-too-long = اختصر التعليق ({ $length } من { $most }).
+share-invitations-accepted = قُبلت الدعوة.
+share-invitations-task-list = قائمة مهام
+share-invitations-gone = لم يعد موجودًا على الخادم.
+share-invitations-refused = رفض الخادم: { $error }
+share-invitations-answers = الردود على دعواتك
+share-invitations-answer-accepted = قبل { $who } «{ $name }»
+share-invitations-answer-declined = رفض { $who } «{ $name }»
+share-invitations-answer-removed = أُزيل الرد.
 
 dav-calendars-push = تحديثات فورية
 

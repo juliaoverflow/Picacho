@@ -126,6 +126,20 @@ const TYPES: [&str; 9] = [
     "AddressBook",
     "ContactCard",
 ];
+/// The types pushed for one account: `TYPES`, and share invitations where
+/// its server has them (another may refuse a type it doesn't know).
+#[cfg_attr(
+    not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "freebsd"
+    )),
+    allow(dead_code)
+)]
+fn pushed_types(s: &jmap::Session) -> Vec<&'static str> {
+    [&TYPES[..], s.share_invitation_types()].concat()
+}
 /// How long a subscription is asked to last; the server may shorten it,
 /// and it is extended once less than `RENEW` is left (RFC 8620 §7.2:
 /// servers keep them at least 48 hours).
@@ -510,10 +524,11 @@ impl Backend {
             return;
         };
         for a in accounts.iter().filter(|a| a.provider == Provider::Jmap) {
-            let vapid = self
-                .with_jmap(a, |s| Ok(s.vapid_key().map(str::to_owned)))
-                .ok()
-                .flatten();
+            let (vapid, types) = self
+                .with_jmap(a, |s| {
+                    Ok((s.vapid_key().map(str::to_owned), Some(pushed_types(s))))
+                })
+                .unwrap_or_default();
             let mut kept = self.subscription(&a.id);
             // RFC 9749 §5: a new key means a new endpoint and subscription;
             // the token given up isn't used again (UnifiedPush).
@@ -544,16 +559,17 @@ impl Backend {
                 }
                 kept = self.subscription(&a.id);
             }
-            // One made for fewer types (mail's alone, before calendars,
-            // tasks and contacts were pushed) is pushed them all now.
-            if kept.verified
+            // One made for other types (mail's alone, before calendars,
+            // tasks and contacts were pushed) is pushed these now.
+            if let Some(types) = types
+                && kept.verified
                 && !kept.id.is_empty()
-                && kept.types != TYPES
+                && kept.types != types
                 && self
-                    .with_jmap(a, |s| s.set_push_subscription_types(&kept.id, &TYPES))
+                    .with_jmap(a, |s| s.set_push_subscription_types(&kept.id, &types))
                     .is_ok()
             {
-                kept.types = TYPES.iter().map(|t| (*t).to_owned()).collect();
+                kept.types = types.iter().map(|t| (*t).to_owned()).collect();
                 let _ = self.keep_subscription(&a.id, &kept);
             }
             if kept.verified
@@ -585,7 +601,7 @@ impl Backend {
         let device = self.device_client_id()?;
         let (p256dh, auth) = (keys.p256dh()?, keys.auth());
         let now = chrono::Utc::now().timestamp();
-        let (made, vapid) = self.with_jmap(&a, |s| {
+        let (made, vapid, types) = self.with_jmap(&a, |s| {
             // This device's earlier subscriptions (RFC 8620 §7.2: by
             // `deviceClientId`) go: they name an endpoint no longer used.
             for old in s.push_subscriptions()? {
@@ -593,14 +609,15 @@ impl Backend {
                     s.destroy_push_subscription(&old.id)?;
                 }
             }
+            let types = pushed_types(s);
             let made = s.create_push_subscription(
                 &device,
                 endpoint,
                 Some((&p256dh, &auth)),
-                Some(&TYPES),
+                Some(&types),
                 Some(now + LIFETIME),
             )?;
-            Ok((made, s.vapid_key().map(str::to_owned)))
+            Ok((made, s.vapid_key().map(str::to_owned), types))
         })?;
         kept = Subscription {
             endpoint: endpoint.to_owned(),
@@ -610,7 +627,7 @@ impl Backend {
             vapid: vapid.unwrap_or_default(),
             token: kept.token,
             made: now,
-            types: TYPES.iter().map(|t| (*t).to_owned()).collect(),
+            types: types.iter().map(|t| (*t).to_owned()).collect(),
         };
         self.keep_subscription(&a.id, &kept)
     }
@@ -655,7 +672,7 @@ impl Backend {
                     Ok((s.account().to_owned(), pim))
                 })?;
                 note_pim(&a.id, pim);
-                Ok(change.changes(&id, &TYPES).then_some(a))
+                Ok((pim.invitations || change.changes(&id, &TYPES)).then_some(a))
             }
         }
     }

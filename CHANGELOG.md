@@ -13,6 +13,11 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Invitations to shared calendars and address books on JMAP servers.**
+  Where your server asks people before something is shared with them, as
+  Picacho Server can, the invitations are in Settings → Calendar and
+  Settings → Contacts: accept or decline, with a comment if you like. When
+  you share something, you see there who said yes or no, and what they wrote.
 - **Zero-access calendars and address books can be shared.** Share one with
   someone else on Pinal Mail whose account is zero-access too, to read or to
   change. Pinal's servers still can't read it. Their key is shown so you can

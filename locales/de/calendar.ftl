@@ -764,6 +764,18 @@ dav-calendars-book-invitations = Einladungen
 dav-calendars-check-now = Jetzt prüfen
 
 dav-calendars-invitations-caption = Kalender, die andere auf Ihrem Server mit Ihnen geteilt haben. Annehmen fügt ihn Ihren Kalendern hinzu.
+share-invitations-add-comment = Kommentar hinzufügen
+share-invitations-no-comment = Ohne Kommentar
+share-invitations-comment-placeholder = Kommentar für den Besitzer
+share-invitations-comment-too-long = Kürzen Sie den Kommentar ({ $length } von { $most }).
+share-invitations-accepted = Einladung angenommen.
+share-invitations-task-list = Aufgabenliste
+share-invitations-gone = Das gibt es auf dem Server nicht mehr.
+share-invitations-refused = Der Server hat abgelehnt: { $error }
+share-invitations-answers = Antworten auf Ihre Einladungen
+share-invitations-answer-accepted = { $who } hat „{ $name }“ angenommen
+share-invitations-answer-declined = { $who } hat „{ $name }“ abgelehnt
+share-invitations-answer-removed = Antwort entfernt.
 
 dav-calendars-push = Sofortige Aktualisierungen
 

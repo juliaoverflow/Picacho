@@ -9,6 +9,9 @@ use super::*;
 use crate::sync::carddav;
 use crate::sync::dav::sharing::Invitation;
 
+#[path = "jmap_invitations.rs"]
+pub mod jmap_invitations;
+
 /// A calendar source's invitations to calendars not answered, as last read.
 pub(super) const INVITATIONS: &str = "calendar_dav_invitations";
 /// When they were last read (Unix seconds).
@@ -103,7 +106,7 @@ impl Backend {
         self.dav_sources(kind)
             .into_iter()
             .flat_map(|source| {
-                self.kept_invitations(kind, &source)
+                self.without_jmap_twins(kind, &source, self.kept_invitations(kind, &source))
                     .into_iter()
                     .map(move |invitation| Waiting {
                         source: source.clone(),
@@ -150,7 +153,7 @@ impl Backend {
             .cloned()
             .collect();
         self.keep_invitations(kind, source, &list)?;
-        Ok(fresh)
+        Ok(self.without_jmap_twins(kind, source, fresh))
     }
     /// Reads every DAV source's invitations now (`force`) or where
     /// `EVERY` has passed since the last read. A new calendar invitation

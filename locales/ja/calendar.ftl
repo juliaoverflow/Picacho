@@ -719,6 +719,18 @@ dav-calendars-book-invitations = 招待
 dav-calendars-check-now = 今すぐ確認
 
 dav-calendars-invitations-caption = サーバー上のほかの人があなたと共有したカレンダーです。承諾すると、あなたのカレンダーに追加されます。
+share-invitations-add-comment = コメントを追加
+share-invitations-no-comment = コメントなし
+share-invitations-comment-placeholder = 所有者へのコメント
+share-invitations-comment-too-long = コメントを短くしてください（{ $length } / { $most }）。
+share-invitations-accepted = 招待を承諾しました。
+share-invitations-task-list = タスクリスト
+share-invitations-gone = サーバーにもうありません。
+share-invitations-refused = サーバーに拒否されました: { $error }
+share-invitations-answers = あなたの招待への回答
+share-invitations-answer-accepted = { $who } が「{ $name }」を承諾しました
+share-invitations-answer-declined = { $who } が「{ $name }」を辞退しました
+share-invitations-answer-removed = 回答を削除しました。
 
 dav-calendars-push = 即時更新
 

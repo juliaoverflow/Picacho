@@ -9,6 +9,6 @@ src/manage/extension_tests.rs 5029
 src/manage/jmap_tests.rs 8380
 src/manage/store.rs 11115
 src/sync/ical.rs 6056
-src/sync/jmap.rs 7095
+src/sync/jmap.rs 7080
 src/sync/jscal.rs 6315
 src/sync/smtp.rs 5014

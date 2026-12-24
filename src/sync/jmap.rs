@@ -33,6 +33,9 @@ use std::{
 
 mod email_headers;
 mod filenode;
+pub(crate) mod invitations;
+#[cfg(test)]
+pub(crate) mod invitations_fake;
 mod link;
 mod mail_sharing;
 mod multilingual;
@@ -41,7 +44,7 @@ mod push;
 pub(crate) mod states;
 mod structured;
 pub use mail_sharing::GROUPS as SHARE_GROUPS;
-pub use push::{PushMessage, device_client_id, read_push};
+pub use push::{Heard, PushMessage, device_client_id, read_push};
 use states::{ChangedSince, Recheck};
 
 pub const CORE: &str = "urn:ietf:params:jmap:core";
@@ -612,6 +615,9 @@ pub struct Session {
     /// Fastmail's Masked Email account, where the sign-in may use it
     /// (`sync/masked_email.rs`).
     masked_email_account: Option<String>,
+    /// The account share invitations come to (`invitations.rs`) and the
+    /// longest comment it takes, where the server has them.
+    share_invitations: Option<(String, usize)>,
     /// The Mailbox state `mailboxes` was read in, for Mailbox/changes.
     mailbox_state: Mutex<String>,
     /// The states identities, Sieve scripts and the away reply were last
@@ -1392,6 +1398,7 @@ impl Session {
                 .as_str()
                 .filter(|_| caps.get(crate::sync::masked_email::CAPABILITY).is_some())
                 .map(str::to_owned),
+            share_invitations: invitations::offered(v),
             mailbox_state: Mutex::new(String::new()),
             seen_states: Mutex::new(HashMap::new()),
             shown_scripts: Mutex::new(None),
@@ -1798,6 +1805,9 @@ impl Session {
                         || (n.starts_with("Mailbox/") && names_share_with(args))))
         }) {
             using.push(PRINCIPALS);
+        }
+        if calls.iter().any(|(n, _)| n.starts_with("ShareInvitation")) {
+            using.push(invitations::SHARE_INVITATIONS);
         }
         if calls.iter().any(|(n, _)| n.starts_with("FileNode/")) {
             using.push(FILENODE);
@@ -4892,7 +4902,7 @@ impl Session {
         }
         // RFC 8620 §7.3: `types` is a comma-separated list, or `*` for all;
         // `closeafter` is `state` (end after one change) or `no`.
-        let types = push.names().join(",");
+        let types = self.push_types(push).join(",");
         let url = expand_template(
             &self.event_source_url,
             &[
@@ -4977,35 +4987,6 @@ pub const PIM_TYPES: [&str; 6] = [
     "AddressBook",
     "ContactCard",
 ];
-/// Which kinds of data a pushed change (RFC 8620 §7.1) is to, among what
-/// this session reads.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Heard {
-    /// Followed in the mail account (as `Push` says).
-    pub mail: bool,
-    pub calendars: bool,
-    pub tasks: bool,
-    pub contacts: bool,
-}
-impl Heard {
-    /// Anything heard of.
-    pub fn any(self) -> bool {
-        self.mail || self.pim()
-    }
-    /// Calendars, tasks or contacts.
-    pub fn pim(self) -> bool {
-        self.calendars || self.tasks || self.contacts
-    }
-    /// Both together.
-    pub fn and(self, other: Heard) -> Heard {
-        Heard {
-            mail: self.mail || other.mail,
-            calendars: self.calendars || other.calendars,
-            tasks: self.tasks || other.tasks,
-            contacts: self.contacts || other.contacts,
-        }
-    }
-}
 impl Push {
     /// Mail: messages and mailboxes, followed until stopped.
     pub const MAIL: Push = Push {
@@ -5377,7 +5358,7 @@ impl Session {
         // since at once.
         let mut enable = json!({
             "@type": "WebSocketPushEnable",
-            "dataTypes": if push.types.iter().any(|t| t == "*") { Value::Null } else { json!(push.names()) },
+            "dataTypes": if push.types.iter().any(|t| t == "*") { Value::Null } else { json!(self.push_types(push)) },
         });
         let since = self
             .push_state
@@ -5506,6 +5487,7 @@ impl Session {
             tasks: any(&["TaskList", "Task"]) && reads(self.tasks_account(), TASKS),
             contacts: any(&["AddressBook", "ContactCard"])
                 && reads(self.contacts_account(), CONTACTS),
+            invitations: self.hears_invitations(account, types),
         }
     }
 }
@@ -6248,7 +6230,10 @@ fn names_share_with(args: &Value) -> bool {
 /// built on them): what a read-only account refuses.
 fn writes(method: &str) -> bool {
     let verb = method.rsplit('/').next().unwrap_or_default();
-    matches!(verb, "set" | "copy" | "import" | "upload" | "send")
+    matches!(
+        verb,
+        "set" | "copy" | "import" | "upload" | "send" | "respond"
+    )
 }
 /// A change asked of an account the sign-in may only read (RFC 8620 §2:
 /// `isReadOnly`).
